@@ -27,3 +27,6 @@
 - [The app](design/app.md)
 - [Code and comments](design/code-and-comments.md)
 - [The feed loop](design/feed-loop.md)
+- [Centralized reef](book/SUMMARY.md)
+- [Goals](goals.md)
+- [Requirements](requirements.md)

@@ -562,61 +562,8 @@ nodes:
 reef keeps a plan as markdown inside a project's docs. This book plans the move to a
 centralized planner that holds every project's plans outside the projects themselves, in shoal.
 
-## Why
-
-- **Plans clutter a project's docs.** Milestones, spikes and found work sit beside the pages
-  that describe the code, and they are a poor home for planning that runs for months.
-- **reef can't show a node's code.** Showing the diff behind each node needs the plan outside
-  the repository, and the diff kept outside git too, since commits are squashed regularly.
-- **Nothing keeps Claude busy.** Someone has to tell Claude which node is next, every time,
-  and the order of ready work is whatever the plan happens to say.
-
-## What
-
-A local reef server, backed by shoal, holds many projects with several concurrent plans each.
-Through it:
-
-- the user orders the ready work, and Claude takes it in that order;
-- a Claude session in the terminal is fed the next node, its context cleared: it plans in plan
-  mode, the user answers its questions and approves the plan, Claude implements it, then
-  resolves any open comments;
-- each node keeps the diff that did its work, captured when it is done, and the user comments
-  on the changed lines.
-
-## The decisions
-
-1. **Local first, shared later.** A single-user server on localhost reads repos from local
-   paths and runs shoal standalone. Users, sign-in and remote repos are an optional later group
-   ([M10](milestones/m10.md)).
-2. **Shoal is the source of truth.** Nodes are written through a `reef` CLI and MCP tools that
-   take the same YAML keys as today's frontmatter, and through the app. mdbook plans import into
-   it and export back.
-3. **Terminal first.** A reef MCP server and a Stop hook feed the user's normal Claude Code
-   session. reef never owns the session: it clears the context between nodes by typing `/clear`
-   into the session's own zellij or tmux pane, or asks the user to
-   ([X4](design/feed-loop.md#what-x4-found)). Answering Claude's questions and approving its
-   plans in the app comes later and is optional ([M9](milestones/m9.md)).
-4. **This plan lives in central reef.** It is `reef/central`, and `plan/`, apart from `docs/`,
-   is its export, written back over itself by `reef export plan --replace` in the change that
-   edits it ([C29](milestones/m6.md)).
-5. **The user orders the work.** Whether a node is ready still comes from its `needs`. Among
-   ready nodes, a queue the user orders decides what Claude takes next. The queue is per
-   project and spans its plans. It is set from the CLI first and by dragging in the app later
-   ([M5](milestones/m5.md)).
-6. **The UI is a Dioxus 0.7 fullstack app.** `reef-app` runs on axum. The same server answers a
-   plain JSON API for the CLI, the MCP server and the hook. Both go through one service layer,
-   the only code that touches shoal. The app draws the plan with Dioxus components of its own
-   ([C55](design/app.md#the-canvas-in-dioxus)), from reef-draw as reef-view does, after first
-   mounting the existing viewer ([X6](design/app.md#what-x6-found)). mdbook-reef and its viewer
-   stay, as the static mode.
-7. **reef keeps each node's changes.** Commits are squashed regularly, so git is only read and
-   never used to store them. reef's CLI reads it in the node's local checkout, and nothing is
-   pushed or fetched. A node's diff runs from where it started, carried over what its base
-   branch brought in since. Nodes worked on at the same time each get their own worktree
-   ([X3](design/code-and-comments.md#what-x3-found)).
-8. **Shoal in-process, unless an external node is configured.** The server starts shoal itself
-   by default, and connects to a separate shoal node when its config names one
-   ([X1](design/architecture.md#shoal-in-the-build)).
+Its [Goals](goals.md) say what the move is for, and its [Requirements](requirements.md) what
+it holds to on the way.
 
 The spikes below settle what the milestones can't decide alone: how shoal fits reef's build
 ([X1](design/architecture.md#shoal-in-the-build)), reef's rows in shoal
