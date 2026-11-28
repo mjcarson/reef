@@ -3,6 +3,7 @@
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use reef_model::{Layout, ViewSpec};
 use reef_render::paths;
+use reef_render::markdown::ATTACHED;
 use reef_render::{ROOT, is_reef, md_options};
 use std::ops::Range;
 
@@ -122,11 +123,39 @@ pub fn check_fences_together(fences: &[Fence], from: &str, is_chapter: impl Fn(&
 ///
 /// # Arguments
 ///
-/// * `payload_json` - The viewer's data, its links starting with [`ROOT`]
+/// * `payload_json` - The viewer's data, its links starting with [`ROOT`] and its attachments
+///   with [`ATTACHED`]
 /// * `prefix` - The page's way back to the book's root
 pub fn data_script(payload_json: &str, prefix: &str) -> String {
-    let json = payload_json.replace(ROOT, prefix).replace("</", "<\\/");
+    // the attachments sit in the book's own folder of them, beside its root's other files
+    let attachments = format!("{prefix}{}/", reef_render::book::ATTACHMENTS_DIR);
+    let json = payload_json.replace(ROOT, prefix).replace(ATTACHED, &attachments).replace("</", "<\\/");
     format!("<script type=\"application/json\" class=\"reef-data\">{json}</script>")
+}
+
+/// A node file's body with each `attach:` link leading to the attachment's file in the book, as
+/// mdbook renders the body itself (C133)
+///
+/// A link that couldn't be rewritten is left as written, which the plan's check has already
+/// found nothing wrong with.
+///
+/// # Arguments
+///
+/// * `body` - The body, without its frontmatter
+/// * `id` - The node the file heads, whose attachments its body names
+/// * `prefix` - The page's way back to the book's root
+pub fn attached_body(body: &str, id: &str, prefix: &str) -> String {
+    // the body names none, so it is left as it is
+    if !body.contains(reef_model::ATTACH_SCHEME) {
+        return body.to_string();
+    }
+    // each one under the book's folder of them, by its node and its name
+    let map = |dest: &str| {
+        let name = reef_model::attachment_link(dest)?;
+        let url = reef_render::markdown::attachment_url(id, name);
+        Some(url.replacen(ATTACHED, &format!("{prefix}{}/", reef_render::book::ATTACHMENTS_DIR), 1))
+    };
+    reef_render::links::rewrite_links(body, &map).unwrap_or_else(|_| body.to_string())
 }
 
 #[cfg(test)]
@@ -135,6 +164,18 @@ mod tests {
     use reef_render::Sections;
     use std::collections::HashSet;
     use std::path::Path;
+
+    #[test]
+    fn a_bodys_attachments_lead_into_the_book() {
+        // each `attach:` link leads to its file under the book's folder of them
+        let body = attached_body("Now: ![the canvas](attach:shot.png) [run](attach:a.cast)\n", "C 1", "../");
+        assert_eq!(body, "Now: ![the canvas](../attachments/C%201/shot.png) [run](../attachments/C%201/a.cast)\n");
+        // a body that names none is left as it is
+        assert_eq!(attached_body("[f](f.md)\n", "C1", ""), "[f](f.md)\n");
+        // and the payload's attachments are put under the page's way back to that folder
+        let script = data_script(r#"{"e":"reef-attached:/C1/run.cast","l":"reef-root:/a.html"}"#, "../");
+        assert!(script.contains(r#""e":"../attachments/C1/run.cast","l":"../a.html""#), "{script}");
+    }
 
     #[test]
     fn briefs_written_or_taken_from_docs() {

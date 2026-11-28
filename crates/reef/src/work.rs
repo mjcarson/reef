@@ -123,6 +123,7 @@ pub async fn status<W: Write>(
 /// * `id` - The node's id
 /// * `set` - The criterion's number and whether it is met, or `None` to list them
 /// * `test` - The test that checks the criterion, to set with it
+/// * `attach` - Files that show it, attached to the node and named as its evidence (C133)
 /// * `out` - Where to print the criteria, or what came of it
 pub async fn accept<W: Write>(
     client: &Client,
@@ -130,6 +131,7 @@ pub async fn accept<W: Write>(
     id: &str,
     set: Option<(usize, Met)>,
     test: Option<&str>,
+    attach: Vec<crate::attachment::Upload>,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the node as it stands
@@ -153,6 +155,9 @@ pub async fn accept<W: Write>(
             if let Some(test) = &criterion.test {
                 writeln!(out, "   test: {test}")?;
             }
+            if !criterion.evidence.is_empty() {
+                writeln!(out, "   evidence: {}", criterion.evidence.join(", "))?;
+            }
         }
         return Ok(());
     };
@@ -173,7 +178,19 @@ pub async fn accept<W: Write>(
     // to do is the default, which the canonical YAML leaves out
     let wanted = (met != Met::Todo).then_some(met);
     let test = test.map(str::to_string).or_else(|| criterion.test.clone());
-    if criterion.status == wanted && criterion.test == test {
+    // its evidence, with each file attached named once, in the order given
+    let mut evidence = criterion.evidence.clone();
+    for upload in &attach {
+        if !evidence.contains(&upload.name) {
+            evidence.push(upload.name.clone());
+        }
+    }
+    // each file attached first, so the evidence the put names is there to be named
+    let attached: Vec<String> = attach.iter().map(|upload| upload.name.clone()).collect();
+    for upload in attach {
+        crate::attachment::attach(client, plan, id, upload).await?;
+    }
+    if criterion.status == wanted && criterion.test == test && criterion.evidence == evidence {
         writeln!(
             out,
             "criterion {number} of `{id}` is already {}",
@@ -186,12 +203,17 @@ pub async fn accept<W: Write>(
     let changed = &mut write.spec.acceptance[number - 1];
     changed.status = wanted;
     changed.test = test;
+    changed.evidence = evidence;
     let version = put_back(client, plan, write, node.version, "criterion change").await?;
     writeln!(
         out,
         "criterion {number} of `{id}` is {}, at version {version}",
         met.as_str()
     )?;
+    // and the files that show it, if any were attached
+    if !attached.is_empty() {
+        writeln!(out, "attached {} as its evidence", attached.join(", "))?;
+    }
     Ok(())
 }
 

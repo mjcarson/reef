@@ -5,7 +5,7 @@ use super::Sec;
 use super::docs::DocText;
 use super::perf::{PerfChart, PerfSection};
 use crate::canvas::View;
-use crate::canvas::dom::Part;
+use crate::canvas::dom::{self, Part};
 use dioxus::prelude::*;
 use reef_draw::accept;
 use reef_draw::markup::{from_note, is_external, status_class};
@@ -87,7 +87,33 @@ pub fn Details(i: usize) -> Element {
     let design_head = format!("Design choices{}", from_note(n.design_from.as_deref()));
     let members_head = format!(r#"Members <span class="reef-note">{done} of {total} done</span>"#);
     let origin = n.origin.to_string();
+    // the casts its description, body and evidence draw, mounted once they are on the page and
+    // again whenever what draws them changes (C133)
+    let mut marker = use_signal(|| None::<dom::El>);
+    let casts: Vec<&str> = [
+        n.why.as_str(),
+        n.what.as_str(),
+        n.details.as_str(),
+        n.html.as_str(),
+    ]
+    .into_iter()
+    .chain(
+        n.acceptance
+            .iter()
+            .flat_map(|c| c.evidence.iter().map(String::as_str)),
+    )
+    .collect();
+    let casts = casts.join("\n");
+    use_effect(use_reactive!(|casts| {
+        let _drawn = casts;
+        if let Some(el) = marker.read().as_ref()
+            && let Some(side) = dom::closest(el, ".reef-side")
+        {
+            dom::mount_casts(&side);
+        }
+    }));
     rsx! {
+        span { hidden: true, onmounted: move |event| marker.set(dom::mounted(&event.data())) }
         Description { i }
         Acceptance { i }
         PerfSection { i }
@@ -262,6 +288,8 @@ struct Criterion {
     meta: String,
     /// Whether it draws a chart
     chart: bool,
+    /// Its evidence's markup: each screenshot and each cast's place, or nothing (C133)
+    evidence: String,
 }
 
 /// The Acceptance section: each kind's chip with its counts, the criteria the filter shows,
@@ -304,6 +332,7 @@ fn Acceptance(i: usize) -> Element {
             text: crit.text.clone(),
             meta: accept::meta(&g, i, c),
             chart: r.chart.is_some(),
+            evidence: accept::evidence_items(crit),
         });
     }
     let head = format!(
@@ -350,6 +379,18 @@ fn CriterionItem(i: usize, crit: Criterion) -> Element {
             }
             if !crit.meta.is_empty() {
                 div { class: "reef-acc-meta", dangerous_inner_html: "{crit.meta}" }
+            }
+            if !crit.evidence.is_empty() {
+                div {
+                    class: "reef-evidence",
+                    // its casts mounted as it is, as a filter shows it again
+                    onmounted: move |event| {
+                        if let Some(el) = dom::mounted(&event.data()) {
+                            dom::mount_casts(&el);
+                        }
+                    },
+                    dangerous_inner_html: "{crit.evidence}",
+                }
             }
             if crit.chart {
                 PerfChart { node: i, chart: ChartRef::Accept(crit.c) }

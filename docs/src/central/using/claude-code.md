@@ -6,8 +6,11 @@ tools and skill:
 
 - **Tools:** `mcp__reef__next`, `get`, `history`, `check` and `comments` only read, so plan mode
   runs them without asking. `history` is `reef node log`: who made each edit of a node, and what
-  it changed. `put`, `status`, `accept`, `reply`, `resolve` and `next_task` write, with your
-  token; a reply or a resolve is marked as Claude's.
+  it changed. `put`, `status`, `accept`, `attach`, `reply`, `resolve` and `next_task` write,
+  with your token; a reply or a resolve is marked as Claude's. `attach` attaches a screenshot or
+  a cast from the repo to a node, for its text to draw, and `accept`'s `attach` attaches one as
+  the evidence a criterion is met, such as a browser check's screenshot
+  ([Screenshots and casts](../../book/attachments.md)).
 - **The tools pick a plan as the CLI does:** the one a tool names, else the one the session's
   loop is held to, else the one the checkout's branch follows, else the plan of the node its
   worktree is on. So a session in a checkout of one plan's branch needs no `plan`.

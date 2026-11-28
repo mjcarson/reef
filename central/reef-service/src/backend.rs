@@ -9,9 +9,9 @@ use reef_model::PlanName;
 use std::future::Future;
 
 use crate::schema::{
-    ActivityRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow, PageKey, PageRow,
-    PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow, RevisionFileRow,
-    RevisionRow, TokenRow, UserRow, WorkRow,
+    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
+    PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
+    RevisionFileRow, RevisionRow, TokenRow, UserRow, WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -82,6 +82,15 @@ pub enum RowKey {
         node: String,
         /// The decision's number, padded as the row's sort key is
         number: String,
+    },
+    /// One of a node's attachments, its row alone: the object it names is left where it is
+    Attachment {
+        /// The project
+        project: String,
+        /// The node's name within its project, `plan/id`
+        node: String,
+        /// The attachment's name
+        name: String,
     },
 }
 
@@ -688,4 +697,73 @@ pub trait Backend: Send + Sync {
         older: Option<&str>,
         limit: usize,
     ) -> impl Future<Output = anyhow::Result<Vec<ActivityRow>>> + Send;
+
+    /// Reads the attachment rows stored in a node's partition, in name order, or the one of a
+    /// name
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `node` - The node's name within its project, `plan/id`
+    /// * `name` - The one attachment's name, or `None` for all of them
+    fn attachments(
+        &self,
+        project: &str,
+        node: &str,
+        name: Option<&str>,
+    ) -> impl Future<Output = anyhow::Result<Vec<AttachmentRow>>> + Send;
+
+    /// Writes one attachment row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    fn write_attachment(
+        &self,
+        row: AttachmentRow,
+        expect: Expect,
+    ) -> impl Future<Output = anyhow::Result<Written>> + Send;
+
+    /// Deletes one attachment row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    fn delete_attachment(
+        &self,
+        row: &AttachmentRow,
+    ) -> impl Future<Output = anyhow::Result<Written>> + Send;
+
+    /// Writes an object's bytes whole at a path in the attachments' bucket, over any kept there
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    /// * `bytes` - Its bytes
+    /// * `content_type` - The media type it says it is
+    fn put_object(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads an object's bytes from the attachments' bucket, or `None` if none is kept at its
+    /// path
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    fn get_object(
+        &self,
+        path: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<Vec<u8>>>> + Send;
+
+    /// Deletes an object from the attachments' bucket, saying whether one was kept at its path
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    fn delete_object(&self, path: &str) -> impl Future<Output = anyhow::Result<bool>> + Send;
 }

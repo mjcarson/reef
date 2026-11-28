@@ -103,6 +103,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::attachment;
 use crate::capture;
 use crate::claude;
 use crate::clear;
@@ -243,6 +244,12 @@ pub enum Command {
     /// A plan's pages lie over its repo's files, and nodes link to them as they do to the repo's.
     #[command(subcommand)]
     Page(PageCommand),
+    /// List, put, get and remove a node's attachments: screenshots and asciinema casts
+    ///
+    /// A node's text draws one as `![alt](attach:<name>)`, and a criterion names those that show
+    /// it met in its `evidence`.
+    #[command(subcommand)]
+    Attachment(AttachmentCommand),
     /// Start a node here: record this checkout's worktree, branch, base branch and start, pin
     /// the start, and mark a node to do in progress
     ///
@@ -322,6 +329,10 @@ pub enum Command {
         /// The test that checks it, such as `tests/scan.rs::dropped_client`
         #[arg(long, value_name = "TEST", requires = "criterion")]
         test: Option<String>,
+        /// A screenshot or cast that shows it, attached to the node and named as the criterion's
+        /// evidence; given again for each
+        #[arg(long, value_name = "FILE", requires = "criterion")]
+        attach: Vec<PathBuf>,
         /// The plan it is in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
@@ -1048,6 +1059,56 @@ pub enum PageCommand {
     },
 }
 
+/// What can be done with a node's attachments
+#[derive(Debug, Subcommand)]
+pub enum AttachmentCommand {
+    /// List a node's attachments by name, each with its kind and size
+    Ls {
+        /// The node's id
+        id: String,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Write an attachment's bytes to a file, or to standard output
+    Get {
+        /// The node's id
+        id: String,
+        /// The attachment's name
+        name: String,
+        /// The file to write, else standard output
+        #[arg(long, short = 'o', value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Attach a PNG, a JPEG or an asciinema cast of at most 8 MiB, in place of one of its name
+    Put {
+        /// The node's id
+        id: String,
+        /// The file to attach
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// The name to attach it under, ending in its kind's extension, else the file's name
+        #[arg(long)]
+        name: Option<String>,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Remove an attachment, unless the node's text or evidence still names it
+    Rm {
+        /// The node's id
+        id: String,
+        /// The attachment's name
+        name: String,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+}
+
 /// What can be done with a project's queue
 #[derive(Debug, Subcommand)]
 pub enum QueueCommand {
@@ -1303,6 +1364,34 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let older = paging.older.as_deref();
             history::page(&client, &plan, &path, older, paging.all, out).await
         }
+        Command::Attachment(AttachmentCommand::Ls { id, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            attachment::ls(&client, &plan, &id, out).await
+        }
+        Command::Attachment(AttachmentCommand::Get {
+            id,
+            name,
+            output,
+            pick,
+        }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            attachment::get(&client, &plan, &id, &name, cwd, output.as_deref(), out).await
+        }
+        Command::Attachment(AttachmentCommand::Put {
+            id,
+            file,
+            name,
+            pick,
+        }) => {
+            // the file first, so one that can't be attached asks nothing of the service
+            let upload = attachment::Upload::read(cwd, &file, name.as_deref())?;
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            attachment::put(&client, &plan, &id, upload, out).await
+        }
+        Command::Attachment(AttachmentCommand::Rm { id, name, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            attachment::rm(&client, &plan, &id, &name, out).await
+        }
         Command::Start {
             id,
             base,
@@ -1350,12 +1439,18 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             criterion,
             met,
             test,
+            attach,
             pick,
         } => {
+            // each file first, so one that can't be attached asks nothing of the service
+            let uploads = attach
+                .iter()
+                .map(|file| attachment::Upload::read(cwd, file, None))
+                .collect::<anyhow::Result<Vec<_>>>()?;
             let plan = picked_plan(&client, cwd, &pick).await?;
             // a criterion named comes with whether it is met, which clap requires
             let set = criterion.zip(met);
-            work::accept(&client, &plan, &id, set, test.as_deref(), out).await
+            work::accept(&client, &plan, &id, set, test.as_deref(), uploads, out).await
         }
         Command::Check { pick } => {
             // each problem, then a plan with any fails, as `mdbook-reef check` does
@@ -3032,9 +3127,9 @@ pub(crate) fn columns<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::{
-        ClaudeCommand, Cli, Command, CommentCommand, Here, HookCommand, LoopCommand, NodeCommand,
-        PageCommand, PlanCommand, ProjectCommand, QueueCommand, UserCommand, branch_plan, columns,
-        listed, named_plan, pick_merged, summed_up, unpicked,
+        AttachmentCommand, ClaudeCommand, Cli, Command, CommentCommand, Here, HookCommand,
+        LoopCommand, NodeCommand, PageCommand, PlanCommand, ProjectCommand, QueueCommand,
+        UserCommand, branch_plan, columns, listed, named_plan, pick_merged, summed_up, unpicked,
     };
     use clap::{CommandFactory, Parser};
     use reef_api::{
@@ -3382,6 +3477,54 @@ mod tests {
             }
             other => panic!("parsed as {other:?}"),
         }
+        // a criterion's evidence is attached file by file
+        let shown = [
+            "reef", "accept", "C18", "2", "met", "--attach", "a.png", "--attach", "b.cast",
+        ];
+        match Cli::try_parse_from(shown).unwrap().command {
+            Command::Accept { attach, .. } => {
+                assert_eq!(attach, [PathBuf::from("a.png"), PathBuf::from("b.cast")]);
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["reef", "accept", "C18", "--attach", "a.png"]).is_err());
+        // and a node's attachments are listed, got, put under a name and removed
+        let put = [
+            "reef",
+            "attachment",
+            "put",
+            "C18",
+            "shot.png",
+            "--name",
+            "now.png",
+        ];
+        match Cli::try_parse_from(put).unwrap().command {
+            Command::Attachment(AttachmentCommand::Put { id, file, name, .. }) => {
+                assert_eq!(
+                    (id.as_str(), file, name.as_deref()),
+                    ("C18", PathBuf::from("shot.png"), Some("now.png"))
+                );
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        let get = [
+            "reef",
+            "attachment",
+            "get",
+            "C18",
+            "now.png",
+            "-o",
+            "out.png",
+        ];
+        assert!(matches!(
+            Cli::try_parse_from(get).unwrap().command,
+            Command::Attachment(AttachmentCommand::Get {
+                output: Some(_),
+                ..
+            })
+        ));
+        assert!(Cli::try_parse_from(["reef", "attachment", "ls", "C18"]).is_ok());
+        assert!(Cli::try_parse_from(["reef", "attachment", "rm", "C18"]).is_err());
         // a criterion needs whether it is met, and a test needs its criterion
         assert!(Cli::try_parse_from(["reef", "accept", "C18", "2"]).is_err());
         assert!(Cli::try_parse_from(["reef", "accept", "C18", "--test", "t.rs"]).is_err());

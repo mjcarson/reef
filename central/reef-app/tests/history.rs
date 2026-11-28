@@ -53,6 +53,7 @@ fn the_history_tab_says_who_changed_what() {
                     from: None,
                     to: Some(Met::Met),
                     test: None,
+                    evidence: Vec::new(),
                 },
             ],
         },

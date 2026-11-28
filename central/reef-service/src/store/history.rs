@@ -214,7 +214,7 @@ pub fn node_edits(before: Option<&NodeWrite>, after: &NodeWrite) -> Vec<Edited> 
 /// list itself changed, which an entry tells as an edited key instead
 ///
 /// A list that gained, lost, reworded or reordered a criterion, or changed one in any other way
-/// than its mark and its test, is told as a whole.
+/// than its mark, its test and its evidence, is told as a whole.
 ///
 /// # Arguments
 ///
@@ -237,10 +237,11 @@ fn criteria_edits(before: &[Criterion], after: &[Criterion]) -> (Vec<Edited>, bo
         if old == new {
             continue;
         }
-        // only its mark and a test named for it are told as the criterion's own
+        // only its mark, a test named for it and its evidence are told as the criterion's own
         let rest_kept = Criterion {
             status: new.status,
             test: new.test.clone(),
+            evidence: new.evidence.clone(),
             ..old.clone()
         } == *new;
         if !rest_kept || new.test.is_none() && old.test.is_some() {
@@ -254,6 +255,10 @@ fn criteria_edits(before: &[Criterion], after: &[Criterion]) -> (Vec<Edited>, bo
             from: old.status,
             to: new.status,
             test: (old.test != new.test).then(|| new.test.clone()).flatten(),
+            evidence: match old.evidence != new.evidence {
+                true => new.evidence.clone(),
+                false => Vec::new(),
+            },
         });
     }
     (edits, listed)
@@ -922,6 +927,7 @@ mod tests {
         let mut acceptance = spec.acceptance.clone();
         acceptance[1].status = Some(Met::Met);
         acceptance[1].test = Some("tests/a.rs::b".to_string());
+        acceptance[1].evidence = vec!["b.cast".to_string()];
         let after = node(
             NodeSpec {
                 status: Some(Status::Done),
@@ -948,6 +954,7 @@ mod tests {
                     from: None,
                     to: Some(Met::Met),
                     test: Some("tests/a.rs::b".to_string()),
+                    evidence: vec!["b.cast".to_string()],
                 },
                 Edited::Keys {
                     keys: vec!["needs".to_string(), "description.why".to_string()]

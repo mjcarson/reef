@@ -14,6 +14,9 @@ reef import docs --plan launch     # the book's directory, which holds its book.
   the book doesn't have.
 - **The book's other markdown becomes the plan's pages,** at their paths from the book's `src`.
   The book can go once it is imported.
+- **Its attachments come in after its nodes:** each file in `src/attachments/<ID>/` is put on
+  its node, and each the plan's nodes had that the book doesn't is removed
+  ([Screenshots and casts](../../book/attachments.md)).
 - **A mermaid flowchart** becomes a book first: `mdbook-reef import plan.md --out
   docs/src/plan --root launch` writes its boxes as node files in a book
   ([Commands](../../book/commands.md)), and `reef import` takes it from there.

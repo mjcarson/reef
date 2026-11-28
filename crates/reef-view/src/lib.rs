@@ -42,6 +42,10 @@ pub fn start() {
 #[wasm_bindgen]
 pub fn mount_all() {
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
+    // each cast a node's body shows on the page, played in place (C133)
+    if let Some(body) = doc.body() {
+        reef_draw::web::cast::mount_all(&body);
+    }
     let Ok(divs) = doc.query_selector_all("div.reef:not(.reef-mounted)") else { return };
     if divs.length() == 0 {
         return;

@@ -8,8 +8,8 @@ aside, never deleting it, and starts on an empty directory, for step 4 below. By
 upgrading, read what changed in `central/reef-service/src/schema.rs` since the running version. reef's own history of
 which changes needed one is in [reef's own plan](../../internals/own-plan.md).
 
-Only a plan's nodes and pages carry over to a fresh data directory, through an export and an
-import:
+Only a plan's nodes, pages and attachments carry over to a fresh data directory, through an
+export and an import:
 
 1. **Export every plan** with the old server still running, from a checkout of its project's
    repo: `reef export DIR --plan P`, or `--replace` over the book you keep in git. Note

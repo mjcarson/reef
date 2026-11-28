@@ -7,11 +7,66 @@
 
 use crate::markdown::ROOT;
 use crate::paths;
-use crate::{DocSource, FsSource, Renderer, Sections};
+use crate::{DocSource, FsSource, KnownAttachments, Renderer, Sections};
 use reef_model::spec::parse_node_file;
-use reef_model::{Diagnostic, Graph, Node, NodeSpec, Origin, Payload, Record, nodes_from_records};
-use std::collections::{HashMap, HashSet};
+use reef_model::{
+    Diagnostic, Graph, Node, NodeSpec, Origin, Payload, Record, check_attachment_name,
+    nodes_from_records,
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+
+/// The folder under a book's `src` that holds its nodes' attachments, a folder a node named by
+/// its id (C133)
+pub const ATTACHMENTS_DIR: &str = "attachments";
+
+/// The attachments a book holds, each node's by its id, read from `src/attachments/<ID>/`, and
+/// the problems of any file there no attachment could be
+///
+/// Files whose names start with `.` are left out, as a book's walk leaves them out.
+///
+/// # Arguments
+///
+/// * `src` - The book's `src` directory
+pub fn book_attachments(src: &Path) -> (KnownAttachments, Vec<Diagnostic>) {
+    let mut known = KnownAttachments::new();
+    let mut diags = Vec::new();
+    // a book with no folder of attachments has none
+    let Ok(folders) = std::fs::read_dir(src.join(ATTACHMENTS_DIR)) else {
+        return (known, diags);
+    };
+    for folder in folders.flatten() {
+        // each folder is a node's, by its id
+        let id = folder.file_name().to_string_lossy().to_string();
+        if id.starts_with('.') || !folder.path().is_dir() {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(folder.path()) else {
+            continue;
+        };
+        let mut names = BTreeSet::new();
+        for file in files.flatten() {
+            let name = file.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            // each file must be an attachment a node could have
+            match check_attachment_name(&name) {
+                Ok(_) if file.path().is_file() => {
+                    names.insert(name);
+                }
+                Ok(_) => {}
+                Err(error) => diags.push(Diagnostic {
+                    source: format!("{ATTACHMENTS_DIR}/{id}/{name}"),
+                    line: None,
+                    message: format!("no attachment can be this file: {error}"),
+                }),
+            }
+        }
+        known.insert(id, names);
+    }
+    (known, diags)
+}
 
 /// `[preprocessor.reef]` in `book.toml`
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -193,8 +248,27 @@ impl Plan {
         // check the nodes as one graph
         let (mut graph, graph_diags) = Graph::build(nodes);
         diags.extend(graph_diags);
+        // the attachments the book holds, each a node's, and every node's known, so each it
+        // names is checked
+        let (mut attachments, attachment_diags) = book_attachments(src);
+        diags.extend(attachment_diags);
+        let mut held: Vec<&String> = attachments
+            .keys()
+            .filter(|id| graph.index_of(id).is_none())
+            .collect();
+        held.sort();
+        for id in held {
+            diags.push(Diagnostic {
+                source: format!("{ATTACHMENTS_DIR}/{id}"),
+                line: None,
+                message: format!("it holds attachments of `{id}`, which is not a node"),
+            });
+        }
+        for node in &graph.nodes {
+            attachments.entry(node.id.clone()).or_default();
+        }
         // check their doc links and fill in their brief forms from their docs
-        let renderer = Renderer::new(docs, config.sections.clone());
+        let renderer = Renderer::new(docs, config.sections.clone()).with_attachments(attachments);
         diags.extend(renderer.prepare(&mut graph));
         Plan {
             graph,
@@ -274,6 +348,49 @@ fn line_of_id(yaml: &str, id: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::{Config, Plan, line_of_id, markdown_files, read_nodes};
+
+    /// A book's attachments are its `attachments/<ID>/` files: each one a node names must be
+    /// there, a folder must be a node's, and every file there must be one an attachment could be
+    #[test]
+    fn a_books_attachments_are_its_files() {
+        let dir =
+            std::env::temp_dir().join(format!("reef-book-attachments-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("attachments/a")).unwrap();
+        std::fs::create_dir_all(dir.join("attachments/gone")).unwrap();
+        // a node naming one it has and one it doesn't, and evidence it has
+        let node = "---\nid: a\ndescription: { why: W, what: X }\nacceptance:\n  - feature: F\n    evidence: run.cast\n---\n![now](attach:shot.png) ![then](attach:old.png)\n";
+        std::fs::write(dir.join("a.md"), node).unwrap();
+        std::fs::write(dir.join("attachments/a/shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(dir.join("attachments/a/run.cast"), b"{\"version\": 2}\n").unwrap();
+        // a file no attachment could be, one hidden, and a folder of no node's
+        std::fs::write(dir.join("attachments/a/notes.txt"), b"x").unwrap();
+        std::fs::write(dir.join("attachments/a/.DS_Store"), b"x").unwrap();
+        std::fs::write(dir.join("attachments/gone/x.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        let plan = Plan::load(&dir, &Config::default());
+        let problems: Vec<String> = plan.diags.iter().map(ToString::to_string).collect();
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.starts_with("attachments/a/notes.txt: no attachment can be this file")),
+            "{problems:?}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|p| p
+                    == "attachments/gone: it holds attachments of `gone`, which is not a node"),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.ends_with(
+                "the link `attach:old.png` names `old.png`, which `a` has no attachment of"
+            )),
+            "{problems:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// An inline node is placed at the line its `id:` is on, in block or flow style
     #[test]

@@ -86,4 +86,6 @@ reef claude install                        # the MCP entry, the hooks and the sk
   `ActivityRow`, which keeps each plan's activity beside its edits: its binary opened the data
   directory a reef-serve from before C50 wrote, added an admin to it, and served its plan's 99
   nodes back. Nor did C122's `PlanDocsRow`, which keeps the docs a plan names beside its
-  `PlanRow`, joined last so no other table's fingerprint moved.
+  `PlanRow`, joined last so no other table's fingerprint moved. Nor did C133's `AttachmentRow`
+  and `Attachments` bucket, joined last too: its binary opened a copy of a data directory the
+  release before it wrote, served its plan's nodes back, and attached a cast to one.

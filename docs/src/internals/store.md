@@ -100,6 +100,15 @@ is the twin's oracle.
   `Proposal`, and a branch change's, reads the docs under the same lock, so a write is judged
   against the book the plan reads as it lands. The table joined the schema last, so no data
   directory was replaced.
+- **A node's attachments are a row each, their bytes an object each** (C133,
+  `store/attachment.rs`). The rows sit in the node's partition, sorted by name, since shoal's
+  buckets list no prefix. A put writes its bytes at a fresh object path, then its row, `if_absent`
+  or over the version read, then deletes the object the row named before, so a put cut off
+  between them leaves an object nothing names and the attachment as it was. Puts and removals take
+  the plan's write lock, since a removal is refused while the node's text or evidence names it.
+  Each is kept in the node's history with no version. A move copies the rows alone, and a batch's
+  `Proposal` carries the attachments of each node it puts that names any, so the check judges
+  the names against them.
 - **Every loop is a row of one partition** (`Store::edit_loop`), under its pane's key, so a
   pane keeps one loop. Every change reads them all under one lock and writes the one row, a
   start `if_absent` and anything else by version, so two loops taking one node at once are

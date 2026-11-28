@@ -28,6 +28,9 @@
 //! | `GET`, `POST` | [`PAGES`] |
 //! | `GET` | [`PAGE`] |
 //! | `GET ?older=&limit=` | [`PAGE_HISTORY`] |
+//! | `GET` | [`PLAN_ATTACHMENTS`] |
+//! | `GET` | [`NODE_ATTACHMENTS`] |
+//! | `GET`, `PUT`, `DELETE` | [`ATTACHMENT`] |
 //! | `GET`, `POST` | [`NODE_WORK`] |
 //! | `POST` | [`CAPTURES`] |
 //! | `GET` | [`REVISIONS`] |
@@ -156,6 +159,19 @@ pub const PAGE: &str = "/api/v1/projects/{project}/plans/{plan}/pages/{*path}";
 ///
 /// It sits beside the pages, not under one, since a page's path is the route's last part.
 pub const PAGE_HISTORY: &str = "/api/v1/projects/{project}/plans/{plan}/page-history/{*path}";
+
+/// Every attachment of a plan's nodes, listed by `GET`, as export reads them (C133)
+pub const PLAN_ATTACHMENTS: &str = "/api/v1/projects/{project}/plans/{plan}/attachments";
+
+/// One node's attachments, listed by `GET`
+pub const NODE_ATTACHMENTS: &str = "/api/v1/projects/{project}/plans/{plan}/attachments/{id}";
+
+/// One of a node's attachments, by its name: its bytes read by `GET`, written by `PUT` and
+/// removed by `DELETE`
+///
+/// A payload names each attachment it draws under [`attachments`], so this is also the path a
+/// sidebar's image or player loads.
+pub const ATTACHMENT: &str = "/api/v1/projects/{project}/plans/{plan}/attachments/{id}/{name}";
 
 /// One node's work record: read by `GET`, and recorded by `POST`, which starts the node
 pub const NODE_WORK: &str = "/api/v1/projects/{project}/plans/{plan}/work/{id}";
@@ -624,6 +640,74 @@ pub fn page(plan: &PlanName, path: &str) -> String {
     // each part is encoded, and the slashes between them kept
     let parts: Vec<String> = path.split('/').map(encode).collect();
     format!("{}/{}", pages(plan), parts.join("/"))
+}
+
+/// The path every attachment of a plan's nodes is under, ending in `/`
+///
+/// A payload's attachments start from it, each as `<id>/<name>`, as a book's start from its
+/// `attachments/` folder.
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(
+///     format!("{}C133/shot.png", paths::attachments(&plan)),
+///     "/api/v1/projects/reef/plans/central/attachments/C133/shot.png"
+/// );
+/// ```
+pub fn attachments(plan: &PlanName) -> String {
+    format!("{}/attachments/", self::plan(plan))
+}
+
+/// The path of every attachment of a plan's nodes, as one listing
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+pub fn plan_attachments(plan: &PlanName) -> String {
+    format!("{}/attachments", self::plan(plan))
+}
+
+/// The path of one node's attachments
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+/// * `id` - The node's id
+pub fn node_attachments(plan: &PlanName, id: &str) -> String {
+    format!("{}{}", attachments(plan), encode(id))
+}
+
+/// The path of one of a node's attachments, by its name
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+/// * `id` - The node's id
+/// * `name` - The attachment's name, such as `shot.png`
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(
+///     paths::attachment(&plan, "Item 346", "run.cast"),
+///     "/api/v1/projects/reef/plans/central/attachments/Item%20346/run.cast"
+/// );
+/// ```
+pub fn attachment(plan: &PlanName, id: &str, name: &str) -> String {
+    format!("{}/{}", node_attachments(plan, id), encode(name))
 }
 
 /// The path of one of a plan's own pages' history, by its path

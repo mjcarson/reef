@@ -198,6 +198,13 @@ pub enum Change {
         /// The node
         node: NodeName,
     },
+    /// One of a node's attachments was put or removed (C133)
+    AttachmentsChanged {
+        /// The node
+        node: NodeName,
+        /// The attachment's name
+        name: String,
+    },
     /// A runner's session attached, reported, was acted on, or let go
     SessionChanged {
         /// The project its runner takes nodes from
@@ -244,6 +251,7 @@ impl Change {
             Change::ReviewMarked { .. } => "review-marked",
             Change::LoopChanged { .. } => "loop-changed",
             Change::DecisionsRecorded { .. } => "decisions-recorded",
+            Change::AttachmentsChanged { .. } => "attachments-changed",
             Change::SessionChanged { .. } => "session-changed",
             Change::TestRunChanged { .. } => "test-run-changed",
             Change::Missed { .. } => "missed",
@@ -271,7 +279,8 @@ impl Change {
             | Change::ThreadMarked { node, .. }
             | Change::ThreadsFollowed { node, .. }
             | Change::ReviewMarked { node, .. }
-            | Change::DecisionsRecorded { node } => Some(node.plan.project.as_str()),
+            | Change::DecisionsRecorded { node }
+            | Change::AttachmentsChanged { node, .. } => Some(node.plan.project.as_str()),
             Change::Missed { .. } => None,
         }
     }
@@ -297,7 +306,8 @@ impl Change {
             | Change::ThreadMarked { node, .. }
             | Change::ThreadsFollowed { node, .. }
             | Change::ReviewMarked { node, .. }
-            | Change::DecisionsRecorded { node } => Some(&node.plan),
+            | Change::DecisionsRecorded { node }
+            | Change::AttachmentsChanged { node, .. } => Some(&node.plan),
             Change::ProjectAdded { .. }
             | Change::ProjectFetched { .. }
             | Change::LoopChanged { .. }

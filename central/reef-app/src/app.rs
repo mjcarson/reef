@@ -465,6 +465,9 @@ fn Head() -> Element {
     rsx! {
         document::Stylesheet { href: "/reef.css" }
         document::Style { {THEME} }
+        // asciinema's player, which plays a node's casts in the sidebar (C133)
+        document::Stylesheet { href: "/asciinema-player.css" }
+        document::Script { src: "/asciinema-player.min.js", defer: true }
     }
 }
 

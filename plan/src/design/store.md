@@ -451,3 +451,38 @@ every node's history, since a history is a partition a subject and a plan's row 
 - **Done in a window is done now.** A window is read from its end back, a page at a time, and
   stops at the first entry older than its start. Of the nodes its entries took to done, only
   those done now count, so one set back or removed since isn't counted.
+
+## Attachments
+
+A node's screenshots and asciinema casts ([C133](../milestones/m15.md)): each up to 8 MiB of bytes, which
+no row of a plan's should carry, read by name and listed by node.
+
+### Design choices
+
+- **The bytes in shoal's object bucket, their listing in rows.** reef's schema declares
+  `Bucket<Attachments>`, whose objects shoal keeps checksummed and reads in ranges. Buckets list
+  no prefix and put no condition, so each attachment is also a row of `AttachmentRow`, in its
+  node's partition (project, `plan/id`) as its revisions are, sorted by name. The row's record,
+  one JSON field, keeps its kind, size, SHA-256, the path of its object, who attached it and when.
+- **An object a put, at a path of its own.** A put writes its bytes at `attachment/<32 hex>`,
+  fresh each time, then its row, `if_absent` or over the version read, then deletes the object
+  the row named before. A put cut off between them leaves an object no row names, which nothing
+  reads, and the attachment as it was, as a capture's file rows no revision lists are left.
+- **Read through its row, checked against it.** A get reads the row, then the object, whose size
+  and SHA-256 must be the row's, so a missing or changed object fails rather than being served.
+- **Writes take the plan's write lock.** A removal is refused while the node's text or evidence
+  names the attachment, which a put of the node changes under the same lock. A put needs the
+  node in the plan's current revision. A removed node keeps its attachments, as it keeps its
+  work record.
+- **Kept in the node's history,** as `Edited::Attached` and `Edited::Detached`, with no version,
+  since an attachment leaves the node's spec as it was. Each is a change,
+  `attachments-changed`, to the node's plan.
+- **A move copies the rows alone.** The objects are named by the rows, so the rows move to the
+  other plan's keys and the bytes stay where they are.
+- **An inline pool.** The in-process pool binds the bucket to a pool of one copy and no devices,
+  `inline: 8MiB`, so each object is a row of the bucket's own tables, logged and archived with
+  the rest. An external node binds it in its `shoal.yml`, without which shoal won't start;
+  `reef-shoal` checks for it first.
+- **Joined the schema last.** The table and the bucket were appended after every other field, so
+  no table's fingerprint moved and an existing data directory opens: C133's binary read back a
+  copy of one the release before it wrote, and attached a cast there.

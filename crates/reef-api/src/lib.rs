@@ -10,6 +10,8 @@
 //!   batch or a whole-plan write, a plan's listing, and a spec's inline members lifted out.
 //! - **Projects and plans** ([`project`]): a project and the repo its plans describe, a plan and
 //!   the revision readers load, and the requests that add them.
+//! - **Attachments** ([`attachment`]): the screenshots and casts kept with a node, as a listing
+//!   tells them, and what came of a put or a removal of one.
 //! - **Pages** ([`page`]): a plan's own markdown docs, as read and as written, an edit of one,
 //!   what came of it, and the paths a page can have.
 //! - **The queue** ([`queue`]): a project's order of work, where an edit puts an entry, and
@@ -48,6 +50,7 @@
 //! The service serves HTTPS to localhost, at [`DEFAULT_ADDRESS`] unless reef's config names
 //! another, with a certificate of its own, and other hosts where its `[api.tls]` says.
 
+pub mod attachment;
 pub mod build;
 pub mod change;
 pub mod comment;
@@ -70,6 +73,9 @@ pub mod test_run;
 pub mod user;
 pub mod work;
 
+pub use attachment::{
+    ATTACHMENT_MAX, Attached, Attachment, AttachmentKind, AttachmentListing, Detached,
+};
 pub use build::Build;
 pub use change::{Change, FollowedThread, PutNode, PutPage};
 pub use comment::{

@@ -744,6 +744,189 @@ pub async fn page_routes_answer_with_their_status<B: Backend + 'static>(
     Ok(())
 }
 
+/// The smallest PNG a browser draws: one transparent pixel
+pub const PIXEL_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
+
+/// A cast of a terminal saying hello, as `asciinema rec` writes one
+pub const HELLO_CAST: &[u8] =
+    b"{\"version\": 2, \"width\": 40, \"height\": 6}\n[0.2, \"o\", \"hello from a cast\\r\\n\"]\n";
+
+/// Puts bytes as one of a node's attachments, and reads the answer's status and body
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+/// * `id` - The node's id
+/// * `name` - The attachment's name
+/// * `bytes` - Its bytes
+async fn put_attachment<B: Backend + 'static>(
+    ax: &Ax<B>,
+    id: &str,
+    name: &str,
+    bytes: &[u8],
+) -> anyhow::Result<(StatusCode, serde_json::Value)> {
+    let path = paths::attachment(&ax.plan, id, name);
+    let request = ax
+        .client
+        .request(reqwest::Method::PUT, &path)
+        .body(bytes.to_vec());
+    let response = ax.client.raw(request).await?;
+    let status = response.status();
+    Ok((status, response.json().await?))
+}
+
+/// An attachment put through the API reads back byte for byte, as its kind, beside its node's
+/// listing and its plan's, and one past the cap, of another kind than its name says, of a name
+/// no attachment can have or on a node the plan lacks is refused; a node's text can name only
+/// one it has, and one it names can't be removed (C133)
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+pub async fn attachment_routes_answer_with_their_status<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    // a node to attach to
+    let (status, _): (_, Checked) = ax
+        .client
+        .post(&paths::nodes(&ax.plan), &one(work("C1", &[], 0), None))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    // a screenshot and a cast are each put, as new
+    let (status, attached) = put_attachment(&ax, "C1", "shot.png", PIXEL_PNG).await?;
+    assert_eq!(status, StatusCode::CREATED, "{attached}");
+    assert_eq!(attached["replaced"], false);
+    assert_eq!(attached["attachment"]["size"], PIXEL_PNG.len());
+    let (status, _) = put_attachment(&ax, "C1", "run.cast", HELLO_CAST).await?;
+    assert_eq!(status, StatusCode::CREATED);
+    // each reads back byte for byte, as its kind, named by its hash, never sniffed
+    let shot = paths::attachment(&ax.plan, "C1", "shot.png");
+    let response = ax
+        .client
+        .raw(ax.client.request(reqwest::Method::GET, &shot))
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let header = |response: &reqwest::Response, name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(header(&response, "content-type"), "image/png");
+    assert_eq!(header(&response, "x-content-type-options"), "nosniff");
+    let etag = header(&response, "etag");
+    assert_eq!(
+        etag,
+        format!(
+            "\"{}\"",
+            attached["attachment"]["sha256"]
+                .as_str()
+                .unwrap_or_default()
+        )
+    );
+    assert_eq!(response.bytes().await?.as_ref(), PIXEL_PNG);
+    let cast = paths::attachment(&ax.plan, "C1", "run.cast");
+    let response = ax
+        .client
+        .raw(ax.client.request(reqwest::Method::GET, &cast))
+        .await?;
+    assert_eq!(header(&response, "content-type"), "application/x-asciicast");
+    assert_eq!(response.bytes().await?.as_ref(), HELLO_CAST);
+    // a browser that has the screenshot already is told so
+    let asked = ax
+        .client
+        .request(reqwest::Method::GET, &shot)
+        .header("if-none-match", &etag);
+    let response = ax.client.raw(asked).await?;
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    // one exactly at the cap is kept whole, and replaces the one of its name
+    let mut big = PIXEL_PNG.to_vec();
+    big.resize(reef_api::ATTACHMENT_MAX, 7);
+    let (status, attached) = put_attachment(&ax, "C1", "shot.png", &big).await?;
+    assert_eq!(
+        (status, &attached["replaced"]),
+        (StatusCode::OK, &serde_json::json!(true))
+    );
+    let response = ax
+        .client
+        .raw(ax.client.request(reqwest::Method::GET, &shot))
+        .await?;
+    assert!(
+        response.bytes().await?.as_ref() == big.as_slice(),
+        "the cap's bytes read back"
+    );
+    // and one past it is refused, as are bytes of another kind, a bad name and a missing node
+    big.push(0);
+    let refusals = [
+        ("C1", "shot.png", big.as_slice(), ErrorCode::TooLarge),
+        ("C1", "shot.cast", PIXEL_PNG, ErrorCode::Unsupported),
+        ("C1", "a shot.png", PIXEL_PNG, ErrorCode::BadName),
+        ("C9", "shot.png", PIXEL_PNG, ErrorCode::NotFound),
+    ];
+    for (id, name, bytes, code) in refusals {
+        let (status, error) = put_attachment(&ax, id, name, bytes).await?;
+        assert_eq!(status.as_u16(), code.status(), "{name}: {error}");
+        let error: ApiError = serde_json::from_value(error)?;
+        assert_eq!(error.code, code, "{name}: {}", error.message);
+    }
+    // the node's listing and its plan's name both, by name
+    let (_, listing): (_, reef_api::AttachmentListing) = ax
+        .client
+        .get(&paths::node_attachments(&ax.plan, "C1"))
+        .await?;
+    let names: Vec<&str> = listing
+        .attachments
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(names, ["run.cast", "shot.png"]);
+    let (_, listing): (_, reef_api::AttachmentListing) =
+        ax.client.get(&paths::plan_attachments(&ax.plan)).await?;
+    assert_eq!(listing.attachments.len(), 2);
+    // the node's text names one it has, but not one it lacks
+    let mut named = work("C1", &[], 0);
+    named.body = "# C1\n\nNow: ![the canvas](attach:shot.png)\n".to_string();
+    let (status, _): (_, Checked) = ax
+        .client
+        .post(&paths::nodes(&ax.plan), &one(named.clone(), Some(1)))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut missing = named.clone();
+    missing.body.push_str("\nThen: ![gone](attach:gone.png)\n");
+    let (status, refused): (_, Checked) = ax
+        .client
+        .post(&paths::nodes(&ax.plan), &one(missing, Some(2)))
+        .await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused:?}");
+    // so the one it names can't be removed, while the other can, once
+    let removing = |name: &str| {
+        ax.client.request(
+            reqwest::Method::DELETE,
+            &paths::attachment(&ax.plan, "C1", name),
+        )
+    };
+    let response = ax.client.raw(removing("shot.png")).await?;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let response = ax.client.raw(removing("run.cast")).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = ax
+        .client
+        .raw(ax.client.request(reqwest::Method::GET, &cast))
+        .await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = ax.client.raw(removing("run.cast")).await?;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}
+
 /// A whole-plan write carrying more than axum's default body of 2 MiB, as a book's pages do, is
 /// taken
 ///

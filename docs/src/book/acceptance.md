@@ -16,6 +16,8 @@ acceptance:
     node: O151                                        # whose metric (default: this node's)
     at-least: 6000                                    # or at-most: checked against the metric's after
   - perf: { text: Every metric's change, chart: change }   # a whole chart: change | pair
+  - feature: A cast plays beside its criterion
+    evidence: [sidebar.png, run.cast]                 # the node's attachments that show it met
 ```
 
 - **Kinds:** `unit` (`unit-test`), `integration` (`integration-test`, `e2e`), `performance`
@@ -23,6 +25,9 @@ acceptance:
 - **Met or not:** what `status` says. Failing that, a performance criterion with a target is
   met when its metric's `after` median is within it (for a sweep, every point measured after);
   otherwise it is still to do.
+- **Evidence:** the screenshots and casts that show it met, by name, each one of the node's
+  attachments ([Screenshots and casts](attachments.md)). The sidebar draws each under the
+  criterion: a screenshot as a thumbnail, a cast as its player.
 - **Charts:** a performance criterion with a `metric` draws that metric under it: its sweep
   when it has `points`, else its before and after bars. The target is a dashed line. The chart
   answers the pointer like those in the Performance section.

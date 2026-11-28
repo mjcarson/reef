@@ -356,6 +356,7 @@ async fn read_only_tools_say_so_and_writes_say_why_they_fail() -> anyhow::Result
     tools.sort();
     let expected = [
         ("accept", false),
+        ("attach", false),
         ("check", true),
         ("comments", true),
         ("get", true),
@@ -416,6 +417,70 @@ async fn read_only_tools_say_so_and_writes_say_why_they_fail() -> anyhow::Result
         refused.contains("`C1` has 0 acceptance criteria"),
         "{refused}"
     );
+    Ok(())
+}
+
+/// The `accept` tool attaches the files it is given, read from the repo the server runs in, as
+/// the criterion's evidence, and the `attach` tool attaches one for the node's text and says the
+/// markdown that draws it (C133)
+#[tokio::test]
+async fn accept_attaches_a_file() -> anyhow::Result<()> {
+    // a twin with `reef/central` listed, and a node with a criterion
+    let ax = common::Fx::memory("mcp-attach").await?.api().await?;
+    let mut session = Session::open(&ax).await?;
+    let yaml = "id: C1\ntitle: C1 Some work\ndescription:\n  why: Without C1, something is \
+                missing.\n  what: With C1, it is there.\nacceptance:\n  - feature: It plays\n";
+    let (put, failed) = session.call("put", json!({"yaml": yaml})).await?;
+    assert!(!failed, "{put}");
+    // a cast in the repo, accepted as the criterion's evidence
+    std::fs::create_dir_all(ax.repo.join("shots"))?;
+    std::fs::write(
+        ax.repo.join("shots/run.cast"),
+        common::api_cases::HELLO_CAST,
+    )?;
+    let accept = json!({
+        "id": "C1",
+        "criterion": 1,
+        "status": "met",
+        "test": "check.py::plays",
+        "attach": ["shots/run.cast"],
+    });
+    let (said, failed) = session.call("accept", accept).await?;
+    assert_eq!(
+        (said.as_str(), failed),
+        (
+            "criterion 1 of `C1` is met, at version 2\nattached run.cast as its evidence\n",
+            false
+        )
+    );
+    let (got, _) = session.call("get", json!({"id": "C1"})).await?;
+    assert!(got.contains("  evidence:\n  - run.cast\n"), "{got}");
+    let node = ax.plan.node("C1")?;
+    let (_, bytes) = ax
+        .service
+        .attachment(&node, "run.cast")
+        .await?
+        .expect("it was attached");
+    assert_eq!(bytes, common::api_cases::HELLO_CAST);
+    // a screenshot attached for the node's text, under a name of its own
+    std::fs::write(ax.repo.join("shots/now.png"), common::api_cases::PIXEL_PNG)?;
+    let attach = json!({"id": "C1", "file": "shots/now.png", "name": "canvas.png"});
+    let (said, failed) = session.call("attach", attach).await?;
+    assert!(!failed, "{said}");
+    assert!(
+        said.contains("`![canvas.png](attach:canvas.png)`"),
+        "{said}"
+    );
+    // and a file that isn't one is a tool error, attaching nothing
+    std::fs::write(ax.repo.join("shots/notes.txt"), "notes")?;
+    let (refused, failed) = session
+        .call("attach", json!({"id": "C1", "file": "shots/notes.txt"}))
+        .await?;
+    assert!(
+        failed && refused.contains("attachment name `notes.txt`"),
+        "{refused}"
+    );
+    assert_eq!(ax.service.attachments(&node).await?.len(), 2);
     Ok(())
 }
 

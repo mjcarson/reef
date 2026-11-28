@@ -55,6 +55,7 @@ suite!(
     next_says_what_is_ready_and_what_waits,
     queue_routes_answer_with_their_status,
     page_routes_answer_with_their_status,
+    attachment_routes_answer_with_their_status,
     whole_plan_write_over_two_mebibytes_is_taken,
     work_routes_answer_with_their_status,
     comment_routes_answer_with_their_status,

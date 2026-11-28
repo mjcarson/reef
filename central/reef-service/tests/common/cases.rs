@@ -12,6 +12,8 @@ use super::{Fx, Reopen, git, ids, node};
 // the queue's, the pages', the work records', the comments' and the loops' cases, run by the
 // same suite, which the other suites sharing `common` don't use
 #[allow(unused_imports)]
+pub use super::attachment_cases::*;
+#[allow(unused_imports)]
 pub use super::comment_cases::*;
 pub use super::decision_cases::*;
 #[allow(unused_imports)]

@@ -26,7 +26,7 @@ pub mod markdown;
 pub mod paths;
 pub mod source;
 
-pub use docs::{Renderer, Sections};
+pub use docs::{KnownAttachments, Renderer, Sections};
 pub use markdown::{
     HeadingSpan, ROOT, heading_spans, headings_of, inline_html, is_reef, md_options, page_title,
     render, render_body, render_comment, render_page, render_runs,

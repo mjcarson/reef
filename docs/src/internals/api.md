@@ -32,6 +32,11 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST …/plans/{plan}/pages` `PageEdit` | `PageEdited`: 200, 409 if stale, 422 if it would add a problem |
 | `GET …/plans/{plan}/pages/{*path}` | the `StoredPage`, or 404 |
 | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | a `HistoryPage` of the page's `Logged` edits, newest first |
+| `GET …/plans/{plan}/attachments` | every `Attachment` of its nodes, by node in written order, then by name: an `AttachmentListing` |
+| `GET …/plans/{plan}/attachments/{id}` | the node's `AttachmentListing` |
+| `GET …/plans/{plan}/attachments/{id}/{name}` | its bytes as their kind, `ETag` its SHA-256, 304 if `If-None-Match` names it, or 404 |
+| `PUT …/plans/{plan}/attachments/{id}/{name}` the bytes | `Attached`: 201, 200 if it replaced one, 400 for a bad name, 404 if the plan has no such node, 413 past 8 MiB, 415 if its bytes aren't the kind its name says |
+| `DELETE …/plans/{plan}/attachments/{id}/{name}` | `Detached`: 200, 404 if there is none, 422 if its node's text or evidence names it |
 | `GET /api/v1/projects/{project}/queue/history?older=&limit=` | a `HistoryPage` of its queue's `Logged` edits, every plan's, newest first |
 | `GET …/plans/{plan}/queue` | the plan's own `QueueListing`: its entries alone, in their order |
 | `GET …/plans/{plan}/queue/history?older=&limit=` | a `HistoryPage` of the plan's queue's `Logged` edits, newest first |
@@ -89,9 +94,13 @@ that `Service::shared` opens. Every route is one service call, and every body an
   page named is `bad-request`.
 - **A whole plan or a page is a big body.** `PUT …/revision` and `POST …/pages` take up to
   48 MiB, past axum's default of 2 MiB, which the example book's pages alone exceed.
+- **An attachment is its bytes** (C133). Its `PUT` sends the file itself, at most 8 MiB, and its
+  `GET` answers them with `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and a
+  policy that runs nothing. A payload names each attachment it draws under
+  `…/plans/{plan}/attachments/`, so a sidebar's image or player loads it from there.
 - **The change stream** sends each change as an event named by its kind (`project-added`,
   `project-fetched`, `plan-added`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
-  `queue-changed`, `work-recorded`, `test-run-changed`), its data the change as JSON. It is live only: a client reads
+  `queue-changed`, `work-recorded`, `attachments-changed`, `test-run-changed`), its data the change as JSON. It is live only: a client reads
   what it needs, then follows. One that falls behind by more than 256 changes is sent `missed`,
   with how many, and should read again. `plan` narrows it within a `project`, and a project's
   own changes reach it only if they concern that plan: a `project-fetched` names the branch that

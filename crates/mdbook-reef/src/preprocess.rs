@@ -4,6 +4,7 @@ use crate::plan::{self, Config, Plan};
 use anyhow::{Context, Result, bail};
 use mdbook_preprocessor::book::{Book, BookItem};
 use mdbook_preprocessor::{Preprocessor, PreprocessorContext};
+use reef_model::NodeSpec;
 use reef_model::spec::frontmatter_is_yaml;
 use reef_render::paths;
 use std::collections::HashSet;
@@ -32,14 +33,19 @@ impl Preprocessor for Reef {
         let mut payload: Option<String> = None;
         let mut errors: Vec<String> = Vec::new();
         book.for_each_chapter_mut(|ch| {
+            let page = ch.path.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
             if let Some(fm) = frontmatter_is_yaml(&ch.content) {
-                ch.content = fm.body.to_string();
+                // the node the file heads, whose attachments its body's links name
+                let id = NodeSpec::from_yaml(fm.yaml).ok().map(|spec| spec.id);
+                ch.content = match id {
+                    Some(id) => plan::attached_body(fm.body, &id, &paths::prefix_for(&page)),
+                    None => fm.body.to_string(),
+                };
             }
             let fences = plan::find_fences(&ch.content);
             if fences.is_empty() {
                 return;
             }
-            let page = ch.path.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
             let where_ = ch.source_path.as_ref().map_or(page.clone(), |p| p.to_string_lossy().to_string());
             let from = ch.source_path.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
             for (line, e) in plan::check_fences_together(&fences, &from, |p| chapters.contains(p)) {

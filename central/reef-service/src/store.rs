@@ -50,6 +50,7 @@
 //!   token under its hash alone, so no token is ever stored.
 
 mod activity;
+mod attachment;
 mod branches;
 mod comment;
 mod decision;
@@ -63,6 +64,7 @@ mod revision;
 mod users;
 mod work;
 
+pub use attachment::{NoAttachment, NoNode};
 pub use branches::{BranchProposal, BranchSet, KeptBranch, StoredBranch};
 pub use comment::{Followed, Pending};
 pub use docs::{DocsProposal, DocsSet, KeptDocs, StoredDocs};
@@ -89,6 +91,7 @@ pub use reef_api::{
     ResolveThread, Resolved, Resolves, Review, ReviewState, Reviewed, Thread, TrailerRead,
 };
 use reef_model::{Diagnostic, NodeName, PlanName, Record};
+use reef_render::KnownAttachments;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
@@ -135,6 +138,9 @@ pub struct Proposal {
     /// The docs the plan names, read under the same lock, whose chapters the check reads, or
     /// `None` for none (C122)
     pub docs: Option<String>,
+    /// The attachments of each node the write puts that names any, read under the same lock,
+    /// which the check judges the names against; a node left out isn't judged (C133)
+    pub attachments: KnownAttachments,
 }
 
 /// What came of a put
@@ -943,6 +949,9 @@ impl<B: Backend> Store<B> {
             // judges the plan where the write lands
             branch: self.plan_branch(plan).await?,
             docs: self.plan_docs(plan).await?,
+            // a whole plan is checked as its book was, against the book's own attachments, which
+            // its import puts once its nodes are in
+            attachments: KnownAttachments::new(),
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -1196,6 +1205,18 @@ impl<B: Backend> Store<B> {
         let mut judged: Vec<NodeWrite> = after.iter().map(|(node, _)| node.clone()).collect();
         in_written_order(&mut judged);
         let pages = self.page_revision(plan, row.pages_current, None).await?;
+        // the attachments of each node it puts that names any, so the check judges what each
+        // names against what it has
+        let mut attachments = KnownAttachments::new();
+        for put in &puts {
+            if reef_render::links::attachments_named(&put.node.spec, &put.node.body).is_empty() {
+                continue;
+            }
+            let node = plan.node(put.node.spec.id.as_str())?;
+            let names = self.attachment_rows(&node, None).await?;
+            let names = names.into_iter().map(|row| row.name).collect();
+            attachments.insert(put.node.spec.id.clone(), names);
+        }
         let proposal = Proposal {
             before,
             after: records(plan, judged)?,
@@ -1205,6 +1226,7 @@ impl<B: Backend> Store<B> {
             // judges the plan where the write lands
             branch: self.plan_branch(plan).await?,
             docs: self.plan_docs(plan).await?,
+            attachments,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -1380,6 +1402,8 @@ impl<B: Backend> Store<B> {
             // judges the plan where the write lands
             branch: self.plan_branch(plan).await?,
             docs: self.plan_docs(plan).await?,
+            // a page edit leaves every node's text as it was
+            attachments: KnownAttachments::new(),
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {

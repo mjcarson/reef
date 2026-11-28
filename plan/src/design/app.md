@@ -625,3 +625,43 @@ it covers the graph behind it. It floats free as a panel, and docks back ([C125]
   localStorage under `reef:side-float:page`, beside the docked width, and forgotten on docking.
 - **From the keyboard too.** Its edges and corners are separators, and its head a grip, that
   the arrows move and resize 32 pixels at a time, as the docked edge's grip is.
+
+## Screenshots and casts
+
+A node's description and criteria are text alone, so what a behavior looks like now, or that
+finished work does what its criteria say, can only be told. A node carries screenshots and
+asciinema casts to show it ([C133](../milestones/m15.md)), kept as the store's
+[Attachments](store.md#attachments) say.
+
+### Design choices
+
+- **Named as `attach:<name>`,** as a node is named as `node:<ID>`. In a node's markdown,
+  `![alt](attach:shot.png)` draws a PNG or JPEG inline and a cast's image draws its player; a
+  link leads to the file. A criterion names those that show it met in its `evidence`, a name or a
+  list. A page has none, so an `attach:` link in one is a problem.
+- **Three kinds, checked by their bytes.** `.png`, `.jpg`/`.jpeg` and `.cast` (asciicast 2 or 3).
+  The name says the kind and the bytes must be it, so nothing is served as what it isn't. A name
+  is 1 to 100 ASCII letters, digits, `.`, `_` or `-`, starting with a letter or digit, so it is
+  one segment of a path in a URL and in a book's folder. Each holds at most 8 MiB, which the CLI
+  checks before sending and the API refuses past with 413.
+- **Checked as links are.** A put or batch that names an attachment its node lacks adds a
+  problem, judged against the attachments of the nodes it writes; `check` reads every node's
+  that names one. A whole-plan write is judged by its book's own check, which reads the book's
+  files, and its import puts them once its nodes are in.
+- **A placeholder, as links have.** The renderer writes each attachment as
+  `reef-attached:/<id>/<name>`, which the service fills with `…/plans/{plan}/attachments/` and a
+  book's page with its way back to `attachments/`, as `reef-root:/` is filled.
+- **asciinema's own player, vendored.** Its bundle, 3.17.0 from npm, sits beside reef.css in
+  mdbook-reef's assets; the app serves it beside reef.css, and `mdbook-reef install` writes it
+  into a book. reef-draw's `web::cast::mount_all` mounts it in each `.reef-cast` once, fitted to
+  its width, in either viewer, and turns a body's image of a cast, as mdbook draws it, into one.
+  With no player loaded a cast is a link to it.
+- **Served to be shown.** An attachment's bytes go out as their kind with `nosniff`, a policy
+  that runs nothing, and its SHA-256 as its `ETag`, checked again each time it is shown.
+- **A book keeps them as files.** Export writes `src/attachments/<ID>/<name>`, each whose bytes
+  differ, and removes those the plan lost; import puts them back. The book's check finds every
+  name among them, and mdbook-reef leads a node's body's `attach:` links to them.
+- **Taken from the terminal and from Claude.** `reef attachment put|ls|get|rm`, and
+  `reef accept --attach`, which attaches and names the evidence in the criterion's put; the MCP
+  `accept` takes `attach`, and `attach` attaches one for a node's text, each a path from the
+  repo's root.

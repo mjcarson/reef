@@ -102,6 +102,8 @@ suite!(
     captures_are_kept_as_numbered_revisions,
     drafts_are_rewritten_until_sealed,
     killed_capture_serves_none_of_its_files,
+    an_attachment_reads_back_and_a_killed_put_leaves_it,
+    a_moved_node_takes_its_attachments,
     captures_keep_what_fits_and_refuse_what_cant_be_read,
     a_comment_and_its_reply_survive_a_restart,
     a_line_comment_off_its_revision_is_refused,

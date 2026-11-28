@@ -11,6 +11,7 @@
 use crate::markdown::md_options;
 use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 use reef_model::NodeSpec;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 /// A link whose destination couldn't be rewritten in the markdown it was written in
@@ -521,6 +522,107 @@ pub fn node_links(md: &str) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// The attachments a node's markdown names, by name, in the order it names them (C133)
+///
+/// Each is a link or an image whose destination is `attach:<name>`; an autolink names none.
+///
+/// # Arguments
+///
+/// * `md` - The markdown to read
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::links::attachment_links;
+///
+/// let md = "Now: ![the canvas](attach:canvas.png), and [a run](attach:run.cast).\n";
+/// assert_eq!(attachment_links(md), ["canvas.png", "run.cast"]);
+/// ```
+pub fn attachment_links(md: &str) -> Vec<String> {
+    // markdown that never names the scheme names no attachment
+    if !md.contains(reef_model::ATTACH_SCHEME) {
+        return Vec::new();
+    }
+    Parser::new_ext(md, md_options())
+        .filter_map(|event| match event {
+            // an image naming one
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                reef_model::attachment_link(&dest_url).map(str::to_string)
+            }
+            // or a link written with a destination, not an autolink
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) if !matches!(link_type, LinkType::Autolink | LinkType::Email) => {
+                reef_model::attachment_link(&dest_url).map(str::to_string)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every part of a node written as markdown: its body, its description's parts, its design
+/// choices, its performance note and its criteria's text
+///
+/// # Arguments
+///
+/// * `spec` - The node's spec
+/// * `body` - The node's body
+pub fn spec_markdown<'a>(spec: &'a NodeSpec, body: &'a str) -> Vec<&'a str> {
+    let mut parts = vec![body];
+    // each part of the description that is written
+    if let Some(d) = &spec.description {
+        parts.extend(
+            [&d.why, &d.what, &d.details]
+                .into_iter()
+                .flatten()
+                .map(String::as_str),
+        );
+    }
+    // then the design choices, the note and the criteria
+    parts.extend(spec.decisions.iter().map(String::as_str));
+    parts.extend(spec.performance.as_ref().and_then(|p| p.note.as_deref()));
+    parts.extend(spec.acceptance.iter().map(|c| c.text.as_str()));
+    parts
+}
+
+/// Every attachment a node names: in its markdown, and as its criteria's evidence (C133)
+///
+/// # Arguments
+///
+/// * `spec` - The node's spec
+/// * `body` - The node's body
+///
+/// # Examples
+///
+/// ```
+/// use reef_model::{Criterion, NodeSpec};
+/// use reef_render::links::attachments_named;
+///
+/// let spec = NodeSpec {
+///     id: "C133".into(),
+///     acceptance: vec![Criterion { evidence: vec!["run.cast".into()], ..Criterion::default() }],
+///     ..NodeSpec::default()
+/// };
+/// let named = attachments_named(&spec, "![now](attach:shot.png)");
+/// assert_eq!(named.into_iter().collect::<Vec<_>>(), ["run.cast", "shot.png"]);
+/// ```
+pub fn attachments_named(spec: &NodeSpec, body: &str) -> BTreeSet<String> {
+    // the attachments its markdown names
+    let mut named: BTreeSet<String> = spec_markdown(spec, body)
+        .into_iter()
+        .flat_map(attachment_links)
+        .collect();
+    // and each criterion's evidence
+    named.extend(
+        spec.acceptance
+            .iter()
+            .flat_map(|c| c.evidence.iter().cloned()),
+    );
+    named
 }
 
 #[cfg(test)]

@@ -7,9 +7,10 @@
 //! - **A node keeps its id.** One the other plan has already is refused, unless a killed move
 //!   left it there as this one would write it, and one a loop holds is refused until let go.
 //! - **Everything of a node's moves with it**: its work record, its captured revisions and their
-//!   files, its decisions and its queue entry, under its new name, and its comments, numbered
-//!   anew after the other plan's last. Its history is copied under its new name, and both plans'
-//!   keep that it moved.
+//!   files, its decisions, its attachments and its queue entry, under its new name, and its
+//!   comments, numbered anew after the other plan's last. Its history is copied under its new
+//!   name, and both plans' keep that it moved. An attachment's row moves alone, since its bytes
+//!   are an object its row names.
 //! - **A move killed partway is finished by running it again.** Each step can be run twice: the
 //!   rows of a node's own are copied where none is stored, and each copied comment names the one
 //!   it came from. The nodes join the other plan before what they leave behind is deleted, and
@@ -27,7 +28,9 @@ use super::{
 };
 use crate::backend::{Backend, Expect, RowKey};
 use crate::rank;
-use crate::schema::{DecisionRow, EditRow, QueueRow, RevisionFileRow, RevisionRow, WorkRow};
+use crate::schema::{
+    AttachmentRow, DecisionRow, EditRow, QueueRow, RevisionFileRow, RevisionRow, WorkRow,
+};
 
 /// How many of a history's edits are read at a time while it is copied
 const HISTORY_PAGE: usize = 500;
@@ -292,6 +295,8 @@ impl<B: Backend> Store<B> {
                 pages_after: None,
                 branch: self.plan_branch(from).await?,
                 docs: self.plan_docs(from).await?,
+                // a move leaves every node's text as it was, and its attachments go with it
+                attachments: Default::default(),
             },
             to: Proposal {
                 before: records(to, there.iter().cloned().map(NodeWrite::from).collect())?,
@@ -300,6 +305,7 @@ impl<B: Backend> Store<B> {
                 pages_after: None,
                 branch: self.plan_branch(to).await?,
                 docs: self.plan_docs(to).await?,
+                attachments: Default::default(),
             },
         };
         // judged on both, and nothing moved if either gains a problem
@@ -388,8 +394,8 @@ impl<B: Backend> Store<B> {
     }
 
     /// Copies a node's rows of its own to its new name where none is stored yet: its work
-    /// record, its revisions and their files, and its decisions, and answers the keys of those
-    /// it leaves behind
+    /// record, its revisions and their files, its decisions and its attachments, and answers the
+    /// keys of those it leaves behind
     ///
     /// # Arguments
     ///
@@ -474,6 +480,35 @@ impl<B: Backend> Store<B> {
                 ..row
             };
             self.backend.write_decision(copy, Expect::Absent).await?;
+        }
+        // and each attachment's row, whose object stays where it is, named by the copy
+        for row in self.backend.attachments(project, &old, None).await? {
+            if row.node != old {
+                continue;
+            }
+            left.push(RowKey::Attachment {
+                project: project.to_string(),
+                node: old.clone(),
+                name: row.name.clone(),
+            });
+            // over one a node removed from the other plan left under the name, or a killed
+            // move's copy, so the node joins with its own
+            let there = self
+                .backend
+                .attachments(project, &new, Some(&row.name))
+                .await?
+                .into_iter()
+                .find(|there| there.node == new && there.name == row.name);
+            let (version, expect) = match &there {
+                Some(there) => (there.version + 1, Expect::Version(there.version)),
+                None => (row.version, Expect::Absent),
+            };
+            let copy = AttachmentRow {
+                node: new.clone(),
+                version,
+                ..row
+            };
+            self.backend.write_attachment(copy, expect).await?;
         }
         Ok(left)
     }

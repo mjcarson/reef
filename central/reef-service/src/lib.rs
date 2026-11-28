@@ -53,9 +53,10 @@ pub use served::{NoClient, Served};
 pub use service::{Asker, NoUser, NotAllowed, NotSignedIn, Recovered, Service, TooManyTries};
 pub use store::{
     AddCapture, AddedProject, BadCursor, CaptureRead, CaptureShas, Captured, Checked, FILE_ROW_MAX,
-    FileDiff, FileSummary, Followed, KeptRemote, Listing, NodePut, NodeRemove, NodeWrite,
-    NotListed, NotRegistered, PageEdit, PageEdited, PageListing, PageWrite, Pending, Place,
-    PlanInfo, PlanWrite, Project, Proposal, Put, Puts, QueueEdit, Queued, Ranked, Revision,
-    Rewrite, Rewritten, StalePut, StartWork, Started, Store, StoredNode, StoredPage, StoredRemote,
-    StoredToken, StoredUser, Unkeepable, UserDropped, UserKept, WorkRecord, WorkStart,
+    FileDiff, FileSummary, Followed, KeptRemote, Listing, NoAttachment, NoNode, NodePut,
+    NodeRemove, NodeWrite, NotListed, NotRegistered, PageEdit, PageEdited, PageListing, PageWrite,
+    Pending, Place, PlanInfo, PlanWrite, Project, Proposal, Put, Puts, QueueEdit, Queued, Ranked,
+    Revision, Rewrite, Rewritten, StalePut, StartWork, Started, Store, StoredNode, StoredPage,
+    StoredRemote, StoredToken, StoredUser, Unkeepable, UserDropped, UserKept, WorkRecord,
+    WorkStart,
 };

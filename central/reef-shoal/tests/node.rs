@@ -47,7 +47,9 @@ fn write_conf(dir: &Path, data: &Path) -> PathBuf {
          networking:\n  interface: \"127.0.0.1\"\n  port: 0\n\
          storage:\n  default:\n    filesystem:\n\
          \x20     latency_sensitive:\n        path: \"{data}\"\n\
-         \x20     throughput_sensitive:\n        path: \"{data}\"\n",
+         \x20     throughput_sensitive:\n        path: \"{data}\"\n\
+         \x20 pools:\n    attachments: {{class: ssd, redundancy: {{replicas: 1}}, inline: 8MiB}}\n\
+         \x20 buckets:\n    Attachments: {{pool: attachments}}\n",
         data = data.display()
     );
     let path = dir.join("shoal.yml");
@@ -146,6 +148,17 @@ async fn round_trip(store: &Store) -> anyhow::Result<()> {
         got.spec == node.spec && got.body == node.body,
         "read back {got:?}"
     );
+    // and a cast attached to it reads back through the node's bucket, as its config binds it
+    let cast = b"{\"version\": 2, \"width\": 20, \"height\": 4}\n[0.1, \"o\", \"hi\"]\n";
+    let c57 = plan.node("C57")?;
+    store
+        .put_attachment(&c57, "run.cast", cast, &reef_api::NOBODY)
+        .await?;
+    let (_, bytes) = store
+        .attachment(&c57, "run.cast")
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("the cast attached was not read"))?;
+    anyhow::ensure!(bytes == cast, "read back {bytes:?}");
     Ok(())
 }
 

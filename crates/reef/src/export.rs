@@ -40,14 +40,14 @@
 use reef_api::{StoredNode, StoredPage};
 use reef_model::NodeSpec;
 use reef_model::spec::{first_heading, frontmatter_is_yaml};
-use reef_render::book::{markdown_files, read_nodes};
+use reef_render::book::{ATTACHMENTS_DIR, markdown_files, read_nodes};
 use reef_render::doc_body;
 use reef_render::links::{LinkError, rewrite_links, rewrite_spec};
 use reef_render::paths::{self, Target};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::cli::{PlanPick, picked, plan_in};
 use crate::client::Client;
@@ -1031,17 +1031,125 @@ async fn write_book<W: Write>(
         std::fs::write(path, text)?;
     }
     std::fs::write(book.join("book.toml"), book_toml(&plan.to_string()))?;
+    // and its nodes' attachments, each in its node's folder
+    let attachments = write_attachments(client, &plan, &book.join("src")).await?;
     // the summary is no node's or page's file
     let what = nodes_and_pages(listing.nodes.len(), pages.len());
     writeln!(
         out,
-        "exported {what} of `{plan}` to {} in {}: `mdbook-reef install {}` puts in the viewer \
+        "exported {what}{} of `{plan}` to {} in {}: `mdbook-reef install {}` puts in the viewer \
          that draws it",
+        attachments.said(),
         dir.display(),
         counted(written.len() - 1, "file"),
         dir.display()
     )?;
     Ok(())
+}
+
+/// What an export did with a plan's attachments
+#[derive(Debug, Default)]
+struct AttachmentsWritten {
+    /// How many were written, new or changed
+    written: usize,
+    /// How many the book had already, byte for byte
+    unchanged: usize,
+    /// Each one the book had that the plan doesn't, removed, from `src`
+    removed: Vec<String>,
+    /// Whether the service keeps none, being older than attachments, so the book's were left
+    unkept: bool,
+}
+
+impl AttachmentsWritten {
+    /// What it did, as a clause after the nodes and pages exported, or nothing if the plan has
+    /// none and the book had none
+    fn said(&self) -> String {
+        let total = self.written + self.unchanged;
+        match total {
+            0 => String::new(),
+            _ => format!(" and {}", counted(total, "attachment")),
+        }
+    }
+}
+
+/// Writes a plan's attachments into a book's `src/attachments/<ID>/<name>`, each whose bytes
+/// the book doesn't have already, then removes each file there the plan doesn't have and each
+/// folder that leaves empty (C133)
+///
+/// A service older than attachments keeps none, so the book's are left as they are.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan's full name
+/// * `src` - The book's `src`
+async fn write_attachments(
+    client: &Client,
+    plan: &reef_model::PlanName,
+    src: &Path,
+) -> anyhow::Result<AttachmentsWritten> {
+    let mut done = AttachmentsWritten::default();
+    // a service with no route for them keeps none
+    let Some(listing) = client.plan_attachments(plan).await? else {
+        done.unkept = true;
+        return Ok(done);
+    };
+    let folder = src.join(ATTACHMENTS_DIR);
+    let mut kept: HashSet<PathBuf> = HashSet::new();
+    for attachment in &listing.attachments {
+        let path = folder.join(&attachment.node).join(&attachment.name);
+        kept.insert(path.clone());
+        // one the book has byte for byte is left as it is
+        let had = std::fs::read(&path).ok().map(|bytes| sha256_hex(&bytes));
+        if had.as_deref() == Some(attachment.sha256.as_str()) {
+            done.unchanged += 1;
+            continue;
+        }
+        let bytes = client
+            .attachment(plan, &attachment.node, &attachment.name)
+            .await?;
+        write_whole(&path, &bytes)?;
+        done.written += 1;
+    }
+    // each file there the plan no longer has, and each folder that leaves empty
+    let Ok(nodes) = std::fs::read_dir(&folder) else {
+        return Ok(done);
+    };
+    for node in nodes.flatten() {
+        let Ok(files) = std::fs::read_dir(node.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            let hidden = file.file_name().to_string_lossy().starts_with('.');
+            if hidden || !path.is_file() || kept.contains(&path) {
+                continue;
+            }
+            std::fs::remove_file(&path)?;
+            done.removed.push(prefix(src, &path)?);
+        }
+        if std::fs::read_dir(node.path()).is_ok_and(|mut entries| entries.next().is_none()) {
+            std::fs::remove_dir(node.path())?;
+        }
+    }
+    if std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_none()) {
+        std::fs::remove_dir(&folder)?;
+    }
+    done.removed.sort();
+    Ok(done)
+}
+
+/// Bytes' SHA-256, in lowercase hex, as the service names an attachment's
+///
+/// # Arguments
+///
+/// * `bytes` - The bytes
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Writes a plan over the reef book in a directory, keeping the book's layout: each changed
@@ -1110,21 +1218,32 @@ async fn write_over<W: Write>(
             parent = emptied.parent();
         }
     }
+    // and its nodes' attachments, each in its node's folder
+    let attachments = write_attachments(client, &plan, &opened.src).await?;
     // what was written, then each file added and removed, from the book's directory
     let src = prefix(&opened.dir, &opened.src)?;
     writeln!(
         out,
-        "exported {} of `{plan}` over the book in {}: {} written, {unchanged} unchanged, {} removed",
+        "exported {}{} of `{plan}` over the book in {}: {} written, {} unchanged, {} removed",
         nodes_and_pages(listing.nodes.len(), pages.len()),
+        attachments.said(),
         dir.display(),
-        counted(written, "file"),
-        kept.removed.len()
+        counted(written + attachments.written, "file"),
+        unchanged + attachments.unchanged,
+        kept.removed.len() + attachments.removed.len()
     )?;
     for rel in &kept.added {
         writeln!(out, "  added {}", paths::join(&src, rel))?;
     }
-    for rel in &kept.removed {
+    for rel in kept.removed.iter().chain(&attachments.removed) {
         writeln!(out, "  removed {}", paths::join(&src, rel))?;
+    }
+    // a service older than attachments left the book's as they were
+    if attachments.unkept {
+        writeln!(
+            out,
+            "  reef's service keeps no attachments, so the book's were left as they are"
+        )?;
     }
     Ok(())
 }
@@ -1164,8 +1283,8 @@ fn check_targets(src: &Path, files: &[(String, String)]) -> anyhow::Result<()> {
 /// # Arguments
 ///
 /// * `path` - The file
-/// * `text` - Its text
-fn write_whole(path: &Path, text: &str) -> anyhow::Result<()> {
+/// * `text` - Its text, or its bytes
+fn write_whole<T: AsRef<[u8]>>(path: &Path, text: T) -> anyhow::Result<()> {
     // its directory made, as a new file's may need
     let parent = path.parent().expect("a book's file is in a directory");
     std::fs::create_dir_all(parent)?;

@@ -34,11 +34,14 @@
 //! the default sections.
 
 use reef_api::{
-    NodeWrite, PLAN_PAGES_MAX_BYTES, PageWrite, PlanWrite, Project, Rewrite, check_page_path, lift,
+    Detached, NodeWrite, PLAN_PAGES_MAX_BYTES, PageWrite, PlanWrite, Project, Rewrite,
+    check_page_path, lift,
 };
 use reef_model::PlanName;
 use reef_model::spec::{frontmatter_is_yaml, parse_node_file};
-use reef_render::book::{BookNode, Config, Plan, markdown_files, read_nodes};
+use reef_render::book::{
+    ATTACHMENTS_DIR, BookNode, Config, Plan, book_attachments, markdown_files, read_nodes,
+};
 use reef_render::links::{LinkError, rewrite_links, rewrite_spec};
 use reef_render::paths::Target;
 use reef_render::{Sections, paths};
@@ -47,6 +50,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::attachment::{Upload, attach};
 use crate::cli::{PlanPick, picked, plan_in};
 use crate::client::Client;
 
@@ -642,9 +646,15 @@ pub async fn import<W: Write>(
     };
     match client.write_plan(&plan, &write).await? {
         Rewrite::Applied(done) => {
+            // then its attachments, each node's put now its node is in
+            let attachments = put_attachments(client, &plan, &opened.src).await?;
             writeln!(
                 out,
-                "imported {count} from {} into `{plan}` at revision {}",
+                "imported {count}{} from {} into `{plan}` at revision {}",
+                match attachments {
+                    0 => String::new(),
+                    attachments => format!(" and {}", counted(attachments, "attachment")),
+                },
                 book.display(),
                 done.revision
             )?;
@@ -668,6 +678,69 @@ pub async fn import<W: Write>(
             )
         }
     }
+}
+
+/// Puts a book's attachments into the plan its import wrote, each from its node's folder under
+/// `src/attachments`, then removes each of the plan's that the book doesn't have, returning how
+/// many it put (C133)
+///
+/// The book's check has found every attachment its nodes name among its files, and every file
+/// one an attachment can be, so each puts, and none removed is one a node names.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan the import wrote
+/// * `src` - The book's `src`
+async fn put_attachments(client: &Client, plan: &PlanName, src: &Path) -> anyhow::Result<usize> {
+    // the book's, each node's by its id, in the order they sort in
+    let (held, _) = book_attachments(src);
+    let mut held: Vec<(String, Vec<String>)> = held
+        .into_iter()
+        .map(|(id, names)| (id, names.into_iter().collect()))
+        .collect();
+    held.sort();
+    let count: usize = held.iter().map(|(_, names)| names.len()).sum();
+    // the plan's, which a service older than attachments has none of
+    let Some(stood) = client.plan_attachments(plan).await? else {
+        anyhow::ensure!(
+            count == 0,
+            "the book's nodes were imported, but reef's service keeps no attachments, so its {} \
+             weren't: update reef-serve and import it again",
+            counted(count, "attachment")
+        );
+        return Ok(0);
+    };
+    // each of the book's put, in place of the plan's of its name
+    let folder = src.join(ATTACHMENTS_DIR);
+    for (id, names) in &held {
+        for name in names {
+            let upload = Upload::read(&folder.join(id), name.as_ref(), None)?;
+            attach(client, plan, id, upload).await?;
+        }
+    }
+    // then each of the plan's the book doesn't have taken out
+    for attachment in stood.attachments {
+        let kept = held
+            .iter()
+            .any(|(id, names)| *id == attachment.node && names.contains(&attachment.name));
+        if kept {
+            continue;
+        }
+        if let Detached::Refused(problems) = client
+            .remove_attachment(plan, &attachment.node, &attachment.name)
+            .await?
+        {
+            let said: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            anyhow::bail!(
+                "`{}`'s attachment `{}` wasn't removed: {}",
+                attachment.node,
+                attachment.name,
+                said.join("; ")
+            );
+        }
+    }
+    Ok(count)
 }
 
 /// A count of nodes, and of pages if there are any

@@ -6,9 +6,9 @@
 
 use reef_model::PlanName;
 use reef_service::schema::{
-    ActivityRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow, PageKey, PageRow,
-    PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow, RevisionFileRow,
-    RevisionRow, TokenRow, UserRow, WorkRow,
+    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
+    PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
+    RevisionFileRow, RevisionRow, TokenRow, UserRow, WorkRow,
 };
 use reef_service::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,6 +63,8 @@ pub struct Faults {
     fail_row_deletes: AtomicBool,
     /// Fail the next write of edit rows, before writing any, as a history that couldn't keep
     fail_edit_write: AtomicBool,
+    /// Fail the next write of an attachment row, before writing it, its object already written
+    fail_attachment_write: AtomicBool,
 }
 
 impl Faults {
@@ -132,6 +134,12 @@ impl Faults {
     /// keep after the write it records landed
     pub fn fail_next_edit_write(&self) {
         self.fail_edit_write.store(true, Ordering::SeqCst);
+    }
+
+    /// Fails the next write of an attachment row before it is written, as an attachment put
+    /// killed after its object was written would be
+    pub fn fail_next_attachment_write(&self) {
+        self.fail_attachment_write.store(true, Ordering::SeqCst);
     }
 
     /// Refuses the next write of a comment row as moved, as a write from another process between
@@ -842,5 +850,81 @@ impl<B: Backend> Backend for Faulty<B> {
         limit: usize,
     ) -> anyhow::Result<Vec<ActivityRow>> {
         self.inner.activity(plan, older, limit).await
+    }
+
+    /// Reads a node's attachment rows, or one of them
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `node` - The node's name within its project, `plan/id`
+    /// * `name` - The one attachment's name, or `None` for all of them
+    async fn attachments(
+        &self,
+        project: &str,
+        node: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<Vec<AttachmentRow>> {
+        self.inner.attachments(project, node, name).await
+    }
+
+    /// Writes one attachment row, unless a fault armed for it stops it first
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    async fn write_attachment(
+        &self,
+        row: AttachmentRow,
+        expect: Expect,
+    ) -> anyhow::Result<Written> {
+        // a fault armed for this write stops it before it is written
+        if self
+            .faults
+            .fail_attachment_write
+            .swap(false, Ordering::SeqCst)
+        {
+            anyhow::bail!("killed before writing attachment `{}`", row.name);
+        }
+        self.inner.write_attachment(row, expect).await
+    }
+
+    /// Deletes one attachment row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    async fn delete_attachment(&self, row: &AttachmentRow) -> anyhow::Result<Written> {
+        self.inner.delete_attachment(row).await
+    }
+
+    /// Writes an object's bytes
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    /// * `bytes` - Its bytes
+    /// * `content_type` - The media type it says it is
+    async fn put_object(&self, path: &str, bytes: &[u8], content_type: &str) -> anyhow::Result<()> {
+        self.inner.put_object(path, bytes, content_type).await
+    }
+
+    /// Reads an object's bytes
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    async fn get_object(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        self.inner.get_object(path).await
+    }
+
+    /// Deletes an object
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    async fn delete_object(&self, path: &str) -> anyhow::Result<bool> {
+        self.inner.delete_object(path).await
     }
 }

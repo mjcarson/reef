@@ -163,6 +163,7 @@ pub async fn a_nodes_history_says_who_changed_what<B: Reopen>(fx: Fx<B>) -> anyh
             from: None,
             to: Some(Met::Met),
             test: Some("tests/a.rs::kept".to_string()),
+            evidence: Vec::new(),
         }]
     );
     assert_eq!(

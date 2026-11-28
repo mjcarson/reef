@@ -155,6 +155,10 @@ fn short_criteria<S: Serializer>(criteria: &[crate::accept::Criterion], s: S) ->
                     map.serialize_entry(key, value)?;
                 }
             }
+            // and the attachments that show it met, last
+            if !c.evidence.is_empty() {
+                map.serialize_entry("evidence", &c.evidence)?;
+            }
             map.end()
         }
     }
@@ -424,11 +428,11 @@ mod tests {
 
     #[test]
     fn prints_canonical_yaml() {
-        let text = "---\nnodes:\n  - { id: m, body: \"Line one.\\n\\nLine two.\\n\" }\nid: g\ntitle: \"G: a group\"\nstatus: wip\noptional: true\nparent: top\nneeds: a\nhelps: [b]\ndoc: x.md#y\ncollapsed: false\ndescription: { why: Slow., what: Fast. }\ndesign: One way.\nperf:\n  metrics:\n    - { name: n, better: higher, before: 2, after: [4, 3, 5] }\ncriteria:\n  - unit: Answers at once\n  - kind: performance\n    text: Doubles\n    metric: n\n    at-least: 4\n  - feature: { text: Survives, status: met, test: t.rs }\ntags: [ignored]\n---\n";
+        let text = "---\nnodes:\n  - { id: m, body: \"Line one.\\n\\nLine two.\\n\" }\nid: g\ntitle: \"G: a group\"\nstatus: wip\noptional: true\nparent: top\nneeds: a\nhelps: [b]\ndoc: x.md#y\ncollapsed: false\ndescription: { why: Slow., what: Fast. }\ndesign: One way.\nperf:\n  metrics:\n    - { name: n, better: higher, before: 2, after: [4, 3, 5] }\ncriteria:\n  - unit: Answers at once\n  - kind: performance\n    text: Doubles\n    metric: n\n    at-least: 4\n  - feature: { text: Survives, status: met, test: t.rs, evidence: shot.png }\ntags: [ignored]\n---\n";
         let (spec, _) = parse_node_file(text).unwrap().unwrap();
         // every key in order under its own name, aliases and unknown keys gone, criteria short
         let yaml = spec.to_yaml();
-        let expected = "id: g\ntitle: 'G: a group'\nstatus: in-progress\noptional: true\ngroup: top\nneeds:\n- a\nhelps:\n- b\ndocs:\n- x.md#y\ncollapsed: false\ndescription:\n  why: Slow.\n  what: Fast.\ndecisions:\n- One way.\nperformance:\n  metrics:\n  - name: n\n    better: higher\n    before: 2.0\n    after:\n    - 4.0\n    - 3.0\n    - 5.0\nacceptance:\n- unit: Answers at once\n- perf: Doubles\n  metric: n\n  at-least: 4.0\n- feature: Survives\n  status: met\n  test: t.rs\nnodes:\n- id: m\n  body: |\n    Line one.\n\n    Line two.\n";
+        let expected = "id: g\ntitle: 'G: a group'\nstatus: in-progress\noptional: true\ngroup: top\nneeds:\n- a\nhelps:\n- b\ndocs:\n- x.md#y\ncollapsed: false\ndescription:\n  why: Slow.\n  what: Fast.\ndecisions:\n- One way.\nperformance:\n  metrics:\n  - name: n\n    better: higher\n    before: 2.0\n    after:\n    - 4.0\n    - 3.0\n    - 5.0\nacceptance:\n- unit: Answers at once\n- perf: Doubles\n  metric: n\n  at-least: 4.0\n- feature: Survives\n  status: met\n  test: t.rs\n  evidence:\n  - shot.png\nnodes:\n- id: m\n  body: |\n    Line one.\n\n    Line two.\n";
         assert_eq!(yaml, expected);
         // and it reads back as the same spec
         assert_eq!(NodeSpec::from_yaml(&yaml).unwrap(), spec);

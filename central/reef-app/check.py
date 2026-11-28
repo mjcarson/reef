@@ -3145,6 +3145,167 @@ def c126_code_reads_in_light_and_dark(page):
           {"side": side, "body": body})
 
 
+# a cast of a terminal saying hello, as `asciinema rec` writes one, whose text a played player draws
+HELLO_CAST = (
+    '{"version": 2, "width": 40, "height": 6}\n'
+    '[0.3, "o", "hello from a cast\\r\\n"]\n'
+    '[0.6, "o", "and its second line\\r\\n"]\n'
+)
+
+# the port the exported book is served on, plainly, apart from every server's
+BOOK_PORT = 12188
+
+
+def shots_plan(page):
+    """The `shots` plan, made once: S1, whose description draws a screenshot of the app and whose body draws it again,
+    and S2, whose criterion is shown met by a cast, each attached through the CLI, beside a page that draws the plan."""
+    if "shots" in reef("plan", "ls"):
+        return
+    reef("plan", "new", "shots")
+    # a screenshot of the app as it is now, and a cast, as files of the repo
+    page.goto(URL + "/")
+    page.wait_for_timeout(300)
+    shot = WORK / "repo" / "canvas.png"
+    page.screenshot(path=str(shot))
+    (WORK / "repo" / "hello.cast").write_text(HELLO_CAST)
+    # the nodes, then their attachments, then S1 drawing its screenshot, which it has by then
+    put("shots", node_yaml("S1", "S1 Shown as it is"))
+    put("shots", node_yaml("S2", "S2 Shown met", "acceptance:\n  - feature: It plays\n"))
+    reef("attachment", "put", "S1", "canvas.png", "--plan", "shots")
+    drawn = node_yaml("S1", "S1 Shown as it is").replace(
+        'what: "S1 Shown as it is exists."', 'what: "It looks like this: ![the canvas](attach:canvas.png)"')
+    node = WORK / "shots-s1.md"
+    node.write_text("---\n# version: 1\n" + drawn + "---\n# S1 Shown as it is\n\nIts body: ![again](attach:canvas.png)\n")
+    reef("node", "put", str(node), "--plan", "shots")
+    reef("accept", "S2", "1", "met", "--test", "check.py::c133", "--attach", "hello.cast", "--plan", "shots")
+    # a page that draws the whole plan, for the exported book's viewer
+    plan_page = WORK / "shots-plan.md"
+    plan_page.write_text("# The plan\n\n```reef\n```\n")
+    reef("page", "put", "plan.md", str(plan_page), "--plan", "shots")
+
+
+def image_loaded(page, selector):
+    """Whether the first image a selector matches has loaded, and how wide it is."""
+    return page.evaluate(f"""() => {{
+        const img = document.querySelector({json.dumps(selector)});
+        return img ? {{ loaded: img.complete && img.naturalWidth > 0, width: img.naturalWidth, src: img.getAttribute('src') }} : null;
+    }}""")
+
+
+def played(page, scope):
+    """Starts the first cast player under a scope, and waits for the cast's text to be drawn in its terminal."""
+    page.wait_for_selector(f"{scope} .ap-wrapper", timeout=15000)
+    page.click(f"{scope} .ap-wrapper")
+    try:
+        page.wait_for_function(
+            f"() => document.querySelector({json.dumps(scope + ' .ap-term')})?.textContent.includes('hello from a cast')",
+            timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    return page.evaluate(f"() => document.querySelector({json.dumps(scope + ' .ap-term')})?.textContent ?? null")
+
+
+def c133_a_screenshot_shows_in_the_description(page):
+    """C133: a screenshot attached to a node and drawn by its description shows in its sidebar, and again in its
+    body, both loaded from the server."""
+    shots_plan(page)
+    page.goto(URL + "/plans/check/shots")
+    wait_plan_drawn(page)
+    page.locator(PLAN_SVG + " .reef-node", has_text="S1 Shown as it is").click()
+    page.wait_for_selector(".reef-side .reef-ww img", timeout=10000)
+    try:
+        page.wait_for_function(
+            "() => { const i = document.querySelector('.reef-side .reef-ww img'); return i && i.complete && i.naturalWidth > 0; }",
+            timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    described = image_loaded(page, ".reef-side .reef-ww img")
+    body = image_loaded(page, ".reef-side .reef-body img")
+    page.screenshot(path=str(SHOTS / "reef-app-c133-screenshot.png"))
+    page.click(".reef-side .reef-close")
+    check("C133 a screenshot attached to a node's description shows in its sidebar",
+          bool(described and described["loaded"] and body and body["loaded"]
+               and "/attachments/S1/canvas.png" in described["src"]),
+          {"description": described, "body": body})
+
+
+def c133_a_cast_plays_beside_its_criterion(page):
+    """C133: a cast `reef accept --attach` named as a criterion's evidence plays in the sidebar beside that criterion."""
+    shots_plan(page)
+    page.goto(URL + "/plans/check/shots")
+    wait_plan_drawn(page)
+    page.locator(PLAN_SVG + " .reef-node", has_text="S2 Shown met").click()
+    scope = ".reef-side .reef-acc-item .reef-evidence"
+    text = played(page, scope)
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(SHOTS / "reef-app-c133-cast.png"))
+    met = page.evaluate("() => !!document.querySelector('.reef-side .reef-acc-item.reef-acc-met .reef-evidence .ap-wrapper')")
+    page.click(".reef-side .reef-close")
+    check("C133 a cast attached to a criterion plays in the sidebar beside that criterion",
+          met and text is not None and "hello from a cast" in text, {"beside its met criterion": met, "terminal": text})
+
+
+def c133_an_exported_book_shows_them(page):
+    """C133: `reef export` writes the plan's attachments into its book, and the built book shows them: the
+    screenshot in its viewer's sidebar and in the node's own page, and the cast played beside its criterion."""
+    shots_plan(page)
+    repo = WORK / "repo"
+    book = repo / "shots-book"
+    if book.exists():
+        shutil.rmtree(book)
+    reef("export", "shots-book", "--plan", "shots")
+    # the repo's own mdbook-reef, as the book's preprocessor and its viewer
+    mdbook_reef = REEF / "target/release/mdbook-reef"
+    run(mdbook_reef, "install", str(book), "--no-skill")
+    toml = book / "book.toml"
+    toml.write_text(toml.read_text().replace("[preprocessor.reef]\n", f'[preprocessor.reef]\ncommand = "{mdbook_reef}"\n', 1))
+    run("mdbook", "build", str(book))
+    written = sorted(str(p.relative_to(book / "src")) for p in (book / "src/attachments").rglob("*") if p.is_file())
+    # served plainly, as a book's pages are
+    handler = functools.partial(QuietPages, directory=str(book / "book"))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", BOOK_PORT), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    reader = page.context.new_page()
+    try:
+        root = f"http://127.0.0.1:{BOOK_PORT}"
+        reader.goto(root + "/plan.html")
+        reader.wait_for_selector(".reef .reef-svg .reef-node", timeout=20000)
+        reader.locator(".reef .reef-svg .reef-node", has_text="S1 Shown as it is").click()
+        reader.wait_for_selector(".reef-side .reef-ww img", timeout=10000)
+        try:
+            reader.wait_for_function(
+                "() => { const i = document.querySelector('.reef-side .reef-ww img'); return i && i.complete && i.naturalWidth > 0; }",
+                timeout=10000)
+        except PlaywrightTimeout:
+            pass
+        described = image_loaded(reader, ".reef-side .reef-ww img")
+        # the sidebar closed, since it may cover the next box
+        reader.click(".reef-side .reef-close")
+        reader.locator(".reef .reef-svg .reef-node", has_text="S2 Shown met").click()
+        text = played(reader, ".reef-side .reef-acc-item .reef-evidence")
+        reader.screenshot(path=str(SHOTS / "reef-app-c133-book.png"))
+        # and the node's own page, which mdbook drew its body on
+        s1 = next(p for p in (book / "src").rglob("*.md") if "\nid: S1\n" in "\n" + p.read_text())
+        page_path = str(s1.relative_to(book / "src")).removesuffix(".md") + ".html"
+        reader.goto(f"{root}/{page_path}")
+        reader.wait_for_selector("main img", timeout=10000)
+        try:
+            reader.wait_for_function("() => { const i = document.querySelector('main img'); return i && i.complete && i.naturalWidth > 0; }",
+                                     timeout=10000)
+        except PlaywrightTimeout:
+            pass
+        body = image_loaded(reader, "main img")
+    finally:
+        reader.close()
+        server.shutdown()
+        server.server_close()
+    check("C133 `reef export` writes a node's attachments into the book, which shows them",
+          written == ["attachments/S1/canvas.png", "attachments/S2/hello.cast"]
+          and bool(described and described["loaded"]) and bool(body and body["loaded"])
+          and text is not None and "hello from a cast" in text,
+          {"written": written, "sidebar": described, "page": body, "terminal": text})
+
+
 def c76_a_nodes_decisions_show_in_its_sidebar(page):
     """C76: a node's Decisions tab shows each question with the choice picked, each plan with its
     verdict and feedback, the last approved one open, and a new decision appears live."""
@@ -4316,6 +4477,9 @@ def main():
                 c90_the_timeline_says_what_happened,
                 c131_a_group_is_queued_as_its_members,
                 c132_a_nodes_needs_are_queued_with_it,
+                c133_a_screenshot_shows_in_the_description,
+                c133_a_cast_plays_beside_its_criterion,
+                c133_an_exported_book_shows_them,
             ]
             for step in checks:
                 # every check, or those `--only` names

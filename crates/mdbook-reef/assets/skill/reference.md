@@ -34,6 +34,10 @@ The body is what the sidebar shows.
 
 - A node with members (a file with `nodes:`, or nodes naming it in `group:`) is a group. Its
   status, progress (`7/9`) and readiness are derived; do not set `status` on it.
+- A node's attachments are files in `src/attachments/<ID>/`: PNG or JPEG screenshots and
+  asciinema casts, at most 8 MiB each. Its body and description draw one as
+  `![alt](attach:<name>)`, an image inline and a cast played in place; a name its folder lacks
+  is a problem.
 - Quote YAML strings that contain `:`, `#`, or start with a symbol.
 - Unknown keys (e.g. `tags:`) are ignored.
 
@@ -71,6 +75,8 @@ acceptance:
     node: O151                                        # whose metric (default: this node's)
     at-least: 6000                                    # or at-most; checked against the metric's after median
   - perf: { text: Every metric's change, chart: change }   # a whole chart: change | pair
+  - feature: A cast plays beside its criterion
+    evidence: [sidebar.png, run.cast]                 # attachments that show it met
 ```
 
 - Kinds: `unit` (`unit-test`), `integration` (`integration-test`, `e2e`), `performance`
@@ -81,6 +87,8 @@ acceptance:
   `metric`; `metric` and `chart` don't go together.
 - Met or not: `status` if given; otherwise a performance criterion with a target is met when
   its metric's `after` median (every `after` point, for a sweep) is within it.
+- `evidence` names files of the node's `src/attachments/<ID>/`, one or a list, which the
+  sidebar draws under the criterion.
 
 ## performance
 

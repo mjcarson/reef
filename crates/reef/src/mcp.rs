@@ -39,6 +39,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::attachment::{self, Upload};
 use crate::cli::{Pick, PlanPick, moved_here, next_plan, picked, picked_plan};
 use crate::client::Client;
 use crate::comment::{self, Answering};
@@ -240,6 +241,24 @@ pub struct AcceptArgs {
     pub status: CriterionStatus,
     /// The test that checks it, such as `tests/scan.rs::dropped_client`
     pub test: Option<String>,
+    /// Screenshots (PNG, JPEG) or asciinema casts that show it met, by their paths from the
+    /// repo's root, each attached to the node and named as the criterion's evidence
+    pub attach: Option<Vec<String>>,
+    /// The plan's name within the project, such as `central`, if the project has several and
+    /// neither the server nor this session's loop names one
+    pub plan: Option<String>,
+}
+
+/// Attaches a screenshot or a cast to a node
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AttachArgs {
+    /// The node's id, such as C18
+    pub id: String,
+    /// The file to attach, by its path from the repo's root: a PNG, a JPEG or an asciinema cast
+    /// of at most 8 MiB
+    pub file: String,
+    /// The name to attach it under, ending in its kind's extension, else the file's name
+    pub name: Option<String>,
     /// The plan's name within the project, such as `central`, if the project has several and
     /// neither the server nor this session's loop names one
     pub plan: Option<String>,
@@ -600,12 +619,21 @@ impl Tools {
     /// Sets whether a node's criterion is met
     #[tool(
         description = "Set whether one of a reef node's acceptance criteria is met, numbered from \
-                       1 in the order its `acceptance` lists them, and the test that checks it."
+                       1 in the order its `acceptance` lists them, and the test that checks it. \
+                       Files given in `attach`, screenshots or asciinema casts, are attached to \
+                       the node and named as the criterion's evidence, which its sidebar shows."
     )]
     async fn accept(&self, Parameters(args): Parameters<AcceptArgs>) -> Result<String, String> {
         // the node put back at the version read, as `reef accept` does
         let mut out = Vec::new();
         let done = async {
+            // each file read and checked first, from the repo the server was started in
+            let uploads = args
+                .attach
+                .unwrap_or_default()
+                .iter()
+                .map(|file| Upload::read(&self.cwd, file.as_ref(), None))
+                .collect::<anyhow::Result<Vec<_>>>()?;
             let plan = self.plan(args.plan).await?;
             let set = Some((args.criterion, args.status.into()));
             work::accept(
@@ -614,9 +642,29 @@ impl Tools {
                 &args.id,
                 set,
                 args.test.as_deref(),
+                uploads,
                 &mut out,
             )
             .await
+        }
+        .await;
+        said(out, done)
+    }
+
+    /// Attaches a screenshot or a cast to a node
+    #[tool(
+        description = "Attach a screenshot (PNG, JPEG) or an asciinema cast of at most 8 MiB to \
+                       a reef node, in place of one of its name, and say the markdown that draws \
+                       it in the node's text: `![alt](attach:<name>)`. A criterion names those \
+                       that show it met in its `evidence`, which `accept` sets with `attach`."
+    )]
+    async fn attach(&self, Parameters(args): Parameters<AttachArgs>) -> Result<String, String> {
+        // as `reef attachment put` does, the file read from the repo the server was started in
+        let mut out = Vec::new();
+        let done = async {
+            let upload = Upload::read(&self.cwd, args.file.as_ref(), args.name.as_deref())?;
+            let plan = self.plan(args.plan).await?;
+            attachment::put(&self.client, &plan, &args.id, upload, &mut out).await
         }
         .await;
         said(out, done)
@@ -632,7 +680,9 @@ impl Tools {
                     as does `comments`, which lists open comment threads. `next_task` takes the next node for this session's loop \
                     and starts it, before plan mode, or a done node again for a round of its \
                     open comments. `put` writes a node's YAML, `status` sets where its work \
-                    stands and `accept` whether a criterion is met. `reply` answers a comment \
+                    stands and `accept` whether a criterion is met, with the screenshots or \
+                    casts that show it, which `attach` attaches to a node's text too. `reply` \
+                    answers a comment \
                     and `resolve` resolves one answered without a change. Every write is checked \
                     against the whole plan, and one that is stale or adds a problem writes \
                     nothing and says why."

@@ -194,7 +194,65 @@ pub fn check_file(file: &Path) -> anyhow::Result<Vec<Problem>> {
         .ok_or_else(|| anyhow::anyhow!("{} is not a utf-8 path", file.display()))?;
     let conf = shoal::Conf::from_file(path)
         .map_err(|error| anyhow::anyhow!("reading {}: {error:?}", file.display()))?;
-    Ok(check(&conf, Keys::ShoalYml(file)))
+    let mut problems = check(&conf, Keys::ShoalYml(file));
+    // an external node binds the attachments' bucket itself, as the in-process pool does
+    problems.extend(attachment_problems(&conf, file));
+    Ok(problems)
+}
+
+/// The problems of a node's config that leaves the attachments' bucket unbound, which shoal
+/// refuses to start with, or binds it to a pool that keeps less inline than an attachment holds
+/// (C133)
+///
+/// # Arguments
+///
+/// * `conf` - The node's config
+/// * `file` - The file it was read from
+fn attachment_problems(conf: &shoal::Conf, file: &Path) -> Vec<Problem> {
+    use crate::pool::{ATTACHMENT_BUCKET, ATTACHMENT_POOL};
+    // the binding shoal.example.yml writes, to copy
+    let fix = format!(
+        "bind it in {}: `storage.pools.{ATTACHMENT_POOL}: {{class: ssd, redundancy: {{replicas: 1}}, inline: 8MiB}}` \
+         and `storage.buckets.{ATTACHMENT_BUCKET}: {{pool: {ATTACHMENT_POOL}}}`, as shoal.example.yml does",
+        file.display()
+    );
+    // the bucket must be bound to a pool the config has
+    let Some(binding) = conf.storage.buckets.get(ATTACHMENT_BUCKET) else {
+        return vec![Problem::fatal(
+            format!(
+                "reef's `{ATTACHMENT_BUCKET}` bucket is bound to no pool, so shoal won't start"
+            ),
+            fix,
+        )];
+    };
+    let Some(pool) = conf.storage.pools.get(&binding.pool) else {
+        return vec![Problem::fatal(
+            format!(
+                "reef's `{ATTACHMENT_BUCKET}` bucket is bound to `{}`, which is no pool",
+                binding.pool
+            ),
+            fix,
+        )];
+    };
+    // and a pool that keeps less inline than the cap refuses the larger attachments, unless it
+    // stripes them across devices
+    if pool.inline_threshold() < reef_api::ATTACHMENT_MAX as u64 {
+        return vec![Problem::warning(
+            format!(
+                "pool `{}` keeps objects inline up to {} bytes, less than an attachment's {} MiB, so a \
+                 larger one is refused unless its class names devices to stripe across",
+                binding.pool,
+                pool.inline_threshold(),
+                reef_api::ATTACHMENT_MAX >> 20
+            ),
+            format!(
+                "set `storage.pools.{}.inline: 8MiB` in {}",
+                binding.pool,
+                file.display()
+            ),
+        )];
+    }
+    Vec::new()
 }
 
 /// Every data path a shoal config names, each with its key
@@ -374,7 +432,7 @@ pub fn in_memory_fs(path: &Path) -> std::io::Result<Option<&'static str>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Keys, check, in_memory_fs, memlock_problem};
+    use super::{Keys, attachment_problems, check, in_memory_fs, memlock_problem};
     use crate::conf::Conf;
     use shoal::server::conf::{DefaultStorageSettings, Resources, Storage};
     use shoal::server::tables::storage::fs::conf::{
@@ -501,5 +559,40 @@ mod tests {
         // while enough for both and the other executor, or no limit at all, is none
         assert_eq!(memlock_problem(90 * 1024 * 1024, 2), None);
         assert_eq!(memlock_problem(u64::MAX, 2), None);
+    }
+
+    /// A node's config must bind reef's attachments' bucket, which shoal won't start without,
+    /// to a pool that keeps an attachment inline, as the in-process pool's does (C133)
+    #[test]
+    fn a_nodes_config_binds_the_attachments_bucket() {
+        let file = Path::new("shoal.yml");
+        // no binding is fatal, and says what to write
+        let unbound = conf(&on_disk());
+        let problems = attachment_problems(&unbound, file);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].fatal && problems[0].fix.contains("storage.buckets.Attachments"),
+            "{problems:?}"
+        );
+        // a pool keeping less inline than the cap is a warning
+        let small = shoal::shared::pools::PoolSpec::new(
+            "ssd",
+            shoal::shared::pools::Redundancy::Replicas(1),
+        );
+        let mut bound = conf(&on_disk());
+        bound.storage = bound
+            .storage
+            .pool("attachments", small)
+            .bind("Attachments", "attachments");
+        let problems = attachment_problems(&bound, file);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(!problems[0].fatal, "{problems:?}");
+        // and the in-process pool's binding is none
+        let mut bound = conf(&on_disk());
+        bound.storage = bound
+            .storage
+            .pool("attachments", crate::pool::attachment_pool())
+            .bind("Attachments", "attachments");
+        assert!(attachment_problems(&bound, file).is_empty());
     }
 }

@@ -1279,6 +1279,269 @@ async fn accept_lists_and_sets_criteria() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A node's attachments are put from a file, listed, got back byte for byte and removed, a file
+/// that isn't the kind its name says refused before it is sent, and one the node names kept
+/// (C133)
+#[tokio::test]
+async fn attachment_commands_put_list_get_and_remove() -> anyhow::Result<()> {
+    let cx = Cx::new("attachments").await?;
+    let repo = cx.ax.repo.clone();
+    cx.put("c1.yml", &work("C1", &[])).await?;
+    std::fs::write(repo.join("shot.png"), common::api_cases::PIXEL_PNG)?;
+    std::fs::write(repo.join("run.cast"), common::api_cases::HELLO_CAST)?;
+    // put under its own name, and under another, each saying how its node draws it
+    let put = cx
+        .reef(&repo, &["attachment", "put", "C1", "shot.png"])
+        .await?;
+    assert_eq!(
+        put,
+        "attached shot.png (png, 67 B)\ndraw it in `C1`'s text with `![shot.png](attach:shot.png)`, \
+         or name it in a criterion's `evidence`\n"
+    );
+    let put = cx
+        .reef(
+            &repo,
+            &[
+                "attachment",
+                "put",
+                "C1",
+                "run.cast",
+                "--name",
+                "hello.cast",
+            ],
+        )
+        .await?;
+    assert!(put.starts_with("attached hello.cast (cast, "), "{put}");
+    // a file named as another kind than it is goes nowhere
+    let error = cx
+        .reef(
+            &repo,
+            &["attachment", "put", "C1", "shot.png", "--name", "shot.cast"],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("named as a cast but its bytes are a png"),
+        "{error}"
+    );
+    // both are listed, and one reads back byte for byte
+    let listed = cx.reef(&repo, &["attachment", "ls", "C1"]).await?;
+    assert_eq!(listed, "hello.cast (cast, 77 B)\nshot.png (png, 67 B)\n");
+    cx.reef(
+        &repo,
+        &["attachment", "get", "C1", "shot.png", "-o", "back.png"],
+    )
+    .await?;
+    assert_eq!(
+        std::fs::read(repo.join("back.png"))?,
+        common::api_cases::PIXEL_PNG
+    );
+    // one the node's text names stays, and the other goes
+    let named = work("C1", &[]).replace("With C1, it is there.", "\"Now: ![x](attach:shot.png)\"");
+    let got = cx.reef(&repo, &["node", "get", "C1"]).await?;
+    let version = got.lines().next().unwrap_or_default().to_string();
+    cx.put("c1.yml", &format!("{version}\n{named}")).await?;
+    let error = cx
+        .reef(&repo, &["attachment", "rm", "C1", "shot.png"])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("names its attachment `shot.png`"), "{error}");
+    let removed = cx
+        .reef(&repo, &["attachment", "rm", "C1", "hello.cast"])
+        .await?;
+    assert_eq!(removed, "removed `hello.cast` from `C1`\n");
+    let listed = cx.reef(&repo, &["attachment", "ls", "C1"]).await?;
+    assert_eq!(listed, "shot.png (png, 67 B)\n");
+    Ok(())
+}
+
+/// `reef accept` attaches each file given as the criterion's evidence, in the same put as its
+/// status and test, and names each once however often it is given (C133)
+#[tokio::test]
+async fn accept_attaches_a_file_as_evidence() -> anyhow::Result<()> {
+    let cx = Cx::new("accept-attach").await?;
+    let repo = cx.ax.repo.clone();
+    let yaml = format!("{}acceptance:\n  - feature: It plays\n", work("C1", &[]));
+    cx.put("c1.yml", &yaml).await?;
+    std::fs::write(repo.join("run.cast"), common::api_cases::HELLO_CAST)?;
+    std::fs::write(repo.join("shot.png"), common::api_cases::PIXEL_PNG)?;
+    // met, by its test, shown by a cast and a screenshot
+    let set = [
+        "accept",
+        "C1",
+        "1",
+        "met",
+        "--test",
+        "check.py::plays",
+        "--attach",
+        "run.cast",
+        "--attach",
+        "shot.png",
+    ];
+    let met = cx.reef(&repo, &set).await?;
+    assert_eq!(
+        met,
+        "criterion 1 of `C1` is met, at version 2\nattached run.cast, shot.png as its evidence\n"
+    );
+    // the node names both as its evidence, and keeps their bytes
+    let got = cx.reef(&repo, &["node", "get", "C1"]).await?;
+    assert!(
+        got.contains("- feature: It plays\n  status: met\n  test: check.py::plays\n  evidence:\n  - run.cast\n  - shot.png\n"),
+        "{got}"
+    );
+    let node = cx.ax.plan.node("C1")?;
+    let (_, bytes) = cx
+        .ax
+        .service
+        .attachment(&node, "run.cast")
+        .await?
+        .expect("it was attached");
+    assert_eq!(bytes, common::api_cases::HELLO_CAST);
+    // attached again it replaces the bytes, and is named once
+    let again = cx
+        .reef(&repo, &["accept", "C1", "1", "met", "--attach", "run.cast"])
+        .await?;
+    assert_eq!(again, "criterion 1 of `C1` is already met\n");
+    let listed = cx.reef(&repo, &["accept", "C1"]).await?;
+    assert_eq!(
+        listed,
+        "1. met  feature: It plays\n   test: check.py::plays\n   evidence: run.cast, shot.png\n"
+    );
+    // and a file that can't be attached sets nothing
+    std::fs::write(repo.join("notes.txt"), "notes")?;
+    let error = cx
+        .reef(
+            &repo,
+            &["accept", "C1", "1", "unmet", "--attach", "notes.txt"],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("attachment name `notes.txt`"), "{error}");
+    let listed = cx.reef(&repo, &["accept", "C1"]).await?;
+    assert!(listed.starts_with("1. met"), "{listed}");
+    Ok(())
+}
+
+/// `reef export` writes each node's attachments into the book under `src/attachments/<ID>/`,
+/// byte for byte, which the book's check finds every name in, and `--replace` writes a changed
+/// one again and removes one the plan no longer has (C133)
+#[tokio::test]
+async fn export_writes_attachments() -> anyhow::Result<()> {
+    let cx = Cx::new("export-attachments").await?;
+    let repo = cx.ax.repo.clone();
+    // a node that draws a screenshot and is shown met by a cast
+    let yaml = format!(
+        "{}acceptance:\n  - feature: It plays\n",
+        work("C1", &[]).replace(
+            "With C1, it is there.",
+            "\"With C1, it is there: ![now](attach:shot.png)\""
+        )
+    );
+    let node = cx.ax.plan.node("C1")?;
+    cx.put("c1.yml", &work("C1", &[])).await?;
+    let author = &reef_api::NOBODY;
+    cx.ax
+        .service
+        .put_attachment(&node, "shot.png", common::api_cases::PIXEL_PNG, author)
+        .await?;
+    cx.ax
+        .service
+        .put_attachment(&node, "run.cast", common::api_cases::HELLO_CAST, author)
+        .await?;
+    let got = cx.reef(&repo, &["node", "get", "C1"]).await?;
+    let version = got.lines().next().unwrap_or_default().to_string();
+    let evidence = yaml.replace(
+        "  - feature: It plays\n",
+        "  - feature: It plays\n    evidence: run.cast\n",
+    );
+    cx.put("c1.yml", &format!("{version}\n{evidence}")).await?;
+    // exported, each attachment in its node's folder, byte for byte
+    let out = cx.reef(&repo, &["export", "book"]).await?;
+    assert!(
+        out.starts_with("exported 1 node and 2 attachments of `reef/central` to book"),
+        "{out}"
+    );
+    let folder = repo.join("book/src/attachments/C1");
+    assert_eq!(
+        std::fs::read(folder.join("shot.png"))?,
+        common::api_cases::PIXEL_PNG
+    );
+    assert_eq!(
+        std::fs::read(folder.join("run.cast"))?,
+        common::api_cases::HELLO_CAST
+    );
+    // which the book's check finds, and its viewer's payload names under the book's folder
+    let opened = reef::import::open_book(&repo.join("book"))?;
+    let plan = Plan::load(&opened.src, &opened.config);
+    assert!(plan.diags.is_empty(), "{}", plan.errors());
+    let payload = serde_json::to_string(&plan.payload(&HashSet::new()))?;
+    assert!(payload.contains("reef-attached:/C1/shot.png"), "{payload}");
+    // a file the plan doesn't have is removed by `--replace`, and a changed one written again
+    std::fs::write(folder.join("old.png"), common::api_cases::PIXEL_PNG)?;
+    std::fs::write(folder.join("shot.png"), b"\x89PNG\r\n\x1a\nstale")?;
+    let out = cx.reef(&repo, &["export", "book", "--replace"]).await?;
+    assert!(out.contains("removed src/attachments/C1/old.png"), "{out}");
+    assert!(!folder.join("old.png").exists());
+    assert_eq!(
+        std::fs::read(folder.join("shot.png"))?,
+        common::api_cases::PIXEL_PNG
+    );
+    Ok(())
+}
+
+/// A book's attachments are put back by `reef import`, so a plan exported and imported again
+/// keeps them, byte for byte, and loses those the book doesn't have (C133)
+#[tokio::test]
+async fn import_uploads_attachments() -> anyhow::Result<()> {
+    let cx = Cx::new("import-attachments").await?;
+    let repo = cx.ax.repo.clone();
+    // a node with a cast, exported
+    let node = cx.ax.plan.node("C1")?;
+    cx.put("c1.yml", &work("C1", &[])).await?;
+    let author = &reef_api::NOBODY;
+    cx.ax
+        .service
+        .put_attachment(&node, "run.cast", common::api_cases::HELLO_CAST, author)
+        .await?;
+    cx.reef(&repo, &["export", "book"]).await?;
+    // imported into a plan of its own, its cast with it
+    let out = cx
+        .reef(&repo, &["import", "book", "--plan", "again"])
+        .await?;
+    assert!(
+        out.starts_with("imported 1 node and 1 attachment from book into `reef/again`"),
+        "{out}"
+    );
+    let again = PlanName::new("reef", "again")?.node("C1")?;
+    let (_, bytes) = cx
+        .ax
+        .service
+        .attachment(&again, "run.cast")
+        .await?
+        .expect("it was imported");
+    assert_eq!(bytes, common::api_cases::HELLO_CAST);
+    // and one the plan has that the book doesn't is taken out by the next import
+    cx.ax
+        .service
+        .put_attachment(&again, "extra.png", common::api_cases::PIXEL_PNG, author)
+        .await?;
+    cx.reef(&repo, &["import", "book", "--plan", "again", "--replace"])
+        .await?;
+    let names: Vec<String> = cx
+        .ax
+        .service
+        .attachments(&again)
+        .await?
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(names, ["run.cast"]);
+    Ok(())
+}
+
 /// A plan with no problems says so, and one with a problem prints it and fails, and `next`
 /// warns of it
 #[tokio::test]

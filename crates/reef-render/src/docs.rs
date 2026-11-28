@@ -2,13 +2,13 @@
 //! source of docs, and rendering the plan for the viewer.
 
 use crate::extract::{self, has_text, Section};
-use crate::links::node_links;
-use crate::markdown::{heading_spans, inline_html, render, render_body, HeadingSpan, ROOT};
+use crate::links::{attachment_links, node_links};
+use crate::markdown::{attachment_url, heading_spans, inline_html, render_node, HeadingSpan, ROOT};
 use crate::paths::{self, Target};
 use crate::source::{doc_body, DocSource};
-use reef_model::{Diagnostic, Graph, Link, Node, Payload, PerfDoc};
+use reef_model::{check_attachment_name, Diagnostic, Graph, Link, Node, Payload, PerfDoc};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// The doc sections a node's brief form is taken from, by their titles
@@ -51,6 +51,11 @@ struct Doc {
     headings: Vec<HeadingSpan>,
 }
 
+/// The attachments each node has, by its id, where they are known (C133)
+///
+/// A node the map leaves out isn't checked, so a write can name only the nodes it writes.
+pub type KnownAttachments = HashMap<String, BTreeSet<String>>;
+
 /// Renders a plan's nodes and resolves their doc links against one source of docs
 ///
 /// Each doc is read and its headings found at most once, however many links lead into it, so
@@ -62,6 +67,8 @@ pub struct Renderer<S: DocSource> {
     sections: Sections,
     /// Each doc read, by path, or `None` where there is no such doc
     docs: RefCell<HashMap<String, Option<Arc<Doc>>>>,
+    /// The attachments of the nodes whose names are checked
+    attachments: KnownAttachments,
 }
 
 impl<S: DocSource> Renderer<S> {
@@ -83,7 +90,32 @@ impl<S: DocSource> Renderer<S> {
     /// assert_eq!(link.href, "reef-root:/f.html#design");
     /// ```
     pub fn new(source: S, sections: Sections) -> Self {
-        Renderer { source, sections, docs: RefCell::default() }
+        Renderer { source, sections, docs: RefCell::default(), attachments: KnownAttachments::new() }
+    }
+
+    /// Check the attachments the nodes name against those they have, for each node the map
+    /// names (C133)
+    ///
+    /// # Arguments
+    ///
+    /// * `attachments` - The attachments each checked node has, by its id
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::{Graph, Node};
+    /// use reef_render::{MemSource, Renderer, Sections};
+    ///
+    /// let body = "![now](attach:shot.png)".to_string();
+    /// let (mut graph, _) = Graph::build(vec![Node { id: "C133".into(), body, ..Node::default() }]);
+    /// let known = [("C133".to_string(), Default::default())].into_iter().collect();
+    /// let renderer = Renderer::new(MemSource::new(), Sections::default()).with_attachments(known);
+    /// let problems = renderer.prepare(&mut graph);
+    /// assert!(problems[0].message.contains("`C133` has no attachment of"));
+    /// ```
+    pub fn with_attachments(mut self, attachments: KnownAttachments) -> Self {
+        self.attachments = attachments;
+        self
     }
 
     /// Where the docs are read from
@@ -181,6 +213,15 @@ impl<S: DocSource> Renderer<S> {
                 }
             }
         }
+        // every attachment a node names, in its markdown or as a criterion's evidence, is one a
+        // node could have, and one it has where its attachments are known
+        for n in &graph.nodes {
+            for (named, name) in attachments_written(n) {
+                if let Some(message) = self.unknown_attachment(n, &named, &name) {
+                    diags.push(n.origin.diagnostic(message));
+                }
+            }
+        }
         // fill in every node's brief form once, from what is written or else from its docs
         for n in &mut graph.nodes {
             self.brief(n);
@@ -192,6 +233,24 @@ impl<S: DocSource> Renderer<S> {
             .flat_map(|i| self.missing_brief(graph.node(i)));
         diags.extend(missing);
         diags
+    }
+
+    /// The problem of an attachment a node names, if no attachment could have its name, or the
+    /// node's attachments are known and it has none of that name
+    ///
+    /// # Arguments
+    ///
+    /// * `n` - The node that names it
+    /// * `named` - Where it is named, such as ``the link `attach:shot.png` ``
+    /// * `name` - The attachment's name
+    fn unknown_attachment(&self, n: &Node, named: &str, name: &str) -> Option<String> {
+        // a name no attachment can have
+        if let Err(error) = check_attachment_name(name) {
+            return Some(format!("{named} names no attachment a node could have: {error}"));
+        }
+        // or one the node doesn't have, where what it has is known
+        let known = self.attachments.get(&n.id)?;
+        (!known.contains(name)).then(|| format!("{named} names `{name}`, which `{}` has no attachment of", n.id))
     }
 
     /// The problems of a piece of work that does not say why it is needed or what finishing it
@@ -235,11 +294,13 @@ impl<S: DocSource> Renderer<S> {
     ///
     /// * `n` - The node to brief
     fn brief(&self, n: &mut Node) {
-        // the path the node's links are written relative to
+        // the path the node's links are written relative to, and the node its attachments are of
         let base = n.origin.base().to_string();
+        let id = n.id.clone();
+        let render = |md: &str| render_node(md, &base, &id, None);
         // render each part of the description that is written
         if let Some(d) = &n.description_raw {
-            let part = |md: &Option<String>| md.as_deref().map_or(String::new(), |md| render(md, &base, None, false));
+            let part = |md: &Option<String>| md.as_deref().map_or(String::new(), render);
             n.why = part(&d.why);
             n.what = part(&d.what);
             n.details = part(&d.details);
@@ -247,21 +308,21 @@ impl<S: DocSource> Renderer<S> {
         // render the design choices that are written, as a list if there are several
         match n.decisions_raw.as_slice() {
             [] => {}
-            [one] => n.design = render(one, &base, None, false),
+            [one] => n.design = render(one),
             many => {
                 let list: String = many.iter().map(|d| format!("- {}\n", d.replace('\n', "\n  "))).collect();
-                n.design = render(&list, &base, None, false);
+                n.design = render(&list);
             }
         }
         // render the note under the measurements
         if let Some(p) = &mut n.performance
             && let Some(note) = &p.note
         {
-            p.note = Some(render(note, &base, None, false));
+            p.note = Some(render(note));
         }
         // render each acceptance criterion so it sits in a line
         for c in &mut n.acceptance {
-            c.text = inline_html(&render(&c.text, &base, None, false));
+            c.text = inline_html(&render(&c.text));
         }
         // take whatever is still missing from the docs, in the order they are linked
         for link in &n.docs_raw {
@@ -318,7 +379,12 @@ impl<S: DocSource> Renderer<S> {
             .map(|n| {
                 let mut n = n.clone();
                 // render its body and resolve its doc links
-                n.html = render_body(&n.body, n.origin.base(), &n.title);
+                n.html = render_node(&n.body, n.origin.base(), &n.id, Some(&n.title));
+                // and name each criterion's evidence by the URL it is served at
+                let id = n.id.clone();
+                for c in &mut n.acceptance {
+                    c.evidence = c.evidence.iter().map(|name| attachment_url(&id, name)).collect();
+                }
                 n.docs = n.docs_raw.iter().filter_map(|d| self.doc_link(n.origin.base(), d).ok()).collect();
                 // link its own page
                 n.page = page_of(&n);
@@ -363,8 +429,35 @@ pub fn page_node_problems<'a, I: IntoIterator<Item = (&'a str, &'a str)>>(graph:
                 diags.push(Diagnostic { source: format!("page `{path}`"), line: None, message });
             }
         }
+        // and a page has no attachments, which only a node's text can name
+        for name in attachment_links(doc_body(text)) {
+            let message = format!("the link `attach:{name}` names an attachment, which only a node's own text can");
+            diags.push(Diagnostic { source: format!("page `{path}`"), line: None, message });
+        }
     }
     diags
+}
+
+/// Each attachment a node names, as written, with where it names it: each `attach:` link of its
+/// markdown, then each criterion's evidence
+///
+/// # Arguments
+///
+/// * `n` - The node, not yet briefed, so its parts are as written
+fn attachments_written(n: &Node) -> Vec<(String, String)> {
+    // the links of every part written as markdown
+    let mut named: Vec<(String, String)> = written_markdown(n)
+        .into_iter()
+        .flat_map(attachment_links)
+        .map(|name| (format!("the link `attach:{name}`"), name))
+        .collect();
+    // then each criterion's evidence, by its number
+    for (index, c) in n.acceptance.iter().enumerate() {
+        for name in &c.evidence {
+            named.push((format!("criterion {}'s evidence", index + 1), name.clone()));
+        }
+    }
+    named
 }
 
 /// The problem of a link naming a node, if the plan has no node of that id
@@ -496,6 +589,45 @@ mod tests {
         let (mut g, _) = Graph::build(vec![n]);
         let what_only: Vec<String> = r.prepare(&mut g).iter().map(|d| d.to_string()).collect();
         assert_eq!(what_only, neither[1..]);
+    }
+
+    #[test]
+    fn attachments_named_are_checked_and_served() {
+        // a node naming an attachment in its text and two as a criterion's evidence
+        let mut n = linked("C133", &[]);
+        n.description_raw = Some(Description { why: Some("Told".into()), what: Some("Shown".into()), details: None });
+        n.body = "Now: ![the canvas](attach:shot.png)\n".into();
+        n.acceptance = vec![reef_model::Criterion {
+            text: "Plays".into(),
+            evidence: vec!["run.cast".into(), "../bad.png".into()],
+            ..reef_model::Criterion::default()
+        }];
+        let (graph, _) = Graph::build(vec![n.clone()]);
+        // with its attachments unknown, only a name none could have is a problem
+        let renderer = Renderer::new(MemSource::new(), Sections::default());
+        let problems: Vec<String> = renderer.prepare(&mut graph.clone()).into_iter().map(|d| d.message).collect();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("criterion 1's evidence names no attachment a node could have"), "{problems:?}");
+        // with them known, each it lacks is a problem too
+        let known = [("C133".to_string(), ["run.cast".to_string()].into_iter().collect())].into_iter().collect();
+        let renderer = Renderer::new(MemSource::new(), Sections::default()).with_attachments(known);
+        let mut checked = graph.clone();
+        let problems: Vec<String> = renderer.prepare(&mut checked).into_iter().map(|d| d.message).collect();
+        assert_eq!(
+            problems[0],
+            "the link `attach:shot.png` names `shot.png`, which `C133` has no attachment of",
+            "{problems:?}"
+        );
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        // and the payload names each piece of evidence by the URL it is served at
+        let payload = renderer.payload(&checked, |_| None);
+        let evidence = &payload.nodes[0].acceptance[0].evidence;
+        assert_eq!(evidence[0], "reef-attached:/C133/run.cast");
+        assert!(payload.nodes[0].html.contains(r#"src="reef-attached:/C133/shot.png""#));
+        // while a page that names one is a problem of its own
+        let pages = [("design/app.md", "![x](attach:shot.png)\n")];
+        let problems = page_node_problems(&graph, pages);
+        assert_eq!(problems[0].message, "the link `attach:shot.png` names an attachment, which only a node's own text can");
     }
 
     #[test]

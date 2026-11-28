@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 pub mod api_cases;
+pub mod attachment_cases;
 pub mod author_cases;
 pub mod cases;
 pub mod comment_cases;

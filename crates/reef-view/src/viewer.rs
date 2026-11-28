@@ -620,6 +620,8 @@ impl Viewer {
         let g = self.graph();
         let open = g.is_group(node).then(|| self.expanded.contains(&node));
         self.side.set_inner_html(&markup::sidebar(g, node, open, &self.acc));
+        // each cast its description, body or evidence draws, played in place
+        reef_draw::web::cast::mount_all(&self.side);
         // Docs start open, and a details put in already open fires no `toggle` everywhere: fetch them now.
         if let Ok(list) = self.side.query_selector_all("details.reef-doc-read[open], details.reef-perf-doc[open]") {
             for k in 0..list.length() {

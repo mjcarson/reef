@@ -584,3 +584,17 @@ html.coal .reef, html.navy .reef, html.ayu .reef {
 .reef-acc-item .reef-perf-chart { margin-top: 4px; }
 .reef-acc-target { stroke: var(--reef-k-perf); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .reef-perf-chart .reef-acc-target-text { fill: var(--reef-k-perf); font-size: 10px; }
+
+/* C133: a node's screenshots drawn inline, and its casts played in place */
+.reef-ww dd img, .reef-desc img, .reef-body img { max-width: 100%; height: auto; }
+.reef-cast { display: block; margin: 6px 0; max-width: 100%; }
+.reef-cast > a { font-size: 12px; }
+.reef-evidence { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 2px calc(1em + 6px); }
+.reef-evidence-shot { display: block; line-height: 0; }
+.reef-evidence-shot img {
+    max-width: 100%;
+    max-height: 240px;
+    border: 1px solid var(--reef-border);
+    border-radius: 4px;
+}
+.reef-evidence .reef-cast { margin: 0; }

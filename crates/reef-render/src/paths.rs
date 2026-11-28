@@ -22,8 +22,15 @@ pub enum Target {
 /// * `link` - The link as written
 pub fn resolve(from: &str, link: &str) -> Target {
     let link = link.trim();
-    // a link naming a node names no file, so it leads the same place from anywhere
-    if link.contains("://") || link.starts_with("mailto:") || link.starts_with('/') || link.starts_with("data:") || link.starts_with(NODE_SCHEME) {
+    // a link naming a node or one of its attachments names no file, so it leads the same place
+    // from anywhere
+    if link.contains("://")
+        || link.starts_with("mailto:")
+        || link.starts_with('/')
+        || link.starts_with("data:")
+        || link.starts_with(NODE_SCHEME)
+        || link.starts_with(reef_model::ATTACH_SCHEME)
+    {
         return Target::External(link.to_string());
     }
     let (path, anchor) = match link.split_once('#') {
@@ -276,6 +283,33 @@ pub fn heading_id(text: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Percent-encode one segment of a URL's path: every byte but ASCII letters, digits and
+/// `-._~`
+///
+/// # Arguments
+///
+/// * `segment` - The segment, such as a node's id
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::paths::encode_segment;
+///
+/// assert_eq!(encode_segment("Item 346/a"), "Item%20346%2Fa");
+/// ```
+pub fn encode_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        match byte {
+            // the bytes a segment may hold as they are
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(byte as char),
+            // and every other as its escape
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }
 
 /// Escape text for HTML content and attribute values.

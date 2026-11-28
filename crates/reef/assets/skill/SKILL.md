@@ -48,6 +48,8 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Put a node | `mcp__reef__put` | `reef node put <FILE>` |
   | Set its status | `mcp__reef__status` | `reef status <ID> <STATUS>` |
   | Set a criterion | `mcp__reef__accept` | `reef accept <ID> <N> met --test <TEST>` |
+  | Show it met, by a screenshot or cast | `mcp__reef__accept` with `attach` | `reef accept <ID> <N> met --attach <FILE>` |
+  | Attach one to a node's text | `mcp__reef__attach` | `reef attachment put <ID> <FILE>` |
   | List a node's criteria | | `reef accept <ID>` |
   | Start its code here | | `reef start <ID>` |
   | Fetch a remote project's docs | | `reef project fetch` |
@@ -142,6 +144,10 @@ If the work has no node, add one.
   `#heading` anchor only if the page holds more than this work, and only one that exists. The
   sidebar shows that section, and takes the design choices from its "Design choices" section,
   or write `decisions`.
+- **Screenshots and casts:** a node's text draws one of its attachments as
+  `![alt](attach:<name>)`: a PNG or JPEG inline, an asciinema cast played in place. Attach it
+  first (`mcp__reef__attach`), since a name the node lacks is a problem. Use one to show what a
+  behavior looks like now, beside the why.
 - **Links:** in a body or a page, `node:<ID>` (`node:M6#rows` for a heading of its body) links a
   node, rather than a path to a file.
 - **`description`:** always write `why` and `what`, even when the node links a doc. Check
@@ -203,6 +209,9 @@ In the same change that finishes the work:
 - Each acceptance criterion gets `met` or `unmet` with `accept`, numbered from 1 in the order
   its `acceptance` lists them, and the test that checks it. Leave a performance criterion with
   a `metric` and `at-least`/`at-most` alone: its status is derived from the `after` figure.
+- A criterion a screenshot or a cast shows met, such as one a browser check took or a cast of
+  the command run, takes it as evidence: `accept`'s `attach`, by the file's path from the repo's
+  root, attaches it and names it in the criterion's `evidence`, which its sidebar shows.
 - If the result moved later work (it unblocked, dropped or added something), update those nodes.
 - If what was built differs from what was planned, update `description.what` to say what it does.
 - If the repo keeps an export of the plan as a book, its own instructions say how to write it.

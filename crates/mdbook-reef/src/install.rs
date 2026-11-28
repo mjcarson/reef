@@ -6,6 +6,13 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 pub const JS: &[u8] = include_bytes!("../assets/reef.js");
 pub const CSS: &[u8] = include_bytes!("../assets/reef.css");
+/// asciinema's player, which plays a node's casts in place (C133): its script, vendored from
+/// npm's `asciinema-player` at the version `docs/src/internals/stable.md` names
+pub const PLAYER_JS: &[u8] = include_bytes!("../assets/asciinema-player.min.js");
+/// The player's stylesheet
+pub const PLAYER_CSS: &[u8] = include_bytes!("../assets/asciinema-player.css");
+/// The file names the player is written under beside `book.toml`
+pub const PLAYER_FILES: (&str, &str) = ("asciinema-player.min.js", "asciinema-player.css");
 /// The Claude skill that teaches agents to keep the plan in step with the work.
 pub const SKILL: &[(&str, &[u8])] = &[
     ("SKILL.md", include_bytes!("../assets/skill/SKILL.md")),
@@ -28,17 +35,39 @@ pub fn install(dir: &Path, skill: bool) -> Result<()> {
     let output = doc.entry("output").or_insert_with(implicit_table).as_table_mut().context("[output] is not a table")?;
     output.set_implicit(true);
     let html = output.entry("html").or_insert(Item::Table(Table::new())).as_table_mut().context("[output.html] is not a table")?;
-    for (key, file) in [("additional-js", "reef.js"), ("additional-css", "reef.css")] {
+    // the player before reef's own, so its global is there whenever reef mounts a cast
+    let (player_js, player_css) = PLAYER_FILES;
+    let files = [
+        ("additional-js", player_js),
+        ("additional-js", "reef.js"),
+        ("additional-css", player_css),
+        ("additional-css", "reef.css"),
+    ];
+    for (key, file) in files {
         let arr = html.entry(key).or_insert(value(Array::new())).as_array_mut().with_context(|| format!("{key} is not a list"))?;
         if !arr.iter().any(|v| v.as_str() == Some(file)) {
-            arr.push(file);
+            // the player goes before reef's own in a book that lists reef's already
+            let reefs = arr.iter().position(|v| v.as_str().is_some_and(|v| v.starts_with("reef.")));
+            match reefs {
+                Some(at) if file.starts_with("asciinema-player") => arr.insert(at, file),
+                _ => arr.push(file),
+            }
+            // spaced as a list written by hand is, whichever end it went in at
+            arr.fmt();
             eprintln!("added {file} to output.html.{key}");
         }
     }
     std::fs::write(&book_toml, doc.to_string())?;
     std::fs::write(dir.join("reef.js"), JS)?;
     std::fs::write(dir.join("reef.css"), CSS)?;
-    eprintln!("wrote reef.js ({} KiB) and reef.css to {}", JS.len() / 1024, dir.display());
+    std::fs::write(dir.join(player_js), PLAYER_JS)?;
+    std::fs::write(dir.join(player_css), PLAYER_CSS)?;
+    eprintln!(
+        "wrote reef.js ({} KiB), reef.css and asciinema's player ({} KiB) to {}",
+        JS.len() / 1024,
+        PLAYER_JS.len() / 1024,
+        dir.display()
+    );
     if skill {
         write_skill(dir)?;
     }

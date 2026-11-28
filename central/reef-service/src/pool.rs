@@ -8,6 +8,7 @@ use shoal::server::conf::{DefaultStorageSettings, Networking, Resources, Storage
 use shoal::server::tables::storage::fs::conf::{
     FileSystemLatencyWriterConf, FileSystemTableConf, FileSystemThroughputWriterConf,
 };
+use shoal::shared::pools::{PoolSpec, Redundancy};
 use shoal::{Conf, ShoalPool};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -177,10 +178,29 @@ pub fn shoal_conf(settings: &ShoalSettings, dir: &Path) -> anyhow::Result<Conf> 
                 .throughput_sensitive(FileSystemThroughputWriterConf::default().path(dir)),
         ),
     );
+    // and the attachments' bucket bound to a pool of its own, each object held inline in the
+    // bucket's rows up to the cap, since this pool has no devices to stripe one across
+    let storage = storage
+        .pool(ATTACHMENT_POOL, attachment_pool())
+        .bind(ATTACHMENT_BUCKET, ATTACHMENT_POOL);
     Ok(Conf::default()
         .resources(resources)
         .networking(networking)
         .storage(storage))
+}
+
+/// The bucket attachments' bytes are kept in, by its marker's name
+pub const ATTACHMENT_BUCKET: &str = "Attachments";
+
+/// The pool the in-process pool binds [`ATTACHMENT_BUCKET`] to
+pub const ATTACHMENT_POOL: &str = "attachments";
+
+/// The pool attachments are kept in: one copy, each object inline up to the cap
+///
+/// A class names devices to stripe across, and this pool has none, so the class is a label
+/// alone and every object is a row of the bucket's tables.
+pub fn attachment_pool() -> PoolSpec {
+    PoolSpec::new("ssd", Redundancy::Replicas(1)).inline(reef_api::ATTACHMENT_MAX as u64)
 }
 
 #[cfg(test)]

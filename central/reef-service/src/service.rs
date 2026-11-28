@@ -93,6 +93,7 @@ use crate::store::{
 };
 use crate::tree::Docs;
 
+mod attachments;
 mod branches;
 mod comments;
 mod decisions;
@@ -678,10 +679,25 @@ impl<B: Backend> Service<B> {
         let (records, pages, docs) = self.snapshot(plan).await?;
         // get the folder or summary the plan names so its book is checked too
         let named = self.store.plan_docs(plan).await?;
+        // and the attachments of each node that names any, so what each names is checked
+        let mut attachments = reef_render::KnownAttachments::new();
+        for record in &records {
+            if reef_render::links::attachments_named(&record.spec, &record.body).is_empty() {
+                continue;
+            }
+            let node = plan.node(record.spec.id.as_str())?;
+            let names = self.store.attachments(&node).await?;
+            let names = names
+                .into_iter()
+                .map(|attachment| attachment.name)
+                .collect();
+            attachments.insert(record.spec.id.clone(), names);
+        }
         let sections = self.sections.clone();
         // build it off the async threads, since its docs are files or git's objects
         let problems = tokio::task::spawn_blocking(move || {
-            let renderer = Renderer::new(Layered::new(&pages, docs.source()?), sections);
+            let renderer = Renderer::new(Layered::new(&pages, docs.source()?), sections)
+                .with_attachments(attachments);
             anyhow::Ok(checked(&renderer, records, &pages, named.as_deref()).1)
         })
         .await??;
@@ -968,7 +984,7 @@ impl<B: Backend> Service<B> {
         })
         .await??;
         // its links lead to the pages this service renders its docs as
-        rooted(payload, &paths::docs(plan))
+        rooted(payload, &paths::docs(plan), &paths::attachments(plan))
     }
 
     /// Renders one of a plan's docs as the page its links lead to, or `None` if no doc of the
@@ -1285,6 +1301,7 @@ async fn added(
         pages,
         pages_after,
         docs: named,
+        attachments,
         ..
     } = proposal;
     // its docs are files or git's objects, so build both sides off the async threads
@@ -1294,7 +1311,8 @@ async fn added(
         let (before, after) = match pages_after {
             // the same docs on both sides, each read once
             None => {
-                let renderer = Renderer::new(Layered::new(&pages, &repo), sections);
+                let renderer = Renderer::new(Layered::new(&pages, &repo), sections)
+                    .with_attachments(attachments);
                 (
                     checked(&renderer, before, &pages, named.as_deref()).1,
                     checked(&renderer, after, &pages, named.as_deref()).1,
@@ -1303,8 +1321,10 @@ async fn added(
             // each side over its own pages, the repo read once for both
             Some(pages_after) => {
                 let pages_after = page_source(pages_after);
-                let stood = Renderer::new(Layered::new(&pages, &repo), sections.clone());
-                let left = Renderer::new(Layered::new(&pages_after, &repo), sections);
+                let stood = Renderer::new(Layered::new(&pages, &repo), sections.clone())
+                    .with_attachments(attachments.clone());
+                let left = Renderer::new(Layered::new(&pages_after, &repo), sections)
+                    .with_attachments(attachments);
                 (
                     checked(&stood, before, &pages, named.as_deref()).1,
                     checked(&left, after, &pages_after, named.as_deref()).1,
@@ -1329,18 +1349,23 @@ fn page_source(pages: Vec<PageWrite>) -> MemSource {
         .collect()
 }
 
-/// A payload with its links put under the path its plan's docs are served from
+/// A payload with its links put under the path its plan's docs are served from, and its
+/// attachments under the path they are served from
 ///
-/// Every link a payload holds starts with `ROOT`, wherever in it the link sits, so the root is
-/// swapped in its JSON, as mdbook-reef fills in each page's way back to a book's root.
+/// Every link a payload holds starts with `ROOT`, and every attachment with `ATTACHED`, wherever
+/// in it they sit, so each is swapped in its JSON, as mdbook-reef fills in each page's way back
+/// to a book's root.
 ///
 /// # Arguments
 ///
 /// * `payload` - The payload, its links starting with `ROOT`
 /// * `docs` - The path its plan's docs are served from, ending in `/`
-fn rooted(payload: Payload, docs: &str) -> anyhow::Result<Payload> {
-    // the docs' path is percent-encoded, so it needs no escaping in JSON
-    let json = serde_json::to_string(&payload)?.replace(ROOT, docs);
+/// * `attachments` - The path its plan's attachments are served from, ending in `/`
+fn rooted(payload: Payload, docs: &str, attachments: &str) -> anyhow::Result<Payload> {
+    // both paths are percent-encoded, so they need no escaping in JSON
+    let json = serde_json::to_string(&payload)?
+        .replace(ROOT, docs)
+        .replace(reef_render::markdown::ATTACHED, attachments);
     Ok(serde_json::from_str(&json)?)
 }
 

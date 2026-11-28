@@ -20,6 +20,12 @@
 | `PlanBranchRow` | project | plan name | a `version`, and what the plan follows as JSON: its branch, or none for its project's own |
 | `ActivityRow` | (project, plan) | the write's `EditRow` key | one write to the plan's nodes or pages as JSON: who made it, when, whether it wrote the whole plan, the nodes and pages it touched, and the nodes it took to done |
 | `PlanDocsRow` | project | plan name | a `version`, and the docs the plan names as JSON: a folder or a summary, or none for its root node and pages |
+| `AttachmentRow` | (project, `plan/id`) | name | a `version`, and the attachment as JSON: its kind, size, SHA-256, the path of its object, who attached it and when |
+
+Beside the tables, one bucket: `attachment_bytes: Bucket<Attachments>`, whose generated
+`AttachmentsObjectMeta` and `AttachmentsStripeMeta` tables hold each attachment's bytes as an
+object at `attachment/<32 hex>`, inline in a pool the in-process pool binds itself and an
+external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)).
 
 `schema::tests::fingerprint_is_pinned` pins it. Shoal can't migrate a table yet, so a change to a
 row needs a fresh data directory, and then a new pin.

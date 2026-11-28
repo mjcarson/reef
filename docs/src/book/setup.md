@@ -7,7 +7,10 @@ mdbook-reef install path/to/book             # writes reef.js + reef.css, edits 
 
 `install` adds `[preprocessor.reef]` and adds `reef.js` and `reef.css` to
 `output.html.additional-js` and `additional-css`. `reef.js` is a single classic script with the
-wasm inlined, so the book also works when opened straight from `file://`.
+wasm inlined, so the book also works when opened straight from `file://`. It writes asciinema's
+player beside them too, `asciinema-player.min.js` and `asciinema-player.css`, listed first,
+which plays a node's casts in place ([Screenshots and casts](attachments.md)). A cast is fetched,
+so it plays from a served book, not one opened from `file://`.
 
 `install` also writes a Claude skill, `crates/mdbook-reef/assets/skill`, to
 `.claude/skills/reef/` at the root of the git repository that holds the book (skip it with

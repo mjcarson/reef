@@ -4,6 +4,9 @@
 //! connects to the address it bound, while external connects to the address it was given.
 
 use reef_model::PlanName;
+use shoal::client::PutOptions;
+use shoal::shared::objects::Attributes;
+use shoal::shared::protocol::object::ObjectOutcome;
 use shoal::shared::queries::{ConditionRefusal, ConditionalInsert, ConditionalWrite, SortRange};
 use shoal::{Errors, FromShoal, Shoal};
 use std::net::SocketAddr;
@@ -13,7 +16,8 @@ use tracing::instrument;
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::conf::Conf;
 use crate::schema::{
-    ActivityRow, ActivityRowGet, CommentRow, CommentRowDelete, CommentRowFilter, CommentRowGet,
+    ActivityRow, ActivityRowGet, AttachmentRow, AttachmentRowDelete, AttachmentRowFilter,
+    AttachmentRowGet, Attachments, CommentRow, CommentRowDelete, CommentRowFilter, CommentRowGet,
     DecisionRow, DecisionRowDelete, DecisionRowFilter, DecisionRowGet, EditRow, EditRowGet, LOOPS,
     LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, NodeKey, NodeRow, NodeRowDelete,
     NodeRowFilter, NodeRowGet, PROJECTS, PageKey, PageRow, PageRowDelete, PageRowFilter,
@@ -241,7 +245,8 @@ fn written<T>(sent: Result<T, Errors>) -> anyhow::Result<Written> {
             ConditionRefusal::RowExists => Refusal::Exists,
             ConditionRefusal::RowMissing => Refusal::Missing,
             ConditionRefusal::RowMismatch => Refusal::Moved,
-            // reef keeps no objects, so a refusal of a stripe's placement is a failure
+            // reef's rows place no stripes, and its attachments' pool keeps every object inline,
+            // so a refusal of a stripe's placement is a failure
             ConditionRefusal::Placement => {
                 anyhow::bail!("a row write was refused for a stripe's placement")
             }
@@ -1064,6 +1069,13 @@ impl Backend for ShoalBackend {
                 } => {
                     bundle.add_mut(DecisionRowDelete::new(project, node, number));
                 }
+                RowKey::Attachment {
+                    project,
+                    node,
+                    name,
+                } => {
+                    bundle.add_mut(AttachmentRowDelete::new(project, node, name));
+                }
             }
         }
         match self.client.exec(bundle).await {
@@ -1241,6 +1253,124 @@ impl Backend for ShoalBackend {
             get = get.sort_range(SortRange::after(older.to_string()));
         }
         self.read::<_, ActivityRow>(get).await
+    }
+
+    /// Reads the attachment rows stored in a node's partition, in name order, or the one of a
+    /// name
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `node` - The node's name within its project, `plan/id`
+    /// * `name` - The one attachment's name, or `None` for all of them
+    #[instrument(name = "ShoalBackend::attachments", skip_all, err(Debug))]
+    async fn attachments(
+        &self,
+        project: &str,
+        node: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<Vec<AttachmentRow>> {
+        // a node's attachments sit in the node's partition
+        let mut get = AttachmentRowGet::new(vec![(project.to_string(), node.to_string())]);
+        if let Some(name) = name {
+            get = get.sort_keys(vec![name.to_string()]);
+        }
+        self.read::<_, AttachmentRow>(get).await
+    }
+
+    /// Writes one attachment row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    #[instrument(name = "ShoalBackend::write_attachment", skip_all, err(Debug))]
+    async fn write_attachment(
+        &self,
+        row: AttachmentRow,
+        expect: Expect,
+    ) -> anyhow::Result<Written> {
+        // each write is sent alone and its answer checked, never drained from a stream
+        let sent = match expect {
+            Expect::Absent => self.client.send_one(row.if_absent()).await,
+            Expect::Version(read) => {
+                // only over the version read
+                let filter = AttachmentRowFilter {
+                    version: Some(vec![read]),
+                };
+                self.client.send_one(row.if_matches(filter)).await
+            }
+        };
+        written(sent)
+    }
+
+    /// Deletes one attachment row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    #[instrument(name = "ShoalBackend::delete_attachment", skip_all, err(Debug))]
+    async fn delete_attachment(&self, row: &AttachmentRow) -> anyhow::Result<Written> {
+        // the row under its name, only if no write moved it on since the read
+        let delete =
+            AttachmentRowDelete::new(row.project.clone(), row.node.clone(), row.name.clone());
+        let filter = AttachmentRowFilter {
+            version: Some(vec![row.version]),
+        };
+        written(self.client.send_one(delete.if_matches(filter)).await)
+    }
+
+    /// Writes an object's bytes whole at a path in the attachments' bucket, over any kept there
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    /// * `bytes` - Its bytes
+    /// * `content_type` - The media type it says it is
+    #[instrument(name = "ShoalBackend::put_object", skip(self, bytes), err(Debug))]
+    async fn put_object(&self, path: &str, bytes: &[u8], content_type: &str) -> anyhow::Result<()> {
+        // the object says what it is, as a stat of it reads back
+        let attributes = Attributes {
+            content_type: content_type.to_string(),
+            ..Attributes::default()
+        };
+        let options = PutOptions::default().attributes(attributes);
+        // written whole, under an identity the handle's retries reuse
+        self.client
+            .bucket::<Attachments>()
+            .put_with(path, bytes, &options)
+            .await?;
+        Ok(())
+    }
+
+    /// Reads an object's bytes from the attachments' bucket, or `None` if none is kept at its
+    /// path
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    #[instrument(name = "ShoalBackend::get_object", skip(self), err(Debug))]
+    async fn get_object(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match self.client.bucket::<Attachments>().get(path).await {
+            // read whole, range by range
+            Ok((_, bytes)) => Ok(Some(bytes)),
+            // nothing kept there is an answer, not a failure
+            Err(Errors::Object {
+                outcome: ObjectOutcome::NotFound,
+                ..
+            }) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Deletes an object from the attachments' bucket, saying whether one was kept at its path
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    #[instrument(name = "ShoalBackend::delete_object", skip(self), err(Debug))]
+    async fn delete_object(&self, path: &str) -> anyhow::Result<bool> {
+        Ok(self.client.bucket::<Attachments>().delete(path).await?)
     }
 }
 

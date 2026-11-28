@@ -8,5 +8,5 @@ src = "src"
 command = "cargo run -q --release -p mdbook-reef --"
 
 [output.html]
-additional-js = ["reef.js"]
-additional-css = ["reef.css"]
+additional-js = ["asciinema-player.min.js", "reef.js"]
+additional-css = ["asciinema-player.css", "reef.css"]

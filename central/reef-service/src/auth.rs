@@ -222,8 +222,9 @@ fn is_open(method: &Method, path: &str) -> bool {
         paths::USERS => reads || method == Method::POST,
         // the open-source client and its build, fetched before there is a token to send
         paths::CLIENT | paths::CLIENT_BINARY => reads,
-        // the app's stylesheet, its bundle and its assets
-        "/reef.css" => reads,
+        // the app's stylesheet, asciinema's player it plays casts with, its bundle and its
+        // assets
+        "/reef.css" | "/asciinema-player.min.js" | "/asciinema-player.css" => reads,
         _ => reads && (path.starts_with("/assets/") || path.starts_with("/wasm/")),
     }
 }

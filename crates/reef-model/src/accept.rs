@@ -116,6 +116,11 @@ pub struct Criterion {
     pub at_least: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_most: Option<f64>,
+    /// The node's attachments that show it is met, by name: a screenshot or a cast
+    ///
+    /// The payload carries each as the URL it is served at instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
 }
 
 impl Criterion {
@@ -175,6 +180,32 @@ struct Long {
     at_least: Option<f64>,
     #[serde(default, alias = "at_most", alias = "max")]
     at_most: Option<f64>,
+    #[serde(default)]
+    evidence: Evidence,
+}
+
+/// A criterion's evidence as written: one attachment's name, or a list of them
+#[derive(Deserialize, Default)]
+#[serde(untagged)]
+enum Evidence {
+    /// No evidence written
+    #[default]
+    None,
+    /// One attachment, by name
+    One(String),
+    /// Several attachments, by name
+    Many(Vec<String>),
+}
+
+impl Evidence {
+    /// The names written, in the order written
+    fn names(self) -> Vec<String> {
+        match self {
+            Evidence::None => Vec::new(),
+            Evidence::One(name) => vec![name],
+            Evidence::Many(names) => names,
+        }
+    }
 }
 
 /// Either the long form, `{ kind: unit, text: ... }`, or a shorthand whose one kind key holds
@@ -225,6 +256,7 @@ impl<'de> Deserialize<'de> for Criterion {
             chart: long.chart,
             at_least: long.at_least,
             at_most: long.at_most,
+            evidence: long.evidence.names(),
         })
     }
 }
@@ -276,6 +308,24 @@ mod tests {
     #[test]
     fn round_trips_through_json() {
         let c = Criterion { kind: Kind::Performance, text: "t".into(), metric: Some("m".into()), at_most: Some(2.0), ..Criterion::default() };
+        let back: Criterion = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+    }
+
+    #[test]
+    fn evidence_is_a_name_or_a_list() {
+        // one name is a list of one
+        let c = json(r#"{"feature":"x","evidence":"shot.png"}"#);
+        assert_eq!(c.evidence, ["shot.png"]);
+        // a list keeps its order
+        let c = json(r#"{"feature":"x","evidence":["run.cast","shot.png"]}"#);
+        assert_eq!(c.evidence, ["run.cast", "shot.png"]);
+        // none is none, and is left out when written
+        let c = json(r#"{"feature":"x"}"#);
+        assert!(c.evidence.is_empty());
+        assert!(!serde_json::to_string(&c).unwrap().contains("evidence"));
+        // and a criterion with evidence reads back as it was
+        let c = Criterion { kind: Kind::Feature, text: "t".into(), evidence: vec!["a.png".into()], ..Criterion::default() };
         let back: Criterion = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!(back, c);
     }

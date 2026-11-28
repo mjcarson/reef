@@ -31,6 +31,11 @@ pub enum ErrorCode {
     FetchFailed,
     /// Too many sign-ins failed for the name or from the address, so this one must wait (429)
     TooManyTries,
+    /// A body past what the route takes, such as an attachment past its cap (413)
+    TooLarge,
+    /// A body of a kind the route doesn't keep, such as an attachment whose bytes aren't the
+    /// kind its name says (415)
+    Unsupported,
 }
 
 impl ErrorCode {
@@ -41,6 +46,8 @@ impl ErrorCode {
             ErrorCode::BadName | ErrorCode::BadRequest => 400,
             ErrorCode::Unauthorized => 401,
             ErrorCode::Forbidden => 403,
+            ErrorCode::TooLarge => 413,
+            ErrorCode::Unsupported => 415,
             ErrorCode::TooManyTries => 429,
             ErrorCode::Internal => 500,
             ErrorCode::FetchFailed => 502,

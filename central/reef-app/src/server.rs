@@ -22,6 +22,13 @@ use tracing::instrument;
 /// The viewer's stylesheet, as mdbook-reef installs it beside a book
 const REEF_CSS: &str = include_str!("../../../crates/mdbook-reef/assets/reef.css");
 
+/// asciinema's player, which plays a node's casts in place, as mdbook-reef installs it beside a
+/// book (C133)
+const PLAYER_JS: &str = include_str!("../../../crates/mdbook-reef/assets/asciinema-player.min.js");
+
+/// The player's stylesheet
+const PLAYER_CSS: &str = include_str!("../../../crates/mdbook-reef/assets/asciinema-player.css");
+
 /// The service every server function calls, set once the router is built
 static SERVICE: OnceLock<&'static Service> = OnceLock::new();
 
@@ -37,8 +44,8 @@ pub fn service() -> &'static Service {
         .expect("the app's router is built before any server function runs")
 }
 
-/// Builds the app's router over a service: its pages and server functions, reef.css, and the
-/// JSON API, all under the layer that signs callers in
+/// Builds the app's router over a service: its pages and server functions, reef.css,
+/// asciinema's player, and the JSON API, all under the layer that signs callers in
 ///
 /// The server functions call the service given to the first router built in this process.
 ///
@@ -48,11 +55,20 @@ pub fn service() -> &'static Service {
 pub fn router(service: &'static Service) -> Router {
     // the server functions reach the service through here, and a second router changes nothing
     let _ = SERVICE.set(service);
-    // the app's pages and server functions, the stylesheet they link, and the JSON API's routes
+    // the app's pages and server functions, the stylesheet and player they link, and the JSON
+    // API's routes
     let app = dioxus::server::router(crate::App)
         .route(
             "/reef.css",
             get(|| async { ([(header::CONTENT_TYPE, "text/css")], REEF_CSS) }),
+        )
+        .route(
+            "/asciinema-player.min.js",
+            get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], PLAYER_JS) }),
+        )
+        .route(
+            "/asciinema-player.css",
+            get(|| async { ([(header::CONTENT_TYPE, "text/css")], PLAYER_CSS) }),
         )
         .merge(api::router(service));
     // every one of them guarded by the same layer as reef-serve's

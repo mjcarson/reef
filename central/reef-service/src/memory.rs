@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::schema::{
-    ActivityRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow, PageKey, PageRow,
-    PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow, RevisionFileRow,
-    RevisionRow, TokenRow, UserRow, WorkRow,
+    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
+    PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
+    RevisionFileRow, RevisionRow, TokenRow, UserRow, WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS};
 
@@ -68,6 +68,10 @@ struct Tables {
     activity: BTreeMap<PlanPartition, BTreeMap<String, ActivityRow>>,
     /// Each project's plans' docs, by plan name
     plan_docs: BTreeMap<String, BTreeMap<String, PlanDocsRow>>,
+    /// Each node's attachments, by name
+    attachments: BTreeMap<NodePartition, BTreeMap<String, AttachmentRow>>,
+    /// The attachments' bucket: each object's bytes, by path
+    objects: BTreeMap<String, Vec<u8>>,
 }
 
 /// Removes a row from a table by its partition and sort key, and the partition with it once
@@ -1173,6 +1177,13 @@ impl Backend for MemoryBackend {
                 } => {
                     remove_from(&mut tables.decisions, &(project, node), &number);
                 }
+                RowKey::Attachment {
+                    project,
+                    node,
+                    name,
+                } => {
+                    remove_from(&mut tables.attachments, &(project, node), &name);
+                }
             }
         }
         Ok(())
@@ -1352,5 +1363,121 @@ impl Backend for MemoryBackend {
             .map(|(_, row)| row.clone())
             .take(limit)
             .collect())
+    }
+
+    /// Reads the attachment rows stored in a node's partition, in name order, or the one of a
+    /// name
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `node` - The node's name within its project, `plan/id`
+    /// * `name` - The one attachment's name, or `None` for all of them
+    async fn attachments(
+        &self,
+        project: &str,
+        node: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<Vec<AttachmentRow>> {
+        let tables = self.tables();
+        // the node's partition, whole or the one row of it
+        let key = (project.to_string(), node.to_string());
+        let Some(partition) = tables.attachments.get(&key) else {
+            return Ok(Vec::new());
+        };
+        Ok(match name {
+            Some(name) => partition.get(name).cloned().into_iter().collect(),
+            None => partition.values().cloned().collect(),
+        })
+    }
+
+    /// Writes one attachment row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    async fn write_attachment(
+        &self,
+        row: AttachmentRow,
+        expect: Expect,
+    ) -> anyhow::Result<Written> {
+        let mut tables = self.tables();
+        // the row's own partition, as its keys hash
+        let key = (row.project.clone(), row.node.clone());
+        let partition = tables.attachments.entry(key).or_default();
+        // judge the condition against the row stored under its sort key
+        let stored = partition.get(&row.name).map(|stored| stored.version);
+        if let Err(refusal) = holds(stored, expect) {
+            return Ok(Written::Refused(refusal));
+        }
+        partition.insert(row.name.clone(), row);
+        Ok(Written::Applied)
+    }
+
+    /// Deletes one attachment row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    async fn delete_attachment(&self, row: &AttachmentRow) -> anyhow::Result<Written> {
+        let mut tables = self.tables();
+        let key = (row.project.clone(), row.node.clone());
+        let Some(partition) = tables.attachments.get_mut(&key) else {
+            return Ok(Written::Refused(Refusal::Missing));
+        };
+        // judged as `if_matches` judges it: a row must be stored, and at the version read
+        match partition.get(&row.name) {
+            None => return Ok(Written::Refused(Refusal::Missing)),
+            Some(stored) if stored.version != row.version => {
+                return Ok(Written::Refused(Refusal::Moved));
+            }
+            Some(_) => {}
+        }
+        partition.remove(&row.name);
+        // and a partition left empty is gone, as it never existed
+        if partition.is_empty() {
+            tables.attachments.remove(&key);
+        }
+        Ok(Written::Applied)
+    }
+
+    /// Writes an object's bytes whole at a path in the attachments' bucket, over any kept there
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    /// * `bytes` - Its bytes
+    /// * `_content_type` - The media type it says it is, which the twin keeps nowhere
+    async fn put_object(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        _content_type: &str,
+    ) -> anyhow::Result<()> {
+        // a put is whole, so it replaces whatever was kept at the path
+        self.tables()
+            .objects
+            .insert(path.to_string(), bytes.to_vec());
+        Ok(())
+    }
+
+    /// Reads an object's bytes from the attachments' bucket, or `None` if none is kept at its
+    /// path
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    async fn get_object(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(self.tables().objects.get(path).cloned())
+    }
+
+    /// Deletes an object from the attachments' bucket, saying whether one was kept at its path
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    async fn delete_object(&self, path: &str) -> anyhow::Result<bool> {
+        Ok(self.tables().objects.remove(path).is_some())
     }
 }

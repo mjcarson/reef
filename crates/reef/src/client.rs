@@ -31,6 +31,7 @@ use reef_api::{
     StoredPage, Thread, TokenInfo, Transcript, User, UserAdded, UserRemoved, WRITER_HEADER,
     WorkRecord, Writer, paths,
 };
+use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached};
 use reef_api::{
     Build, DocsNamed, MoveNodes, Moved, OpenRun, PlanDocs, PlanSummary, RunReport, TestRun,
 };
@@ -544,6 +545,140 @@ impl Client {
         let path = paths::pages(plan);
         let request = self.http.post(self.url(&path)).json(edit);
         self.send(request, &path).await
+    }
+
+    /// Lists one node's attachments, by name (C133)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `id` - The node's id
+    pub async fn attachments(
+        &self,
+        plan: &PlanName,
+        id: &str,
+    ) -> anyhow::Result<AttachmentListing> {
+        let path = paths::node_attachments(plan, id);
+        self.send(self.http.get(self.url(&path)), &path).await
+    }
+
+    /// Lists every attachment of a plan's nodes, or `None` from a service older than attachments,
+    /// which has no route for them (C133)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    pub async fn plan_attachments(
+        &self,
+        plan: &PlanName,
+    ) -> anyhow::Result<Option<AttachmentListing>> {
+        let path = paths::plan_attachments(plan);
+        let (request, token) = self.signed(self.http.get(self.url(&path)))?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| self.unreachable(error))?;
+        let status = response.status().as_u16();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| anyhow::anyhow!("reading {path}'s answer: {error}"))?;
+        // a service asking to sign in says how
+        if status == 401 {
+            let held = token.is_some().then_some(&self.held);
+            return Err(signed_out(&self.base, held).into());
+        }
+        match status {
+            // a listing, or the app's page that a service older than the route serves for it
+            200 => Ok(serde_json::from_str(&text).ok()),
+            // no route at all, which says nothing, or the app's page for one
+            404 if serde_json::from_str::<ApiError>(&text).is_err() => Ok(None),
+            _ => decode::<AttachmentListing>(status, &path, &text).map(Some),
+        }
+    }
+
+    /// Reads one of a node's attachments, its bytes as they were put (C133)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `id` - The node's id
+    /// * `name` - The attachment's name
+    pub async fn attachment(
+        &self,
+        plan: &PlanName,
+        id: &str,
+        name: &str,
+    ) -> anyhow::Result<Vec<u8>> {
+        let path = paths::attachment(plan, id, name);
+        let (request, token) = self.signed(self.http.get(self.url(&path)))?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| self.unreachable(error))?;
+        let status = response.status().as_u16();
+        // the bytes, whole
+        if status == 200 {
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|error| anyhow::anyhow!("reading {path}'s bytes: {error}"))?;
+            return Ok(bytes.to_vec());
+        }
+        // anything else is read as the error it is
+        if status == 401 {
+            let held = token.is_some().then_some(&self.held);
+            return Err(signed_out(&self.base, held).into());
+        }
+        let text = response.text().await.unwrap_or_default();
+        Err(decode::<serde_json::Value>(status, &path, &text)
+            .err()
+            .unwrap_or_else(|| anyhow::anyhow!("{status} from {path}: {text}")))
+    }
+
+    /// Attaches bytes to a node under a name, in place of any of that name (C133)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `id` - The node's id
+    /// * `name` - The attachment's name
+    /// * `kind` - What its bytes are, which its request says
+    /// * `bytes` - Its bytes
+    pub async fn put_attachment(
+        &self,
+        plan: &PlanName,
+        id: &str,
+        name: &str,
+        kind: AttachmentKind,
+        bytes: Vec<u8>,
+    ) -> anyhow::Result<Attached> {
+        let path = paths::attachment(plan, id, name);
+        let request = self
+            .http
+            .put(self.url(&path))
+            .header(reqwest::header::CONTENT_TYPE, kind.content_type())
+            .body(bytes);
+        self.send(request, &path).await
+    }
+
+    /// Removes one of a node's attachments, unless the node names it (C133)
+    ///
+    /// A refusal is an answer, not an error, and removes nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `id` - The node's id
+    /// * `name` - The attachment's name
+    pub async fn remove_attachment(
+        &self,
+        plan: &PlanName,
+        id: &str,
+        name: &str,
+    ) -> anyhow::Result<Detached> {
+        let path = paths::attachment(plan, id, name);
+        self.send(self.http.delete(self.url(&path)), &path).await
     }
 
     /// Finds a plan's problems, as `mdbook-reef check` finds a book's

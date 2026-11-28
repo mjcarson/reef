@@ -86,6 +86,7 @@
 //! The binary is a thin `main` over [`run`], so the service's tests drive the same commands
 //! against a service they serve.
 
+pub mod attachment;
 pub mod capture;
 pub mod claude;
 pub mod clear;

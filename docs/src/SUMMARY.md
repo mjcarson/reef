@@ -9,6 +9,7 @@
   - [Why and what](book/why-and-what.md)
   - [Acceptance criteria](book/acceptance.md)
   - [Performance](book/performance.md)
+  - [Screenshots and casts](book/attachments.md)
 - [Drawing a view](book/views.md)
 - [The sidebar](book/sidebar.md)
 - [Commands](book/commands.md)

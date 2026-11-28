@@ -185,6 +185,9 @@ pub enum Edited {
         /// The test it names now, if that changed
         #[serde(default, skip_serializing_if = "Option::is_none")]
         test: Option<String>,
+        /// The attachments it names as its evidence now, if that changed (C133)
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        evidence: Vec<String>,
     },
     /// Other keys of the node's spec were edited, by name, `description`'s parts as
     /// `description.why` and so on
@@ -261,6 +264,21 @@ pub enum Edited {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
     },
+    /// A screenshot or cast was attached to the node, which leaves its version as it was (C133)
+    Attached {
+        /// The attachment's name
+        name: String,
+        /// How many bytes it holds
+        size: u64,
+        /// Whether it took the place of one of the same name
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replaced: bool,
+    },
+    /// One of the node's attachments was removed, which leaves its version as it was (C133)
+    Detached {
+        /// The attachment's name
+        name: String,
+    },
     /// The node moved from one plan of its project to another, its work and comments with it
     Relisted {
         /// The plan it left
@@ -288,8 +306,11 @@ impl Edited {
     ///     from: None,
     ///     to: Some(Met::Met),
     ///     test: Some("tests/store.rs::rows".to_string()),
+    ///     evidence: vec!["rows.cast".to_string()],
     /// };
-    /// assert_eq!(met.describe(), "criterion 2 met, by tests/store.rs::rows");
+    /// assert_eq!(met.describe(), "criterion 2 met, by tests/store.rs::rows, shown by rows.cast");
+    /// let attached = Edited::Attached { name: "shot.png".to_string(), size: 2048, replaced: false };
+    /// assert_eq!(attached.describe(), "attached shot.png (2 KiB)");
     /// let keys = Edited::Keys { keys: vec!["needs".to_string(), "title".to_string()] };
     /// assert_eq!(keys.describe(), "edited needs, title");
     /// let branched = Edited::Branched { from: None, to: Some("dev".to_string()) };
@@ -311,6 +332,7 @@ impl Edited {
                 from,
                 to,
                 test,
+                evidence,
                 ..
             } => {
                 // its mark if that changed, then the test it names now if that did
@@ -325,6 +347,11 @@ impl Edited {
                         false => " checked by ",
                     });
                     said.push_str(test);
+                }
+                // and the attachments that show it now, if those changed
+                if !evidence.is_empty() {
+                    said.push_str(", shown by ");
+                    said.push_str(&evidence.join(", "));
                 }
                 said
             }
@@ -374,6 +401,19 @@ impl Edited {
                     None => format!("names no docs, not {}", side(from)),
                 }
             }
+            Edited::Attached {
+                name,
+                size,
+                replaced,
+            } => {
+                // attached, or in another's place, and how big, in KiB rounded up
+                let kib = size.div_ceil(1024);
+                match replaced {
+                    true => format!("replaced attachment {name} ({kib} KiB)"),
+                    false => format!("attached {name} ({kib} KiB)"),
+                }
+            }
+            Edited::Detached { name } => format!("removed attachment {name}"),
             Edited::Relisted { from, to } => format!("moved from plan `{from}` to `{to}`"),
             Edited::Other => "an edit this reef can't read".to_string(),
         }
@@ -668,6 +708,7 @@ mod tests {
                     from: Some(Met::Unmet),
                     to: Some(Met::Met),
                     test: None,
+                    evidence: Vec::new(),
                 },
                 Edited::Queued {
                     node: "reef/central/C50".parse().unwrap(),
@@ -877,8 +918,23 @@ mod tests {
                 from: Some(Met::Met),
                 to: Some(Met::Met),
                 test: Some("tests/a.rs::b".to_string()),
+                evidence: Vec::new(),
             }),
             "criterion 4 checked by tests/a.rs::b"
+        );
+        assert_eq!(
+            told(Edited::Attached {
+                name: "run.cast".to_string(),
+                size: 3000,
+                replaced: true,
+            }),
+            "replaced attachment run.cast (3 KiB)"
+        );
+        assert_eq!(
+            told(Edited::Detached {
+                name: "shot.png".to_string()
+            }),
+            "removed attachment shot.png"
         );
         assert_eq!(told(Edited::Text), "edited the text");
         assert_eq!(

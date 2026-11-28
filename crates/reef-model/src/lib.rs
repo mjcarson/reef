@@ -5,6 +5,7 @@
 //! (`chapters`).
 
 pub mod accept;
+pub mod attachment;
 pub mod chapters;
 pub mod graph;
 pub mod name;
@@ -16,6 +17,10 @@ pub mod spec;
 pub mod view;
 
 pub use accept::{AccChart, Criterion, Kind, Met, Resolved};
+pub use attachment::{
+    ATTACH_SCHEME, ATTACHMENT_MAX, ATTACHMENT_NAME_MAX, AttachmentError, AttachmentKind,
+    attachment_link, check_attachment, check_attachment_name,
+};
 pub use chapters::{Book, BookFrom, BookItem, Chapter, ChapterText, Run};
 pub use graph::{Diagnostic, EdgeKind, Graph, Link, Node, PerfDoc, Unmet};
 pub use name::{NameError, NodeName, PlanName};

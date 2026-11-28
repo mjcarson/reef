@@ -127,6 +127,7 @@ pub fn section(g: &Graph, i: usize, f: &Filter) -> String {
         if !meta.is_empty() {
             let _ = write!(body, r#"<div class="reef-acc-meta">{meta}</div>"#);
         }
+        body.push_str(&evidence(crit));
         if r.chart.is_some() {
             body.push_str(&perf::chart(g, i, &ChartRef::Accept(c), &ChartView::default()));
         }
@@ -193,6 +194,47 @@ pub fn pill_text(k: Kind, met: usize, total: usize) -> String {
 /// A pill's tooltip: `unit tests: 2 of 3 met`.
 pub fn pill_title(k: Kind, met: usize, total: usize) -> String {
     format!("{}: {met} of {total} met", plural_label(k))
+}
+
+/// The evidence a criterion names, as markup: each screenshot a thumbnail that opens it whole,
+/// and each cast a place its player is mounted in (C133). Empty when it names none.
+///
+/// The payload names each piece of evidence by the URL it is served at, its name the URL's last
+/// part, whose extension says what it is.
+///
+/// # Arguments
+///
+/// * `crit` - The criterion, as the payload carries it
+pub fn evidence(crit: &reef_model::Criterion) -> String {
+    if crit.evidence.is_empty() {
+        return String::new();
+    }
+    format!(r#"<div class="reef-evidence">{}</div>"#, evidence_items(crit))
+}
+
+/// The evidence a criterion names, as the markup inside its `div.reef-evidence`: each
+/// screenshot a thumbnail that opens it whole, and each cast a place its player is mounted in
+///
+/// # Arguments
+///
+/// * `crit` - The criterion, as the payload carries it
+pub fn evidence_items(crit: &reef_model::Criterion) -> String {
+    let mut out = String::new();
+    for url in &crit.evidence {
+        // the attachment's name, which says its kind
+        let name = url.rsplit('/').next().unwrap_or(url);
+        let is_cast = reef_model::AttachmentKind::of_name(name).is_some_and(|kind| !kind.is_image());
+        let (url, name) = (esc(url), esc(name));
+        if is_cast {
+            let _ = write!(out, r#"<span class="reef-cast" data-cast="{url}" title="{name}"></span>"#);
+        } else {
+            let _ = write!(
+                out,
+                r#"<a class="reef-evidence-shot" href="{url}" target="_blank" rel="noopener"><img src="{url}" alt="{name}" loading="lazy"></a>"#
+            );
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -291,5 +333,19 @@ mod tests {
         assert!(perf::plot_area(&g, i, &r, &ChartView::default()).is_some());
         let s = section(&g, i, &Filter::default());
         assert!(s.contains(r#"data-goto="o""#), "a borrowed metric links its node: {s}");
+    }
+
+    #[test]
+    fn evidence_draws_each_screenshot_and_cast() {
+        // none is nothing
+        assert_eq!(evidence(&Criterion::default()), "");
+        // a screenshot opens whole, and a cast is a place for its player, each by its URL
+        let crit = Criterion {
+            evidence: vec!["/api/v1/x/attachments/C1/shot.png".into(), "../attachments/C1/run.cast".into()],
+            ..Criterion::default()
+        };
+        let html = evidence(&crit);
+        assert!(html.contains(r#"<img src="/api/v1/x/attachments/C1/shot.png" alt="shot.png" loading="lazy">"#), "{html}");
+        assert!(html.contains(r#"<span class="reef-cast" data-cast="../attachments/C1/run.cast" title="run.cast"></span>"#), "{html}");
     }
 }

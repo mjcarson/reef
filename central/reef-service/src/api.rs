@@ -33,6 +33,11 @@
 //! | `GET …/plans/{plan}/pages` | `pages` | its own pages: [`PageListing`] |
 //! | `POST …/plans/{plan}/pages` | `edit_page` | [`PageEdited`]: 200, 409 if stale, 422 if refused |
 //! | `GET …/plans/{plan}/pages/{*path}` | `page` | the [`StoredPage`], or 404 |
+//! | `GET …/plans/{plan}/attachments` | `plan_attachments` | every [`Attachment`](reef_api::Attachment) of its nodes: an [`AttachmentListing`] |
+//! | `GET …/plans/{plan}/attachments/{id}` | `attachments` | the node's [`AttachmentListing`] |
+//! | `GET …/plans/{plan}/attachments/{id}/{name}` | `attachment` | its bytes as their kind, 304 if its `ETag` matches, or 404 |
+//! | `PUT …/plans/{plan}/attachments/{id}/{name}` | `put_attachment` | [`Attached`]: 201, 200 if it replaced one, 400 for a bad name, 404 if the plan has no such node, 413 past the cap, 415 if its bytes aren't the kind its name says |
+//! | `DELETE …/plans/{plan}/attachments/{id}/{name}` | `remove_attachment` | [`Detached`]: 200, 404 if there is none, 422 if its node names it |
 //! | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | `page_history` | a page of the page's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}/work/{id}` | `work_of` | the node's [`WorkRecord`], or 404 |
 //! | `POST …/plans/{plan}/work/{id}` | `start_work` | [`Started`]: 200, 409 if stale, 422 if not in its plan |
@@ -87,6 +92,9 @@
 //! - **A whole plan, a page or a capture is a big body.** Those three routes take up to
 //!   [`WRITE_BODY_MAX`] bytes, since a plan's pages, or a node's diff, run past axum's default
 //!   of 2 MiB.
+//! - **An attachment is its bytes** (C133). Its put's body is the file itself, at most
+//!   [`ATTACHMENT_MAX`] bytes, and its get answers them as their kind, with its SHA-256 as its
+//!   `ETag`, to be checked again each time it is shown, and a policy that runs nothing.
 //! - **The change stream is server-sent events,** one a change, its event named by its kind and
 //!   its data the change as JSON. It is live only, and narrowed by `project` and `plan`.
 //! - **Every caller signs in.** [`serve`] wraps the router in [`auth::guard`](crate::auth::guard),
@@ -108,15 +116,17 @@
 //!   [`paths::CLIENT_HEADER`], its commit and that commit's time, so a client sees a newer build
 //!   on whatever it calls next. Its two routes answer anyone, signed in or not.
 
+use axum::body::Bytes;
 use axum::extract::{
     DefaultBodyLimit, FromRequest, FromRequestParts, Path as Segment, Query, Request, State,
 };
 use axum::http::request::Parts;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Change, Checked,
     Commented, Decision, DecisionsRecorded, EditLoop, ErrorCode, Fetched, FileDiff, IssuedToken,
@@ -131,7 +141,7 @@ use reef_api::{
     Build, DocsNamed, HistoryPage, HistoryQuery, MoveNodes, Moved, OpenRun, PasswordChange,
     PasswordChanged, PlanDocs, PlanSummary, RunReport, TestRun, TokenInfo, UserRemoved,
 };
-use reef_model::{Book, Diagnostic, NameError, Next, NodeName, Payload, PlanName};
+use reef_model::{AttachmentError, Book, Diagnostic, NameError, Next, NodeName, Payload, PlanName};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::convert::Infallible;
@@ -153,7 +163,9 @@ use crate::remote::{BadRemote, FetchFailed};
 use crate::service::{
     NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries,
 };
-use crate::store::{BadCursor, NotListed, NotRegistered, Pending, Unkeepable};
+use crate::store::{
+    BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, Pending, Unkeepable,
+};
 use crate::tls::{self, TlsListener};
 use crate::tree::NotFetched;
 
@@ -245,6 +257,15 @@ pub fn router<S: Serves>(serves: S) -> Router {
         )
         .route(paths::PAGE, get(page::<S>))
         .route(paths::PAGE_HISTORY, get(page_history::<S>))
+        .route(paths::PLAN_ATTACHMENTS, get(plan_attachments::<S>))
+        .route(paths::NODE_ATTACHMENTS, get(attachments::<S>))
+        .route(
+            paths::ATTACHMENT,
+            get(attachment::<S>)
+                .put(put_attachment::<S>)
+                .delete(remove_attachment::<S>)
+                .layer(DefaultBodyLimit::max(ATTACHMENT_MAX)),
+        )
         .route(paths::NODE_WORK, get(work_of::<S>).post(start_work::<S>))
         .route(
             paths::CAPTURES,
@@ -602,8 +623,17 @@ impl From<anyhow::Error> for Failure {
             || error.downcast_ref::<NoTestRun>().is_some()
             || error.downcast_ref::<NoUser>().is_some()
             || error.downcast_ref::<NotFetched>().is_some()
+            || error.downcast_ref::<NoNode>().is_some()
+            || error.downcast_ref::<NoAttachment>().is_some()
         {
             ErrorCode::NotFound
+        } else if let Some(refused) = error.downcast_ref::<AttachmentError>() {
+            // an attachment's name says what it breaks, its size or its kind
+            match refused {
+                AttachmentError::Name(_) => ErrorCode::BadName,
+                AttachmentError::TooLarge { .. } => ErrorCode::TooLarge,
+                AttachmentError::Kind { .. } => ErrorCode::Unsupported,
+            }
         } else if error.downcast_ref::<NameError>().is_some() {
             ErrorCode::BadName
         } else if error.downcast_ref::<Unkeepable>().is_some()
@@ -690,6 +720,37 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
     }
 }
 
+/// A request's body as its bytes, one past the route's limit refused as a `too-large` error
+struct Raw(Bytes);
+
+impl<S: Send + Sync> FromRequest<S> for Raw {
+    /// A body past the route's limit, or one that couldn't be read
+    type Rejection = Failure;
+
+    /// Reads the body whole
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - The request
+    /// * `state` - The router's state
+    async fn from_request(request: Request, state: &S) -> Result<Raw, Failure> {
+        // axum's own reading, under the route's limit, with its rejection said as an API error
+        match Bytes::from_request(request, state).await {
+            Ok(bytes) => Ok(Raw(bytes)),
+            Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+                Err(Failure::new(
+                    ErrorCode::TooLarge,
+                    format!(
+                        "the body is past the {} MiB an attachment may hold",
+                        ATTACHMENT_MAX >> 20
+                    ),
+                ))
+            }
+            Err(rejection) => Err(Failure::new(ErrorCode::BadRequest, rejection.body_text())),
+        }
+    }
+}
+
 /// A route's path segments, percent-decoded, refused as a `bad-request` error when they can't be
 struct Segments<T>(T);
 
@@ -772,6 +833,30 @@ impl NodeSegments {
     /// The node these segments name, refusing a name that breaks the rule
     fn name(self) -> Result<NodeName, Failure> {
         Ok(PlanName::new(self.project, self.plan)?.node(self.id)?)
+    }
+}
+
+/// The segments of a route to one of a node's attachments
+#[derive(Deserialize)]
+struct AttachmentSegments {
+    /// The project the node's plan belongs to
+    project: String,
+    /// The plan's name within its project
+    plan: String,
+    /// The node's id
+    id: String,
+    /// The attachment's name
+    name: String,
+}
+
+impl AttachmentSegments {
+    /// The node these segments name, refusing a name that breaks the rule, and the attachment's
+    /// name
+    fn name(self) -> Result<(NodeName, String), Failure> {
+        Ok((
+            PlanName::new(self.project, self.plan)?.node(self.id)?,
+            self.name,
+        ))
     }
 }
 
@@ -1640,6 +1725,144 @@ async fn edit_page<S: Serves>(
         PageEdited::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
     };
     Ok((status, Json(edited)))
+}
+
+/// Lists every attachment of a plan's nodes, by node in written order, then by name
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name
+#[instrument(name = "api::plan_attachments", skip_all, err(Debug))]
+async fn plan_attachments<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<PlanSegments>,
+) -> Result<Json<AttachmentListing>, Failure> {
+    let plan = segments.name()?;
+    let attachments = serves.service().plan_attachments(&plan).await?;
+    Ok(Json(AttachmentListing { attachments }))
+}
+
+/// Lists one node's attachments, by name
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The node's plan and id
+#[instrument(name = "api::attachments", skip_all, err(Debug))]
+async fn attachments<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<NodeSegments>,
+) -> Result<Json<AttachmentListing>, Failure> {
+    let node = segments.name()?;
+    let attachments = serves.service().attachments(&node).await?;
+    Ok(Json(AttachmentListing { attachments }))
+}
+
+/// Answers one of a node's attachments as its bytes, of their kind
+///
+/// Its `ETag` is its SHA-256, so a browser that shows it again asks with `If-None-Match` and is
+/// answered 304 while it is unchanged. It is served to be shown, never run: `nosniff`, and a
+/// policy that loads nothing of its own.
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The node's plan and id, and the attachment's name
+/// * `headers` - The request's headers, whose `If-None-Match` may name the bytes it has
+#[instrument(name = "api::attachment", skip_all, err(Debug))]
+async fn attachment<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<AttachmentSegments>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let (node, name) = segments.name()?;
+    // the attachment, or a 404 naming it
+    let Some((attachment, bytes)) = serves.service().attachment(&node, &name).await? else {
+        let missing = NoAttachment { node, name };
+        return Err(Failure::new(ErrorCode::NotFound, missing.to_string()));
+    };
+    // its bytes, named by their hash, checked again each time they are shown
+    let etag = HeaderValue::from_str(&format!("\"{}\"", attachment.sha256))
+        .map_err(|error| Failure::new(ErrorCode::Internal, error.to_string()))?;
+    let kept = [
+        (header::ETAG, etag.clone()),
+        (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+    ];
+    // a browser that has these bytes already is told so
+    let matched = headers
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|asked| asked.as_bytes() == etag.as_bytes());
+    if matched {
+        return Ok((StatusCode::NOT_MODIFIED, kept).into_response());
+    }
+    let shown = [
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(attachment.kind.content_type()),
+        ),
+        (
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; sandbox"),
+        ),
+    ];
+    Ok((kept, shown, bytes).into_response())
+}
+
+/// Attaches a body's bytes to a node under a name: 201 if new, 200 if it replaced one
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the write names as its author
+/// * `segments` - The node's plan and id, and the attachment's name
+/// * `body` - The attachment's bytes
+#[instrument(name = "api::put_attachment", skip_all, err(Debug))]
+async fn put_attachment<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<AttachmentSegments>,
+    Raw(body): Raw,
+) -> Result<(StatusCode, Json<Attached>), Failure> {
+    let (node, name) = segments.name()?;
+    let attached = serves
+        .service()
+        .put_attachment(&node, &name, &body, &caller.author())
+        .await?;
+    let status = match attached.replaced {
+        true => StatusCode::OK,
+        false => StatusCode::CREATED,
+    };
+    Ok((status, Json(attached)))
+}
+
+/// Removes one of a node's attachments: 200, or 422 if its node names it
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the write names as its author
+/// * `segments` - The node's plan and id, and the attachment's name
+#[instrument(name = "api::remove_attachment", skip_all, err(Debug))]
+async fn remove_attachment<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<AttachmentSegments>,
+) -> Result<(StatusCode, Json<Detached>), Failure> {
+    let (node, name) = segments.name()?;
+    let detached = serves
+        .service()
+        .remove_attachment(&node, &name, &caller.author())
+        .await?;
+    let status = match detached {
+        Detached::Removed => StatusCode::OK,
+        Detached::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    Ok((status, Json(detached)))
 }
 
 /// Gets one of a plan's own pages, at the version an edit of it names

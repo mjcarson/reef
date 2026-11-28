@@ -23,5 +23,18 @@ Requires=reef-shoal.service
 After=reef-shoal.service
 ```
 
+The example binds reef's `Attachments` bucket, where a node's screenshots and casts are kept, to
+a pool of its own. Keep that in your config: shoal refuses to start with a bucket bound to no
+pool, and `reef-shoal` says so first. With no devices, the pool keeps each object inline in the
+bucket's rows, so its `inline` must hold reef's 8 MiB cap:
+
+```yaml
+storage:
+  pools:
+    attachments: {class: ssd, redundancy: {replicas: 1}, inline: 8MiB}
+  buckets:
+    Attachments: {pool: attachments}
+```
+
 With an external node, `[shoal]`'s `data`, `cores` and `memory` are ignored, since shoal.yml
 sets them. `reef-serve recover` then runs while the service does.

@@ -82,6 +82,16 @@ mod web {
         el.closest(sel).ok().flatten()
     }
 
+    /// Mounts asciinema's player in each place for a cast under an element that has none yet
+    /// (C133)
+    ///
+    /// # Arguments
+    ///
+    /// * `el` - Where the casts are, such as the sidebar
+    pub fn mount_casts(el: &El) {
+        reef_draw::web::cast::mount_all(el);
+    }
+
     /// The first element under one that a selector matches
     ///
     /// # Arguments
@@ -502,6 +512,9 @@ mod server {
     pub fn closest(_el: &El, _sel: &str) -> Option<El> {
         None
     }
+
+    /// No cast plays on the server
+    pub fn mount_casts(_el: &El) {}
 
     /// No element has children on the server
     pub fn query(_el: &El, _sel: &str) -> Option<El> {

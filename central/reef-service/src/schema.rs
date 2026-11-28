@@ -2,7 +2,8 @@
 //! its nodes' work records, each node's captured revisions and their files, each plan's
 //! comments, the terminal loops, the users and the tokens they sign in with, the git remotes
 //! projects were registered by, who made each edit of a node, a page or a queue, the branch
-//! each plan follows, and each plan's activity
+//! each plan follows, each plan's activity and docs, and each node's attachments, whose bytes
+//! sit in a bucket of their own
 //!
 //! Shoal on its `ScanSupport` branch has no client table scans, so everything reef lists sits in
 //! a partition whose key it already knows. All projects share one constant partition, a project's
@@ -25,9 +26,10 @@ use deepsize2::DeepSizeOf;
 use rkyv::{Archive, Deserialize, Serialize};
 use shoal::{ShoalProjection, ShoalSortedTable};
 
-// a client schema reads its tables' types for their names alone, so only the engine imports them
+// a client schema reads its tables' and buckets' types for their names alone, so only the engine
+// imports them
 #[cfg(feature = "embedded")]
-use shoal::{FileSystem, PersistentSortedTable};
+use shoal::{Bucket, FileSystem, PersistentSortedTable};
 
 /// The one partition every project is listed in
 pub const PROJECTS: &str = "projects";
@@ -619,6 +621,42 @@ pub struct PlanDocsRow {
     pub record: String,
 }
 
+/// One of a node's attachments: a screenshot or cast kept with it (C133)
+///
+/// A node's attachments share its partition, keyed by project and `plan/id` as its revisions
+/// are and sorted by name, so they are listed by reading one partition. The bytes are an object
+/// in the [`Attachments`] bucket, which the record names by its path, and the row is written
+/// after the object, so an attachment that lists has its bytes. A put of a name already kept
+/// writes over the version read, and a removal deletes over it. Its record is one JSON field, so
+/// what it keeps can change without changing this table.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct AttachmentRow {
+    /// The project the node's plan belongs to
+    #[shoal(partition)]
+    pub project: String,
+    /// The node's name within its project, `plan/id`
+    #[shoal(partition)]
+    pub node: String,
+    /// The attachment's name, which sorts the partition
+    #[shoal(sort)]
+    pub name: String,
+    /// Bumped by every write of this row, so a later write can name the one it read
+    #[shoal(filter)]
+    pub version: u64,
+    /// The attachment as JSON: its kind, size, SHA-256, object, author and when
+    pub record: String,
+}
+
+/// Names the bucket attachments' bytes are kept in (C133)
+///
+/// A marker, whose name is the bucket's: a shoal node binds `Attachments` to a pool, which the
+/// in-process pool does itself ([`crate::pool::shoal_conf`]).
+pub struct Attachments;
+
 /// reef's database
 ///
 /// With `embedded` this is the full schema, which also generates the client. Without it only the
@@ -664,6 +702,10 @@ pub struct Reef {
     pub activity: PersistentSortedTable<ActivityRow, FileSystem>,
     /// Each project's plans' docs, by plan
     pub plan_docs: PersistentSortedTable<PlanDocsRow, FileSystem>,
+    /// Each node's attachments, by name
+    pub attachments: PersistentSortedTable<AttachmentRow, FileSystem>,
+    /// The attachments' bytes, an object each
+    pub attachment_bytes: Bucket<Attachments>,
 }
 
 #[cfg(test)]
@@ -672,7 +714,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 14478251474438974043;
+    const SCHEMA_ID: u64 = 12424145776316150985;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -694,6 +736,9 @@ mod tests {
         ("PlanBranchRow", 17338340728770613526),
         ("ActivityRow", 13988560892749056052),
         ("PlanDocsRow", 12682439399945079619),
+        ("AttachmentRow", 1576542841664471190),
+        ("AttachmentsObjectMeta", 17679393055863842051),
+        ("AttachmentsStripeMeta", 12927408313280496807),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

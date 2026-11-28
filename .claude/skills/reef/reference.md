@@ -35,6 +35,9 @@ nodes:                         # a new group's members, each put as a node of it
 - A node's body is the markdown `reef node get <ID> --md` prints after its frontmatter. A put
   of YAML keeps it, and a put of that file writes it. Its links lead from the repo's root, and
   `node:<ID>` links a node.
+- A node's markdown, its body and description among it, draws one of its attachments as
+  `![alt](attach:<name>)`: a PNG or JPEG drawn inline, or an asciinema cast played in place. A
+  name the node has no attachment of is a problem, so attach it first. A page can't name one.
 - Quote YAML strings that contain `:`, `#`, or start with a symbol.
 - Unknown keys (e.g. `tags:`) are ignored.
 
@@ -72,6 +75,8 @@ acceptance:
     node: O151                                        # whose metric (default: this node's)
     at-least: 6000                                    # or at-most; checked against the metric's after median
   - perf: { text: Every metric's change, chart: change }   # a whole chart: change | pair
+  - feature: A cast plays beside its criterion
+    evidence: [sidebar.png, run.cast]                 # the node's attachments that show it met
 ```
 
 - Kinds: `unit` (`unit-test`), `integration` (`integration-test`, `e2e`), `performance`
@@ -82,7 +87,10 @@ acceptance:
   `metric`; `metric` and `chart` don't go together.
 - Met or not: `status` if given; otherwise a performance criterion with a target is met when
   its metric's `after` median (every `after` point, for a sweep) is within it.
-- `accept` sets one by its number, from 1 in this order, with its `test`.
+- `evidence` names attachments of the node, one or a list: screenshots (`.png`, `.jpg`) and
+  asciinema casts (`.cast`), at most 8 MiB each, which the sidebar draws under the criterion.
+- `accept` sets one by its number, from 1 in this order, with its `test`, and its `attach`
+  attaches files and names them in its `evidence`.
 
 ## performance
 
@@ -141,7 +149,8 @@ carrying the message, and writes nothing.
 | `mcp__reef__check` | reads | `plan` | `reef check` |
 | `mcp__reef__put` | writes | `yaml` | `reef node put <FILE>` |
 | `mcp__reef__status` | writes | `id`, `status` | `reef status <ID> <STATUS>` |
-| `mcp__reef__accept` | writes | `id`, `criterion`, `status`, `test` | `reef accept <ID> <N> met --test <TEST>` |
+| `mcp__reef__accept` | writes | `id`, `criterion`, `status`, `test`; `attach`, files from the repo's root shown as its evidence | `reef accept <ID> <N> met --test <TEST> --attach <FILE>` |
+| `mcp__reef__attach` | writes | `id`, `file`, the path from the repo's root; `name` | `reef attachment put <ID> <FILE>` |
 | `mcp__reef__comments` | reads | `id`, else the plan's; `all` for resolved ones too | `reef comment ls` |
 | `mcp__reef__reply` | writes, as Claude | `thread`, `body` | `reef comment reply <N> <TEXT>` |
 | `mcp__reef__resolve` | writes, as Claude | `thread`, `reply` | `reef comment resolve <N> --reply <TEXT>` |
@@ -166,6 +175,11 @@ reef node move C38 C39 --to side     # move nodes, a subtree of needs or a group
 reef status C38 in-progress          # todo | in-progress | done | blocked
 reef accept C38                      # its criteria, numbered from 1
 reef accept C38 2 met --test tests/skill.rs::writes_twice   # met | unmet | todo
+reef accept C38 3 met --attach shots/c38.png   # attached, and named in the criterion's evidence
+reef attachment put C38 run.cast     # attach a screenshot or cast; `![alt](attach:run.cast)` draws it
+reef attachment ls C38               # a node's attachments, each with its kind and size
+reef attachment get C38 run.cast -o run.cast   # an attachment's bytes, to a file
+reef attachment rm C38 run.cast      # remove one its node's text and evidence no longer name
 reef check                           # the plan's problems, exit 1 on any
 reef start C38                       # record the node's start in this checkout, and mark it in progress
 reef work                            # the node this worktree is on, and what it started from

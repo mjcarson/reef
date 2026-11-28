@@ -11,6 +11,48 @@ use std::collections::HashSet;
 /// book's root, so a body is rendered once however many pages show it.
 pub const ROOT: &str = "reef-root:/";
 
+/// Where a node's attachments start once rendered, each as `<id>/<name>` (C133)
+///
+/// The service replaces it with the route the plan's attachments are served under, and a book's
+/// page with its way back to the book's `attachments/` folder, which export writes them into.
+pub const ATTACHED: &str = "reef-attached:/";
+
+/// The URL a node's attachment is rendered as, under [`ATTACHED`]
+///
+/// # Arguments
+///
+/// * `node` - The node's id
+/// * `name` - The attachment's name
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::markdown::attachment_url;
+///
+/// assert_eq!(attachment_url("Item 346", "shot.png"), "reef-attached:/Item%20346/shot.png");
+/// ```
+pub fn attachment_url(node: &str, name: &str) -> String {
+    format!("{ATTACHED}{}/{}", paths::encode_segment(node), paths::encode_segment(name))
+}
+
+/// The HTML a cast is drawn as before a viewer mounts its player in place: an empty block that
+/// names the cast's URL, and its alt text as its title
+///
+/// A `span` rather than a `div`, so it can sit in the paragraph an image does; reef.css draws it
+/// as a block.
+///
+/// # Arguments
+///
+/// * `url` - Where the cast is served
+/// * `alt` - Its alt text, or the empty string
+pub fn cast_html(url: &str, alt: &str) -> String {
+    format!(
+        "<span class=\"reef-cast\" data-cast=\"{}\" title=\"{}\"></span>",
+        paths::escape(url),
+        paths::escape(alt)
+    )
+}
+
 /// The markdown extensions mdbook turns on, so reef parses a doc the way mdbook renders it
 pub fn md_options() -> Options {
     Options::ENABLE_TABLES
@@ -121,10 +163,50 @@ pub fn render_body(md: &str, source: &str, title: &str) -> String {
 /// * `title` - A title a first heading may repeat
 /// * `drop_struck` - Whether to leave struck-through text out
 pub fn render(md: &str, source: &str, title: Option<&str>, drop_struck: bool) -> String {
+    render_in(md, source, None, title, drop_struck)
+}
+
+/// Render markdown a node wrote for the sidebar, as [`render`] does, with each `attach:` link
+/// naming one of that node's attachments (C133)
+///
+/// An image of an attachment draws it, a cast's image draws a place for its player, and a link
+/// to one leads to its bytes.
+///
+/// # Arguments
+///
+/// * `md` - The markdown to render
+/// * `source` - The path its links are written relative to
+/// * `node` - The id of the node that wrote it
+/// * `title` - A title a first heading may repeat
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::markdown::render_node;
+///
+/// let html = render_node("![now](attach:shot.png) and ![a run](attach:run.cast)", "", "C133", None);
+/// assert!(html.contains("<img src=\"reef-attached:/C133/shot.png\" alt=\"now\" />"));
+/// assert!(html.contains("<span class=\"reef-cast\" data-cast=\"reef-attached:/C133/run.cast\" title=\"a run\"></span>"));
+/// ```
+pub fn render_node(md: &str, source: &str, node: &str, title: Option<&str>) -> String {
+    render_in(md, source, Some(node), title, false)
+}
+
+/// Render markdown for the sidebar: the work of [`render`] and [`render_node`]
+///
+/// # Arguments
+///
+/// * `md` - The markdown to render
+/// * `source` - The path its links are written relative to
+/// * `node` - The id of the node that wrote it, whose attachments `attach:` names, if a node did
+/// * `title` - A title a first heading may repeat
+/// * `drop_struck` - Whether to leave struck-through text out
+fn render_in(md: &str, source: &str, node: Option<&str>, title: Option<&str>, drop_struck: bool) -> String {
     let title = title.unwrap_or("\u{0}");
     let mut struck = 0usize;
     let mut events = Vec::new();
     let mut links = Links::new(source);
+    links.node = node;
     let mut skip_fence = false;
     let mut first_heading: Option<Vec<Event<'_>>> = None;
     let mut seen_block = false;
@@ -276,8 +358,12 @@ fn safe_link(dest: &str) -> bool {
 struct Links<'s> {
     /// The path the links are written relative to
     source: &'s str,
+    /// The node that wrote the markdown, whose attachments `attach:` names, if a node did
+    node: Option<&'s str>,
     /// Whether each link still open names a node, so it is closed as it was opened
     open: Vec<bool>,
+    /// The cast whose image is being read: its URL, and its alt text so far
+    cast: Option<(String, String)>,
 }
 
 impl<'s> Links<'s> {
@@ -287,7 +373,23 @@ impl<'s> Links<'s> {
     ///
     /// * `source` - The path the links are written relative to
     fn new(source: &'s str) -> Self {
-        Links { source, open: Vec::new() }
+        Links { source, node: None, open: Vec::new(), cast: None }
+    }
+
+    /// The URL an `attach:` link leads to, if it names an attachment and a node wrote it
+    ///
+    /// # Arguments
+    ///
+    /// * `link_type` - How the link was written
+    /// * `dest` - The link as written
+    fn attached<'d>(&self, link_type: LinkType, dest: &'d str) -> Option<(String, &'d str)> {
+        // an autolink names a URL, never an attachment
+        if matches!(link_type, LinkType::Autolink | LinkType::Email) {
+            return None;
+        }
+        let node = self.node?;
+        let name = reef_model::attachment_link(dest)?;
+        Some((attachment_url(node, name), name))
     }
 
     /// An event as the viewer shows it: a link or image led where it did from its file, and a
@@ -300,7 +402,37 @@ impl<'s> Links<'s> {
     ///
     /// * `ev` - The event as parsed
     fn event<'a>(&mut self, ev: Event<'a>) -> Event<'a> {
+        // a cast's image is read whole, its alt text kept, and drawn as its player's place
+        if let Some((url, alt)) = &mut self.cast {
+            return match ev {
+                Event::End(TagEnd::Image) => {
+                    let html = cast_html(url, alt.trim());
+                    self.cast = None;
+                    Event::InlineHtml(CowStr::from(html))
+                }
+                Event::Text(text) | Event::Code(text) => {
+                    alt.push_str(&text);
+                    Event::InlineHtml(CowStr::Borrowed(""))
+                }
+                _ => Event::InlineHtml(CowStr::Borrowed("")),
+            };
+        }
         match ev {
+            // a link naming one of the node's attachments leads to its bytes
+            Event::Start(Tag::Link { link_type, dest_url, title, id }) if self.attached(link_type, &dest_url).is_some() => {
+                let (url, _) = self.attached(link_type, &dest_url).expect("checked just above");
+                self.open.push(false);
+                Event::Start(Tag::Link { link_type, dest_url: CowStr::from(url), title, id })
+            }
+            // an image of one draws it, and a cast's draws a place for its player
+            Event::Start(Tag::Image { link_type, dest_url, title, id }) if self.attached(link_type, &dest_url).is_some() => {
+                let (url, name) = self.attached(link_type, &dest_url).expect("checked just above");
+                if reef_model::AttachmentKind::of_name(name).is_some_and(|kind| !kind.is_image()) {
+                    self.cast = Some((url, String::new()));
+                    return Event::InlineHtml(CowStr::Borrowed(""));
+                }
+                Event::Start(Tag::Image { link_type, dest_url: CowStr::from(url), title, id })
+            }
             Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
                 // a link naming a node, not an autolink's URL, opens as a link to its box
                 if !matches!(link_type, LinkType::Autolink | LinkType::Email)
@@ -744,6 +876,29 @@ mod tests {
         assert!(html.contains(r#"href="mailto:a@b.org""#), "{html}");
         assert!(html.contains(r#"href="src/a.rs#L3""#), "{html}");
         assert!(html.contains(r#"<a href="javascript:void 0" data-goto="C33">C33</a>"#), "{html}");
+    }
+
+    #[test]
+    fn a_nodes_attachments_draw_in_place() {
+        // an image of one is drawn from its URL, its alt text and title kept
+        let html = render_node("![the *canvas*](attach:shot.png \"now\")\n", "", "C 1", None);
+        assert!(html.contains(r#"<img src="reef-attached:/C%201/shot.png" alt="the canvas" title="now" />"#), "{html}");
+        // a cast's image is a place for its player, its alt text read whole as its title
+        let html = render_node("Run: ![`reef next`, *live*](attach:next.cast).\n", "", "C1", None);
+        assert_eq!(
+            html,
+            "<p>Run: <span class=\"reef-cast\" data-cast=\"reef-attached:/C1/next.cast\" title=\"reef next, live\"></span>.</p>\n"
+        );
+        // a link to one leads to its bytes, and an autolink is left as it was
+        let html = render_node("[the run](attach:next.cast) <https://a.org>\n", "", "C1", None);
+        assert!(html.contains(r#"<a href="reef-attached:/C1/next.cast">the run</a>"#), "{html}");
+        assert!(html.contains(r#"<a href="https://a.org">"#), "{html}");
+        // markdown no node wrote names no attachment, so it is left as written
+        let html = render("![x](attach:shot.png)\n", "", None, false);
+        assert!(html.contains(r#"src="attach:shot.png""#), "{html}");
+        // and text after a cast is drawn as it is
+        let html = render_node("![a](attach:a.cast) and **b**\n", "", "C1", None);
+        assert!(html.ends_with("</span> and <strong>b</strong></p>\n"), "{html}");
     }
 
     #[test]

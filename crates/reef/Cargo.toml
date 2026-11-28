@@ -45,3 +45,6 @@ tree-sitter-rust = "=0.24.2"
 rustix = { version = "1", features = ["pty", "termios", "process"] }
 # `reef test` ending by the signal that ended cargo, its default action put back first
 libc = "0.2"
+# an exported attachment's bytes compared with the file a book has by their SHA-256, as the
+# service names them, at the version both lockfiles resolve already
+sha2 = "0.11"
