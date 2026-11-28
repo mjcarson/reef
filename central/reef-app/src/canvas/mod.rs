@@ -4,7 +4,8 @@
 //! layout), the camera (pan and zoom), the search and the charts. Its state is Dioxus's, held by
 //! id: the open groups, the selection and the acceptance filter. A newer revision of the plan
 //! is drawn where the old one was, keeping all of it, and another plan remounts the canvas,
-//! which [`PlanPage`](crate::app::PlanPage) keys by the plan's name.
+//! which [`PlanPage`](crate::app::PlanPage) keys by the plan's name. On a plan's page the docs
+//! can take the diagram's place, or the sidebar's, as its [`Panes`] say (C124).
 
 mod diagram;
 pub mod dom;
@@ -15,6 +16,7 @@ pub use diagram::{Diagram, Drawing, Hit, Hits, Shown, use_hits};
 pub use menu::Menu;
 pub use toolbar::Chip;
 
+use crate::panes::{DocsSide, Main, MainDocs, Panes, Side};
 use crate::side::{DiffMode, Sidebar, Tab};
 use dioxus::prelude::*;
 use dom::{El, Measure};
@@ -126,12 +128,43 @@ pub struct View {
     pub diff_mode: Signal<DiffMode>,
     /// The node menu shown, if a right-click opened one
     pub menu: Signal<Option<Menu>>,
+    /// The plan page's panes, which can show its docs in the diagram's place or the sidebar's,
+    /// or none for a view in a chapter's text
+    pub panes: Option<Panes>,
+    /// A node to show once the diagram is drawn and fitted, as a link or the sidebar asked
+    asked: Signal<Option<String>>,
 }
 
 impl View {
     /// Whether the canvas is still mounted, for a timer that may outlive it
     fn alive(self) -> bool {
         self.name.try_peek().is_ok()
+    }
+
+    /// Whether the diagram shows, as it does but where the plan's docs fill the main area, read by
+    /// whoever draws it
+    pub fn board_shown(self) -> bool {
+        self.panes.is_none_or(|panes| panes.main() == Main::Graph)
+    }
+
+    /// Whether the diagram shows now, for an event or a timer, which draws nothing
+    fn board_now(self) -> bool {
+        self.panes
+            .is_none_or(|panes| panes.main_now() == Main::Graph)
+    }
+
+    /// Whether the sidebar shows, for a node selected or for the plan's docs, read by whoever
+    /// draws it
+    pub fn side_shown(self) -> bool {
+        self.selected.read().is_some() || self.panes.is_some_and(|panes| panes.side() == Side::Docs)
+    }
+
+    /// Whether the sidebar shows now, for an event or a timer, which draws nothing
+    fn side_now(self) -> bool {
+        self.selected.peek().is_some()
+            || self
+                .panes
+                .is_some_and(|panes| panes.side_now() == Side::Docs)
     }
 
     /// The plan drawn now, if one is
@@ -149,14 +182,15 @@ impl View {
         self.spec.peek().layout == Layout::Page
     }
 
-    /// The diagram's size on the page
+    /// The diagram's size on the page, or the stage's while the docs show in its place, since
+    /// the diagram's element is gone then
     fn stage_size(self) -> (f64, f64) {
-        let b = self
-            .svg
-            .peek()
-            .as_ref()
-            .map(dom::bounds)
-            .unwrap_or_default();
+        let el = if self.board_now() {
+            self.svg
+        } else {
+            self.stage
+        };
+        let b = el.peek().as_ref().map(dom::bounds).unwrap_or_default();
         (b.width.max(1.0), b.height.max(1.0))
     }
 
@@ -177,8 +211,8 @@ impl View {
     /// The part of the stage the sidebar leaves free
     fn free_width(self) -> f64 {
         let (w, _) = self.stage_size();
-        // the sidebar shows while a node is selected
-        if self.selected.peek().is_none() {
+        // the sidebar shows while a node is selected, or the docs are in it
+        if !self.side_now() {
             w
         } else {
             (w - self.side_width(w)).max(w * 0.3)
@@ -196,8 +230,11 @@ impl View {
         })
     }
 
-    /// Fits the whole plan in the free part of the stage
+    /// Fits the whole plan in the free part of the stage, while the diagram shows
     pub fn fit(mut self) {
+        if !self.board_now() {
+            return;
+        }
         let Some(d) = self.drawn() else { return };
         let (_, h) = self.stage_size();
         let w = self.free_width();
@@ -224,7 +261,13 @@ impl View {
     }
 
     /// The stage changed size: keeps what was in the middle there, or fits for the first time
+    ///
+    /// The docs in the diagram's place leave the camera be, and the diagram drawn again after them
+    /// finds the size it had, or keeps its middle if the window changed meanwhile.
     fn resized(mut self) {
+        if !self.board_now() {
+            return;
+        }
         let (w, h) = self.stage_size();
         let (pw, ph) = *self.seen.peek();
         if (w - pw).abs() < 1.0 && (h - ph).abs() < 1.0 {
@@ -329,16 +372,34 @@ impl View {
 
     /// Selects a node, or none
     ///
+    /// A node selected shows its tabs in the sidebar, in place of the plan's docs.
+    ///
     /// # Arguments
     ///
     /// * `id` - The node's id
     pub fn select(mut self, id: Option<String>) {
+        if id.is_some()
+            && let Some(panes) = self.panes
+        {
+            panes.set_side(Side::Node);
+        }
         if *self.selected.peek() != id {
             self.selected.set(id);
         }
     }
 
+    /// Closes the sidebar: the node selected is let go, and the docs in it close
+    pub fn close_side(self) {
+        if let Some(panes) = self.panes {
+            panes.set_side(Side::Node);
+        }
+        self.select(None);
+    }
+
     /// Shows a node: opens the groups hiding it, selects it and pans to it
+    ///
+    /// While the plan's docs fill the main area it is only selected, so the diagram's camera and
+    /// open groups stay as they were.
     ///
     /// # Arguments
     ///
@@ -347,6 +408,14 @@ impl View {
         let (Some(g), Some(d)) = (self.graph(), self.drawn()) else {
             return;
         };
+        // with the docs in its place, the diagram is left be
+        if !self.board_now() {
+            if g.index_of(id).is_some() {
+                self.results.set(false);
+                self.select(Some(id.to_string()));
+            }
+            return;
+        }
         let Some(node) = g.index_of(id) else { return };
         // a node hidden in a collapsed group opens it, up to the view's root
         if d.scene.own_item(node).is_none() {
@@ -364,6 +433,40 @@ impl View {
         self.results.set(false);
         self.select(Some(id.to_string()));
         self.center_on(node);
+    }
+
+    /// Shows a node in the diagram, bringing the diagram back first if the docs are in its place
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The node's id
+    pub fn show_in_diagram(mut self, id: &str) {
+        match self.panes {
+            // shown once the diagram is drawn again and has its size
+            Some(panes) if !self.board_now() => {
+                self.select(Some(id.to_string()));
+                self.asked.set(Some(id.to_string()));
+                panes.set_main(Main::Graph);
+            }
+            _ => self.goto(id),
+        }
+    }
+
+    /// Lets go of what the diagram had under the pointer, its menu and its search's results, as
+    /// the docs take its place
+    fn let_go(mut self) {
+        if self.hover.peek().is_some() {
+            self.hover.set(None);
+        }
+        if self.tip.peek().is_some() {
+            self.tip.set(None);
+        }
+        if self.menu.peek().is_some() {
+            self.menu.set(None);
+        }
+        if *self.results.peek() {
+            self.results.set(false);
+        }
     }
 
     /// Centres a node in the free part of the stage, and flashes the diagram
@@ -502,6 +605,8 @@ fn whole_plan() -> ViewSpec {
 /// * `changes` - How many changes to the plan have come, which the editor reads the node again on
 /// * `spec` - What a fence asks the view to show, or `None` for the whole plan filling the stage
 /// * `select` - A node to show once the plan is first drawn, as a link to it asks
+/// * `panes` - The plan page's panes, which show its docs in the diagram's place or the
+///   sidebar's, or `None` for a view in a chapter's text
 #[component]
 pub fn Canvas(
     project: String,
@@ -510,9 +615,10 @@ pub fn Canvas(
     changes: ReadSignal<u64>,
     #[props(default)] spec: Option<ViewSpec>,
     #[props(default)] select: Option<String>,
+    #[props(default)] panes: Option<Panes>,
 ) -> Element {
     let name = format!("{project}/{plan}");
-    let view = use_view(name.clone(), spec);
+    let mut view = use_view(name.clone(), spec, panes, select);
     // the plan's comment threads, which the toolbar counts and the sidebar shows
     let (threads_project, threads_plan) = (project.clone(), plan.clone());
     crate::side::threads::use_threads(
@@ -528,17 +634,26 @@ pub fn Canvas(
             view.resized();
         }
     });
-    // and once it is fitted, show the node a link asked for, if the plan has it
-    let mut shown_asked = use_signal(|| false);
+    // and once it is fitted, or drawn again after the docs were in its place, show the node a
+    // link or the sidebar asked for, if the plan has it
     use_effect(move || {
         let fitted = *view.fitted.read();
-        let Some(id) = select.as_deref() else { return };
-        if !fitted || *shown_asked.peek() {
+        let _ = view.svg.read();
+        let Some(id) = view.asked.read().clone() else {
+            return;
+        };
+        if !fitted || !view.board_now() {
             return;
         }
-        if view.graph().is_some_and(|g| g.index_of(id).is_some()) {
-            shown_asked.set(true);
-            view.goto(id);
+        if view.graph().is_some_and(|g| g.index_of(&id).is_some()) {
+            view.asked.set(None);
+            view.goto(&id);
+        }
+    });
+    // the docs taking the diagram's place let go of what it had under the pointer
+    use_effect(move || {
+        if !view.board_shown() {
+            view.let_go();
         }
     });
     // leaving full screen, or entering it, fits the view once the new size settles
@@ -551,8 +666,10 @@ pub fn Canvas(
             });
         }))
     });
-    // the drawing and the toolbar's state, a fence's view drawn at its height in the text
+    // the drawing and the toolbar's state, a fence's view drawn at its height in the text, and
+    // no toolbar while the docs are in the diagram's place
     let drawn = view.drawn();
+    let board = view.board_shown();
     let page = view.spec.read().layout == Layout::Page;
     let height = match page {
         true => None,
@@ -564,7 +681,7 @@ pub fn Canvas(
     let classes = format!(
         "reef{} reef-mounted reef-app-graph{}{}",
         if page { " reef-page" } else { "" },
-        if view.selected.read().is_some() {
+        if view.side_shown() {
             " reef-has-side"
         } else {
             ""
@@ -600,7 +717,9 @@ pub fn Canvas(
             "data-draws": draws,
             onmounted: move |event| mounted(view, &event.data()),
             onkeydown: move |event| keyed(view, event),
-            Toolbar { has_acc }
+            if board {
+                Toolbar { has_acc }
+            }
             Stage { changes, project: project.clone(), plan: plan.clone() }
             ChartTip {}
             NodeMenu { project: project.clone(), plan: plan.clone() }
@@ -620,7 +739,14 @@ pub fn Canvas(
 ///
 /// * `name` - The plan's name, `project/plan`
 /// * `spec` - What a fence asks the view to show, or `None` for the whole plan
-fn use_view(name: String, spec: Option<ViewSpec>) -> View {
+/// * `panes` - The plan page's panes, or `None` for a view in a chapter's text
+/// * `select` - A node to show once the plan is first drawn, as a link to it asks
+fn use_view(
+    name: String,
+    spec: Option<ViewSpec>,
+    panes: Option<Panes>,
+    select: Option<String>,
+) -> View {
     // the signals, each starting as a newly mounted view's does
     let name = use_signal(|| name);
     let plan = use_signal(|| None::<Plan>);
@@ -709,6 +835,8 @@ fn use_view(name: String, spec: Option<ViewSpec>) -> View {
         tab: use_signal(|| Tab::Details),
         menu: use_signal(|| None),
         diff_mode,
+        panes,
+        asked: use_signal(move || select),
     };
     use_context_provider(|| view);
     view
@@ -782,7 +910,9 @@ const FIELDS: &str = "input, textarea, select, [contenteditable]:not([contentedi
 
 /// The view's keys, while it has the focus: zoom, fit, full screen, search, and letting go
 ///
-/// A key typed in a field inside the view, such as the sidebar's comment box, is left to it.
+/// A key typed in a field inside the view, such as the sidebar's comment box, is left to it, and
+/// so is one pressed reading the plan's docs, or while they are in the diagram's place, but
+/// Escape.
 ///
 /// # Arguments
 ///
@@ -790,12 +920,26 @@ const FIELDS: &str = "input, textarea, select, [contenteditable]:not([contentedi
 /// * `event` - The key pressed
 fn keyed(view: View, event: KeyboardEvent) {
     // a key typed in a field is the field's, so the view's keys answer only outside one
-    if dom::target(&*event.data()).is_some_and(|el| dom::closest(&el, FIELDS).is_some()) {
+    let target = dom::target(&*event.data());
+    if target
+        .as_ref()
+        .is_some_and(|el| dom::closest(el, FIELDS).is_some())
+    {
         return;
     }
     // a key held with Ctrl, Cmd or Alt is the browser's
     let mods = event.modifiers();
     if mods.ctrl() || mods.meta() || mods.alt() {
+        return;
+    }
+    // a key pressed in the docs' text, outside a view of their own, is the page's, as is any
+    // while the docs fill the main area, but Escape, which closes what it always does
+    let reading = !view.board_now()
+        || target.as_ref().is_some_and(|el| {
+            dom::closest(el, ".reef-app-book").is_some()
+                && dom::closest(el, ".reef-app-fence").is_none()
+        });
+    if reading && event.key() != Key::Escape {
         return;
     }
     let handled = match event.key() {
@@ -825,11 +969,11 @@ fn keyed(view: View, event: KeyboardEvent) {
             _ => false,
         },
         Key::Escape => {
-            // an open menu closes first, and the selection goes after
+            // an open menu closes first, and the sidebar after, its docs or its node
             if view.menu.peek().is_some() {
                 view.close_menu();
             } else {
-                view.select(None);
+                view.close_side();
             }
             true
         }
@@ -841,7 +985,8 @@ fn keyed(view: View, event: KeyboardEvent) {
     }
 }
 
-/// The stage: the diagram, the sidebar and its edge, the legend and the scroll hint
+/// The stage: the diagram, or the plan's docs in its place, the sidebar and its edge, the legend
+/// and the scroll hint
 ///
 /// # Arguments
 ///
@@ -852,6 +997,27 @@ fn keyed(view: View, event: KeyboardEvent) {
 fn Stage(changes: ReadSignal<u64>, project: String, plan: String) -> Element {
     let view = use_context::<View>();
     let style = view.side_style();
+    // the diagram, or the docs in its place
+    let board = view.board_shown();
+    let main = match (board, view.panes) {
+        (false, Some(panes)) => rsx! {
+            MainDocs { panes, project: project.clone(), plan: plan.clone(), changes }
+        },
+        _ => rsx! {
+            Board {}
+        },
+    };
+    // the docs in the sidebar, or the selected node's tabs, or no sidebar
+    let side_docs = view.panes.filter(|panes| panes.side() == Side::Docs);
+    let side = match (side_docs, view.selected.read().clone()) {
+        (Some(panes), _) => rsx! {
+            DocsSide { panes, project: project.clone(), plan: plan.clone(), changes }
+        },
+        (None, Some(id)) => rsx! {
+            Sidebar { id, project: project.clone(), plan: plan.clone(), changes }
+        },
+        (None, None) => rsx! {},
+    };
     rsx! {
         div {
             class: "reef-stage",
@@ -860,17 +1026,17 @@ fn Stage(changes: ReadSignal<u64>, project: String, plan: String) -> Element {
                 let mut stage = view.stage;
                 stage.set(dom::mounted(&event.data()));
             },
-            Board {}
-            if let Some(id) = view.selected.read().clone() {
-                Sidebar { id, project: project.clone(), plan: plan.clone(), changes }
-            }
+            {main}
+            {side}
             Grip {}
-            Legend {}
-            div { class: if view.hint.read().is_some() { "reef-hint on" } else { "reef-hint" },
-                if view.page_mode() {
-                    "Scroll to zoom · drag to pan"
-                } else {
-                    "Ctrl + scroll to zoom · drag to pan"
+            if board {
+                Legend {}
+                div { class: if view.hint.read().is_some() { "reef-hint on" } else { "reef-hint" },
+                    if view.page_mode() {
+                        "Scroll to zoom · drag to pan"
+                    } else {
+                        "Ctrl + scroll to zoom · drag to pan"
+                    }
                 }
             }
         }

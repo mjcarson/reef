@@ -1,5 +1,5 @@
-//! The app's pages: the plan explorer, a plan's own page, its docs as a book, and the account
-//! page
+//! The app's pages: the plan explorer, a plan's own page, whose panes show its graph and its
+//! docs, its docs as a book on a page of their own, and the account page
 
 use crate::account::Account;
 use crate::calls::{self, ProjectPlans};
@@ -7,6 +7,7 @@ use crate::canvas::{Canvas, Keyed};
 use crate::docs::DocsPage;
 use crate::explorer::Explorer;
 use crate::live::use_changes;
+use crate::panes::{PaneSwitch, use_panes};
 use crate::queue::{QueuePanel, use_queue};
 use crate::session::{SessionPanel, SessionsButton, use_runners};
 use crate::sign_in::{CallFailed, SignedInAs};
@@ -309,6 +310,27 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-own-answer { margin: 0.15rem 0 0; font-style: italic; }
 .reef-app-ended > .reef-app-runners { margin-top: 0.3rem; opacity: 0.75; }
 .reef-app-pane-link { font-size: 0.9rem; }
+.reef-app-panes .reef-app-mode-pick { font-size: 0.85rem; padding: 0.15rem 0.65rem; }
+.reef-app-mode-pick:disabled { cursor: default; opacity: 0.55; }
+.reef-app-side-panes { display: inline-flex; margin: 0 0 0.5rem; }
+.reef-app-side-panes .reef-app-mode-pick { font-size: 0.8rem; }
+.reef-app-docs-main { position: absolute; inset: 0; display: flex; background: var(--bg); color: var(--fg); }
+.reef-has-side .reef-app-docs-main { right: var(--reef-side-w); }
+.reef-side.reef-app-side-docs { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.reef-app-side-head { flex: none; display: flex; align-items: flex-start; gap: 0.5rem; }
+.reef-app-side-head .reef-close { position: static; float: none; margin-left: auto; }
+.reef-app-side-docs > .reef-app-book { flex: 1; min-height: 0; }
+.reef-app-book.compact { flex-direction: column; }
+.reef-app-book-toc { flex: none; max-height: 45%; overflow-y: auto; border-bottom: 1px solid var(--line); font-size: 0.875rem; }
+.reef-app-book-toc > summary { cursor: pointer; padding: 0.2rem 0 0.4rem; color: var(--muted); }
+.reef-app-book.compact .reef-app-book-bar { width: auto; max-width: none; padding: 0 0 0.5rem; background: none; border-right: 0; }
+.reef-app-book.compact .reef-app-book-page { padding: 0 2px 24px; }
+.reef-side .reef-app-chapter { margin-top: 0.6em; }
+.reef-side .reef-app-book-main { font-size: 14px; }
+.reef-side .reef-app-book-main h1 { font-size: 1.6em; margin: 0.6em 0 0.4em; }
+.reef-side .reef-app-book-main h2 { font-size: 1.3em; margin: 2em 0 0.4em; }
+.reef-side .reef-app-book-main h3 { font-size: 1.1em; text-transform: none; letter-spacing: normal; color: inherit; margin: 1.8em 0 0.4em; }
+.reef-side .reef-app-book-main ul { padding-left: 1.6em; list-style: disc; }
 .reef-app-book { flex: 1; min-width: 0; display: flex; --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
 .reef-app-book-bar { flex: none; width: 300px; max-width: 40vw; overflow-y: auto; box-sizing: border-box; padding: 10px 15px; background: var(--panel); border-right: 1px solid var(--line); font-size: 0.875rem; }
 .reef-app-book-title { margin: 0.4em 0 0.6em; font-weight: 700; }
@@ -355,7 +377,7 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-book-next { margin-left: auto; text-align: right; }
 .reef-app-book-arrow { font-size: 2.2em; line-height: 1; }
 .reef-app-book-near { font-size: 0.9rem; overflow-wrap: anywhere; }
-@media (max-width: 40rem) { .reef-app-book-bar { display: none; } }
+@media (max-width: 40rem) { .reef-app-book > .reef-app-book-bar { display: none; } }
 "#;
 
 /// The app's pages, by path
@@ -563,7 +585,8 @@ fn BranchPicker(
 ///
 /// Its props are signals, so a route to another plan reads that plan again, and the canvas is
 /// keyed by the plan, so another plan starts it afresh. The queue is the project's, so it sits
-/// outside that key, and the canvas's sidebar reaches it through context.
+/// outside that key, and the canvas's sidebar reaches it through context. The bar's switches
+/// show the plan's docs in the diagram's place or the sidebar's, as its panes keep them.
 ///
 /// # Arguments
 ///
@@ -596,21 +619,17 @@ pub fn PlanPage(
     use_queue(project, plan);
     // and its runners, which the bar counts and the sessions panel shows
     use_runners(project);
+    // what its panes show, as the browser kept them for the plan
+    let panes = use_panes(project, plan, node);
     let (project_now, plan_now) = (project(), plan());
     // the node a link asked to show, if one did
     let select = Some(node()).filter(|id| !id.is_empty());
-    let docs = Route::DocsPage {
-        project: project_now.clone(),
-        plan: plan_now.clone(),
-        path: Vec::new(),
-        anchor: String::new(),
-    };
     rsx! {
         div { class: "reef-app-plan",
             header { class: "reef-app-bar",
                 Link { to: Route::Explorer {}, "← Plans" }
                 strong { class: "reef-app-plan-name", "{project}/{plan}" }
-                Link { class: "reef-app-pane-link", to: docs, "Docs" }
+                PaneSwitch { panes }
                 if let Some(Ok(listing)) = &*siblings.read() {
                     PlanSwitch { listing: listing.clone(), plan: plan_now.clone() }
                     BranchPicker { listing: listing.clone(), plan: plan_now.clone(), siblings }
@@ -633,6 +652,7 @@ pub fn PlanPage(
                             payload,
                             changes,
                             select,
+                            panes,
                         }
                     }
                 }

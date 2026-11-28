@@ -40,6 +40,27 @@ the pages and the JSON API alike.
   scrolls to its heading or its top, and one read again after a change stays where it was. The
   chapter bar is keyed by the open chapter, so sections folded by hand unfold again for the next
   one, as mdbook draws each page's bar afresh.
+- **Either pane of a plan's page shows the docs** (C124, `panes.rs`). `PlanPage` makes the plan's
+  `Panes`, what the main area shows (Graph or Docs), what the sidebar shows (Node or Docs) and
+  the chapter each has open, kept in local storage as JSON under `reef-app-panes:{plan}`
+  (`Kept`). They are read after hydration, and again for each plan the route moves to, since
+  the page isn't drawn afresh for it; a route naming a node opens the graph. `Panes` is the
+  plan's `Canvas`'s prop, not a context, so a fence's canvas never sees it, and `View` holds it.
+  Both docs panes are drawn inside that canvas's stage: `MainDocs` in the diagram's place, with
+  no toolbar or legend, and `DocsSide` as an `aside.reef-side`, so the sidebar's width and grip
+  serve either. The diagram unmounts while the docs show and its `View` stays, camera and open
+  groups with it. `resized` and `fit` wait for the diagram, and `stage_size` measures the stage
+  meanwhile, since the SVG element is gone. `goto` there only selects; **Show in diagram** brings
+  the diagram back and asks for the node, which the canvas shows once its SVG mounts and it is
+  fitted, as it does a node a route names. Selecting a node turns the sidebar to its tabs, and
+  its × or Escape closes the docs in it too. `DocsView` takes `on_open`, which a pane gives to
+  keep a chapter opened as its own: its links are router `Link`s with `onclick_only`, so a click
+  with a modifier still opens the chapter's own route in a tab. `compact` folds its chapter bar
+  into a `details` above the page, keyed by the open chapter so it closes for each one opened.
+  Clicks inside a view are told by `.reef-app-fence`, since inside the canvas every click is in
+  a `.reef`. Keys pressed in the docs' text, or while the docs fill the main area, are the
+  page's, but Escape. **Graph** on the docs' own route keeps the main area's choice as the graph
+  before it goes.
 - **The editor saves as `reef node put` does,** through `reef_api::puts_for`, at the version it
   read: another writer's change since comes back stale with the newer version, and a save that
   would add a problem comes back with check's messages.

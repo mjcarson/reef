@@ -1029,7 +1029,7 @@ def c101_semantic_changes(page):
         changes_of("S1 Change the scaler")
         fresh.wait_for_selector('.reef-app-ofile[data-path="src/scaler.rs"] .reef-app-group', timeout=10000)
         listed = {
-            "mode": fresh.evaluate("() => document.querySelector('.reef-app-mode-pick[aria-pressed=\"true\"]')?.dataset.mode"),
+            "mode": fresh.evaluate("() => document.querySelector('.reef-app-mode-pick[data-mode][aria-pressed=\"true\"]')?.dataset.mode"),
             "groups": outline_of(fresh, "src/scaler.rs"),
             "plain files": fresh.eval_on_selector_all(".reef-app-file-head", "hs => hs.map(h => h.dataset.path)"),
         }
@@ -1084,13 +1084,13 @@ def c101_semantic_changes(page):
         changes_of("S1 Change the scaler")
         fresh.wait_for_selector('.reef-app-file-head[data-path="src/scaler.rs"]', timeout=10000)
         classic["after another node"] = fresh.evaluate(
-            "() => document.querySelector('.reef-app-mode-pick[aria-pressed=\"true\"]')?.dataset.mode")
+            "() => document.querySelector('.reef-app-mode-pick[data-mode][aria-pressed=\"true\"]')?.dataset.mode")
         fresh.reload()
         wait_drawn(fresh)
         changes_of("S1 Change the scaler")
         fresh.wait_for_selector('.reef-app-file-head[data-path="src/scaler.rs"]', timeout=10000)
         classic["after a reload"] = fresh.evaluate(
-            "() => document.querySelector('.reef-app-mode-pick[aria-pressed=\"true\"]')?.dataset.mode")
+            "() => document.querySelector('.reef-app-mode-pick[data-mode][aria-pressed=\"true\"]')?.dataset.mode")
         classic["outlined after"] = fresh.locator(".reef-app-ofile").count()
         # and back to the semantic view
         diff_mode(fresh, "semantic")
@@ -2487,6 +2487,259 @@ def c123_a_chapter_has_its_route_and_follows_edits(page):
           {"first": first[:80], "again": again[:80], "fetched": fetched, "no reload": kept})
 
 
+# the plan page's own canvas and its diagram, past any view a chapter of its docs draws
+PLAN_VIEW = ".reef-app-stage > .reef.reef-page"
+PLAN_SVG = PLAN_VIEW + " > .reef-stage > .reef-svg"
+# each pane of the plan's page that can show its docs
+PANE_DOCS = {"main": ".reef-app-docs-main", "side": ".reef-app-side-docs"}
+
+
+def pane_heading(page, pane):
+    """The first heading of the chapter a pane of the plan's page shows, `main` or `side`, or None."""
+    return page.evaluate("(s) => document.querySelector(s)?.textContent.trim() ?? null",
+                         PANE_DOCS[pane] + " .reef-app-book-main h1")
+
+
+def wait_pane_heading(page, pane, heading, timeout=10000):
+    """Waits for a pane of the plan's page to show a chapter whose first heading is the one given."""
+    try:
+        page.wait_for_function("([s, h]) => document.querySelector(s)?.textContent.trim() === h",
+                               arg=[PANE_DOCS[pane] + " .reef-app-book-main h1", heading], timeout=timeout)
+    except Exception:
+        pass
+
+
+def plan_state(page):
+    """What the plan's page shows: its diagram's camera and boxes, whether its toolbar shows, each pane's chapter, the
+    sidebar's node, the node selected on the diagram, and each switch pressed."""
+    return page.evaluate("""([view, svg, main, side]) => {
+        const one = (s) => document.querySelector(s);
+        const text = (el) => el ? el.textContent.trim() : null;
+        return {
+            camera: one(svg + ' > .reef-viewport')?.getAttribute('transform') ?? null,
+            boxes: [...document.querySelectorAll(svg + ' .reef-node, ' + svg + ' .reef-group')]
+                .map(e => [e.getAttribute('class').split(' ').sort().join(' '), e.textContent]).sort(),
+            toolbar: !!one(view + ' > .reef-toolbar'),
+            main: text(one(main + ' .reef-app-book-main h1')),
+            side: text(one(side + ' .reef-app-book-main h1')),
+            node: text(one('.reef-side .reef-id')),
+            selected: text(one(svg + ' .reef-node.sel')),
+            pressed: Object.fromEntries([...document.querySelectorAll('[data-pane]')]
+                .map(b => [(b.closest('.reef-side') ? 'side ' : 'bar ') + b.dataset.pane,
+                           b.getAttribute('aria-pressed') + (b.disabled ? ' disabled' : '')])),
+        };
+    }""", [PLAN_VIEW, PLAN_SVG, PANE_DOCS["main"], PANE_DOCS["side"]])
+
+
+def wait_plan_drawn(page):
+    """Waits for the plan page's own diagram to hold boxes."""
+    page.wait_for_selector(PLAN_SVG + " .reef-node", timeout=20000)
+
+
+def c124_the_main_area_flips_to_the_docs_and_back(page):
+    """C124: the plan page's main area switches to its docs, with no toolbar or diagram, and back to the graph, its camera
+    and open groups as they were."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_drawn(page)
+    wait_plan_drawn(page)
+    # a camera and open groups of the reader's own: the group closed, then zoomed and panned
+    page.click(PLAN_VIEW + " button[data-act=collapse]")
+    page.wait_for_timeout(300)
+    box = page.locator(PLAN_SVG).bounding_box()
+    page.mouse.move(box["x"] + 80, box["y"] + 80)
+    page.mouse.wheel(0, -200)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 130, box["y"] + 110, steps=6)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    before = plan_state(page)
+    # Docs shows the book in the diagram's place, with no toolbar
+    page.click(".reef-app-bar [data-pane=docs]")
+    wait_pane_heading(page, "main", "The book")
+    docs = plan_state(page)
+    page.screenshot(path=str(SHOTS / "reef-app-docs-main.png"))
+    # and Graph brings the diagram back as it was left
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_plan_drawn(page)
+    page.wait_for_timeout(300)
+    after = plan_state(page)
+    check("C124 the main area shows the docs in the graph's place",
+          docs["main"] == "The book" and docs["camera"] is None and not docs["toolbar"]
+          and docs["pressed"].get("bar docs") == "true" and docs["pressed"].get("bar graph") == "false",
+          docs)
+    check("C124 back on the graph, its camera and open groups are as they were",
+          after["camera"] == before["camera"] and after["boxes"] == before["boxes"] and after["toolbar"]
+          and after["main"] is None and any("collapsed" in c for c, _ in after["boxes"]),
+          {"before": (before["camera"], before["boxes"]), "after": (after["camera"], after["boxes"])})
+
+
+def c124_the_sidebar_shows_the_docs(page):
+    """C124: the sidebar shows the plan's docs with no node selected, and with one, and switches back to the node's
+    tabs, while a node picked on the graph shows its tabs."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    # with nothing selected, the bar's toggle shows the docs in the sidebar, with no node to switch to
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    wait_pane_heading(page, "side", "The book")
+    bare = plan_state(page)
+    page.screenshot(path=str(SHOTS / "reef-app-docs-side.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(SHOTS / "reef-app-docs-side-dark.png"))
+    page.emulate_media(color_scheme="light")
+    # every group open, which fits the plan beside the sidebar, a box picked shows its node's tabs
+    page.click(PLAN_VIEW + " button[data-act=expand]")
+    page.wait_for_timeout(300)
+    page.locator(PLAN_SVG + " .reef-node", has_text="BK1 The first of the book").click()
+    page.wait_for_selector(".reef-side .reef-id", timeout=5000)
+    picked = plan_state(page)
+    # the sidebar's switch shows the docs with the node still selected, and goes back to its tabs
+    page.click(".reef-side [data-pane=docs]")
+    wait_pane_heading(page, "side", "The book")
+    beside = plan_state(page)
+    page.click(".reef-side [data-pane=node]")
+    page.wait_for_selector(".reef-side .reef-id", timeout=5000)
+    back = plan_state(page)
+    # and with the docs there again, another box picked on the graph shows its tabs
+    page.click(".reef-side [data-pane=docs]")
+    wait_pane_heading(page, "side", "The book")
+    page.locator(PLAN_SVG + " .reef-node", has_text="BK2 The second of the book").click()
+    try:
+        page.wait_for_function("() => document.querySelector('.reef-side .reef-id')?.textContent === 'BK2'",
+                               timeout=5000)
+    except Exception:
+        pass
+    flipped = plan_state(page)
+    page.click(".reef-side .reef-close")
+    page.wait_for_timeout(200)
+    closed = plan_state(page)
+    check("C124 the sidebar shows the docs with no node selected",
+          bare["side"] == "The book" and bare["node"] is None and bare["selected"] is None
+          and bare["pressed"].get("side node") == "false disabled" and bare["pressed"].get("bar side-docs") == "true",
+          bare)
+    check("C124 the sidebar shows the docs with a node selected, and switches back to its tabs",
+          picked["node"] == "BK1" and picked["side"] is None and picked["pressed"].get("bar side-docs") == "false"
+          and beside["side"] == "The book" and beside["node"] is None and "BK1" in (beside["selected"] or "")
+          and beside["pressed"].get("side node") == "false" and back["node"] == "BK1" and back["side"] is None,
+          {"picked": picked, "beside": beside, "back": back})
+    check("C124 a node picked on the graph shows its tabs in place of the docs, and the sidebar closes",
+          flipped["node"] == "BK2" and flipped["side"] is None and closed["node"] is None and closed["side"] is None
+          and not any(k.startswith("side ") for k in closed["pressed"]),
+          {"flipped": flipped, "closed": closed})
+
+
+def c124_a_node_link_opens_it_in_the_sidebar(page):
+    """C124: a node: link in the docs in either pane opens the node in the sidebar, and selects it on the graph where
+    the graph shows."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    # the docs in the main area, a chapter's link opens its chapter there, on the plan's own route
+    page.click(".reef-app-bar [data-pane=docs]")
+    wait_pane_heading(page, "main", "The book")
+    page.click(PANE_DOCS["main"] + " .reef-app-book-main a:has-text('the views')")
+    wait_pane_heading(page, "main", "Views")
+    views_url = page.url
+    # a link naming a node opens it in the sidebar, the docs staying in the main area
+    page.click(PANE_DOCS["main"] + " .reef-app-run a[data-goto=BK1]")
+    page.wait_for_selector(".reef-side .reef-id", timeout=5000)
+    page.wait_for_timeout(300)
+    in_main = plan_state(page)
+    page.screenshot(path=str(SHOTS / "reef-app-docs-main-node.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(SHOTS / "reef-app-docs-main-node-dark.png"))
+    page.emulate_media(color_scheme="light")
+    # the graph back, with nothing selected, and the docs in the sidebar at the same chapter
+    page.click(".reef-side .reef-close")
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_plan_drawn(page)
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    wait_pane_heading(page, "side", "The book")
+    page.click(PANE_DOCS["side"] + " .reef-app-book-main a:has-text('the views')")
+    wait_pane_heading(page, "side", "Views")
+    # there the link selects the node on the graph and shows its tabs
+    page.click(PANE_DOCS["side"] + " .reef-app-run a[data-goto=BK1]")
+    try:
+        page.wait_for_function("() => document.querySelector('.reef-side .reef-id')?.textContent === 'BK1'",
+                               timeout=5000)
+    except Exception:
+        pass
+    in_side = plan_state(page)
+    page.click(".reef-side .reef-close")
+    check("C124 a node: link in the main area's docs opens it in the sidebar, the docs staying",
+          views_url.endswith("/plans/check/book") and in_main["node"] == "BK1" and in_main["main"] == "Views"
+          and in_main["camera"] is None,
+          {"url": views_url, "state": in_main})
+    check("C124 a node: link in the sidebar's docs selects it on the graph and shows its tabs",
+          in_side["node"] == "BK1" and in_side["side"] is None and "BK1" in (in_side["selected"] or ""),
+          in_side)
+
+
+def c124_the_panes_are_kept_across_reloads(page):
+    """C124: each pane's choice and open chapter are kept across reloads, per plan, and the docs' own page's Graph link
+    opens the graph."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    # the views chapter in the main area, from its bar, whatever chapter an earlier check left open there
+    page.click(".reef-app-bar [data-pane=docs]")
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-bar a", timeout=10000)
+    page.locator(PANE_DOCS["main"] + " .reef-app-book-bar a", has_text="Views").first.click()
+    wait_pane_heading(page, "main", "Views")
+    # and the section's own page in the sidebar, from its folded bar
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    toc = PANE_DOCS["side"] + " .reef-app-book-toc"
+    page.wait_for_selector(toc, timeout=10000)
+    folded = page.locator(toc + "[open]").count()
+    page.click(toc + " > summary")
+    page.locator(toc + " .reef-app-book-bar a", has_text="Part one").first.click()
+    wait_pane_heading(page, "side", "Part one")
+    refolded = page.locator(toc + "[open]").count()
+    url = page.url
+    picked = plan_state(page)
+    # a reload shows both again
+    page.reload()
+    wait_pane_heading(page, "main", "Views")
+    wait_pane_heading(page, "side", "Part one")
+    reloaded = plan_state(page)
+    # another plan of the project, switched to, opens as its own were kept, on its graph
+    page.click(".reef-app-plan-switch a:has-text('first')")
+    page.wait_for_selector(PLAN_SVG + " .reef-node", timeout=20000)
+    page.wait_for_timeout(500)
+    other = plan_state(page)
+    # and the plan switched back to has its own again
+    page.click(".reef-app-plan-switch a:has-text('book')")
+    wait_pane_heading(page, "main", "Views")
+    wait_pane_heading(page, "side", "Part one")
+    again = plan_state(page)
+    # the docs' own page's Graph link opens the plan's page on its graph
+    page.goto(URL + "/plans/check/book/docs")
+    wait_heading(page, "The book")
+    page.click(".reef-app-bar .reef-app-pane-link:has-text('Graph')")
+    wait_plan_drawn(page)
+    graphed = plan_state(page)
+    # the plan left with no docs in either pane, for the checks after
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.wait_for_timeout(200)
+    left = plan_state(page)
+    check("C124 a chapter opened in either pane stays on the plan's page, the sidebar's bar folding away",
+          url.endswith("/plans/check/book") and picked["main"] == "Views" and picked["side"] == "Part one"
+          and folded == 0 and refolded == 0,
+          {"url": url, "state": picked, "folded": (folded, refolded)})
+    check("C124 each pane's choice and chapter are kept across a reload",
+          reloaded["main"] == "Views" and reloaded["side"] == "Part one" and reloaded["camera"] is None
+          and reloaded["pressed"].get("bar docs") == "true" and reloaded["pressed"].get("bar side-docs") == "true",
+          reloaded)
+    check("C124 the panes are kept per plan",
+          other["camera"] is not None and other["main"] is None and other["side"] is None
+          and again["main"] == "Views" and again["side"] == "Part one",
+          {"other": other, "again": again})
+    check("C124 the docs' own Graph link opens the plan's graph",
+          graphed["camera"] is not None and graphed["main"] is None and left["side"] is None,
+          {"graphed": graphed, "left": left})
+
+
 def c76_a_nodes_decisions_show_in_its_sidebar(page):
     """C76: a node's Decisions tab shows each question with the choice picked, each plan with its
     verdict and feedback, the last approved one open, and a new decision appears live."""
@@ -3413,6 +3666,10 @@ def main():
                 c123_a_fence_draws_live,
                 c123_links_stay_in_the_docs,
                 c123_a_chapter_has_its_route_and_follows_edits,
+                c124_the_main_area_flips_to_the_docs_and_back,
+                c124_the_sidebar_shows_the_docs,
+                c124_a_node_link_opens_it_in_the_sidebar,
+                c124_the_panes_are_kept_across_reloads,
                 c76_a_nodes_decisions_show_in_its_sidebar,
                 c88_history_pages_back,
                 c90_the_timeline_says_what_happened,

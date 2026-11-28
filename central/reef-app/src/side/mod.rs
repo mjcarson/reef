@@ -9,7 +9,7 @@
 //! who made each edit of the node, what it changed and when. **Timeline** is everything that
 //! happened to it, its edits, starts, captures and comments, newest first. **Edit** is the node's
 //! YAML, saved as `reef node put` saves it. Inside a plan's page, its actions queue the node first or last in its project's
-//! queue, or take it off.
+//! queue, or take it off, and its switch shows the plan's docs in its place (C124).
 
 mod changes;
 mod comments;
@@ -28,6 +28,7 @@ pub use decisions::picked;
 
 use crate::canvas::{View, dom};
 use crate::panel::NodeEditor;
+use crate::panes::SidePanes;
 use crate::queue::Queue;
 use changes::Changes;
 use comments::Comments;
@@ -262,9 +263,11 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                 class: "reef-close",
                 "data-act": "close",
                 title: "Close (Esc)",
-                onclick: move |_| view.select(None),
+                onclick: move |_| view.close_side(),
                 "×"
             }
+            // on a plan's page, the switch to the plan's docs
+            SidePanes {}
             div { class: "reef-badges",
                 span { class: "reef-badge {status}", "{status_text}" }
                 if n.optional {
@@ -311,7 +314,7 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                 button {
                     class: "reef-button",
                     "data-act": "center",
-                    onclick: move |_| view.goto(&center_id),
+                    onclick: move |_| view.show_in_diagram(&center_id),
                     "Show in diagram"
                 }
             }

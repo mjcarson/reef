@@ -563,7 +563,17 @@ plan names its docs, and reads them as a book beside the graph or in its place
   ([C123](../milestones/m15.md)).
 - **Either pane shows the docs.** The main area flips between Graph and Docs, and the sidebar
   shows the docs beside a node's tabs, with or without a node selected. Each pane's choice and its
-  open chapter are kept per plan.
+  open chapter are kept per plan ([C124](../milestones/m15.md)):
+  - The plan's bar holds **Graph | Docs** for the main area and **Docs in sidebar**, and the
+    sidebar a switch from the selected node's tabs to the docs and back.
+  - The docs take the diagram's place inside the plan's canvas, so its camera, open groups and
+    selection stand, and the sidebar beside them is the one the graph has.
+  - A node picked shows its tabs in the sidebar, whether on the graph or by a `node:` link in
+    either pane, and a link selects it on the graph where the graph shows; the docs keep their
+    chapter for the switch back.
+  - A chapter opened in a pane is the pane's, so the route stays the plan's, and a Ctrl-click
+    still opens the chapter's own route. A route naming a node opens the graph, so a `node:`
+    link on the docs' own page shows it there.
 - **Followed live.** A page edit, or a fetch of the plan's branch, reads the chapter bar and the
   open chapter again.
 

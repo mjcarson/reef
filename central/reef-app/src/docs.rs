@@ -7,6 +7,9 @@
 //! follow it. A link to another chapter opens it here, at the heading its anchor names, and a
 //! link naming a node opens that node, as the view's owner says. The book and its open chapter
 //! are read again after each change to the plan, a page edited or its branch fetched among them.
+//!
+//! On its own route a chapter opened is the route's, while in a pane of the plan's page it is
+//! the pane's, which keeps it (C124); a sidebar's pane folds its chapter bar away above the page.
 
 use dioxus::prelude::*;
 use reef_model::{Book, BookItem, Chapter, ChapterText, Layout, Run};
@@ -18,6 +21,7 @@ use crate::app::Route;
 use crate::calls;
 use crate::canvas::{Canvas, Keyed, dom};
 use crate::live::use_changes;
+use crate::panes::{self, Main, Open};
 use crate::sign_in::{CallFailed, SignedInAs};
 
 /// A chapter the view can open: one of the plan's docs by its path, or a node's body by its id
@@ -43,6 +47,21 @@ impl Target {
             (None, Some(id)) => Some(Target::Node(id.clone())),
             (None, None) => None,
         }
+    }
+
+    /// The chapter as a pane keeps it: its doc's path, or empty for a node's, which is only ever
+    /// the book's first
+    ///
+    /// # Arguments
+    ///
+    /// * `anchor` - The heading to open it at, or empty for its top
+    fn open(&self, anchor: String) -> Open {
+        // a doc's path, or the book's first chapter
+        let path = match self {
+            Target::Doc(path) => path.clone(),
+            Target::Node(_) => String::new(),
+        };
+        Open { path, anchor }
     }
 
     /// The route that opens the chapter, at a heading in it
@@ -118,12 +137,15 @@ pub fn DocsPage(
         plan: plan(),
         node: String::new(),
     };
+    // the graph's link opens the plan's page on its graph, whatever its main area showed last
+    let on_graph =
+        move |_| panes::keep_main(&format!("{}/{}", project.peek(), plan.peek()), Main::Graph);
     rsx! {
         div { class: "reef-app-plan",
             header { class: "reef-app-bar",
                 Link { to: Route::Explorer {}, "← Plans" }
                 strong { class: "reef-app-plan-name", "{project}/{plan}" }
-                Link { class: "reef-app-pane-link", to: graph, "Graph" }
+                Link { class: "reef-app-pane-link", to: graph, onclick: on_graph, "Graph" }
                 SignedInAs {}
             }
             div { class: "reef-app-stage",
@@ -157,6 +179,9 @@ pub fn DocsPage(
 /// * `anchor` - The heading to open the chapter at, or empty for its top
 /// * `changes` - How many changes to the plan have come, which read the book and chapter again
 /// * `on_node` - What a link naming a node does, given the node's id
+/// * `on_open` - What opening a chapter does, for a pane that keeps its own, or none to push the
+///   chapter's route
+/// * `compact` - Whether the chapter bar folds away above the page, as a sidebar's does
 #[component]
 pub fn DocsView(
     project: ReadSignal<String>,
@@ -165,6 +190,8 @@ pub fn DocsView(
     anchor: ReadSignal<String>,
     changes: ReadSignal<u64>,
     on_node: EventHandler<String>,
+    #[props(default)] on_open: Option<EventHandler<Open>>,
+    #[props(default)] compact: bool,
 ) -> Element {
     // the plan's book, read in the client after each change, the last one read standing meanwhile
     let book = use_resource(move || async move {
@@ -222,7 +249,7 @@ pub fn DocsView(
         let Some(clicked) = dom::target(&*event.data()) else {
             return;
         };
-        if dom::closest(&clicked, ".reef").is_some() {
+        if dom::closest(&clicked, ".reef-app-fence").is_some() {
             return;
         }
         if let Some(id) =
@@ -255,7 +282,13 @@ pub fn DocsView(
             scroll(el, anchor);
             *scrolled.borrow_mut() = Some((chapter.clone(), anchor.to_string()));
         }
-        navigator().push(chapter.route(project(), plan(), anchor.to_string()));
+        // a pane keeps the chapter as its own, and the docs' own route is the browser's
+        match on_open {
+            Some(on_open) => on_open.call(chapter.open(anchor.to_string())),
+            None => {
+                navigator().push(chapter.route(project(), plan(), anchor.to_string()));
+            }
+        }
     };
     // a view filling the page takes the whole column, as reef.css has it take mdbook's
     let fills = match &*text.read() {
@@ -266,29 +299,44 @@ pub fn DocsView(
         _ => false,
     };
     let open = target();
-    rsx! {
-        div { class: "reef-app-book",
-            nav { class: "reef-app-book-bar", "aria-label": "The plan's chapters",
-                match &*book.read() {
-                    // keyed by the open chapter, so the sections folded by hand unfold again for
-                    // the next one, as mdbook draws each page's bar afresh
-                    Some(Ok(book)) => rsx! {
-                        ChapterBar {
-                            key: "{open:?}",
-                            book: book.clone(),
-                            open: open.clone(),
-                            project: project(),
-                            plan: plan(),
-                        }
-                    },
-                    Some(Err(error)) => rsx! {
-                        CallFailed { error: error.clone(), doing: "Reading the plan's docs" }
-                    },
-                    None => rsx! {
-                        p { class: "reef-app-muted", "Loading…" }
-                    },
-                }
+    // the chapter bar: beside the page, or folded away above it, closed again for each chapter
+    // opened, as a sidebar draws it
+    let bar = rsx! {
+        nav { class: "reef-app-book-bar", "aria-label": "The plan's chapters",
+            match &*book.read() {
+                // keyed by the open chapter, so the sections folded by hand unfold again for
+                // the next one, as mdbook draws each page's bar afresh
+                Some(Ok(book)) => rsx! {
+                    ChapterBar {
+                        key: "{open:?}",
+                        book: book.clone(),
+                        open: open.clone(),
+                        project: project(),
+                        plan: plan(),
+                        on_open,
+                    }
+                },
+                Some(Err(error)) => rsx! {
+                    CallFailed { error: error.clone(), doing: "Reading the plan's docs" }
+                },
+                None => rsx! {
+                    p { class: "reef-app-muted", "Loading…" }
+                },
             }
+        }
+    };
+    let bar = match compact {
+        true => rsx! {
+            details { key: "{open:?}", class: "reef-app-book-toc",
+                summary { "Chapters" }
+                {bar}
+            }
+        },
+        false => bar,
+    };
+    rsx! {
+        div { class: if compact { "reef-app-book compact" } else { "reef-app-book" },
+            {bar}
             div {
                 class: "reef-app-book-page",
                 onmounted: move |event| column.set(dom::mounted(&event.data())),
@@ -321,7 +369,13 @@ pub fn DocsView(
                     }
                     if !fills {
                         if let Some(Ok(book)) = &*book.read() {
-                            PrevNext { book: book.clone(), open, project: project(), plan: plan() }
+                            PrevNext {
+                                book: book.clone(),
+                                open,
+                                project: project(),
+                                plan: plan(),
+                                on_open,
+                            }
                         }
                     }
                 }
@@ -359,15 +413,30 @@ fn scroll(column: &dom::El, anchor: &str) {
 /// * `open` - The chapter open, if one is
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan's name within it
+/// * `on_open` - What opening a chapter does, or none to push its route
 #[component]
-fn ChapterBar(book: Book, open: Option<Target>, project: String, plan: String) -> Element {
+fn ChapterBar(
+    book: Book,
+    open: Option<Target>,
+    project: String,
+    plan: String,
+    on_open: Option<EventHandler<Open>>,
+) -> Element {
     // each section folded or unfolded by hand, by its place in the book
     let folds = use_signal(HashMap::<String, bool>::new);
     rsx! {
         if let Some(title) = &book.title {
             p { class: "reef-app-book-title", "{title}" }
         }
-        ChapterList { items: book.items, at: String::new(), open, project, plan, folds }
+        ChapterList {
+            items: book.items,
+            at: String::new(),
+            open,
+            project,
+            plan,
+            folds,
+            on_open,
+        }
     }
 }
 
@@ -381,6 +450,7 @@ fn ChapterBar(book: Book, open: Option<Target>, project: String, plan: String) -
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan's name within it
 /// * `folds` - Each section folded or unfolded by hand, by its place
+/// * `on_open` - What opening a chapter does, or none to push its route
 #[component]
 fn ChapterList(
     items: Vec<BookItem>,
@@ -389,6 +459,7 @@ fn ChapterList(
     project: String,
     plan: String,
     folds: Signal<HashMap<String, bool>>,
+    on_open: Option<EventHandler<Open>>,
 ) -> Element {
     // the list at the book's root, or a section's under it
     let class = if at.is_empty() {
@@ -409,6 +480,7 @@ fn ChapterList(
                             project: project.clone(),
                             plan: plan.clone(),
                             folds,
+                            on_open,
                         }
                     },
                     BookItem::Part { title } => rsx! {
@@ -434,6 +506,7 @@ fn ChapterList(
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan's name within it
 /// * `folds` - Each section folded or unfolded by hand, by its place
+/// * `on_open` - What opening a chapter does, or none to push its route
 #[component]
 fn ChapterEntry(
     chapter: Chapter,
@@ -442,6 +515,7 @@ fn ChapterEntry(
     project: String,
     plan: String,
     folds: Signal<HashMap<String, bool>>,
+    on_open: Option<EventHandler<Open>>,
 ) -> Element {
     let mut folds = folds;
     // whether it is open, and whether its section holds the open chapter
@@ -471,6 +545,14 @@ fn ChapterEntry(
                         Link {
                             class: if is_open { "active" } else { "" },
                             to: target.route(project.clone(), plan.clone(), String::new()),
+                            // a pane opens it as its own, while a click with a modifier still
+                            // opens its route in a tab of its own
+                            onclick_only: on_open.is_some(),
+                            onclick: move |_| {
+                                if let Some(on_open) = on_open {
+                                    on_open.call(target.open(String::new()));
+                                }
+                            },
                             if !number.is_empty() {
                                 strong { "{number} " }
                             }
@@ -506,6 +588,7 @@ fn ChapterEntry(
                     project,
                     plan,
                     folds,
+                    on_open,
                 }
             }
         }
@@ -536,8 +619,15 @@ fn holds(items: &[BookItem], target: &Target) -> bool {
 /// * `open` - The chapter open, if one is
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan's name within it
+/// * `on_open` - What opening a chapter does, or none to push its route
 #[component]
-fn PrevNext(book: Book, open: Option<Target>, project: String, plan: String) -> Element {
+fn PrevNext(
+    book: Book,
+    open: Option<Target>,
+    project: String,
+    plan: String,
+    on_open: Option<EventHandler<Open>>,
+) -> Element {
     // the chapters it can open, in order, and where the open one is among them
     let chapters = openable(&book);
     let at = open
@@ -550,20 +640,39 @@ fn PrevNext(book: Book, open: Option<Target>, project: String, plan: String) -> 
         (
             target.route(project.clone(), plan.clone(), String::new()),
             chapter.title.clone(),
+            target.open(String::new()),
         )
     };
     let prev = at.checked_sub(1).and_then(|i| chapters.get(i)).map(route);
     let next = chapters.get(at + 1).map(route);
     rsx! {
         nav { class: "reef-app-book-nav", "aria-label": "The chapters before and after",
-            if let Some((to, title)) = prev {
-                Link { class: "reef-app-book-prev", to, title: "Previous chapter: {title}",
+            if let Some((to, title, at)) = prev {
+                Link {
+                    class: "reef-app-book-prev",
+                    to,
+                    title: "Previous chapter: {title}",
+                    onclick_only: on_open.is_some(),
+                    onclick: move |_| {
+                        if let Some(on_open) = on_open {
+                            on_open.call(at.clone());
+                        }
+                    },
                     span { class: "reef-app-book-arrow", "‹" }
                     span { class: "reef-app-book-near", "{title}" }
                 }
             }
-            if let Some((to, title)) = next {
-                Link { class: "reef-app-book-next", to, title: "Next chapter: {title}",
+            if let Some((to, title, at)) = next {
+                Link {
+                    class: "reef-app-book-next",
+                    to,
+                    title: "Next chapter: {title}",
+                    onclick_only: on_open.is_some(),
+                    onclick: move |_| {
+                        if let Some(on_open) = on_open {
+                            on_open.call(at.clone());
+                        }
+                    },
                     span { class: "reef-app-book-near", "{title}" }
                     span { class: "reef-app-book-arrow", "›" }
                 }
