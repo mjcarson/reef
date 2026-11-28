@@ -33,3 +33,7 @@ commands work in the checkout's plan, as the node commands do: a bare id is that
 `--top`, `--bottom`, `--before` and `--after` place an entry among its own plan's entries alone,
 so a node can't go beside another plan's. An id elsewhere in the project is `project/plan/id`.
 Where nothing picks a plan, `queue ls` and `queue log` show every plan's, in the project's order.
+
+A terminal loop, `! reef start`, takes only the queue's ready work, in its order, and never goes
+on to ready work no one queued: once the queue is empty it waits for a node to be queued
+([With Claude Code](claude-code.md)).

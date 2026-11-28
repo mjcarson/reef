@@ -478,7 +478,7 @@ app.
   CLI that started a nightly server from another workspace would own a process nobody stops.
 - **A library under a thin binary.** `reef::run` takes the command line, the working directory
   and where to print, so the service's tests drive the real commands against a served twin.
-- **`reef start` reads the checkout it runs in** ([C30](../milestones/m7.md)). The checkout must be the
+- **`reef take --here` reads the checkout it runs in** ([C30](../milestones/m7.md)). The checkout must be the
   picked project's repo or a linked worktree of it, and the node a piece of work in its plan.
   It sends the service what it read, since the service reads no checkout, and pins the start
   first, putting the pin back if the service refuses the record. A node is started once: a

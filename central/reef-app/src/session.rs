@@ -12,12 +12,12 @@
 //!   A question shows each of Claude's questions with its choices, one or several picked, or an
 //!   answer in the user's own words, sent as Claude Code's own dialog sends them. A plan shows
 //!   as the service rendered it, to approve, or to reject with feedback Claude plans again from.
-//! - **A runner's loop is started, paused and stopped here,** as `reef loop start`, `pause` and
-//!   `stop` do a terminal's.
-//! - **A terminal's own session is a row to read.** `! reef loop run` typed in a Claude Code
-//!   session attaches it, and its row shows its pane, its loop's node and its transcript live,
-//!   with no buttons, cards or reply box, since its terminal answers it. A terminal's loop with
-//!   no session attached is listed beside, to read.
+//! - **A runner's loop is started, paused and stopped here,** as `reef start`, `reef loop pause`
+//!   and `reef stop` do a terminal's.
+//! - **A terminal's own session is a row to read.** `! reef attach`, or `! reef start`, typed in
+//!   a Claude Code session attaches it, and its row shows its pane, its loop's node and its
+//!   transcript live, with no buttons, cards or reply box, since its terminal answers it. A
+//!   terminal's loop with no session attached is listed beside, to read.
 
 use crate::calls::{self, Runners as Listing};
 use crate::canvas::dom::{self, El};
@@ -260,7 +260,7 @@ pub fn SessionPanel() -> Element {
                         "Nothing is attached. Run "
                         code { "reef loop run" }
                         " in the project's repo to attach a runner, or type "
-                        code { "! reef loop run" }
+                        code { "! reef attach" }
                         " in a Claude Code session to show that session here."
                     }
                 }
@@ -388,8 +388,9 @@ fn RunnerRow(session: Session, feeding: Option<Loop>, picked: bool) -> Element {
     }
 }
 
-/// A terminal's own session, attached by `! reef loop run`: its pane, host, checkout, where it
-/// stands and its loop's node, to read and pick, with no buttons, since its terminal answers it
+/// A terminal's own session, attached by `! reef attach` or `! reef start`: its pane, host,
+/// checkout, where it stands and its loop's node, to read and pick, with no buttons, since its
+/// terminal answers it
 ///
 /// # Arguments
 ///

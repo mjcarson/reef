@@ -10,9 +10,9 @@
 //! - **Out of every snapshot.** `/.claude/worktrees/` goes in the repo's `info/exclude`, so a
 //!   `git add -A` in the main worktree, a start's snapshot included, never takes a linked
 //!   worktree in as an embedded repo.
-//! - **Started once.** The node is started in its new worktree as `reef start` starts it, which
-//!   refuses a node started already, so two sessions can't make one node's worktree. A start
-//!   refused takes the worktree, and the branch it made, away again.
+//! - **Started once.** The node is started in its new worktree as `reef take --here` starts it,
+//!   which refuses a node started already, so two sessions can't make one node's worktree. A
+//!   start refused takes the worktree, and the branch it made, away again.
 //! - **Made again, it is the same.** A worktree there already that the node was started in is
 //!   handed back as it is, and joined again.
 //! - **With the asking checkout's local settings.** `.claude/settings.local.json`, which `reef
@@ -105,8 +105,8 @@ pub async fn resolve(
         several => {
             let names: Vec<String> = several.iter().map(PlanName::to_string).collect();
             anyhow::bail!(
-                "`{name}` is a node of {}: start it with `reef start {name} --plan <NAME>` in a \
-                 worktree of its own",
+                "`{name}` is a node of {}: start it with `reef take {name} --here --plan <NAME>` \
+                 in a worktree of its own",
                 names.join(" and ")
             )
         }
@@ -273,7 +273,7 @@ fn path_for(checkout: &Checkout, name: &str) -> anyhow::Result<PathBuf> {
     Ok(checkout.main_root()?.join(WORKTREES).join(name))
 }
 
-/// Starts a node in its worktree, as `reef start` does there
+/// Starts a node in its worktree, as `reef take --here` does there
 ///
 /// # Arguments
 ///

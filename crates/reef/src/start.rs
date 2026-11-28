@@ -2,7 +2,7 @@
 //! checkout, and its work record shown
 //!
 //! ```text
-//! reef start <ID> [--base BRANCH] [--restart]   # record the node's start here, and pin it
+//! reef take <ID> --here [--base BRANCH] [--restart]   # record the node's start here, and pin it
 //! reef work [ID]                                # a node's record, or the one this worktree is on
 //! ```
 //!
@@ -155,7 +155,9 @@ pub async fn work<W: Write>(
             let plan = cli::picked_plan(client, cwd, pick).await?;
             let node = plan.node(id)?;
             client.work_of(&node).await?.ok_or_else(|| {
-                anyhow::anyhow!("`{id}` has not been started: `reef start {id}` starts it here")
+                anyhow::anyhow!(
+                    "`{id}` has not been started: `reef take {id} --here` starts it here"
+                )
             })?
         }
         // else the one started last in this worktree, in the plan its branch picks, else in any
@@ -166,7 +168,8 @@ pub async fn work<W: Write>(
                 .await?
                 .ok_or_else(|| {
                     anyhow::anyhow!(
-                        "no node of `{}` has been started in {}: `reef start <ID>` starts one",
+                        "no node of `{}` has been started in {}: `reef take <ID> --here` \
+                         starts one",
                         project.name,
                         checkout.root().display()
                     )

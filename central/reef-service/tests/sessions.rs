@@ -368,6 +368,10 @@ impl Sx {
             let file = file.to_str().expect("the case's dir is utf-8");
             sx.cli(&["node", "put", file]).await?;
         }
+        // each queued in turn, since a loop takes only the user's queue
+        for id in ids {
+            sx.cli(&["queue", "add", id]).await?;
+        }
         Ok(sx)
     }
 

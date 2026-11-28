@@ -486,7 +486,8 @@ async fn accept_attaches_a_file() -> anyhow::Result<()> {
 
 /// next_task takes the queue's first ready node and starts it, passing over a waiting entry and
 /// saying why; hands the same node out again until it is done; never hands two loops one node;
-/// and says what everything waits on once nothing is left to take
+/// takes no ready work the user didn't queue; and says what everything waits on once nothing is
+/// left to take
 #[tokio::test]
 async fn next_task_skips_a_waiting_queued_node_and_says_why() -> anyhow::Result<()> {
     // a twin with `reef/central` listed, and a session in a Claude Code process of its own
@@ -516,7 +517,7 @@ async fn next_task_skips_a_waiting_queued_node_and_says_why() -> anyhow::Result<
     // with no loop in the pane, it is refused, saying how to start one
     let (refused, failed) = first.call("next_task", json!({})).await?;
     assert!(failed, "{refused}");
-    assert!(refused.contains("`! reef loop start`"), "{refused}");
+    assert!(refused.contains("`! reef start`"), "{refused}");
     // a loop in each of two panes, over every plan of `reef`
     for pane in [&here, &there] {
         let start = EditLoop {
@@ -576,8 +577,25 @@ async fn next_task_skips_a_waiting_queued_node_and_says_why() -> anyhow::Result<
         "{again}"
     );
     assert!(!again.contains("started `C`"), "{again}");
-    // the other loop never takes C, and takes A, the rest of the ready work in plan order
+    // the other loop never takes C, nor A, which is ready but not queued
     let mut second = Session::open_in(&ax, Some(there.clone())).await?;
+    let (other, failed) = second.call("next_task", json!({})).await?;
+    assert!(!failed, "{other}");
+    assert!(
+        other.starts_with(
+            "Nothing queued is ready to take for the loop in Claude Code process 4243, which \
+             takes only the user's queue: the user queues a node with `reef queue add <ID>`, or \
+             from reef's app.\n\nHeld by other loops (1):\n  reef/central/C  by the loop in \
+             Claude Code process 4242\n"
+        ),
+        "{other}"
+    );
+    // and takes A once the user queues it
+    let add = QueueEdit::Add {
+        node: plan.node("A")?,
+        at: Place::Bottom,
+    };
+    client.edit_queue("reef", &add).await?;
     let (other, failed) = second.call("next_task", json!({})).await?;
     assert!(!failed, "{other}");
     assert!(
@@ -593,8 +611,10 @@ async fn next_task_skips_a_waiting_queued_node_and_says_why() -> anyhow::Result<
     assert!(!failed, "{nothing}");
     assert!(
         nothing.starts_with(
-            "Nothing is ready to take for the loop in Claude Code process 4242.\n\nHeld by \
-             other loops (1):\n  reef/central/A  by the loop in Claude Code process 4243\n"
+            "Nothing queued is ready to take for the loop in Claude Code process 4242, which \
+             takes only the user's queue: the user queues a node with `reef queue add <ID>`, or \
+             from reef's app.\n\nHeld by other loops (1):\n  reef/central/A  by the loop in \
+             Claude Code process 4243\n"
         ),
         "{nothing}"
     );

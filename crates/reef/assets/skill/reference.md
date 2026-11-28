@@ -143,7 +143,7 @@ carrying the message, and writes nothing.
 | Tool | Reads or writes | Takes | Its command |
 |------|-----------------|-------|-------------|
 | `mcp__reef__next` | reads | `plan` | `reef next` |
-| `mcp__reef__next_task` | writes | nothing: the pane's loop names the plans | `reef loop take` |
+| `mcp__reef__next_task` | writes | nothing: the pane's loop names the plans | `reef take` |
 | `mcp__reef__get` | reads | `id` | `reef node get <ID>` |
 | `mcp__reef__history` | reads | `id`; `older`, the cursor a page ends naming, for the 200 before it | `reef node log <ID>` |
 | `mcp__reef__check` | reads | `plan` | `reef check` |
@@ -181,14 +181,18 @@ reef attachment ls C38               # a node's attachments, each with its kind 
 reef attachment get C38 run.cast -o run.cast   # an attachment's bytes, to a file
 reef attachment rm C38 run.cast      # remove one its node's text and evidence no longer name
 reef check                           # the plan's problems, exit 1 on any
-reef start C38                       # record the node's start in this checkout, and mark it in progress
+reef take C38 --here                 # record the node's start in this checkout, and mark it in progress
 reef work                            # the node this worktree is on, and what it started from
 reef page ls                         # the plan's own pages, each at its version
 reef page get design/feed-loop.md    # a page's markdown, after its `<!-- version: N -->` line
 reef page put design/feed-loop.md feed-loop.md   # put it back, keeping that line
 reef queue ls                        # the user's order, and what next makes of each entry
-reef loop start                      # start a loop in this pane, typed as `! reef loop start`
-reef loop take                       # the loop's next node, started here, as next_task takes it
+reef start                           # start this pane's loop on the queue, typed as `! reef start`
+reef take                            # the loop's next node, started here, as next_task takes it
+reef take C38                        # work C38 next, typed as `! reef take C38`
+reef stop                            # stop this pane's loop, letting go of its node
+reef attach                          # show this session in the app, typed as `! reef attach`
+reef detach                          # stop showing it, typed as `! reef detach`
 reef comment ls                      # the plan's open comment threads, each comment with who wrote it
 reef comment ls --node C38 --all     # one node's threads, resolved ones too
 reef comment reply 12 Why?           # reply in thread 12, leaving it open

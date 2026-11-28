@@ -14,7 +14,12 @@
 //! reef [--conf PATH] page get <PATH> [--project NAME] [--plan NAME]
 //! reef [--conf PATH] page put <PATH> [FILE] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] page rm <PATH> [--project NAME] [--plan NAME]
-//! reef [--conf PATH] start <ID> [--base BRANCH] [--restart] [--project NAME] [--plan NAME]
+//! reef [--conf PATH] start [--plan NAME] [--pane KEY] [--session ID] [--width N] [--no-open] [--project NAME]
+//! reef [--conf PATH] take [NODE] [--here] [--base BRANCH] [--restart] [--pane KEY] [--project NAME] [--plan NAME]
+//! reef [--conf PATH] stop [--pane KEY]
+//! reef [--conf PATH] attach [--plan NAME] [--project NAME]
+//! reef [--conf PATH] detach
+//! reef [--conf PATH] join [NODE] [--pane KEY] [--project NAME]
 //! reef [--conf PATH] work [ID] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] test [ARGS]...
 //! reef [--conf PATH] comment ls [--node ID] [--all] [--project NAME] [--plan NAME]
@@ -28,20 +33,18 @@
 //! reef [--conf PATH] queue move <ID> (--top | --bottom | --before ID | --after ID) [--project NAME] [--plan NAME]
 //! reef [--conf PATH] queue rm <ID>... [--project NAME] [--plan NAME]
 //! reef [--conf PATH] queue ls [--project NAME]
-//! reef [--conf PATH] loop start [--plan NAME] [--pane KEY] [--session ID] [--width N] [--no-open] [--project NAME]
 //! reef [--conf PATH] loop pause [--pane KEY]
-//! reef [--conf PATH] loop stop [--pane KEY]
 //! reef [--conf PATH] loop ls [--project NAME]
-//! reef [--conf PATH] loop take [--pane KEY] [--project NAME]
-//! reef [--conf PATH] loop attach [ID] [--pane KEY] [--project NAME]
+//! reef [--conf PATH] loop log [--older CURSOR | --all] [--project NAME]
+//! reef [--conf PATH] loop release <NODE> [--project NAME]
 //! reef [--conf PATH] loop run [--start] [--claude PATH] [--permission-mode MODE] [--plan NAME] [--project NAME] [-- ARGS...]
-//! reef [--conf PATH] loop detach
+//! reef [--conf PATH] loop start|stop|take|attach|detach ...   # the older names of start, stop, take, join and detach
 //! reef [--conf PATH] hook session-start [--pane KEY]
 //! reef [--conf PATH] hook post-commit
 //! reef [--conf PATH] hook post-rewrite <KIND>
 //! reef [--conf PATH] hook post-tool-use
 //! reef [--conf PATH] hook stop [--pane KEY]
-//! reef [--conf PATH] hook clear --pane KEY --session ID --pid PID --after NODE
+//! reef [--conf PATH] hook clear --pane KEY --session ID --pid PID [--holds NODE] [--acted NODE] [--clear] [--paused] [--wait]
 //! reef [--conf PATH] hook follow --session ID --pid PID --claude ID --pane KEY --project NAME --cwd DIR --inbox PATH [--plan NAME] [--transcript PATH]
 //! reef [--conf PATH] hook worktree-create
 //! reef [--conf PATH] hook worktree-remove
@@ -65,20 +68,28 @@
 //!
 //! The working directory picks the project: the registered project whose repo holds it, its main
 //! repo's for a linked worktree. `--project` names one instead. A node's plan is the project's
-//! only plan, unless `--plan` names one, and so is a page's. `start` and `node capture` read the
-//! checkout they run in, which must be the project's repo or a linked worktree of it, and a
-//! capture's node must be worked there. `comment ls` lists a plan's open threads, or a node's, and
-//! `comment resolve` links the latest revision of the node the working directory's worktree is
-//! on, unless `--node` names one. `next` and the queue span
-//! the project's plans, and `--plan` narrows `next` to one. `loop` works on the loop of the pane
-//! it runs in, zellij's or tmux's or else the Claude Code process that ran it, unless `--pane`
-//! names one, and a loop spans the project's plans unless `--plan` names one. `loop take`, as
-//! the MCP tool next_task, takes the loop's next node and starts it in the working directory's
-//! checkout, or the next group for a loop `--width` made wider than one. `loop attach` has the
-//! session it runs in work a group's member, in a worktree of its own, and `hook
-//! worktree-create` makes that worktree for `claude -w <id>`. `loop run` runs a loop's sessions
-//! headless, unless it is typed in a Claude Code session, which it attaches to central reef
-//! instead, as `loop detach` lets go of it. The capture hooks work on the node the working directory's worktree is on, and do
+//! only plan, unless `--plan` names one, and so is a page's. `take --here` and `node capture`
+//! read the checkout they run in, which must be the project's repo or a linked worktree of it,
+//! and a capture's node must be worked there. `comment ls` lists a plan's open threads, or a
+//! node's, and `comment resolve` links the latest revision of the node the working directory's
+//! worktree is on, unless `--node` names one. `next` and the queue span the project's plans,
+//! and `--plan` narrows `next` to one. `start`, `stop`, `take`, `join` and `loop` work on the
+//! loop of the pane they run in, zellij's or tmux's or else the Claude Code
+//! process that ran them, unless `--pane` names one, and a loop spans the project's plans unless
+//! `--plan` names one. `start`, typed in a Claude Code session as `! reef start`, starts the
+//! pane's loop, asks the session for the queue's first node at once, and attaches the session
+//! to central reef. A loop takes only the user's queue, and in zellij or tmux it waits for a
+//! node to be queued once the queue is empty. `take`, as the MCP tool next_task, takes the
+//! loop's next node and starts it in the working directory's checkout, or the next group for a
+//! loop `--width` made wider than one. `take <NODE>` works that node next, named by its id or its
+//! full name, in a loop of its own where the pane has none, and outside Claude Code, or with
+//! `--here`, records its start in this checkout alone. `join` has the session it runs in work a
+//! group's member, in a worktree of its own, and `hook worktree-create` makes that worktree for
+//! `claude -w <id>`. `attach` attaches the Claude Code session it is typed in to central reef, as
+//! `detach` lets go of it, and `loop run` runs a loop's sessions headless. `loop start`, `stop`,
+//! `take`, `attach` and `detach` are the older names of `start`, `stop`, `take`, `join` and
+//! `detach`, and do the same, as `start <ID>` still records a node's start here, as `take <ID>
+//! --here` does. The capture hooks work on the node the working directory's worktree is on, and do
 //! nothing where there is none. `test` runs `cargo test` with every argument after it, as typed,
 //! and tells the run to the project the working directory picks, on the node its worktree is on,
 //! where central reef answers; reef's own options go before it. `import` picks the project the book
@@ -97,7 +108,7 @@ use reef_api::{
     AddedProject, Attach, BranchFetched, Branched, DocsNamed, Fetched, Pane, PlanInfo, PlanSummary,
     Project, SessionState, WorkRecord, Writer,
 };
-use reef_model::{Book, BookFrom, BookItem, Met, PlanName, Status};
+use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
 use std::ffi::OsString;
 use std::io::Write;
@@ -230,6 +241,57 @@ fn test_tail(args: &[OsString]) -> Option<Vec<OsString>> {
 /// reef's commands
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Set reef working in this Claude Code session, typed as `! reef start`: start the pane's
+    /// loop on the user's queue, ask for its first node at once, and attach the session to
+    /// central reef
+    ///
+    /// The loop takes the queue's nodes one after another, each in a fresh context, and stops at
+    /// the queue's end. In zellij or tmux it then waits, typing nothing and spending no tokens,
+    /// until a node is queued, and takes it. A paused loop is set running again, moving on to the
+    /// next node when it is between nodes.
+    Start {
+        /// A node's id: the older `reef start <ID>`, which records its start in this checkout as
+        /// `reef take <ID> --here` does
+        #[arg(hide = true, value_name = "ID")]
+        id: Option<String>,
+        /// The branch other work comes in on, for the older `reef start <ID>`
+        #[arg(long, hide = true, value_name = "BRANCH", requires = "id")]
+        base: Option<String>,
+        /// Start a node started already again, for the older `reef start <ID>`
+        #[arg(long, hide = true, requires = "id")]
+        restart: bool,
+        /// The pane, and what the loop starts with
+        #[command(flatten)]
+        start: StartArgs,
+    },
+    /// Work a node next in this session, typed as `! reef take <NODE>`, or take the loop's next
+    /// node as the MCP tool next_task does
+    ///
+    /// A pane with no loop starts one holding the node alone, which stops once it is done. A loop
+    /// holding none, or between nodes, holds it at once, and one mid-node takes it next. Outside
+    /// Claude Code, or with `--here`, it records the node's start in this checkout instead.
+    Take(TakeArgs),
+    /// Stop this pane's loop, letting go of the node it holds
+    Stop {
+        /// The pane, as `reef loop ls` prints it, else this one
+        #[arg(long, value_name = "KEY")]
+        pane: Option<String>,
+    },
+    /// Attach the Claude Code session this is typed in to central reef, as `! reef attach`, so
+    /// its app shows the session's transcript as it works
+    ///
+    /// The session is answered in its terminal as ever. `reef start` attaches it too, so this is
+    /// for watching a session that isn't working the loop.
+    Attach {
+        /// The project and plan the session is shown with, if not the working directory's
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Detach the Claude Code session this is typed in from central reef, as `! reef detach`
+    Detach,
+    /// Work a member of a loop's group in the session this runs in, typed as `! reef join`: its
+    /// worktree made from this checkout, the node started there and this pane joined to it
+    Join(JoinArgs),
     /// Register, list and show projects
     #[command(subcommand)]
     Project(ProjectCommand),
@@ -250,26 +312,6 @@ pub enum Command {
     /// it met in its `evidence`.
     #[command(subcommand)]
     Attachment(AttachmentCommand),
-    /// Start a node here: record this checkout's worktree, branch, base branch and start, pin
-    /// the start, and mark a node to do in progress
-    ///
-    /// The start is HEAD and the worktree written as a tree, anything uncommitted included, so
-    /// work an earlier node left uncommitted is the start's. It is pinned under
-    /// `refs/reef/start/<plan>/<id>`, so a gc after a rebase can't prune it.
-    Start {
-        /// The node's id
-        id: String,
-        /// The branch other work comes in on, else the repo's default: the branch `origin/HEAD`
-        /// names, else `main` or `master`
-        #[arg(long, value_name = "BRANCH")]
-        base: Option<String>,
-        /// Start a node started already again, from here, replacing its record
-        #[arg(long)]
-        restart: bool,
-        /// The plan it is in, if not the project's only plan
-        #[command(flatten)]
-        pick: PlanPick,
-    },
     /// Show a node's work record: where its work happens and what it started from
     ///
     /// Without an id, the node this worktree is on: the one started here last, in any of the
@@ -397,10 +439,13 @@ pub enum Command {
         #[command(flatten)]
         pick: PlanPick,
     },
-    /// Start, pause, stop and list the terminal loops that feed sessions their nodes
+    /// Pause, list and let go of the terminal loops that feed sessions their nodes, and run their
+    /// sessions headless
     ///
     /// A loop is kept by the pane its session runs in, which every `/clear` keeps, so run these
-    /// in the session's own pane, as `! reef loop start`, or name one with `--pane`.
+    /// in the session's own pane, as `! reef loop pause`, or name one with `--pane`. `reef start`,
+    /// `stop`, `take`, `join` and `detach` drive it, and `loop start`, `stop`, `take`, `attach`
+    /// and `detach` are their older names.
     #[command(subcommand)]
     Loop(LoopCommand),
     /// Claude Code's and git's hooks, each of Claude Code's handed its event's input on
@@ -753,37 +798,103 @@ pub enum NodeCommand {
     },
 }
 
+/// What `reef start` and `reef loop start` take: the pane, and what its loop starts with
+#[derive(Debug, Clone, Default, Args)]
+pub struct StartArgs {
+    /// The pane, as `reef loop ls` prints it, else this one
+    #[arg(long, value_name = "KEY")]
+    pub pane: Option<String>,
+    /// The session feeding it, else the one this runs in, if Claude Code ran it
+    #[arg(long, value_name = "ID")]
+    pub session: Option<String>,
+    /// How many ready nodes it works at once: its session the first, and each other in a session
+    /// and worktree of its own; else it keeps its width, one for a new loop
+    #[arg(long, value_name = "N")]
+    pub width: Option<u8>,
+    /// Open no pane for a group's members, leaving each for `claude -w <id>` or `reef join`
+    #[arg(long)]
+    pub no_open: bool,
+    /// The one plan to take nodes from, else every plan of the project
+    #[command(flatten)]
+    pub pick: PlanPick,
+}
+
+/// What `reef take` and `reef loop take` take: the node to work next, if one, and where
+#[derive(Debug, Clone, Default, Args)]
+pub struct TakeArgs {
+    /// The node to work next, by its id or its full name, such as `C124` or `reef/central/C124`,
+    /// else the loop's next node, as the MCP tool next_task takes it
+    #[arg(value_name = "NODE")]
+    pub node: Option<String>,
+    /// Only record the node's start in this checkout, as outside Claude Code: its worktree,
+    /// branch, base branch and start, pinned, and the node marked in progress
+    #[arg(long, requires = "node")]
+    pub here: bool,
+    /// The branch other work comes in on, for a start recorded here, else the repo's default:
+    /// the branch `origin/HEAD` names, else `main` or `master`
+    #[arg(long, value_name = "BRANCH", requires = "node")]
+    pub base: Option<String>,
+    /// Record a node started already again, from here, replacing its record
+    #[arg(long, requires = "node")]
+    pub restart: bool,
+    /// The pane, as `reef loop ls` prints it, else this one
+    #[arg(long, value_name = "KEY")]
+    pub pane: Option<String>,
+    /// The project, and the plan a node's bare id is in, if not the working directory's
+    #[command(flatten)]
+    pub pick: PlanPick,
+}
+
+impl TakeArgs {
+    /// Whether a take only records its node's start in this checkout: asked to with `--here`,
+    /// `--base` or `--restart`, or run outside Claude Code with no pane named, where there is no
+    /// session to work it
+    ///
+    /// # Arguments
+    ///
+    /// * `in_claude` - Whether a Claude Code session ran it, as `CLAUDE_CODE_SESSION_ID` says
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef::cli::TakeArgs;
+    ///
+    /// let take = TakeArgs { node: Some("C124".to_string()), ..TakeArgs::default() };
+    /// assert!(take.records(false));
+    /// assert!(!take.records(true));
+    /// ```
+    pub fn records(&self, in_claude: bool) -> bool {
+        // asked for, or with no session to work it
+        self.here || self.base.is_some() || self.restart || (self.pane.is_none() && !in_claude)
+    }
+}
+
+/// What `reef join` and `reef loop attach` take: the member to work, if one, and where
+#[derive(Debug, Clone, Default, Args)]
+pub struct JoinArgs {
+    /// The member, by its id or its full name, else the first member no session has joined
+    #[arg(value_name = "NODE")]
+    pub node: Option<String>,
+    /// The pane, as `reef loop ls` prints it, else this one
+    #[arg(long, value_name = "KEY")]
+    pub pane: Option<String>,
+    /// The project whose member to work, if not the working directory's
+    #[command(flatten)]
+    pub pick: Pick,
+}
+
 /// What can be done with a pane's loop
 #[derive(Debug, Subcommand)]
 pub enum LoopCommand {
-    /// Start a loop in this pane, feeding its session the project's nodes, or set its paused
-    /// loop running again, moving on to the next node when it is between nodes
-    Start {
-        /// The pane, as `reef loop ls` prints it, else this one
-        #[arg(long, value_name = "KEY")]
-        pane: Option<String>,
-        /// The session feeding it, else the one this runs in, if Claude Code ran it
-        #[arg(long, value_name = "ID")]
-        session: Option<String>,
-        /// How many ready nodes it works at once: its session the first, and each other in a
-        /// session and worktree of its own; else it keeps its width, one for a new loop
-        #[arg(long, value_name = "N")]
-        width: Option<u8>,
-        /// Open no pane for a group's members, leaving each for `claude -w <id>` or `reef loop
-        /// attach`
-        #[arg(long)]
-        no_open: bool,
-        /// The one plan to take nodes from, else every plan of the project
-        #[command(flatten)]
-        pick: PlanPick,
-    },
+    /// The older name of `reef start`, which it does the same as
+    Start(StartArgs),
     /// Pause this pane's loop, so it stops once the node it is on is done
     Pause {
         /// The pane, as `reef loop ls` prints it, else this one
         #[arg(long, value_name = "KEY")]
         pane: Option<String>,
     },
-    /// Stop this pane's loop, letting go of the node it holds
+    /// The older name of `reef stop`, which it does the same as
     Stop {
         /// The pane, as `reef loop ls` prints it, else this one
         #[arg(long, value_name = "KEY")]
@@ -807,22 +918,14 @@ pub enum LoopCommand {
         #[command(flatten)]
         paging: Paging,
     },
-    /// Take this pane's loop's next node and start it here, as the MCP tool next_task does: the
-    /// same node again until it is done, else the queue's first ready one no other loop holds
-    Take {
-        /// The pane, as `reef loop ls` prints it, else this one
-        #[arg(long, value_name = "KEY")]
-        pane: Option<String>,
-        /// The project whose node to take, if not the working directory's
-        #[command(flatten)]
-        pick: Pick,
-    },
+    /// The older name of `reef take`, which it does the same as
+    Take(TakeArgs),
     /// Run a loop's sessions headless in this checkout, a fresh one a node, attached to central
     /// reef so its app starts the loop, shows each session's transcript and answers its prompts
     ///
     /// It runs until Ctrl-C, which ends any session, lets go of the loop's node and detaches.
-    /// Typed in a Claude Code session, as `! reef loop run`, it attaches that session instead and
-    /// returns at once: the app shows its transcript as it works, and it is answered in its
+    /// Typed in a Claude Code session it attaches that session instead and returns at once, as
+    /// `reef attach` does: the app shows its transcript as it works, and it is answered in its
     /// terminal as ever.
     Run {
         /// Start the loop at once, rather than wait for the app to
@@ -842,26 +945,15 @@ pub enum LoopCommand {
         #[arg(last = true, value_name = "ARGS")]
         args: Vec<String>,
     },
-    /// Detach the Claude Code session this runs in from central reef, typed as `! reef loop
-    /// detach` in the session `! reef loop run` attached
+    /// The older name of `reef detach`, which it does the same as
     Detach,
-    /// Work a member of a loop's group in the session this runs in, typed as `! reef loop
-    /// attach`: its worktree made from this checkout, the node started there and this pane
-    /// joined to it
-    Attach {
-        /// The member's id, else the first member no session has joined
-        id: Option<String>,
-        /// The pane, as `reef loop ls` prints it, else this one
-        #[arg(long, value_name = "KEY")]
-        pane: Option<String>,
-        /// The project whose member to work, if not the working directory's
-        #[command(flatten)]
-        pick: Pick,
-    },
+    /// The older name of `reef join`, which it does the same as
+    Attach(JoinArgs),
     /// Let go of a member of a loop's group that never got a session, or is blocked, so the
     /// group ends without it and any loop may take its node again
     Release {
-        /// The member's id
+        /// The member, by its id or its full name
+        #[arg(value_name = "NODE")]
         id: String,
         /// The project whose loop holds it, if not the working directory's
         #[command(flatten)]
@@ -906,22 +998,38 @@ pub enum HookCommand {
         #[arg(long, value_name = "KEY")]
         pane: Option<String>,
     },
-    /// The injector, which Stop, or a start between nodes, starts in the background: once the
-    /// session is idle and its input box empty, type `/clear` and the next node's kickoff into
-    /// its zellij or tmux pane
+    /// The injector, which Stop, a start or a take starts in the background: once the session is
+    /// idle and its input box empty, type `/clear`, if told to, and the next node's kickoff into
+    /// its zellij or tmux pane, first waiting for a node to be queued, if told to
     Clear {
         /// The pane to type into, as `reef loop ls` prints it
         #[arg(long, value_name = "KEY")]
         pane: String,
-        /// The session running in the pane, which is cleared
+        /// The session running in the pane, which is typed into
         #[arg(long, value_name = "ID")]
         session: String,
         /// The Claude Code process the session runs in, `CLAUDE_PID`
         #[arg(long, value_name = "PID")]
         pid: u32,
-        /// The node whose end the loop acted on, which it must still hold
+        /// The node the loop must still hold, else none
         #[arg(long, value_name = "NODE")]
-        after: String,
+        holds: Option<String>,
+        /// The node whose end the loop must have acted on last, else none
+        #[arg(long, value_name = "NODE")]
+        acted: Option<String>,
+        /// Type `/clear` before the kickoff, since the session worked a node
+        #[arg(long)]
+        clear: bool,
+        /// Type into the loop though it is paused, as a take's one-node loop is
+        #[arg(long)]
+        paused: bool,
+        /// Wait for a node to be queued first, and hold it for the loop
+        #[arg(long)]
+        wait: bool,
+        /// The node whose end the loop acted on, which it must still hold, as an older Stop
+        /// named it: `--holds` and `--acted` both, with `--clear`
+        #[arg(long, value_name = "NODE", hide = true, conflicts_with_all = ["holds", "acted"])]
+        after: Option<String>,
     },
     /// The follower, which `reef loop run` typed in a Claude Code session starts in the
     /// background: it streams the session's transcript to central reef until the session is
@@ -948,7 +1056,7 @@ pub enum HookCommand {
         /// The checkout the session runs in
         #[arg(long, value_name = "DIR")]
         cwd: PathBuf,
-        /// The follower's inbox, which SessionStart and `reef loop detach` write to
+        /// The follower's inbox, which SessionStart and `reef detach` write to
         #[arg(long, value_name = "PATH")]
         inbox: PathBuf,
         /// The transcript Claude Code writes for the session, else found once it is written
@@ -1277,6 +1385,14 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
     conf.credentials = cli.credentials.map(|path| cwd.join(path));
     let credentials = conf.credentials.clone();
     let client = Client::new(&conf)?;
+    // what the commands driving a pane's loop hand the processes they start in the background
+    let drive = Drive {
+        client: &client,
+        cwd,
+        named: named.as_deref(),
+        source: conf.source.as_deref(),
+        credentials: credentials.as_deref(),
+    };
     match cli.command {
         Command::Project(ProjectCommand::Add {
             name,
@@ -1401,12 +1517,29 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let plan = picked_plan(&client, cwd, &pick).await?;
             attachment::rm(&client, &plan, &id, &name, out).await
         }
+        // the older `reef start <ID>` records the node's start here, as `take --here` does
         Command::Start {
-            id,
+            id: Some(id),
             base,
             restart,
-            pick,
-        } => start::start(&client, cwd, &id, &pick, base.as_deref(), restart, out).await,
+            start,
+        } => {
+            let take = TakeArgs {
+                node: Some(id),
+                here: true,
+                base,
+                restart,
+                pane: start.pane,
+                pick: start.pick,
+            };
+            drive.take(&take, out).await
+        }
+        Command::Start { start, .. } => drive.start(&start, out).await,
+        Command::Take(take) => drive.take(&take, out).await,
+        Command::Stop { pane } => drive.stop(pane.as_deref(), out).await,
+        Command::Attach { pick } => drive.attach(&pick, out).await,
+        Command::Detach => drive.detach(out).await,
+        Command::Join(join) => drive.join(&join, out).await,
         Command::Work { id, pick } => start::work(&client, cwd, id.as_deref(), &pick, out).await,
         Command::Comment(CommentCommand::Ls { node, all, pick }) => {
             comment::ls(&client, cwd, node.as_deref(), all, false, &pick, out).await
@@ -1523,32 +1656,15 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             // the pane named, else the one this process runs in, as its environment says
             let var = |name: &str| std::env::var(name).ok();
             match command {
-                LoopCommand::Start {
-                    pane,
-                    session,
-                    width,
-                    no_open,
-                    pick,
-                } => {
-                    let here = loops::Here::find(pane.as_deref(), var)?;
-                    // between nodes, the injector reaches the same service, as Stop's does
-                    let spawn = |order: &clear::Clear| {
-                        clear::spawn(order, named.as_deref(), credentials.as_deref())
-                    };
-                    let starts = loops::Starts {
-                        session,
-                        width,
-                        opens: no_open.then_some(false),
-                    };
-                    loops::start(&client, cwd, &here, &starts, &pick, spawn, out).await
-                }
+                // the older names, which do as the new ones do
+                LoopCommand::Start(start) => drive.start(&start, out).await,
+                LoopCommand::Stop { pane } => drive.stop(pane.as_deref(), out).await,
+                LoopCommand::Take(take) => drive.take(&take, out).await,
+                LoopCommand::Attach(join) => drive.join(&join, out).await,
+                LoopCommand::Detach => drive.detach(out).await,
                 LoopCommand::Pause { pane } => {
                     let here = loops::Here::find(pane.as_deref(), var)?;
                     loops::pause(&client, &here, out).await
-                }
-                LoopCommand::Stop { pane } => {
-                    let here = loops::Here::find(pane.as_deref(), var)?;
-                    loops::stop(&client, &here, out).await
                 }
                 LoopCommand::Ls { pick } => {
                     let here = reef_api::Pane::from_env(var);
@@ -1558,14 +1674,6 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                     let project = picked(&client, cwd, &pick).await?;
                     let older = paging.older.as_deref();
                     history::loops(&client, &project.name, older, paging.all, out).await
-                }
-                LoopCommand::Take { pane, pick } => {
-                    let here = loops::Here::find(pane.as_deref(), var)?;
-                    task::next_task(&client, cwd, Some(&here.pane), &pick, open::open, out).await
-                }
-                LoopCommand::Attach { id, pane, pick } => {
-                    let here = loops::Here::find(pane.as_deref(), var)?;
-                    loops::attach(&client, cwd, &here, id.as_deref(), &pick, out).await
                 }
                 LoopCommand::Release { id, pick } => {
                     // a group done by it moves on, the injector reaching the same service
@@ -1596,17 +1704,6 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                         follow::spawn(follow, conf.source.as_deref(), conf.credentials.as_deref())
                     };
                     loop_run(&client, cwd, var, &runs, &pick, spawn, out).await
-                }
-                LoopCommand::Detach => {
-                    // only the session it is typed in can be let go of
-                    let Some(here) = follow::in_claude(var)? else {
-                        anyhow::bail!(
-                            "`reef loop detach` detaches the Claude Code session it is typed in: \
-                             type it in the session `! reef loop run` attached, as `! reef loop \
-                             detach`"
-                        );
-                    };
-                    follow::detach(&here, out).await
                 }
             }
         }
@@ -1668,16 +1765,34 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             pane,
             session,
             pid,
+            holds,
+            acted,
+            clear,
+            paused,
+            wait,
             after,
         }) => {
-            // what Stop, or a start, handed it, each part as it was written
-            let order = clear::Clear {
-                pane: pane.parse()?,
-                session,
-                pid,
-                after: after
-                    .parse()
-                    .map_err(|error| anyhow::anyhow!("`{after}` names no node: {error}"))?,
+            // what Stop, a start or a take handed it, each part as it was written
+            let node = |text: Option<String>| -> anyhow::Result<Option<NodeName>> {
+                text.map(|text| {
+                    text.parse()
+                        .map_err(|error| anyhow::anyhow!("`{text}` names no node: {error}"))
+                })
+                .transpose()
+            };
+            // an older Stop's `--after` is the node held and acted on, cleared after
+            let order = match node(after)? {
+                Some(done) => clear::Clear::after(pane.parse()?, session, pid, done),
+                None => clear::Clear {
+                    pane: pane.parse()?,
+                    session,
+                    pid,
+                    holds: node(holds)?,
+                    acted: node(acted)?,
+                    clears: clear,
+                    paused,
+                    waits: wait,
+                },
             };
             clear::run(&client, &order, &mut std::io::stderr()).await
         }
@@ -2642,6 +2757,221 @@ fn summed_up(summary: &PlanSummary) -> Vec<String> {
     lines
 }
 
+/// What the commands that drive a pane's loop work from: the service, the working directory, and
+/// the config and credentials the injector and the follower they start in the background are
+/// handed, so they reach the same service signed in as this reef is
+struct Drive<'a> {
+    /// The service's client
+    client: &'a Client,
+    /// The working directory, which picks the project
+    cwd: &'a Path,
+    /// The config named with `--conf`, which the injector is handed
+    named: Option<&'a Path>,
+    /// The config this reef read, which a follower is handed
+    source: Option<&'a Path>,
+    /// The credentials file named, which both are handed
+    credentials: Option<&'a Path>,
+}
+
+impl Drive<'_> {
+    /// Starts the loop of the pane this runs in, or the one named, asks it for its first node,
+    /// and attaches the Claude Code session it is typed in to central reef, as `reef start` does
+    ///
+    /// # Arguments
+    ///
+    /// * `args` - The pane, and what the loop starts with
+    /// * `out` - Where to print what came of it
+    async fn start<W: Write>(&self, args: &StartArgs, out: &mut W) -> anyhow::Result<()> {
+        // the pane named, else the one this process runs in, as its environment says
+        let var = |name: &str| std::env::var(name).ok();
+        let here = loops::Here::find(args.pane.as_deref(), var)?;
+        // the injector reaches the same service, as Stop's does
+        let spawn = |order: &clear::Clear| clear::spawn(order, self.named, self.credentials);
+        let starts = loops::Starts {
+            session: args.session.clone(),
+            width: args.width,
+            opens: args.no_open.then_some(false),
+        };
+        loops::start(
+            self.client,
+            self.cwd,
+            &here,
+            &starts,
+            &args.pick,
+            spawn,
+            out,
+        )
+        .await?;
+        // typed in the session's own pane, the session attaches too
+        if args.pane.is_none() {
+            self.attach_too(var, &args.pick, out).await;
+        }
+        Ok(())
+    }
+
+    /// Attaches the Claude Code session a start is typed in to central reef, as `reef attach`
+    /// does, unless it is a runner's or attached already; a failure is said, and the start stands
+    ///
+    /// # Arguments
+    ///
+    /// * `var` - Reads one of this process's environment variables
+    /// * `pick` - The project and plan the session is shown with, if named
+    /// * `out` - Where to print what came of it
+    async fn attach_too<W, F>(&self, var: F, pick: &PlanPick, out: &mut W)
+    where
+        W: Write,
+        F: Fn(&str) -> Option<String>,
+    {
+        // only a terminal's own session, which no follower follows yet
+        let Ok(Some(here)) = follow::in_claude(&var) else {
+            return;
+        };
+        if here.pane.runs() || follow::holder(&here.inbox).is_some() {
+            return;
+        }
+        let spawn = |follow: &follow::Follow| follow::spawn(follow, self.source, self.credentials);
+        if let Err(error) = follow::attach(self.client, self.cwd, &here, pick, spawn, out).await {
+            let _ = writeln!(
+                out,
+                "reef couldn't attach this session to central reef, so the app won't show it: \
+                 {error:#}"
+            );
+        }
+    }
+
+    /// Works a node next, takes the loop's next node as next_task does, or records a node's
+    /// start in this checkout, as `reef take` does
+    ///
+    /// # Arguments
+    ///
+    /// * `args` - The node, if one, where, and whether only its start is recorded
+    /// * `out` - Where to print what came of it
+    async fn take<W: Write>(&self, args: &TakeArgs, out: &mut W) -> anyhow::Result<()> {
+        // the pane named, else the one this process runs in, as its environment says
+        let var = |name: &str| std::env::var(name).ok();
+        let in_claude = var("CLAUDE_CODE_SESSION_ID").is_some_and(|id| !id.trim().is_empty());
+        let Some(text) = &args.node else {
+            // no node named: the loop's next, as next_task takes it
+            let here = loops::Here::find(args.pane.as_deref(), var)?;
+            let pick = &args.pick.project;
+            return task::next_task(
+                self.client,
+                self.cwd,
+                Some(&here.pane),
+                pick,
+                open::open,
+                out,
+            )
+            .await;
+        };
+        // outside Claude Code, or when asked, the node's start is recorded here alone
+        if args.records(in_claude) {
+            return self.start_here(text, args, out).await;
+        }
+        // else the pane's loop works it next, the injector reaching the same service
+        let here = loops::Here::find(args.pane.as_deref(), var)?;
+        let spawn = |order: &clear::Clear| clear::spawn(order, self.named, self.credentials);
+        loops::take(self.client, self.cwd, &here, text, &args.pick, spawn, out).await
+    }
+
+    /// Records a node's start in this checkout, as the older `reef start <ID>` did, the node
+    /// named by its id in the picked plan or by its full name
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The node as typed
+    /// * `args` - The base branch, whether to start it again, and the plan picked
+    /// * `out` - Where to print what came of it
+    async fn start_here<W: Write>(
+        &self,
+        text: &str,
+        args: &TakeArgs,
+        out: &mut W,
+    ) -> anyhow::Result<()> {
+        // a full name picks its own project and plan
+        let (id, pick) = match text.contains('/') {
+            true => {
+                let node: NodeName = text.parse()?;
+                let pick = PlanPick {
+                    project: Pick {
+                        project: Some(node.plan.project.clone()),
+                    },
+                    plan: Some(node.plan.plan.clone()),
+                };
+                (node.id, pick)
+            }
+            false => (text.to_string(), args.pick.clone()),
+        };
+        let base = args.base.as_deref();
+        start::start(self.client, self.cwd, &id, &pick, base, args.restart, out).await
+    }
+
+    /// Stops the loop of the pane this runs in, or the one named, letting go of its node
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - The pane named, if one was
+    /// * `out` - Where to print what came of it
+    async fn stop<W: Write>(&self, pane: Option<&str>, out: &mut W) -> anyhow::Result<()> {
+        let here = loops::Here::find(pane, |name: &str| std::env::var(name).ok())?;
+        loops::stop(self.client, &here, out).await
+    }
+
+    /// Attaches the Claude Code session this is typed in to central reef, as `reef attach` does
+    ///
+    /// # Arguments
+    ///
+    /// * `pick` - The project and plan the session is shown with, if named
+    /// * `out` - Where to print what came of it
+    async fn attach<W: Write>(&self, pick: &PlanPick, out: &mut W) -> anyhow::Result<()> {
+        let var = |name: &str| std::env::var(name).ok();
+        // a runner's own session is in the app already
+        if Pane::from_env(var).is_some_and(|pane| pane.runs()) {
+            anyhow::bail!("this session is a runner's, which reef's app shows already");
+        }
+        // only the session it is typed in can be attached
+        let Some(here) = follow::in_claude(var)? else {
+            anyhow::bail!(
+                "`reef attach` attaches the Claude Code session it is typed in: type it in the \
+                 session, as `! reef attach`. `reef loop run` runs a loop's sessions headless \
+                 instead"
+            );
+        };
+        let spawn = |follow: &follow::Follow| follow::spawn(follow, self.source, self.credentials);
+        follow::attach(self.client, self.cwd, &here, pick, spawn, out)
+            .await
+            .map(|_| ())
+    }
+
+    /// Detaches the Claude Code session this is typed in from central reef
+    ///
+    /// # Arguments
+    ///
+    /// * `out` - Where to print what came of it
+    async fn detach<W: Write>(&self, out: &mut W) -> anyhow::Result<()> {
+        // only the session it is typed in can be let go of
+        let Some(here) = follow::in_claude(|name: &str| std::env::var(name).ok())? else {
+            anyhow::bail!(
+                "`reef detach` detaches the Claude Code session it is typed in: type it in the \
+                 session `! reef start` or `! reef attach` attached, as `! reef detach`"
+            );
+        };
+        follow::detach(&here, out).await
+    }
+
+    /// Has the session this runs in work a member of a loop's group, as `reef join` does
+    ///
+    /// # Arguments
+    ///
+    /// * `args` - The member, if one, and where
+    /// * `out` - Where to print what came of it
+    async fn join<W: Write>(&self, args: &JoinArgs, out: &mut W) -> anyhow::Result<()> {
+        let here = loops::Here::find(args.pane.as_deref(), |name: &str| std::env::var(name).ok())?;
+        let node = args.node.as_deref();
+        loops::attach(self.client, self.cwd, &here, node, &args.pick, out).await
+    }
+}
+
 /// What `reef loop run` does: typed in a Claude Code session, it attaches that session and starts
 /// its follower, and returns; anywhere else, it runs a loop's sessions headless here until
 /// Ctrl-C
@@ -3144,8 +3474,9 @@ pub(crate) fn columns<W: Write>(
 mod tests {
     use super::{
         AttachmentCommand, ClaudeCommand, Cli, Command, CommentCommand, Here, HookCommand,
-        LoopCommand, NodeCommand, PageCommand, PlanCommand, ProjectCommand, QueueCommand,
-        UserCommand, branch_plan, columns, listed, named_plan, pick_merged, summed_up, unpicked,
+        JoinArgs, LoopCommand, NodeCommand, PageCommand, PlanCommand, ProjectCommand, QueueCommand,
+        StartArgs, TakeArgs, UserCommand, branch_plan, clear, columns, listed, named_plan,
+        pick_merged, summed_up, unpicked,
     };
     use clap::{CommandFactory, Parser};
     use reef_api::{
@@ -3153,7 +3484,7 @@ mod tests {
         Remote, RunState, SessionState, Updated, Working,
     };
     use reef_model::PlanName;
-    use reef_model::{Met, Status};
+    use reef_model::{Met, NodeName, Status};
     use std::path::{Path, PathBuf};
 
     /// A plan written as `project/plan` is taken in its own project and refused in another,
@@ -3728,7 +4059,8 @@ mod tests {
     /// A start takes its node, a base and whether to start again, and `work` its node or none
     #[test]
     fn start_and_work_take_a_node() {
-        // a node started with its base named, starting it again, in a plan named
+        // the older start of a node, its base named, starting it again, in a plan named, is a
+        // take of it here
         let line = [
             "reef",
             "start",
@@ -3744,13 +4076,13 @@ mod tests {
                 id,
                 base,
                 restart,
-                pick,
+                start,
             } => {
                 assert_eq!(
-                    (id.as_str(), base.as_deref(), restart),
-                    ("C30", Some("main"), true)
+                    (id.as_deref(), base.as_deref(), restart),
+                    (Some("C30"), Some("main"), true)
                 );
-                assert_eq!(pick.plan.as_deref(), Some("central"));
+                assert_eq!(start.pick.plan.as_deref(), Some("central"));
             }
             other => panic!("parsed as {other:?}"),
         }
@@ -3764,8 +4096,10 @@ mod tests {
                 ..
             }
         ));
-        // a start needs its node, and takes one alone
-        assert!(Cli::try_parse_from(["reef", "start"]).is_err());
+        // a start with no node starts the loop, and a base or restart needs a node
+        let bare = Cli::try_parse_from(["reef", "start"]).unwrap();
+        assert!(matches!(bare.command, Command::Start { id: None, .. }));
+        assert!(Cli::try_parse_from(["reef", "start", "--restart"]).is_err());
         assert!(Cli::try_parse_from(["reef", "start", "C30", "C31"]).is_err());
         // `work` names a node, or none for the one this worktree is on
         let named = Cli::try_parse_from(["reef", "work", "C30"]).unwrap();
@@ -3774,55 +4108,212 @@ mod tests {
         assert!(matches!(here.command, Command::Work { id: None, .. }));
     }
 
-    /// A loop command takes a pane or none, a start its plan and session, and a hook its event
+    /// The five commands that drive reef parse as the `reef loop` commands they replace did, the
+    /// older names parsing to the same arguments
     #[test]
-    fn loop_commands_take_a_pane() {
-        // a start in a pane named, of one plan, fed by a session named
-        let line = [
-            "reef",
-            "loop",
-            "start",
+    fn the_commands_that_drive_reef_parse_as_their_older_names() {
+        // a start, of one plan, as wide as named, opening no panes, in a pane named
+        let start = |line: &[&str]| -> StartArgs {
+            match Cli::try_parse_from(line).unwrap().command {
+                Command::Start {
+                    id: None, start, ..
+                } => start,
+                Command::Loop(LoopCommand::Start(start)) => start,
+                other => panic!("parsed as {other:?}"),
+            }
+        };
+        let tail = [
             "--pane",
             "claude:7",
             "--session",
             "s1",
+            "--width",
+            "2",
+            "--no-open",
             "--plan",
             "central",
         ];
-        match Cli::try_parse_from(line).unwrap().command {
-            Command::Loop(LoopCommand::Start {
-                pane,
-                session,
-                width,
-                no_open,
-                pick,
-            }) => {
-                assert_eq!(
-                    (pane.as_deref(), session.as_deref()),
-                    (Some("claude:7"), Some("s1"))
-                );
-                assert_eq!(pick.plan.as_deref(), Some("central"));
-                // one at a time, keeping its width, unless it is named
-                assert_eq!((width, no_open), (None, false));
+        let new = start(&[&["reef", "start"][..], &tail[..]].concat());
+        let old = start(&[&["reef", "loop", "start"][..], &tail[..]].concat());
+        assert_eq!(format!("{new:?}"), format!("{old:?}"));
+        assert_eq!(
+            (new.pane.as_deref(), new.session.as_deref(), new.width),
+            (Some("claude:7"), Some("s1"), Some(2))
+        );
+        assert!(new.no_open);
+        assert_eq!(new.pick.plan.as_deref(), Some("central"));
+        // a take, of a node by its id or its full name, or of none, the older name alike
+        let take = |line: &[&str]| -> TakeArgs {
+            match Cli::try_parse_from(line).unwrap().command {
+                Command::Take(take) | Command::Loop(LoopCommand::Take(take)) => take,
+                other => panic!("parsed as {other:?}"),
             }
+        };
+        for node in ["C124", "reef/central/C124"] {
+            let new = take(&["reef", "take", node, "--pane", "claude:7"]);
+            let old = take(&["reef", "loop", "take", node, "--pane", "claude:7"]);
+            assert_eq!(format!("{new:?}"), format!("{old:?}"));
+            assert_eq!(new.node.as_deref(), Some(node));
+            assert!(!new.records(true), "a pane named works it in that loop");
+        }
+        let next = take(&["reef", "take", "--project", "reef"]);
+        assert_eq!(
+            (next.node, next.pick.project.project.as_deref()),
+            (None, Some("reef"))
+        );
+        // only its start recorded, with `--here`, a base, a restart, or outside Claude Code
+        let here = take(&["reef", "take", "C124", "--here"]);
+        assert!(here.records(true));
+        let based = take(&["reef", "take", "C124", "--base", "main"]);
+        assert!(based.records(true));
+        let again = take(&["reef", "take", "C124", "--restart"]);
+        assert!(again.records(true));
+        let plain = take(&["reef", "take", "C124"]);
+        assert!(plain.records(false) && !plain.records(true));
+        // and those need a node
+        for flag in [&["--here"][..], &["--base", "main"], &["--restart"]] {
+            let line = [&["reef", "take"][..], flag].concat();
+            assert!(Cli::try_parse_from(line).is_err(), "{flag:?}");
+        }
+        // a stop takes a pane or none, and nothing else
+        for line in [&["reef", "stop"][..], &["reef", "loop", "stop"]] {
+            assert!(matches!(
+                Cli::try_parse_from(line).unwrap().command,
+                Command::Stop { pane: None } | Command::Loop(LoopCommand::Stop { pane: None })
+            ));
+        }
+        assert!(Cli::try_parse_from(["reef", "stop", "--plan", "x"]).is_err());
+        // attach and detach take the session they are typed in, so no pane
+        let attach = Cli::try_parse_from(["reef", "attach", "--plan", "central"]).unwrap();
+        match attach.command {
+            Command::Attach { pick } => assert_eq!(pick.plan.as_deref(), Some("central")),
             other => panic!("parsed as {other:?}"),
         }
-        // a start as wide as named, opening no panes when told not to
-        let wide = ["reef", "loop", "start", "--width", "3", "--no-open"];
+        assert!(Cli::try_parse_from(["reef", "attach", "--pane", "claude:7"]).is_err());
+        let detach = Cli::try_parse_from(["reef", "detach"]).unwrap();
+        assert!(matches!(detach.command, Command::Detach));
+        assert!(Cli::try_parse_from(["reef", "detach", "--pane", "claude:7"]).is_err());
+        // a join takes a member by its id or its name, or none, as the older attach did
+        let join = |line: &[&str]| -> JoinArgs {
+            match Cli::try_parse_from(line).unwrap().command {
+                Command::Join(join) | Command::Loop(LoopCommand::Attach(join)) => join,
+                other => panic!("parsed as {other:?}"),
+            }
+        };
+        let new = join(&["reef", "join", "reef/central/C60", "--pane", "claude:7"]);
+        let old = join(&[
+            "reef",
+            "loop",
+            "attach",
+            "reef/central/C60",
+            "--pane",
+            "claude:7",
+        ]);
+        assert_eq!(format!("{new:?}"), format!("{old:?}"));
+        assert_eq!(new.node.as_deref(), Some("reef/central/C60"));
+        assert_eq!(join(&["reef", "join"]).node, None);
+        assert!(Cli::try_parse_from(["reef", "join", "--plan", "central"]).is_err());
+    }
+
+    /// The injector's command line parses back to the order that wrote it, an older Stop's
+    /// `--after` included
+    #[test]
+    fn the_injectors_order_parses_as_it_was_written() {
+        let pane: reef_api::Pane = "zellij:work:3".parse().unwrap();
+        let done: NodeName = "reef/central/C61".parse().unwrap();
+        let held = reef_api::Loop {
+            pane: pane.clone(),
+            project: "reef".to_string(),
+            plan: None,
+            session: Some("s1".to_string()),
+            node: Some("reef/central/C70".parse().unwrap()),
+            acted: None,
+            state: reef_api::LoopState::Paused,
+            version: 3,
+            started_at: 1,
+            width: 1,
+            opens: true,
+            pid: Some(4242),
+            members: Vec::new(),
+            started_by: reef_api::Author::default(),
+            changed_by: reef_api::Author::default(),
+        };
+        // Stop's, a waiting one, a new loop's and a take's
+        let orders = [
+            clear::Clear::after(pane.clone(), "s1".to_string(), 4242, done.clone()),
+            clear::Clear::waiting(
+                pane.clone(),
+                "s1".to_string(),
+                4242,
+                Some(done.clone()),
+                Some(done.clone()),
+            ),
+            clear::Clear::waiting(pane.clone(), "s1".to_string(), 4242, None, None),
+            clear::Clear::kickoff(pane.clone(), "s1".to_string(), 4242, &held, false),
+        ];
+        for order in orders {
+            let line = [vec!["reef".to_string()], order.args()].concat();
+            match Cli::try_parse_from(&line).unwrap().command {
+                Command::Hook(HookCommand::Clear {
+                    pane,
+                    session,
+                    pid,
+                    holds,
+                    acted,
+                    clear,
+                    paused,
+                    wait,
+                    after: None,
+                }) => {
+                    let parsed = clear::Clear {
+                        pane: pane.parse().unwrap(),
+                        session,
+                        pid,
+                        holds: holds.map(|node| node.parse().unwrap()),
+                        acted: acted.map(|node| node.parse().unwrap()),
+                        clears: clear,
+                        paused,
+                        waits: wait,
+                    };
+                    assert_eq!(parsed, order, "{line:?}");
+                }
+                other => panic!("parsed as {other:?}"),
+            }
+        }
+        // an older Stop's line names the node done alone, which no newer flag goes with
+        let older = [
+            "reef",
+            "hook",
+            "clear",
+            "--pane",
+            "zellij:work:3",
+            "--session",
+            "s1",
+            "--pid",
+            "4242",
+            "--after",
+            "reef/central/C61",
+        ];
         assert!(matches!(
-            Cli::try_parse_from(wide).unwrap().command,
-            Command::Loop(LoopCommand::Start {
-                width: Some(3),
-                no_open: true,
+            Cli::try_parse_from(older).unwrap().command,
+            Command::Hook(HookCommand::Clear {
+                after: Some(_),
+                holds: None,
                 ..
             })
         ));
-        assert!(Cli::try_parse_from(["reef", "loop", "start", "--width", "x"]).is_err());
-        // attach takes a member's id or none, and a pane or none
+        let both = [&older[..], &["--holds", "reef/central/C61"]].concat();
+        assert!(Cli::try_parse_from(both).is_err());
+    }
+
+    /// A loop command takes a pane or none, a take and a release a node, and a hook its event
+    #[test]
+    fn loop_commands_take_a_pane() {
+        // attach, the older join, takes a member's id or none, and a pane or none
         let attach = Cli::try_parse_from(["reef", "loop", "attach", "C60"]).unwrap();
         match attach.command {
-            Command::Loop(LoopCommand::Attach { id, pane, .. }) => {
-                assert_eq!((id.as_deref(), pane), (Some("C60"), None));
+            Command::Loop(LoopCommand::Attach(join)) => {
+                assert_eq!((join.node.as_deref(), join.pane), (Some("C60"), None));
             }
             other => panic!("parsed as {other:?}"),
         }
@@ -3837,15 +4328,23 @@ mod tests {
         // ls lists a project's loops, so it takes no plan
         assert!(Cli::try_parse_from(["reef", "loop", "ls", "--project", "reef"]).is_ok());
         assert!(Cli::try_parse_from(["reef", "loop", "ls", "--plan", "central"]).is_err());
-        // take takes a pane or none, and a project, but no plan, which the loop names
+        // take takes a pane or none, and a project and plan a node's bare id is in
         let take = Cli::try_parse_from(["reef", "loop", "take", "--pane", "claude:7"]).unwrap();
         match take.command {
-            Command::Loop(LoopCommand::Take { pane, pick }) => {
-                assert_eq!((pane.as_deref(), pick.project), (Some("claude:7"), None));
+            Command::Loop(LoopCommand::Take(take)) => {
+                assert_eq!(
+                    (take.pane.as_deref(), take.pick.project.project),
+                    (Some("claude:7"), None)
+                );
             }
             other => panic!("parsed as {other:?}"),
         }
-        assert!(Cli::try_parse_from(["reef", "loop", "take", "--plan", "central"]).is_err());
+        // release takes a member by its id or its full name
+        let release = ["reef", "loop", "release", "reef/central/C60"];
+        assert!(matches!(
+            Cli::try_parse_from(release).unwrap().command,
+            Command::Loop(LoopCommand::Release { id, .. }) if id == "reef/central/C60"
+        ));
         // and the SessionStart hook takes a pane or none
         let hook = Cli::try_parse_from(["reef", "hook", "session-start"]).unwrap();
         assert!(matches!(

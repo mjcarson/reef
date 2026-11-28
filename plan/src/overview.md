@@ -556,6 +556,206 @@ nodes:
     - feature: A stamped reef on another host follows its server's upgrade by itself, and reefadm's own copy, an unstamped build and `update = false` stay put
       status: met
       test: 'by hand: two ubuntu:26.04 LXD containers; reefadm --host deploy then upgrade of c1 to a later temp commit; c2''s curl-fetched reef updated itself on its next whoami (update.log), a copy with update = false, an unstamped build and c1''s previous release''s reef stayed put (sha256 unchanged), and a reef mcp running across a swap answered and spawned its updater from the stripped path under strace'
+- id: C138
+  title: C138 A queued node's badge on the canvas
+  needs:
+  - C25
+  - C55
+  docs:
+  - design/app.md#the-queue-panel
+  description:
+    why: The canvas doesn't show which nodes are queued, so to see where queued work sits in the plan the user reads the queue panel and looks for each entry's box by name.
+    what: Each queued node's box on the app's canvas carries a badge with its place in the queue, and the badges follow the queue as it changes.
+    details: |
+      The badge sits at the box's top right corner, across from the done tick, and shows the
+      entry's place in the project's queue (`1`, `2`, ...). Its tooltip says the same in words.
+      A group queued whole (C22) shows the badge on its box when collapsed, and on its frame's
+      head when open. A group queued as its members (C131) gives each member its own badge.
+
+      The canvas reads the queue from the context the plan's page already provides to the panel,
+      so the badges redraw on the same `queue-changed` the panel follows, with no stream of their
+      own. A press on the badge lands on its box, as any press on the box does.
+
+      Only the app draws it. mdbook's static viewer has no queue, so reef-view draws no badge, and
+      `tests/diagram.rs` compares the boxes leaving it out.
+  acceptance:
+  - unit: Each node's place in the queue is found from the queue's entries, a group queued whole marking the group itself
+  - feature: A queued node's box shows a badge with its place in the queue, and a node not queued shows none
+  - feature: Queuing, moving or taking off a node, from the panel, the node menu or `reef queue`, moves its badge without a reload
+  - feature: A group queued whole shows its badge on its box when collapsed and on its frame's head when open
+- id: C139
+  title: C139 Done entries hidden from the queue, states as badges
+  needs:
+  - C25
+  docs:
+  - design/app.md#the-queue-panel
+  description:
+    why: A queued node stays in the queue panel once it is done, so the work still to do is mixed in with finished entries, and each entry's state is small coloured text that is hard to scan.
+    what: A toggle in the queue panel hides done entries as they go done and brings them back when switched off, and each entry's state shows as a badge filled with its state's colour.
+    details: |
+      **Hide done.** A "Hide done" switch in the panel's head. While it is on, entries whose
+      state is done are left out of the list as they go done, a group queued whole among them, and
+      the head says how many it hides ("3 done hidden"). It is off at first, so the panel shows
+      what it shows now, and the browser keeps it with `dom::store` under `reef:queue-hide-done`,
+      as it keeps the sidebar's width. It only hides: the queue keeps the entries, `reef queue ls`
+      lists them all, and the × still takes one off.
+
+      Each entry keeps its place in the whole queue, so the panel's numbers, C138's badges and
+      `reef queue ls` agree, with a gap where a done entry is hidden. A drag drops after the shown
+      entry it lands below, and the arrow keys step over hidden entries, so a move never lands
+      between two entries the user can't see.
+
+      **State badges.** `reef-app-queue-state` becomes a pill, as the sidebar's `.reef-badge`
+      is, filled with the state's colour from the `--reef-*` variables the canvas uses: ready,
+      waiting, in progress, blocked and missing, and done. Its text keeps a readable contrast on
+      the fill in the light and dark themes. The entry's `data-state` stays as it is for checks.
+  acceptance:
+  - unit: Hiding done entries leaves the rest in order at their places in the whole queue, and a move among the shown entries lands after the shown entry it was dropped below
+  - feature: The queue panel's Hide done switch leaves done entries out and says how many it hides, and is kept across a reload
+  - feature: A queued node set done while Hide done is on leaves the list without a reload, and comes back when it is set back
+  - feature: Each entry's state shows as a badge filled with its state's colour, readable in the light and dark themes
+- id: M16
+  title: M16 A plan's timeline
+  description:
+    why: The app shows one node's edits at a time, in its sidebar, so what changed across a plan, who changed it and how busy it has been day to day can't be seen without opening node after node.
+    what: A plan's page shows a timeline of every change to its nodes, newest first, under a calendar of its activity shaded from blue to bright green by the day or by the hour.
+  nodes:
+  - id: C140
+    title: C140 A plan's changes, paged
+    needs:
+    - C119
+    docs:
+    - design/store.md#a-plans-activity
+    description:
+      why: A plan's activity entries name the nodes each write touched, but no route reads them, so seeing what changed across a plan means reading every node's history in turn.
+      what: One route pages a plan's writes newest first, each with when, who, and what it changed of each node and page, and `reef plan log` prints them as `reef node log` prints a node's.
+      details: |
+        `GET /api/v1/projects/{p}/plans/{plan}/activity`, 200 writes at a time with an `older`
+        cursor, as a node's history pages (C88). Each entry is a write's `Activity` row joined with
+        the edits its nodes' and pages' histories keep under the same key, so a write that set a
+        node done says `status todo → done` there, as `reef node log` says it. A whole-plan write
+        is tagged, as History tags it.
+    acceptance:
+    - integration: A plan's activity pages newest first, 200 at a time, each write naming its author, its nodes and pages, and what it changed of each
+    - integration: A write that changed two nodes is one entry carrying both nodes' changes
+    - feature: '`reef plan log` prints a plan''s writes newest first, and the page before with the cursor the page ends naming'
+  - id: C141
+    title: C141 A plan's timeline in the app
+    needs:
+    - C140
+    - C124
+    docs:
+    - design/app.md#the-timeline-tab
+    description:
+      why: The app has no view of a plan's changes together, so what moved in a plan today, and who moved it, means opening each node's History tab.
+      what: The plan page's main area can show a timeline of the plan's writes beside Graph and Docs, newest first, each naming who changed which nodes and how, and it updates as the plan changes.
+      details: |
+        A third switch, Timeline, in the plan bar beside Graph and Docs (`Main::Timeline` in
+        `central/reef-app/src/panes.rs`), kept per plan as the other panes' choices are.
+
+        A line per write: when, relative and exact on hover as the explorer's times are, who, an
+        import's tag, then each node it changed, its id, title and what changed, and each page it
+        edited. A node it took to done carries the done badge. A node's id selects it on the graph
+        with its sidebar open, as a `node:` link from the docs does, and a page opens in the docs.
+
+        200 at a time, "Older changes" reading 200 more, from the newest each time as History
+        does, so a change while older ones are shown leaves no gap. Read again on each change to
+        the plan.
+    acceptance:
+    - feature: The plan bar's Timeline switch shows the plan's writes newest first, each with when, who and what it changed of each node, and is kept across a reload
+    - feature: A node changed from the terminal shows at the top of an open timeline without a reload
+    - feature: A node's id on the timeline selects it on the graph with its sidebar open
+    - feature: Older changes reads the 200 writes before, with no gap or repeat
+  - id: C142
+    title: C142 The activity calendar
+    needs:
+    - C141
+    description:
+      why: The timeline lists writes one by one, so how busy a plan has been from day to day, and when in the day its work happens, can't be seen at a glance.
+      what: The timeline opens on a calendar of the plan's activity, a cell a day over the last year, shaded from blue to bright green as more nodes change, with a toggle to show it by the hour.
+      details: |
+        **By day**, as GitHub's contribution graph: a column a week and a row a weekday over the
+        last 53 weeks, the months named above. **By hour**, the Days | Hours toggle: a column a
+        day and a row an hour of the day over the last 28 days, so when in the day work happens
+        shows. The browser keeps the toggle's choice.
+
+        Activity is node changes: each node a write changed counts one, in the viewer's time zone.
+        A day with none is an empty cell; the rest shade in five steps from blue to bright green,
+        cut at the quartiles of the window's cells with any, so one import's day doesn't wash out
+        the rest. A legend reads Less to More, and the shades are readable in the light and dark
+        themes.
+
+        Hovering a cell says its count and its day or hour exactly. Pressing one shows only that
+        day's or hour's writes in the timeline below, and pressing it again shows them all.
+
+        The counts come from one route, `GET .../activity/counts`, by day or by hour over a window
+        in the viewer's time zone, which reads the window's entries a page at a time as
+        `Store::plan_done` does, rather than the browser paging through every write.
+    acceptance:
+    - unit: Counting a window's writes by day or by hour in a time zone counts each node a write changed, and puts a write just after local midnight in the new day
+    - unit: A cell with no changes shades empty, and the rest in five steps from blue to bright green by the window's quartiles
+    - integration: The counts route answers a plan's node changes for each day of a window, and for each hour
+    - feature: The timeline's calendar draws the last year a cell a day, shaded from blue to bright green, with each cell's count on hover
+    - feature: The Hours toggle redraws the calendar a cell an hour over the last 28 days, and is kept across a reload
+    - feature: Pressing a cell shows only that day's or hour's writes in the timeline, and pressing it again shows them all
+  - id: C143
+    title: C143 A plan's activity from before C119
+    needs:
+    - C119
+    helps:
+    - C141
+    - C142
+    docs:
+    - design/store.md#a-plans-activity
+    description:
+      why: A plan's activity is kept only since C119 landed on 2026-11-28, so its timeline and calendar would start there, and almost none of reef/central's history would show.
+      what: A plan's writes from before C119 get activity entries made from its nodes' and pages' histories, so its timeline and calendar reach back to its oldest kept edit.
+      details: |
+        A write's edit rows share its key across every subject it changed, so the edits under one
+        key in a plan's node and page histories make one entry: its time and author, whether it
+        wrote the whole plan, its nodes and pages, and the nodes it took to done, told as
+        `keep_edits` tells them. Each is kept `if_absent` under that key, so a second run, or a
+        write that has an entry already, adds nothing. It reads the histories of the nodes and
+        pages the plan has now, so a node removed before C119 is left out.
+    acceptance:
+    - integration: A plan whose writes before C119 are in its histories answers them in its activity, one entry per write with its author, nodes, pages and the nodes it took to done
+    - integration: Running it again, or over writes that have entries already, adds no entry
+- id: C144
+  title: C144 A queue entry's click shows its node
+  needs:
+  - C25
+  docs:
+  - design/app.md#the-queue-panel
+  description:
+    why: Clicking an entry in the app's queue panel does nothing, so to read a queued node's sidebar or see where it sits in the plan the user hunts for its box on the canvas by name.
+    what: Clicking a queue entry, or pressing Enter on a focused one, selects its node on the canvas, opening any collapsed group hiding it and panning to it, and its sidebar shows the node's tabs.
+    details: |
+      The canvas already does this for a docs link that names a node: `View::goto` opens the
+      groups hiding it, selects it, centres the camera on it and flashes it. The queue panel sits
+      outside the canvas, beside it in `PlanPage` and outside the plan's key, so it can't reach the
+      canvas's `View` through context. The `Queue` the page provides can carry the node a click
+      picked, as a signal, and the canvas runs `goto` on it and puts it back to `None`. Only the
+      plan page's own canvas follows it (`view.panes.is_some()`), since a fence drawn in the docs
+      panes finds the same `Queue` in context.
+
+      - **What a click is.** A click anywhere on the entry but its grip and its × shows the node.
+        A press on the grip that never moved, and a drag let go, show nothing, since the click a
+        captured pointer fires lands on the grip and bubbles to the entry. Taking the entry off
+        with × shows nothing either.
+      - **Enter** on a focused entry does the same, beside the arrow keys, Home, End and Delete it
+        answers now.
+      - **With the docs in the main area** it is only selected, as a docs link's node is, so the
+        docs stay in the diagram's place. With the docs in the sidebar, the node's tabs take their
+        place, as `View::select` does now.
+      - An entry whose node is missing from the plan selects nothing.
+      - The entry is shown as clickable (`cursor: pointer`).
+
+      Marking the entry whose node is selected, in the panel, is left open: the panel would need
+      the canvas's selection lifted out to the page.
+  acceptance:
+  - feature: Clicking a queue entry selects its node on the canvas, opening the collapsed group that hides it and panning to it, and the sidebar shows its tabs
+  - feature: Enter on a focused entry selects its node too, and a press on its grip, a drag of it, or its × selects nothing
+  - feature: With the docs in the main area a click only selects the node, leaving the docs there, and with the docs in the sidebar the node's tabs take their place
 ---
 # Centralized reef
 

@@ -26,7 +26,7 @@ on and when it is completed, and keeps what it read. That needs four things reef
   - The JSON API receives only what the CLI extracted. reef-service never reads a checkout, so
     capture is the same once the server is shared ([M10](../milestones/m10.md)).
 - **A node's diff runs from its start, carried forward, to its worktree as it is.**
-  - `reef start` records two things: the worktree as a tree, uncommitted changes included, and
+  - `reef take --here` records two things: the worktree as a tree, uncommitted changes included, and
     where it left its base branch.
   - A capture snapshots the worktree as a seal takes it, on a copy of the index: `git add -u`
     takes every tracked file as it is, an untracked file is added only where the diff's base
@@ -65,7 +65,7 @@ on and when it is completed, and keeps what it read. That needs four things reef
   - Sealing goes by status, so no done mark is kept. A round of fixes after a seal leaves a
     draft of its own, which the next Stop seals as a revision of its own, whether or not the
     node was marked done again.
-  - `reef start` of another node in the worktree seals the last node first if it is done, from
+  - `reef take --here` of another node in the worktree seals the last node first if it is done, from
     the worktree the new node starts from, so two nodes in one turn still seal the first. A seal
     that fails is said, and the start goes on.
   - `reef node capture` seals by hand, for work done outside a session.
@@ -74,18 +74,18 @@ on and when it is completed, and keeps what it read. That needs four things reef
     Claude Code shows without stopping.
 - **reef makes a node's worktree.** Its WorktreeCreate hook replaces Claude Code's own, so
   `claude -w <node>` gets `.claude/worktrees/<node>` on branch `reef/<node>`, with the node
-  started in it ([C60](../milestones/m8.md)). `reef start` starts a node in the worktree it runs in.
+  started in it ([C60](../milestones/m8.md)). `reef take --here` starts a node in the worktree it runs in.
   - It is made from the asking checkout's HEAD and based on that checkout's branch, which its
     changes go back to. Nothing is fetched.
   - `/.claude/worktrees/` goes in the repo's `info/exclude`, so a start's snapshot in the main
     worktree never takes a linked one in.
-  - `reef loop attach` makes the same worktree for a session already open.
+  - `reef join` makes the same worktree for a session already open.
   - WorktreeRemove takes a last draft, then removes the worktree, never forced, keeping its
     branch.
 - **A work record** ([C30](../milestones/m7.md)).
-  - `reef start` records the node's worktree, branch, base branch, start and fork, and pins the
-    start under `refs/reef/start/<plan>/<id>`, as a commit of the start's tree whose parent is
-    the start.
+  - `reef take --here` records the node's worktree, branch, base branch, start and fork, and
+    pins the start under `refs/reef/start/<plan>/<id>`, as a commit of the start's tree whose
+    parent is the start.
   - The base branch is `--base`, else the branch `origin/HEAD` names, else `main` or `master`.
     On the base branch itself, it is the upstream that branch tracks, or none.
   - A node has one record, in its project's partition, so a capture finds the node its
@@ -94,7 +94,7 @@ on and when it is completed, and keeps what it read. That needs four things reef
     a start since replaced adds nothing. The SHAs are provenance only, and may stop resolving
     once squashed.
 - **gix for every step but the snapshot.** The diff, the carry, merge-base and ancestry run
-  in-process through gix, behind reef's own git module, and so do `reef start`'s reads and its
+  in-process through gix, behind reef's own git module, and so do `reef take --here`'s reads and its
   pin ([C30](../milestones/m7.md)).
   - The snapshot stays `git add -A` and `git write-tree`, since gix can't stage a worktree. Any
     git version can do that, so reef needs a git binary but no recent one.
@@ -198,7 +198,7 @@ The rules:
 ### Open questions
 
 - **A node with two needs done but not merged** would start from a merge of their heads, which
-  `reef start` would make. That wasn't tried.
+  `reef take --here` would make. That wasn't tried.
 
 ## A node's diff
 

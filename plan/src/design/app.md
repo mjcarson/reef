@@ -470,7 +470,7 @@ A runner the user started, `reef loop run`, runs a loop's sessions headless, and
 relays them ([The loop in the app](feed-loop.md#later-the-loop-in-the-app)). The app shows each
 session's transcript as it comes, starts, pauses and stops the runner's loop, and answers what
 the session waits on ([C45](../milestones/m9.md)). A Claude Code session the user is in shows there too,
-once `! reef loop run` typed in it attaches it ([C84](../milestones/m8.md)).
+once `! reef attach`, or `! reef start`, typed in it attaches it ([C84](../milestones/m8.md)).
 
 ### Design choices
 
@@ -486,7 +486,7 @@ once `! reef loop run` typed in it attaches it ([C84](../milestones/m8.md)).
   so a read that finds its entries let go starts again from the oldest kept.
 - **Each session a row, a terminal's own to read.** A runner shows its host, its checkout, where
   its session stands and its loop's node, with *Start a loop*, *Resume*, *Pause* and *Stop* as
-  its loop allows. A terminal's session attached with `! reef loop run` shows the same, and its
+  its loop allows. A terminal's session attached with `! reef attach` shows the same, and its
   pane, with no buttons: its picked transcript shows no cards and no reply box, and says it is
   answered in its terminal, since only its terminal drives it ([C84](../milestones/m8.md)). A terminal's
   loop with no session attached on its pane is listed beside, to read.

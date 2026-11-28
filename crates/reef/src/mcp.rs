@@ -17,7 +17,7 @@
 //!   does. `reply` keeps a reply in one, which leaves it waiting on the user, and `resolve`
 //!   resolves one answered without a change, linking its own node's latest revision. Both write
 //!   as Claude, so a thread whose last word is Claude's never calls for another round.
-//! - **`next_task` takes a node for the session's loop,** as `reef loop take` does, and starts
+//! - **`next_task` takes a node for the session's loop,** as `reef take` does, and starts
 //!   it, so Claude calls it before plan mode. The loop is the pane's the server runs in: its
 //!   multiplexer's, else the Claude Code process that started it
 //!   ([`server_pane`](crate::loops::server_pane)).
@@ -465,14 +465,15 @@ impl Tools {
     /// Takes the next node for this session's loop, starts it here, and hands it back whole
     #[tool(
         description = "Take the next reef node for the loop of the pane this session runs in, \
-                       and call it before plan mode, since it writes: the user's queue first, \
-                       then ready work in plan order, passing over any node another loop holds. \
+                       and call it before plan mode, since it writes: the user's queue alone, \
+                       in its order, never ready work no one queued, passing over any node \
+                       another loop holds. \
                        It records the node's start in this checkout, marks it in progress, and \
                        returns it whole (why, what, acceptance, docs, needs and body), with the \
                        queue's entries it passed over and why. Called again before the node is \
                        done, it returns the same node. With nothing to take, it says what \
                        everything waits on. A pane with no loop is refused: the user starts one \
-                       with `! reef loop start`. A loop started wider than one node takes a \
+                       with `! reef start`. A loop started wider than one node takes a \
                        group: this session works the first node only, and each other one gets a \
                        session of its own in a worktree, which reef opens in zellij or tmux. In \
                        such a member's session it returns that member's node. Before the next \
@@ -480,7 +481,7 @@ impl Tools {
                        merge` to run."
     )]
     async fn next_task(&self) -> Result<String, String> {
-        // the node `reef loop take` takes, for the pane the server was started in
+        // the node `reef take` takes, for the pane the server was started in
         let client = self.client.clone();
         let cwd = self.cwd.clone();
         let pane = self.pane.clone();

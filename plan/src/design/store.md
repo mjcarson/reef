@@ -172,7 +172,7 @@ and no transactions, rewriting every row's position on each move would be slow a
 
 ## Work records
 
-`reef start` records where a node's work happens and what it started from, and each capture
+`reef take --here` records where a node's work happens and what it started from, and each capture
 of its changes adds the SHAs it read ([C30](../milestones/m7.md)). A capture run in a worktree must find
 the node it is on, across the project's plans, with no secondary index to ask.
 
@@ -180,7 +180,7 @@ the node it is on, across the project's plans, with no secondary index to ask.
 
 - **One row a node, in its project's partition**, sorted by `plan/id`. The node a worktree is
   on is the one started there last, found by reading that one partition.
-- **The record as one JSON field**, as a node's spec is, so what `reef start` and a capture
+- **The record as one JSON field**, as a node's spec is, so what `reef take --here` and a capture
   read can change without changing the table.
 - **A start is written whole, by version.** A node not started is written `if_absent`, and one
   started again only over the version its start named, captures and all. A second start of a

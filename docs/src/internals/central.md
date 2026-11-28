@@ -22,22 +22,23 @@ The service's data types, and the JSON API's requests, answers, routes and chang
 `reef-api`'s, in reef's stable workspace (`crates/reef-api`), so the API's clients need neither
 shoal nor this workspace. One is `reef` (`crates/reef`), the terminal's client: `reef project
 add|fetch|ls|show`, `reef plan new|ls`, `reef node put|get|rm`, `reef page ls|get|put|rm`, `reef
-status`, `reef accept`, `reef check`, `reef next`, `reef queue add|move|rm|ls`, `reef start` and
-`reef work`, which record and show where a node's work happens, `reef node capture`, which keeps
+status`, `reef accept`, `reef check`, `reef next`, `reef queue add|move|rm|ls`, `reef take --here`
+and `reef work`, which record and show where a node's work happens, `reef node capture`, which keeps
 a node's changes in its worktree as a revision and resolves the comments its commits'
 `Reef-Resolves` trailers name, `reef comment ls|reply|resolve`, which list a plan's open threads,
-reply in one and resolve one by hand, `reef loop
-start|pause|stop|ls`, which keep the terminal loop of the pane a session runs in, `--width`
-setting how many nodes it works at once, `reef loop take`, which takes that loop's next node and
-starts it, as the MCP tool next_task does, or the next group for a loop wider than one, or a
-done node again for a round of its open comments, `reef
-loop attach`, which has an open session work a group's member, `reef loop release`, which lets
-go of a member so its group ends without it, `reef hook session-start`, which
+reply in one and resolve one by hand, `reef start`, `reef stop` and `reef loop pause|ls`, which
+keep the terminal loop of the pane a session runs in, `--width` setting how many nodes it works at
+once, the start asking for its first node and attaching the session, `reef take`, which takes
+that loop's next node and starts it, as the MCP tool next_task does, or the next group for a loop
+wider than one, or a done node again for a round of its open comments, `reef take <node>`, which
+works that node next, `reef attach` and `reef detach`, which show the session in the app and stop
+showing it, `reef join`, which has an open session work a group's member, `reef loop release`,
+which lets go of a member so its group ends without it, `reef hook session-start`, which
 hands the loop to each session that starts there and names the next node to a clear between
 nodes, `reef hook stop`, which seals a node done and says once what comes after the loop's node
-or its group, `reef hook clear`, which Stop, or a `reef loop start` between nodes, starts in the
-background to type `/clear` and the next node's kickoff into a zellij or tmux pane once Claude is
-idle, `reef hook worktree-create` and `worktree-remove`, which make a node's worktree for
+or its group, `reef hook clear`, which Stop, a `reef start` or a `reef take` starts in the background to type
+`/clear` and the next node's kickoff into a zellij or tmux pane once Claude is idle, first waiting
+for a node to be queued when nothing queued is ready, `reef hook worktree-create` and `worktree-remove`, which make a node's worktree for
 `claude -w <id>` with the node started there, and take it away again, and `reef import` and
 `reef export`, which carry a book's nodes and pages in and out. `reef export --replace` writes a plan back over the book it lives in, keeping the
 book's files, summary and `book.toml`. They call the address `[api] address` names and say so

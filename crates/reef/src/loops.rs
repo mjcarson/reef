@@ -1,20 +1,31 @@
 //! reef's commands for the terminal loop: which pane feeds a project, and whether it is paused
 //!
 //! ```text
-//! reef loop start [--plan NAME] [--pane KEY] [--session ID] [--width N] [--no-open]
+//! reef start [--plan NAME] [--pane KEY] [--session ID] [--width N] [--no-open]
 //!                                                   # start, resume or move on the loop
+//! reef take <NODE> [--pane KEY]                     # work that node next
+//! reef stop [--pane KEY]                            # end it, letting go of its node
+//! reef join [NODE] [--pane KEY]                     # work a group's member in this session
 //! reef loop pause [--pane KEY]                      # stop once its node is done
-//! reef loop stop [--pane KEY]                       # end it, letting go of its node
 //! reef loop ls                                      # the project's loops
-//! reef loop attach [ID] [--pane KEY]                # work a group's member in this session
-//! reef loop release <ID>                            # let go of a group's member
+//! reef loop release <NODE>                          # let go of a group's member
 //! reef hook session-start [--pane KEY]              # Claude Code's SessionStart hook
 //! ```
 //!
+//! `reef loop start`, `stop`, `take` and `attach` are the older names of `reef start`, `stop`,
+//! `take` and `join`, and do the same.
+//!
 //! - **A loop is its pane's.** Every `/clear` starts a new session with a new id, so a loop is
 //!   kept by the pane its session runs in: zellij's or tmux's, else the Claude Code process,
-//!   which Claude Code names to every command and hook it runs as `CLAUDE_PID`. So `reef loop`
-//!   is run in the session's own pane, as `! reef loop start`, or names one with `--pane`.
+//!   which Claude Code names to every command and hook it runs as `CLAUDE_PID`. So a loop command
+//!   is run in the session's own pane, as `! reef start`, or names one with `--pane`.
+//! - **A start sets it working.** A new loop, or one holding no node, is asked for its first node
+//!   at once: in zellij or tmux the injector waits out the start's own turn, then holds the
+//!   queue's first ready node and types the kickoff, or waits for a node to be queued
+//!   ([`crate::wait`]). Elsewhere the user says `next`. Typed in a Claude Code session, a start
+//!   attaches the session to central reef too, as `reef attach` does.
+//! - **The queue's work only.** A loop takes the user's queue, in its order, and stops at its
+//!   end rather than go on in plan order (C135).
 //! - **The session is the pane's.** A start in the session's own pane records the session that
 //!   ran it, `CLAUDE_CODE_SESSION_ID`, and the SessionStart hook hands the pane's loop to each
 //!   session that starts there, a clear's included, so the loop follows its pane. A clear
@@ -25,21 +36,28 @@
 //!   kept already resumes on the plans it was kept with.
 //! - **A start between nodes moves on.** Stop acts on a node's end once, so after a paused
 //!   loop's node, or once the injector stepped aside, a start in the session's own pane hands off
-//!   as Stop did: in zellij or tmux it starts the injector, and elsewhere it says `/clear`, then
-//!   `next`. A start naming a pane types nothing into it, since its session isn't known.
+//!   as Stop did: in zellij or tmux it starts the injector, or the waiter when nothing queued is
+//!   ready, and elsewhere it says `/clear`, then `next`. A start naming a pane types nothing into
+//!   it, since its session isn't known.
+//! - **A take works a node next** ([`take`]), named by its id or its full name. In a pane with no
+//!   loop it starts one holding that node alone, paused so it stops once the node is done. A
+//!   loop holding none, or between nodes, holds it at once. A loop mid-node, or one whose last
+//!   group's members are its to merge, has it queued at the top, so it comes next. Each is asked
+//!   for its node as a start asks.
 //! - **As wide as it is started.** `--width N` has a loop take up to N ready nodes at once, its
 //!   own session working the first, and each other one, a member, worked by a session of its
 //!   own in its own worktree. reef opens their panes in zellij or tmux unless `--no-open` says
 //!   not to ([`crate::open`]).
-//! - **An open session can work a member.** `! reef loop attach [ID]` in a session with no loop
-//!   of its own makes the member's worktree, starts the node there, joins the pane to it, and
-//!   tells Claude to enter that worktree with EnterWorktree before it takes the node.
-//! - **A member can be let go of.** `reef loop release <ID>`, from any terminal, has the loop
+//! - **An open session can work a member.** `! reef join [NODE]` in a session with no loop of
+//!   its own makes the member's worktree, starts the node there, joins the pane to it, and tells
+//!   Claude to enter that worktree with EnterWorktree before it takes the node.
+//! - **A member can be let go of.** `reef loop release <NODE>`, from any terminal, has the loop
 //!   holding a member that never got a session, or is blocked, let go of it ([`release`]). Its
 //!   group waits on it no more, and any loop may take it again. Where that leaves the rest of the
 //!   group done, the release acts on its end as the last Stop would, clearing the loop's pane.
 
-use reef_api::{EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Pane};
+use reef_api::loops::{holder, member_of};
+use reef_api::{EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Pane, Place, QueueEdit, Queued};
 use reef_model::{NodeName, Status};
 use serde::Deserialize;
 use std::io::Write;
@@ -49,6 +67,7 @@ use crate::clear::{self, Clear};
 use crate::cli::{self, Pick, PlanPick};
 use crate::client::Client;
 use crate::follow;
+use crate::queue;
 use crate::skill;
 use crate::task::{self, Ending};
 use crate::worktree;
@@ -101,7 +120,7 @@ impl Here {
         let pane = Pane::from_env(&var).ok_or_else(|| {
             anyhow::anyhow!(
                 "reef can't tell which pane this is: no zellij or tmux pane, and no Claude Code \
-                 session ran it. Run it in the session's own pane, as `! reef loop ...`, or name \
+                 session ran it. Run it in the session's own pane, as `! reef start` is, or name \
                  one with `--pane`, as `reef loop ls` prints it"
             )
         })?;
@@ -167,7 +186,8 @@ struct SessionStarted {
 }
 
 /// Starts a loop in a pane feeding the picked project, or one plan of it, or sets the pane's
-/// paused loop running again, moving on to the next node when it is between nodes
+/// paused loop running again, moving on to the next node when it is between nodes, and asks a
+/// loop holding no node for its first
 ///
 /// # Arguments
 ///
@@ -228,7 +248,8 @@ where
                 feeds(&r#loop),
                 wide(&r#loop)
             )?;
-            Ok(())
+            // a new loop holds nothing, so it is asked for its first node at once
+            kick_off(client, &r#loop, here, spawn, out).await
         }
         LoopEdited::Resumed { r#loop } => {
             writeln!(
@@ -239,6 +260,10 @@ where
                 wide(&r#loop),
                 holding(&r#loop)
             )?;
+            // holding nothing, it is asked for its first node, as a new loop is
+            if r#loop.node.is_none() {
+                return kick_off(client, &r#loop, here, spawn, out).await;
+            }
             // between nodes, it moves on as the Stop that ended its node would have
             move_on(client, &r#loop, here, spawn, out).await
         }
@@ -250,12 +275,84 @@ where
             r#loop.pane.describe()
         ),
         LoopEdited::Busy { r#loop } => anyhow::bail!(
-            "{} has a loop already, feeding it {}: `reef loop stop` ends it first",
+            "{} has a loop already, feeding it {}: `reef stop` ends it first",
             r#loop.pane.describe(),
             feeds(&r#loop)
         ),
         other => unexpected(&here.pane, other),
     }
+}
+
+/// Asks a loop holding no node for its first, as a start does: in a zellij or tmux pane whose
+/// session is known, the injector waits out the start's own turn, then holds the queue's first
+/// ready node and asks for it, or waits for one to be queued; elsewhere the user says `next`
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `feeding` - The pane's loop, holding no node
+/// * `here` - The pane, and the session and Claude Code process running in it if known
+/// * `spawn` - Starts the injector in the background
+/// * `out` - Where to print what came of it
+async fn kick_off<W, S>(
+    client: &Client,
+    feeding: &Loop,
+    here: &Here,
+    spawn: S,
+    out: &mut W,
+) -> anyhow::Result<()>
+where
+    W: Write,
+    S: FnOnce(&Clear) -> anyhow::Result<()>,
+{
+    // what it takes first as things stand, over the loops of its project
+    let loops = client.loops().await?;
+    let first = task::first(client, feeding, &loops).await?;
+    // a session that worked no node is asked for its first with no `/clear`, once it is idle
+    let order = typed_in(here).map(|(session, pid)| {
+        Clear::waiting(here.pane.clone(), session, pid, None, feeding.acted.clone())
+    });
+    let started = order.map(|order| spawn(&order));
+    let typed = matches!(started, Some(Ok(())));
+    let coming = match &first {
+        Some((node, false)) => format!("`{node}` is first"),
+        Some((node, true)) => format!("`{node}`'s open comments come first"),
+        None => "nothing queued is ready to take yet".to_string(),
+    };
+    let how = match (first.is_some(), typed) {
+        (true, true) => "reef asks for it once Claude is idle and the input box is empty",
+        (false, true) => {
+            "reef takes the first node queued once Claude is idle and the input box is empty"
+        }
+        (true, false) => "say `next` to take it",
+        (false, false) => "queue one, then say `next`",
+    };
+    match started {
+        Some(Err(error)) => writeln!(
+            out,
+            "{coming}: {how} (reef couldn't ask for it itself: {error:#})"
+        )?,
+        _ => writeln!(out, "{coming}: {how}")?,
+    }
+    Ok(())
+}
+
+/// The session and Claude Code process the injector types into, when this is their own zellij
+/// or tmux pane and Claude Code named both
+///
+/// # Arguments
+///
+/// * `here` - The pane, and the session and Claude Code process running in it if known
+fn typed_in(here: &Here) -> Option<(String, u32)> {
+    // a pane named, a pane with no multiplexer, or a runner's, is never typed into
+    if !here.pane.typed() {
+        return None;
+    }
+    let session = here
+        .session
+        .clone()
+        .filter(|session| !session.trim().is_empty())?;
+    Some((session, here.pid?))
 }
 
 /// Moves a loop that a start set running on to its next node, if it is between nodes, as the
@@ -317,6 +414,316 @@ where
     )
 }
 
+/// Works a node next in this pane's loop, named by its id or its full name: a new loop holding
+/// it alone, paused so it stops once the node is done; or held at once by a loop holding none or
+/// between nodes; or queued at the top for a loop mid-node, or one whose last group's members
+/// are its to merge first. A loop that holds it is asked for it as a start asks.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, which picks the project
+/// * `here` - The pane, and the session and Claude Code process running in it if known
+/// * `text` - The node as typed: an id in the picked plan, or a full name
+/// * `pick` - The project and plan named, if they were
+/// * `spawn` - Starts the injector in the background, as [`crate::clear::spawn`] does
+/// * `out` - Where to print what came of it
+pub async fn take<W, S>(
+    client: &Client,
+    cwd: &Path,
+    here: &Here,
+    text: &str,
+    pick: &PlanPick,
+    spawn: S,
+    out: &mut W,
+) -> anyhow::Result<()>
+where
+    W: Write,
+    S: FnOnce(&Clear) -> anyhow::Result<()>,
+{
+    // the node named, which must be work to do, and the project's loops
+    let (project, node) = queue::target(client, cwd, pick, text).await?;
+    let waits = takeable(client, &node).await?;
+    let loops = client.project_loops(&project).await?;
+    // another loop's node, or a member of its group, is that loop's
+    let others: Vec<Loop> = loops
+        .iter()
+        .filter(|other| other.pane != here.pane)
+        .cloned()
+        .collect();
+    if let Some(by) = holder(&others, &node) {
+        anyhow::bail!(
+            "`{node}` is held by the loop in {}: `reef loop ls` lists each loop's nodes",
+            by.pane.describe()
+        );
+    }
+    if let Some(waits) = waits {
+        writeln!(out, "{waits}")?;
+    }
+    let Some(feeding) = loops.iter().find(|feeding| feeding.pane == here.pane) else {
+        // a pane working a member runs that member's session, not a loop
+        if let Some((by, member)) = member_of(&loops, &here.pane) {
+            anyhow::bail!(
+                "{} works `{}`, a member of the group of the loop in {}: a loop starts in a pane \
+                 of its own",
+                here.pane.describe(),
+                member.node,
+                by.pane.describe()
+            );
+        }
+        return take_alone(client, cwd, here, &node, pick, spawn, out).await;
+    };
+    // its node's end acted on, running or paused, it is between nodes
+    let between = feeding.node.is_some() && feeding.acted == feeding.node;
+    // the node it is on already is carried on with
+    if feeding.node.as_ref() == Some(&node) && !between {
+        writeln!(
+            out,
+            "`{node}` is the node the loop in {} is on already: carry on with it",
+            here.pane.describe()
+        )?;
+        return Ok(());
+    }
+    // mid-node, or with its last group's members to merge first, it comes next by the queue
+    let mid = feeding.node.is_some() && !between;
+    if mid || !feeding.members.is_empty() {
+        let edit = QueueEdit::Add {
+            node: node.clone(),
+            at: Place::Top,
+        };
+        if let Queued::NotInPlan { .. } = client.edit_queue(&project, &edit).await? {
+            anyhow::bail!("`{node}` isn't in its plan, so it wasn't queued");
+        }
+        let when = match &feeding.node {
+            Some(on) if mid => format!("once `{on}` is done"),
+            _ => "next".to_string(),
+        };
+        writeln!(
+            out,
+            "queued `{node}` at the top, so the loop in {} takes it {when}",
+            here.pane.describe()
+        )?;
+        // between nodes, a running loop moves on to it as a start does
+        if mid {
+            return Ok(());
+        }
+        return move_on(client, feeding, here, spawn, out).await;
+    }
+    // holding none, or between nodes, it holds it at once
+    let hold = LoopEdit::Hold {
+        node: Some(node.clone()),
+        members: Vec::new(),
+    };
+    let held = held_alone(client, here, &node, hold).await?;
+    writeln!(
+        out,
+        "the loop in {} holds `{node}` now: {}",
+        here.pane.describe(),
+        ask_for(&held, here, between, spawn)
+    )?;
+    Ok(())
+}
+
+/// Starts a loop in a pane that has none, holding a node alone and paused, so it stops once the
+/// node is done, then asks the session for it
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, which picks the project
+/// * `here` - The pane, and the session and Claude Code process running in it if known
+/// * `node` - The node to hold
+/// * `pick` - The project named, if one was
+/// * `spawn` - Starts the injector in the background
+/// * `out` - Where to print what came of it
+async fn take_alone<W, S>(
+    client: &Client,
+    cwd: &Path,
+    here: &Here,
+    node: &NodeName,
+    pick: &PlanPick,
+    spawn: S,
+    out: &mut W,
+) -> anyhow::Result<()>
+where
+    W: Write,
+    S: FnOnce(&Clear) -> anyhow::Result<()>,
+{
+    // the plan the checkout picks, as a start would hold it to, unless the node is another's
+    let project = cli::picked(client, cwd, &pick.project).await?;
+    let plan =
+        cli::held_plan(client, cwd, &project)
+            .await?
+            .map(|plan| match plan == node.plan.plan {
+                true => plan,
+                false => node.plan.plan.clone(),
+            });
+    let edit = LoopEdit::Start {
+        project: project.name.clone(),
+        plan,
+        session: here.session.clone(),
+        width: None,
+        opens: None,
+        pid: here.pid,
+    };
+    match edited(client, &here.pane, edit).await? {
+        LoopEdited::Started { .. } => {}
+        LoopEdited::Busy { r#loop } => anyhow::bail!(
+            "{} has a loop already, feeding it {}: `reef stop` ends it first",
+            r#loop.pane.describe(),
+            feeds(&r#loop)
+        ),
+        other => return unexpected(&here.pane, other),
+    }
+    // the node held, else the loop just started is stopped again
+    let hold = LoopEdit::Hold {
+        node: Some(node.clone()),
+        members: Vec::new(),
+    };
+    if let Err(error) = held_alone(client, here, node, hold).await {
+        let _ = edited(client, &here.pane, LoopEdit::Stop).await;
+        return Err(error);
+    }
+    // and paused, so it stops once the node is done
+    let paused = match edited(client, &here.pane, LoopEdit::Pause).await? {
+        LoopEdited::Edited { r#loop } => r#loop,
+        other => return unexpected(&here.pane, other),
+    };
+    writeln!(
+        out,
+        "started a loop in {} holding `{node}` alone, which stops once `{node}` is done, for `! \
+         reef start` to move on to the queue: {}",
+        here.pane.describe(),
+        ask_for(&paused, here, false, spawn)
+    )?;
+    Ok(())
+}
+
+/// Holds a node alone for the pane's loop, saying why it couldn't be
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `here` - The pane
+/// * `node` - The node held
+/// * `hold` - The hold
+async fn held_alone(
+    client: &Client,
+    here: &Here,
+    node: &NodeName,
+    hold: LoopEdit,
+) -> anyhow::Result<Loop> {
+    match edited(client, &here.pane, hold).await? {
+        LoopEdited::Edited { r#loop } => Ok(r#loop),
+        LoopEdited::Held { by, .. } => anyhow::bail!(
+            "the loop in {} took `{node}` meanwhile, so it wasn't held",
+            by.pane.describe()
+        ),
+        LoopEdited::NotInLoop { r#loop, .. } => anyhow::bail!(
+            "`{node}` is none of the loop in {}'s work, which feeds it {}",
+            r#loop.pane.describe(),
+            feeds(&r#loop)
+        ),
+        LoopEdited::NotInPlan { .. } => anyhow::bail!("`{node}` isn't in its plan"),
+        other => Err(unexpected(&here.pane, other).expect_err("an outcome not asked for fails")),
+    }
+}
+
+/// Starts the injector to ask the session for the node its loop was just handed, where reef can
+/// type into its pane, and says who asks for it
+///
+/// # Arguments
+///
+/// * `held` - The loop as the hold left it
+/// * `here` - The pane, and the session and Claude Code process running in it if known
+/// * `clears` - Whether the session worked a node already, so it is cleared first
+/// * `spawn` - Starts the injector in the background
+fn ask_for<S>(held: &Loop, here: &Here, clears: bool, spawn: S) -> String
+where
+    S: FnOnce(&Clear) -> anyhow::Result<()>,
+{
+    // typed into only the pane this runs in, its session and process known
+    let order = typed_in(here)
+        .map(|(session, pid)| Clear::kickoff(here.pane.clone(), session, pid, held, clears));
+    let started = order.map(|order| spawn(&order));
+    let how = match (matches!(started, Some(Ok(()))), clears) {
+        (true, true) => {
+            "reef clears the context and asks for it once Claude is idle and the input box is empty"
+        }
+        (true, false) => "reef asks for it once Claude is idle and the input box is empty",
+        (false, true) => "`/clear`, then say `next`",
+        (false, false) => "say `next` to take it",
+    };
+    match started {
+        Some(Err(error)) => format!("{how} (reef couldn't ask for it itself: {error:#})"),
+        _ => how.to_string(),
+    }
+}
+
+/// Whether a node can be taken, to do or under way and not a group, and a note when it waits on
+/// needs not done yet, which a take works it ahead of
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `node` - The node named
+async fn takeable(client: &Client, node: &NodeName) -> anyhow::Result<Option<String>> {
+    // the node as its plan holds it
+    let listing = client.list(&node.plan).await?;
+    let Some(stored) = listing
+        .nodes
+        .iter()
+        .find(|stored| stored.spec.id == node.id)
+    else {
+        anyhow::bail!("`{node}` isn't in its plan: `reef next` lists its ready work");
+    };
+    // a group is worked as its members, each a node of its own
+    let group = listing
+        .nodes
+        .iter()
+        .any(|stored| stored.spec.group.as_deref() == Some(node.id.as_str()));
+    if group {
+        anyhow::bail!(
+            "`{node}` is a group, worked as its members: `reef queue add {}` queues it, so the \
+             loop takes its members in turn",
+            node.id
+        );
+    }
+    match stored.spec.status.unwrap_or_default() {
+        Status::Done => {
+            anyhow::bail!("`{node}` is done: a comment left on it comes back as a round of its own")
+        }
+        Status::Blocked => anyhow::bail!(
+            "`{node}` is blocked: `reef status {} todo` unblocks it first",
+            node.id
+        ),
+        Status::Todo | Status::InProgress => {}
+    }
+    // one that waits on needs is worked if asked, said so
+    let next = client.next(&node.plan).await?;
+    let waits = next.waiting.iter().any(|waiting| waiting.id == node.id);
+    Ok(waits.then(|| {
+        format!(
+            "`{node}` waits on needs not done yet, which `reef next` names: it is worked ahead \
+             of them"
+        )
+    }))
+}
+
+/// Whether a node is the one a command names: by its full name, or by its id alone
+///
+/// # Arguments
+///
+/// * `node` - The node
+/// * `text` - The node as typed
+fn named_as(node: &NodeName, text: &str) -> bool {
+    // a full name names its plan, and an id any plan's node of that id
+    match text.contains('/') {
+        true => node.to_string() == text,
+        false => node.id == text,
+    }
+}
+
 /// Works a member of a loop's group in the session this runs in: makes the member's worktree,
 /// starts the node there, joins the pane to it, and tells Claude to enter it
 ///
@@ -343,7 +750,7 @@ pub async fn attach<W: Write>(
         .iter()
         .flat_map(|feeding| feeding.members.iter().map(move |member| (feeding, member)));
     let found = match id {
-        Some(id) => members.find(|(_, member)| member.node.id == id),
+        Some(id) => members.find(|(_, member)| named_as(&member.node, id)),
         None => members.find(|(_, member)| member.pane.is_none()),
     };
     let Some((by, member)) = found else {
@@ -411,18 +818,18 @@ where
         feeding
             .members
             .iter()
-            .find(|member| member.node.id == id)
+            .find(|member| named_as(&member.node, id))
             .map(|member| (feeding, member.node.clone()))
     });
     let Some((by, node)) = found else {
         // a loop's own node is its session's, which only a stop lets go of
         if let Some(own) = loops
             .iter()
-            .find(|feeding| feeding.node.as_ref().is_some_and(|node| node.id == id))
+            .find(|feeding| feeding.node.as_ref().is_some_and(|node| named_as(node, id)))
         {
             anyhow::bail!(
                 "`{id}` is the loop in {}'s own node, which its own session works, not a member \
-                 of its group: `reef loop stop --pane {}` lets go of it, with the whole loop",
+                 of its group: `reef stop --pane {}` lets go of it, with the whole loop",
                 own.pane.describe(),
                 own.pane
             );
@@ -587,7 +994,7 @@ pub async fn ls<W: Write>(
     if loops.is_empty() {
         writeln!(
             out,
-            "no loop feeds `{}`: `reef loop start` starts one in this pane",
+            "no loop feeds `{}`: `! reef start` starts one in this pane",
             project.name
         )?;
         return Ok(());
@@ -721,8 +1128,8 @@ async fn handed(
     Ok(Some(format!(
         "reef's loop in this pane is between nodes: `{done}` is done, and {coming}. When the user \
          says next, or asks for the next node, take it with reef's next_task tool \
-         (`mcp__reef__next_task`, or `reef loop take` where reef's tools aren't served), then \
-         plan it in plan mode as the reef skill's loop says."
+         (`mcp__reef__next_task`, or `reef take` where reef's tools aren't served), then plan \
+         it in plan mode as the reef skill's loop says."
     )))
 }
 
@@ -743,8 +1150,8 @@ async fn member_started(client: &Client, pane: &Pane) -> anyhow::Result<Option<S
     Ok(Some(format!(
         "This session works `{}`, a member of the group of reef's loop in {}, in a worktree of \
          its own. When the user says next, or asks for its node, take it with reef's next_task \
-         tool (`mcp__reef__next_task`, or `reef loop take` where reef's tools aren't served), \
-         then plan it in plan mode as the reef skill's loop says.",
+         tool (`mcp__reef__next_task`, or `reef take` where reef's tools aren't served), then \
+         plan it in plan mode as the reef skill's loop says.",
         member.node,
         by.pane.describe()
     )))
@@ -822,7 +1229,7 @@ async fn edited(client: &Client, pane: &Pane, edit: LoopEdit) -> anyhow::Result<
 fn unexpected(pane: &Pane, edited: LoopEdited) -> anyhow::Result<()> {
     match edited {
         LoopEdited::NoLoop { .. } => anyhow::bail!(
-            "no loop runs in {}: `reef loop start` starts one there",
+            "no loop runs in {}: `! reef start` starts one there",
             pane.describe()
         ),
         other => anyhow::bail!("the service answered {other:?} for the loop in {pane}"),
@@ -970,7 +1377,7 @@ mod tests {
         // a key that names no pane, and no pane at all, are refused saying what to do
         assert!(Here::find(Some("nowhere"), env).is_err());
         let error = Here::find(None, |_| None).err().unwrap();
-        assert!(error.to_string().contains("`! reef loop ...`"), "{error}");
+        assert!(error.to_string().contains("`! reef start`"), "{error}");
     }
 
     /// A start between nodes in its session's own zellij pane starts the injector once, handed
@@ -983,7 +1390,7 @@ mod tests {
             next: "reef/central/C71".parse().unwrap(),
             round: false,
         };
-        // a session in zellij, as Claude Code runs `! reef loop start` there
+        // a session in zellij, as Claude Code runs `! reef start` there
         let zellij = |name: &str| match name {
             "ZELLIJ_SESSION_NAME" => Some("work".to_string()),
             "ZELLIJ_PANE_ID" => Some("3".to_string()),
@@ -1001,7 +1408,8 @@ mod tests {
         assert_eq!(
             started,
             vec![
-                "hook clear --pane zellij:work:3 --session s1 --pid 4242 --after reef/central/C61"
+                "hook clear --pane zellij:work:3 --session s1 --pid 4242 --holds reef/central/C61 \
+                 --acted reef/central/C61 --clear"
             ]
         );
         assert!(said.contains("reef clears the context"), "{said}");

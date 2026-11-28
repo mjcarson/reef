@@ -38,10 +38,10 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | To | Tool | Command |
   |----|------|---------|
   | Find work | `mcp__reef__next` | `reef next` |
-  | Take the loop's next node | `mcp__reef__next_task` | `reef loop take` |
-  | Work a group's member here | | `reef loop attach <ID>` |
+  | Take the loop's next node | `mcp__reef__next_task` | `reef take` |
+  | Work a group's member here | | `reef join <ID>` |
   | Let go of a group's member | | `reef loop release <ID>` |
-  | Show this session in the app | | `! reef loop run`, then `! reef loop detach` |
+  | Show this session in the app | | `! reef attach`, then `! reef detach` |
   | Read a node's YAML | `mcp__reef__get` | `reef node get <ID>` |
   | Read its body too | | `reef node get <ID> --md` |
   | See who changed it, and how | `mcp__reef__history` | `reef node log <ID>` |
@@ -52,7 +52,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Show it met, by a screenshot or cast | `mcp__reef__accept` with `attach` | `reef accept <ID> <N> met --attach <FILE>` |
   | Attach one to a node's text | `mcp__reef__attach` | `reef attachment put <ID> <FILE>` |
   | List a node's criteria | | `reef accept <ID>` |
-  | Start its code here | | `reef start <ID>` |
+  | Start its code here | | `reef take <ID> --here` |
   | Fetch a remote project's docs | | `reef project fetch` |
   | Read or change a page | | `reef page ls`, `reef page get <PATH>`, `reef page put <PATH> <FILE>` |
   | See the user's order | | `reef queue ls` |
@@ -66,14 +66,17 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   ask the user to run `! reef login`. Never ask for a password, nor pass one on a command line.
 - **Take work from `next`**: the user's queue first, then ready work in plan order, then each
   piece of work that waits and the needs it waits on.
-- **In a terminal loop, take work from `next_task`.** Once the user starts a loop in the
-  session's pane (`! reef loop start`), reef feeds the session one node at a time, from the
-  plan the checkout picks where the project has several:
-  1. **Call `mcp__reef__next_task` before plan mode,** since it writes. It takes the next node,
-     the user's queue first, records its start in this checkout, marks it `in-progress`, and
-     returns it whole, with its open comment threads and the queue's entries it passed over and
-     why. Called again before the node is done, it returns the same node. With nothing to take,
-     it says what everything waits on: tell the user, and stop.
+- **In a terminal loop, take work from `next_task`.** Once the user types `! reef start` in the
+  session, reef starts the pane's loop, attaches the session to central reef, and feeds the
+  session one node at a time from the user's queue, from the plan the checkout picks where the
+  project has several. `! reef take <ID>` has it work that one node next. Neither is yours to
+  run: they are the user's.
+  1. **Call `mcp__reef__next_task` before plan mode,** since it writes. It takes the queue's next
+     ready node, records its start in this checkout, marks it `in-progress`, and returns it
+     whole, with its open comment threads and the queue's entries it passed over and why. A loop
+     takes only the user's queue, never ready work no one queued. Called again before the node
+     is done, it returns the same node. With nothing queued to take, it says what everything
+     waits on: tell the user, and stop.
      - **A done node with comments that want an answer comes back first,** as a round of them:
        next_task takes it again, starts it again here and marks it `in-progress`, and returns
        its threads and the steps that finish the round. Plan the round as a node, and put those
@@ -95,19 +98,21 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   4. **Implement it, and finish it** as section 5 says: its status, its criteria, the commit.
   5. **End the turn once it is committed,** rather than taking the next node in the same
      context. The Stop hook (`reef hook stop`) then names the next node, or a round of a done
-     node's comments, or says the loop is paused or nothing else is ready. In a zellij or tmux pane, reef itself types `/clear` and
-     asks for the next node once Claude is idle and the input box is empty. Elsewhere, the user
-     types `/clear` and `next`. After a paused node's end, or once reef stepped aside, the user's
-     `! reef loop start` moves on the same way. Either way, the next node starts in a fresh
-     context, with next_task again. When a `! reef loop start` says reef clears the context,
-     answer it in a line and leave the next node to the fresh context.
-- **A loop started wider than one node works a group** (`! reef loop start --width 2`):
+     node's comments, or says the loop is paused or nothing queued is ready. In a zellij or tmux
+     pane, reef itself types `/clear` and asks for the next node once Claude is idle and the
+     input box is empty. With nothing queued, it waits outside Claude, typing nothing, until a
+     node is queued, then does the same. Elsewhere, the user types `/clear` and `next`. After a
+     paused node's end, or once reef stepped aside, the user's `! reef start` moves on the same
+     way. Either way, the next node starts in a fresh context, with next_task again. When a
+     `! reef start` or `! reef take` says reef asks for a node, answer it in a line and leave
+     the node to the turn reef types.
+- **A loop started wider than one node works a group** (`! reef start --width 2`):
   - **In the loop's own session,** next_task takes the group. Work only its first node, in this
     checkout. Each other node of the group, a *member*, gets a session of its own in its own
     worktree. In zellij or tmux reef opens a pane for each, running `claude -w <ID>`. Elsewhere
-    the user runs that, or `! reef loop attach <ID>` in a Claude session already open.
+    the user runs that, or `! reef join <ID>` in a Claude session already open.
   - **In a member's session,** call next_task as above: it returns that member's node, started
-    in its worktree already. After a `! reef loop attach`, first enter the worktree it names with
+    in its worktree already. After a `! reef join`, first enter the worktree it names with
     EnterWorktree (its `path`), then call next_task. Work and commit in that worktree only.
   - **Once a node is done and the rest of its group isn't,** Stop says what the group waits on:
     end the turn. A member's session can be closed then. The Stop that finds the whole group
@@ -176,8 +181,9 @@ If the work has no node, add one.
 
 ## 3. While working
 
-- **When the code starts,** run `reef start <ID>` in the checkout where it happens. It records
-  the node's start, so its changes are captured as its own, and marks it `in-progress`. Where
+- **When the code starts,** run `reef take <ID> --here` in the checkout where it happens. It
+  records the node's start, so its changes are captured as its own, and marks it
+  `in-progress`. Always pass `--here`: without it, `reef take` in a session starts a loop. Where
   that can't run, set `in-progress` with `status`. A node `next_task` took is started already.
 - A decision that adds, moves or drops work changes the plan when the decision is made: add the
   node, change its `needs`, or ask the user to remove it.

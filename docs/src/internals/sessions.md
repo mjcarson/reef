@@ -44,8 +44,8 @@ reef loop run --permission-mode auto -- --model sonnet --effort low
 
 ## A terminal's own session
 
-`reef loop run` typed in a Claude Code session, as `! reef loop run`, attaches that session
-instead of spawning one. It sees `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` outside a runner's
+`reef attach` typed in a Claude Code session, as `! reef attach`, attaches that session, as
+`! reef start` does too and `! reef loop run` did, instead of spawning one. It sees `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` outside a runner's
 `reef:` pane, attaches a session on the terminal's pane (its zellij or tmux pane, else
 `claude:<pid>`) under an id of its own, starts a follower and returns.
 
@@ -69,11 +69,11 @@ instead of spawning one. It sees `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` outsi
   follower reports.
 - **Each Claude Code process has an inbox,** `$XDG_STATE_HOME/reef/follow/<CLAUDE_PID>.jsonl`, a
   JSON event a line:
-  - `started` names the follower process and the session's id, so a second `! reef loop run`
+  - `started` names the follower process and the session's id, so a second `! reef attach`
     finds the session attached already;
   - `moved` is written by the SessionStart hook for every session the process starts, with its
     id and transcript;
-  - `detach` is written by `! reef loop detach`, which then waits up to 5 s for the follower to
+  - `detach` is written by `! reef detach`, which then waits up to 5 s for the follower to
     remove the inbox.
 - **A clear moves the session to a new file.** On a `moved` naming a new Claude Code session,
   the follower reads the old file to its end, adds a `session` entry for the new one, and

@@ -27,12 +27,15 @@
 //!   once the node is done.
 //! - **Clearing between nodes** ([`clear`]): once a loop's node is done, Stop's injector types
 //!   `/clear` and the next node's kickoff into the session's zellij or tmux pane, once Claude is
-//!   idle and its input box empty.
+//!   idle and its input box empty. A new loop's first node, and a node `reef take` hands it, are
+//!   asked for the same way.
+//! - **Waiting on the queue** ([`wait`]): a loop with nothing queued ready waits in the
+//!   background, with no tokens spent, and holds the next node queued before it types.
 //! - **The runner** ([`run`]): `reef loop run` runs a loop's sessions headless here, a fresh one
 //!   a node, and relays each one's transcript and prompts through central reef to the app.
-//! - **The follower** ([`follow`]): `reef loop run` typed in a Claude Code session attaches that
-//!   session instead, and a follower in the background streams its on-disk transcript to the
-//!   app, until `reef loop detach` or the session's end.
+//! - **The follower** ([`follow`]): `reef attach` typed in a Claude Code session, or `reef
+//!   start`, attaches that session instead, and a follower in the background streams its
+//!   on-disk transcript to the app, until `reef detach` or the session's end.
 //! - **Decisions** ([`decisions`]): each plan a session asked approval for and its verdict, and
 //!   each question and the answer picked, read from its transcript, which Stop and SessionEnd
 //!   keep with the nodes they were made on.
@@ -44,14 +47,14 @@
 //! - **The queue** ([`queue`]): the user's order of work across a project's plans, added to,
 //!   moved, taken off and listed, each entry with what next makes of it.
 //! - **The loop** ([`loops`]): the terminal loop of the pane a session runs in, started,
-//!   paused, stopped and listed, and handed to each session that starts in its pane by the
-//!   SessionStart hook.
+//!   paused, stopped and listed, handed a node by `reef take`, and handed to each session that
+//!   starts in its pane by the SessionStart hook.
 //! - **next_task** ([`task`]): the next node taken for a pane's loop, the queue's first, started
 //!   in the session's checkout and handed back whole, or what everything waits on. A loop wider
 //!   than one node takes a group, each member worked by a session of its own. A done node whose
 //!   comments want an answer is taken again first, for a round of them.
 //! - **A node's worktree** ([`worktree`]): `.claude/worktrees/<id>` on `reef/<id>`, made for
-//!   `claude -w <id>` or `reef loop attach`, with the node started in it.
+//!   `claude -w <id>` or `reef join`, with the node started in it.
 //! - **A member's pane** ([`open`]): `claude -w <id>` opened beside the loop's, in its zellij
 //!   session or on its tmux server.
 //! - **Import** ([`import`]): a book's plan read from its files, checked, and written into a
@@ -116,6 +119,7 @@ pub mod start;
 pub mod task;
 pub mod test_run;
 pub mod update;
+pub mod wait;
 pub mod work;
 pub mod worktree;
 

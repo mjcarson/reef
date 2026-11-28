@@ -46,7 +46,7 @@ It reads and writes through a `Store`, and checks every write against the whole 
   so two writers' changes to one plan can arrive in either order; each put names its node's new
   version. `Service::end_changes` closes every subscriber, as a server does before it stops.
 
-- **A node's work record comes from its checkout** (`Service::start_work`). `reef start` reads
+- **A node's work record comes from its checkout** (`Service::start_work`). `reef take --here` reads
   the worktree it runs in through gix, writes its worktree as a tree through git's CLI, pins the
   start under `refs/reef/start/<plan>/<id>`, and sends what it read. The service keeps it, a
   node only if it is in its plan, and reads no checkout itself. A capture's SHAs

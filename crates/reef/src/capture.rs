@@ -6,7 +6,7 @@
 //! ```
 //!
 //! - **The diff runs from the start, carried forward, to the worktree.** The start is the tree
-//!   `reef start` wrote. When the base branch has brought something in since, by a rebase or a
+//!   the node's start wrote. When the base branch has brought something in since, by a rebase or a
 //!   merge, the start is first carried over it with a three-way merge of trees, from where the
 //!   start left the base branch to where HEAD leaves it now, as a rebase would carry it.
 //! - **A seal takes what is tracked.** The worktree is written as a tree with every tracked file
@@ -121,7 +121,9 @@ pub async fn capture<W: Write>(
             let plan = cli::plan_in(client, cwd, project, pick.plan.as_deref()).await?;
             let node = plan.node(id)?;
             let record = client.work_of(&node).await?.ok_or_else(|| {
-                anyhow::anyhow!("`{id}` has not been started: `reef start {id}` starts it here")
+                anyhow::anyhow!(
+                    "`{id}` has not been started: `reef take {id} --here` starts it here"
+                )
             })?;
             if record.start.worktree != checkout.root() {
                 anyhow::bail!(
@@ -136,7 +138,8 @@ pub async fn capture<W: Write>(
             .await?
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "no node of `{}` has been started in {}: `reef start <ID>` starts one",
+                    "no node of `{}` has been started in {}: `reef take <ID> --here` starts \
+                     one",
                     project.name,
                     checkout.root().display()
                 )
@@ -302,7 +305,7 @@ pub fn take(checkout: &Checkout, start: &WorkStart) -> anyhow::Result<Taken> {
     if !checkout.has_object(&start.start_tree)? {
         anyhow::bail!(
             "the start's tree {} is gone from {}, which happens once its pin {} is deleted and git \
-             prunes: `reef start --restart` starts the node again from here",
+             prunes: `reef take <ID> --restart` starts the node again from here",
             start.start_tree,
             checkout.root().display(),
             start.pin

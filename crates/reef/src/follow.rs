@@ -2,13 +2,13 @@
 //! transcript streamed to the app as it works
 //!
 //! ```text
-//! reef loop run      # typed in a Claude Code session, as `! reef loop run`
-//! reef loop detach   # typed in the same session, as `! reef loop detach`
+//! reef attach       # typed in a Claude Code session, as `! reef attach`, or by `! reef start`
+//! reef detach       # typed in the same session, as `! reef detach`
 //! reef hook follow --session ID --pid PID --claude ID --pane KEY --project NAME --cwd DIR --inbox PATH [--plan NAME] [--transcript PATH]
 //! ```
 //!
 //! - **The session the user is in, not a second one.** Typed in a Claude Code session,
-//!   `reef loop run` attaches that session, on its terminal's pane, under an id of its own, and
+//!   `reef attach` attaches that session, on its terminal's pane, under an id of its own, and
 //!   returns at once. Nothing is spawned but the follower, and the session is used as it was:
 //!   every prompt, question and plan is answered in its terminal, and nothing waits on the app.
 //! - **A follower in the background** ([`spawn`]), started as the injector is, in a process
@@ -17,8 +17,8 @@
 //!   ([`Tail`]), as entries ([`Recorder`]), and reports them through a [`Relay`], the runner's own
 //!   bookkeeping, so they reach central reef once and in order.
 //! - **An inbox for each Claude Code process,** `$XDG_STATE_HOME/reef/follow/<CLAUDE_PID>.jsonl`,
-//!   a JSON event a line ([`Event`]). The attach writes who holds it, and a second `reef loop
-//!   run` finds it held. SessionStart writes each session the process starts, and `reef loop
+//!   a JSON event a line ([`Event`]). The attach writes who holds it, and a second `reef
+//!   attach` finds it held. SessionStart writes each session the process starts, and `reef
 //!   detach` asks the follower to let go.
 //! - **A clear moves the session to a new file.** `/clear` starts a new Claude Code session in
 //!   the same process, which SessionStart names in the inbox. The follower reads the old file to
@@ -48,10 +48,10 @@ use crate::run::{ORDERS_WAIT, RETRY, Relay, drive, host_name, now_ms, runner_id}
 /// How often the follower reads the transcript and its inbox again
 const POLL: Duration = Duration::from_millis(250);
 
-/// How long `reef loop detach` waits for the follower to let go
+/// How long `reef detach` waits for the follower to let go
 const DETACH_WAIT: Duration = Duration::from_secs(5);
 
-/// How often `reef loop detach` looks whether the follower let go
+/// How often `reef detach` looks whether the follower let go
 const DETACH_POLL: Duration = Duration::from_millis(100);
 
 /// The log the follower writes to, in reef's state directory
@@ -492,7 +492,7 @@ where
         writeln!(
             out,
             "this session is attached to central reef already, as `{session}`, its follower \
-             process {follower}: type `! reef loop detach` to detach it"
+             process {follower}: type `! reef detach` to detach it"
         )?;
         return Ok(None);
     }
@@ -542,7 +542,7 @@ where
     writeln!(
         out,
         "attached this Claude Code session to `{}` as `{id}`: reef's app shows its transcript as \
-         it works, and its prompts are answered here as ever. Type `! reef loop detach` to \
+         it works, and its prompts are answered here as ever. Type `! reef detach` to \
          detach it.",
         project.name
     )?;
@@ -561,7 +561,7 @@ pub async fn detach<W: Write>(here: &Here, out: &mut W) -> anyhow::Result<()> {
     let Some((follower, session)) = holder(&here.inbox) else {
         writeln!(
             out,
-            "this session isn't attached to central reef: type `! reef loop run` to attach it"
+            "this session isn't attached to central reef: type `! reef attach` to attach it"
         )?;
         return Ok(());
     };
@@ -588,7 +588,7 @@ pub async fn detach<W: Write>(here: &Here, out: &mut W) -> anyhow::Result<()> {
 /// Why a follower stopped following its session
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
-    /// The user detached it, with `reef loop detach`
+    /// The user detached it, with `reef detach`
     Detached,
     /// Its Claude Code process is gone
     Exited,

@@ -10,8 +10,8 @@
 //!   first prompt, so it takes its node with next_task without a word from the user.
 //! - **Nothing of the loop's session goes with it.** Every `CLAUDE*` variable the opener has is
 //!   unset in the new pane's command, since what a session starts inherits its variables (X4).
-//! - **Elsewhere the user gives each one a session**, with `claude -w <id>` or `! reef loop
-//!   attach <id>` in a session they have open.
+//! - **Elsewhere the user gives each one a session**, with `claude -w <id>` or `! reef join <id>`
+//!   in a session they have open.
 
 use reef_api::Pane;
 use std::path::PathBuf;

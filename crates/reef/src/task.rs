@@ -2,19 +2,23 @@
 //! checkout, and handed back whole
 //!
 //! ```text
-//! reef loop take [--pane KEY] [--project NAME]   # what the MCP tool next_task does
+//! reef take [--pane KEY] [--project NAME]   # what the MCP tool next_task does
 //! ```
 //!
 //! - **Through the pane's loop.** A node is taken for the loop its session's pane keeps, which
 //!   no other loop may hold ([`LoopEdit::Hold`]). A pane with no loop is refused, saying how to
 //!   start one, since starting a loop is the user's to do.
 //! - **The same node until it is done.** A loop holding a node to do or in progress hands it
-//!   out again. One done, blocked or gone from its plan is passed by, and the next taken.
-//! - **The queue first, then plan order,** as next orders the ready work, passing over each node
-//!   another loop holds. A paused loop takes no new node.
-//! - **Started before plan mode.** The node taken is started in this checkout as `reef start`
-//!   starts it: pinned, recorded and marked in progress, since plan mode holds writes back. One
-//!   that can't be started is let go of again.
+//!   out again. One done, blocked or gone from its plan is passed by, and the next taken. One
+//!   held for it but not started yet, as the waiter and `reef take <node>` hold one, is handed
+//!   out as taken.
+//! - **The queue's work only,** in the queue's order, passing over each node another loop holds
+//!   (C135). A loop stops at the queue's end rather than go on in plan order, and in zellij or
+//!   tmux it waits there for a node to be queued ([`crate::wait`]). A paused loop takes no new
+//!   node.
+//! - **Started before plan mode.** The node taken is started in this checkout as `reef take
+//!   --here` starts it: pinned, recorded and marked in progress, since plan mode holds writes
+//!   back. One that can't be started is let go of again.
 //! - **Handed back whole:** the node as `reef node get --md` prints it, then the queue's entries
 //!   passed over and why. With nothing to take, next's report says what everything waits on.
 //! - **With the steps that finish it,** for the plan to end with ([`finish_steps`]): its
@@ -25,14 +29,15 @@
 //! - **The Stop hook ends a node once** ([`ended`]). While the node the loop holds isn't done,
 //!   Claude is waiting on the user, and the hook lets it stop. Once it is done, the hook acts on
 //!   its end once, recorded as [`LoopEdit::Acted`], whatever `stop_hook_active` says: it names
-//!   the next node, or says the loop is paused or nothing else is ready. In a zellij or tmux
-//!   pane, reef then clears the session and asks for the next node itself ([`crate::clear`]).
+//!   the next node, or says the loop is paused or nothing queued is ready. In a zellij or tmux
+//!   pane, reef then clears the session and asks for the next node itself ([`crate::clear`]), or
+//!   waits for one to be queued ([`crate::wait`]).
 //! - **A group at once, for a loop wider than one node.** It takes up to its width of ready
 //!   nodes, held as one ([`LoopEdit::Hold`]): the loop's session works the first in its own
 //!   checkout, and each member gets a session of its own in its own worktree. In zellij or tmux
 //!   reef opens a pane for each, running `claude -w <id>` ([`crate::open`]), unless the loop was
-//!   started with `--no-open`; elsewhere the user runs that, or `! reef loop attach` in a session
-//!   they have open.
+//!   started with `--no-open`; elsewhere the user runs that, or `! reef join` in a session they
+//!   have open.
 //! - **A member's session takes its member.** next_task in a pane that joined a member hands out
 //!   that node, started in its worktree already, and joins a pane whose checkout is a member's
 //!   worktree that no pane joined.
@@ -178,8 +183,9 @@ pub fn choose(
     }
     let mut candidates = Vec::new();
     let mut elsewhere = Vec::new();
-    // the ready work in next's order, each named in full
-    for ready in &next.ready {
+    // the queue's ready work in its order, each named in full, since a loop stops at the queue's
+    // end rather than go on in plan order
+    for ready in next.ready.iter().filter(|ready| ready.queued) {
         let Some(node) = ready_name(feeding, ready.plan.as_ref(), &ready.id) else {
             continue;
         };
@@ -263,12 +269,17 @@ impl Ending {
                 listed(on)
             )),
             Ending::Paused(done) => Some(format!(
-                "`{done}` is done, and the loop is paused: `! reef loop start` moves on to the \
-                 next node"
+                "`{done}` is done, and the loop is paused: `! reef start` moves on to the next \
+                 node"
+            )),
+            // reef waits for a node to be queued in a multiplexer's pane
+            Ending::Finished(done) if typed => Some(format!(
+                "`{done}` is done, and nothing queued is ready to take: reef takes the next node \
+                 queued once Claude is idle and the input box is empty"
             )),
             Ending::Finished(done) => Some(format!(
-                "`{done}` is done, and nothing else is ready to take: `reef next` says what \
-                 everything waits on"
+                "`{done}` is done, and nothing queued is ready to take: queue one, then say \
+                 `next`"
             )),
             // reef clears the session itself in a multiplexer's pane
             Ending::Next { done, next, round } if typed => Some(format!(
@@ -310,6 +321,9 @@ impl Ending {
             Ending::Paused(done) => Some(format!(
                 "`{done}` is done, and the loop is paused: starting it again in reef's app moves \
                  on to the next node"
+            )),
+            Ending::Finished(done) => Some(format!(
+                "`{done}` is done, and nothing queued is ready to take, so the session ends here"
             )),
             // the rest say the same wherever the session runs
             other => other.message(false),
@@ -453,8 +467,8 @@ fn listed(nodes: &[NodeName]) -> String {
 }
 
 /// What comes after a node the loop holds is done: it stops if paused, else a round of the first
-/// done node whose comments want an answer, else the first ready node no other loop holds, or
-/// nothing
+/// done node whose comments want an answer, else the queue's first ready node no other loop
+/// holds, or nothing
 ///
 /// # Arguments
 ///
@@ -636,7 +650,7 @@ fn stood(statuses: &HashMap<NodeName, Option<Status>>, node: &NodeName) -> Optio
 }
 
 /// What comes after a node a loop holds that is done, as next_task will take it: the pause, the
-/// first ready node no other loop of its project holds, or nothing
+/// queue's first ready node no other loop of its project holds, or nothing
 ///
 /// The SessionStart hook asks it of a clear between nodes, so it reads whether the node's end
 /// was acted on no more than [`after`] does.
@@ -663,6 +677,119 @@ pub async fn upcoming(
         .cloned()
         .collect();
     Ok(after(feeding, done, &rounds, &next, &project))
+}
+
+/// What a loop holding no node would take first as things stand, as next_task chooses: a round
+/// of a done node's comments, then the queue's first ready node no other loop holds, each with
+/// whether it is a round; or `None` while nothing queued is ready
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `feeding` - The pane's loop, holding no node
+/// * `loops` - Every loop the service keeps, whichever project they feed
+pub async fn first(
+    client: &Client,
+    feeding: &Loop,
+    loops: &[Loop],
+) -> anyhow::Result<Option<(NodeName, bool)>> {
+    // the queue's ready work over the loop's plans, the rounds before it, and its project's loops
+    let next = next_for(client, feeding).await?;
+    let rounds = rounds_for(client, feeding).await?;
+    let project: Vec<Loop> = loops
+        .iter()
+        .filter(|other| other.project == feeding.project)
+        .cloned()
+        .collect();
+    Ok(match choose(feeding, None, &[], &rounds, &next, &project) {
+        Choice::Round { candidates } => candidates.into_iter().next().map(|node| (node, true)),
+        Choice::Take { candidates, .. } => candidates.into_iter().next().map(|node| (node, false)),
+        // a paused loop, or one with a node to carry on with, takes none first
+        Choice::Again(_) | Choice::Waiting(_) | Choice::Paused => None,
+    })
+}
+
+/// What a loop waiting on an empty queue finds once something is ready for it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    /// The queue's first ready node, held for the loop as the hold left it, which next_task
+    /// hands out as taken
+    Held(Box<Loop>),
+    /// A round of a done node's comments, or the first of a group for a loop wider than one,
+    /// which next_task takes itself, since a round and a group's members are its to start
+    Ready(NodeName),
+}
+
+/// What a loop waiting on an empty queue would take now, as next_task chooses: the queue's first
+/// ready node no other loop holds, held for it at once so no turn starts to find it gone, or a
+/// round or a group left to next_task; or `None` while nothing is ready
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `feeding` - The pane's loop, as the waiter read it
+/// * `loops` - Every loop the service keeps, whichever project they feed
+pub async fn waited(
+    client: &Client,
+    feeding: &Loop,
+    loops: &[Loop],
+) -> anyhow::Result<Option<Found>> {
+    // where the node it holds stands, and its group's members not finished
+    let statuses = statuses(client, feeding.group()).await?;
+    let held = feeding
+        .node
+        .as_ref()
+        .and_then(|node| stood(&statuses, node));
+    let waiting: Vec<NodeName> = feeding
+        .members
+        .iter()
+        .map(|member| member.node.clone())
+        .filter(|node| unfinished(stood(&statuses, node)))
+        .collect();
+    // the queue's ready work over the loop's plans, the rounds before it, and the loops of its
+    // project, which hold what this one can't take
+    let next = next_for(client, feeding).await?;
+    let rounds = rounds_for(client, feeding).await?;
+    let project: Vec<Loop> = loops
+        .iter()
+        .filter(|other| other.project == feeding.project)
+        .cloned()
+        .collect();
+    let candidates = match choose(feeding, held, &waiting, &rounds, &next, &project) {
+        // a round, or a node it carries on with, is next_task's to take
+        Choice::Round { candidates } => return Ok(candidates.into_iter().next().map(Found::Ready)),
+        Choice::Again(node) => return Ok(Some(Found::Ready(node))),
+        // a paused loop, or a group still worked, takes nothing yet
+        Choice::Paused | Choice::Waiting(_) => return Ok(None),
+        // a group's members are opened by next_task, so a wider loop's group is left to it
+        Choice::Take { candidates, .. } if feeding.width > 1 => {
+            return Ok(candidates.into_iter().next().map(Found::Ready));
+        }
+        Choice::Take { candidates, .. } => candidates,
+    };
+    // the first no other loop takes meanwhile, held alone
+    for node in candidates {
+        let hold = LoopEdit::Hold {
+            node: Some(node),
+            members: Vec::new(),
+        };
+        match edited(client, &feeding.pane, hold).await? {
+            LoopEdited::Edited { r#loop } => return Ok(Some(Found::Held(Box::new(r#loop)))),
+            // another loop took it first, or it left its plan, so the next is tried
+            LoopEdited::Held { .. }
+            | LoopEdited::NotInPlan { .. }
+            | LoopEdited::NotInLoop { .. } => {
+                continue;
+            }
+            // a loop stopped meanwhile takes nothing, which the waiter's next look sees
+            LoopEdited::NoLoop { .. } => return Ok(None),
+            other => anyhow::bail!(
+                "the service answered {other:?} for the loop in {}",
+                feeding.pane
+            ),
+        }
+    }
+    Ok(None)
 }
 
 /// The plans a loop takes work from: its one plan, or every plan of its project
@@ -802,8 +929,8 @@ where
     let Some(pane) = pane else {
         anyhow::bail!(
             "reef can't tell which pane this session runs in: no zellij or tmux pane, and no \
-             Claude Code process named. Start Claude Code in zellij or tmux, or take a node by \
-             hand with `reef start <ID>`"
+             Claude Code process named. Start Claude Code in zellij or tmux, or start a node's \
+             work here by hand with `reef take <ID> --here`"
         );
     };
     // the project, and the loop this pane keeps for it
@@ -852,12 +979,24 @@ where
                 )?;
                 return hand_out(client, &node, &next, &[], &started, Some(&round), out).await;
             }
-            writeln!(
-                out,
-                "`{node}` is still this loop's, {}: carry on with it. A call before it is done \
-                 hands it out again.\n",
-                status.as_str()
-            )?;
+            // a node held for the loop but not begun, as the waiter and `reef take` hold one, is
+            // handed out as taken, and one under way as carried on with
+            match status {
+                Status::Todo => writeln!(
+                    out,
+                    "Took `{node}` for the loop in {}. Plan it now: enter plan mode, read its \
+                     docs and needs, ask what you need to, and exit plan mode for approval. End \
+                     your plan with the steps that finish it, below, since approving it may \
+                     clear this context.\n",
+                    pane.describe()
+                )?,
+                _ => writeln!(
+                    out,
+                    "`{node}` is still this loop's, {}: carry on with it. A call before it is \
+                     done hands it out again.\n",
+                    status.as_str()
+                )?,
+            }
             hand_out(client, &node, &next, &[], &started, None, out).await?;
             members_stand(&feeding, &statuses, checkout.root(), out)
         }
@@ -875,7 +1014,7 @@ where
         Choice::Paused => {
             writeln!(
                 out,
-                "the loop in {} is paused, so it takes no new node: `! reef loop start` sets it \
+                "the loop in {} is paused, so it takes no new node: `! reef start` sets it \
                  running again",
                 pane.describe()
             )?;
@@ -1017,7 +1156,8 @@ impl Taking<'_> {
         }
         writeln!(
             out,
-            "Nothing is ready to take for the loop in {}.\n",
+            "Nothing queued is ready to take for the loop in {}, which takes only the user's \
+             queue: the user queues a node with `reef queue add <ID>`, or from reef's app.\n",
             self.pane.describe()
         )?;
         held_elsewhere(&elsewhere, out)?;
@@ -1392,7 +1532,7 @@ async fn release(client: &Client, pane: &Pane) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Starts a done node again in this checkout for a round of its comments, as `reef start
+/// Starts a done node again in this checkout for a round of its comments, as `reef take
 /// --restart` does, sealing whatever draft its last start left, and marks it in progress
 ///
 /// # Arguments
@@ -1504,8 +1644,8 @@ fn group_said<W: Write>(
 /// * `root` - The loop's checkout
 fn ways(node: &NodeName, root: &Path) -> String {
     format!(
-        "waits for a session of its own: `claude -w {id}` run from {}, or `! reef loop attach \
-         {id}` in a Claude session already open",
+        "waits for a session of its own: `claude -w {id}` run from {}, or `! reef join {id}` in \
+         a Claude session already open",
         root.display(),
         id = node.id
     )
@@ -1640,9 +1780,9 @@ async fn member_task<W: Write>(
         None => match unjoined_here(client, cwd, project, loops).await? {
             Some(node) => (joined_here(client, pane, &node).await?, node),
             None => anyhow::bail!(
-                "no loop runs in {} for `{project}`: `! reef loop start` starts one there, typed \
-                 into the session's own prompt, or `! reef loop attach` works a member of \
-                 another loop's group here",
+                "no loop runs in {} for `{project}`: `! reef start` starts one there, typed into \
+                 the session's own prompt, or `! reef join` works a member of another loop's \
+                 group here",
                 pane.describe()
             ),
         },
@@ -1651,7 +1791,7 @@ async fn member_task<W: Write>(
     let Some(record) = client.work_of(&node).await? else {
         anyhow::bail!(
             "`{node}` hasn't been started: `claude -w {id}` run from the loop's checkout, or `! \
-             reef loop attach {id}` here, starts it in a worktree of its own",
+             reef join {id}` here, starts it in a worktree of its own",
             id = node.id
         );
     };
@@ -1788,7 +1928,7 @@ async fn claimed(
     }
 }
 
-/// Starts a node in this checkout as `reef start` does, unless it was started already, and
+/// Starts a node in this checkout as `reef take --here` does, unless it was started already, and
 /// marks it in progress
 ///
 /// # Arguments
@@ -2053,7 +2193,8 @@ mod tests {
         group_end(feeding, &named(mine), |node| stood.get(node).copied())
     }
 
-    /// A report whose ready work is these nodes of `reef/central`, in this order
+    /// A report whose ready work is these nodes of `reef/central`, in this order, each queued
+    /// by the user, as a loop takes only the queue's work
     ///
     /// # Arguments
     ///
@@ -2067,12 +2208,44 @@ mod tests {
                     id: id.to_string(),
                     title: format!("{id} Some work"),
                     plan: Some(plan.clone()),
-                    queued: false,
+                    queued: true,
                 })
                 .collect(),
             plans: vec![plan],
             ..Next::default()
         }
+    }
+
+    /// A loop takes only the queue's ready work, in its order, and stops at the queue's end
+    /// rather than go on to the ready work no one queued
+    #[test]
+    fn a_loop_takes_only_the_queue() {
+        let feeding = looped(1, None);
+        // C42 queued, then C41 and C43 ready in plan order only
+        let mut next = ready(&["C42", "C41", "C43"]);
+        next.ready[1].queued = false;
+        next.ready[2].queued = false;
+        assert_eq!(
+            choose(&feeding, None, &[], &[], &next, &[]),
+            Choice::Take {
+                candidates: vec![named("C42")],
+                elsewhere: Vec::new(),
+            }
+        );
+        // so once C42 is done, nothing queued is ready and the loop's node's end finishes it
+        next.ready.remove(0);
+        let held = looped(1, Some("C42"));
+        assert_eq!(
+            after(&held, named("C42"), &[], &next, &[]),
+            Ending::Finished(named("C42"))
+        );
+        // while a round of a done node's comments still comes first, queued or not
+        assert_eq!(
+            choose(&feeding, None, &[], &[named("C30")], &next, &[]),
+            Choice::Round {
+                candidates: vec![named("C30")]
+            }
+        );
     }
 
     /// A second call before the node is done returns the same node, and one once it is done or
@@ -2245,10 +2418,36 @@ mod tests {
                 .unwrap()
                 .ends_with("is next: `/clear`, then say `next`")
         );
-        // a pause or a finished plan types nothing, so it reads the same
-        for ending in [Ending::Paused(named("C40")), Ending::Finished(named("C40"))] {
-            assert_eq!(ending.message(true), ending.message(false));
-        }
+        // a pause types nothing, so it reads the same
+        let paused = Ending::Paused(named("C40"));
+        assert_eq!(paused.message(true), paused.message(false));
+        assert!(
+            paused
+                .message(true)
+                .unwrap()
+                .ends_with("`! reef start` moves on to the next node")
+        );
+        // and nothing queued ready waits for a node in a multiplexer's pane, or is the user's
+        let finished = Ending::Finished(named("C40"));
+        assert_eq!(
+            finished.message(true).as_deref(),
+            Some(
+                "`reef/central/C40` is done, and nothing queued is ready to take: reef takes the \
+                 next node queued once Claude is idle and the input box is empty"
+            )
+        );
+        assert!(
+            finished
+                .message(false)
+                .unwrap()
+                .ends_with("nothing queued is ready to take: queue one, then say `next`")
+        );
+        assert!(
+            finished
+                .run_message()
+                .unwrap()
+                .ends_with("so the session ends here")
+        );
     }
 
     /// A node another loop holds is never a candidate, and is listed with the pane holding it

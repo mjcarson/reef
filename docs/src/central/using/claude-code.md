@@ -16,16 +16,44 @@ tools and skill:
   worktree is on. So a session in a checkout of one plan's branch needs no `plan`.
 - **The skill** tells Claude to draw new work as a node before starting it, and to mark it done,
   with its criteria, in the change that finishes it.
-- **A terminal loop** feeds a session one node at a time. Type `! reef loop start` in the
-  session. With zellij or tmux, reef clears the session and starts the next node itself.
-  `--width 2` works two ready nodes at once, the second in a worktree and session of its own.
-  With no `--plan`, a new loop is held to the plan its checkout picks, by its branch or the
-  node its worktree is on, and takes from every plan where nothing picks one; a pane's loop
-  kept already resumes as it was.
-  `reef loop pause`, `reef loop stop` and `reef loop ls` manage it, and `reef loop log` says who
-  started, paused, stopped or handed off each loop, and what each took and let go of. A member
-  that never gets a session, or is blocked, keeps its group waiting: `reef loop release <ID>`
-  lets go of it, so the group ends without it and any loop may take it again.
+- **Five commands drive reef from a session**, each typed in it with a `!`:
+
+  ```sh
+  ! reef start          # start this pane's loop on your queue, take its first node, attach the session
+  ! reef take C124      # work C124 next, by its id or its name (reef/central/C124)
+  ! reef stop           # stop the loop, letting go of its node
+  ! reef attach         # show this session in the app without a loop
+  ! reef detach         # stop showing it
+  ```
+
+- **`! reef start` sets reef working.** It starts the pane's loop, attaches the session to
+  central reef, and asks for the queue's first node at once. The loop then works your queue one
+  node at a time, each in a fresh context: with zellij or tmux, reef clears the session and asks
+  for the next node itself. Elsewhere you type `/clear` and `next`. A loop takes only your queue
+  (`reef queue add`, or the app), in its order, and never goes on to ready work you didn't queue.
+  `--width 2` works two queued nodes at once, the second in a worktree and session of its own.
+  With no `--plan`, a new loop is held to the plan its checkout picks, by its branch or the node
+  its worktree is on, and takes from every plan where nothing picks one; a pane's loop kept
+  already resumes as it was.
+- **Once the queue is empty, the loop waits.** With zellij or tmux, a waiter in the background
+  asks central reef every ten seconds whether a node was queued, and takes it, clearing the
+  session first if it worked a node. It types nothing, starts no turn and spends no tokens until
+  then. It never types over a draft, and it steps aside once you start a turn of your own, so a
+  session you are working in is never cleared: `! reef start` waits again. It ends once the loop
+  is paused or stopped, the session is detached, or Claude Code exits. Without a multiplexer,
+  the node's end says to queue one, and your `next` takes it.
+- **`! reef take <node>` works one node next.** In a pane with no loop it starts one holding that
+  node alone, which stops once the node is done; `! reef start` then goes on to the queue.
+  Between nodes it takes the node at once, and mid-node it puts the node at the top of the
+  queue, so it comes next. Outside Claude Code, or with `--here`, `reef take <ID>` only records
+  the node's start in this checkout, as the skill has Claude do when you ask for a node by hand.
+- **Managing loops:** `reef loop pause` lets a loop finish its node and stop, `reef loop ls`
+  lists the project's loops, and `reef loop log` says who started, paused, stopped or handed off
+  each loop, and what each took and let go of. A member that never gets a session, or is
+  blocked, keeps its group waiting: `reef loop release <node>` lets go of it, so the group ends
+  without it and any loop may take it again. `! reef join <node>` works a group's member in a
+  session you have open. `reef loop start`, `stop`, `take`, `attach` and `detach` are the older
+  names of `start`, `stop`, `take`, `join` and `detach`, and still work.
 - **A headless loop** runs on your machine and is driven from the app:
 
   ```sh
@@ -37,20 +65,20 @@ tools and skill:
   Each node gets a fresh `claude -p` session in your checkout. The server only relays: it holds
   the transcript and the prompts waiting on you, and the app's sessions panel answers them.
   Ctrl-C ends it and lets go of its node.
-- **The session you are in, shown in the app:** type `! reef loop run` in it. Nothing new is
-  spawned and nothing changes in the terminal. The command attaches the session to central reef
-  and returns at once, and a follower in the background streams its transcript to the app's
-  sessions panel as it works, with its loop's node if one runs. Every prompt, question and plan
-  is still answered in the terminal; the app shows them as history and can't answer them.
+- **The session you are in, shown in the app:** `! reef start` attaches it, or type
+  `! reef attach` in it to show it without a loop. Nothing new is spawned and nothing changes in
+  the terminal. The command attaches the session to central reef and returns at once, and a
+  follower in the background streams its transcript to the app's sessions panel as it works,
+  with its loop's node if one runs. Every prompt, question and plan is still answered in the
+  terminal; the app shows them as history and can't answer them.
 
   ```sh
-  ! reef loop run        # attach this session; typed again, it says it's attached already
-  ! reef loop detach     # let go of it; the app shows it ended
+  ! reef attach          # attach this session; typed again, it says it's attached already
+  ! reef detach          # let go of it; the app shows it ended
   ```
 
   A `/clear` keeps it attached, followed into the new session. Exiting Claude Code ends it, and
-  the app shows it ended within a second. `--start`, `--claude`, `--permission-mode` and
-  arguments after `--` are a runner's, so they're refused here: run `reef loop run` outside
-  Claude Code for a headless loop. A `!` command runs through your shell's own startup files, so
-  the `reef` first on that shell's `PATH` is the one that attaches: an older one there starts a
-  headless runner instead.
+  the app shows it ended within a second. `reef loop run` typed in a session attaches it too, as
+  it did before; outside Claude Code it runs a headless loop. A `!` command runs through your
+  shell's own startup files, so the `reef` first on that shell's `PATH` is the one that runs:
+  an older one there knows none of these commands.

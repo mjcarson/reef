@@ -4400,7 +4400,7 @@ async fn a_loop_follows_its_pane_through_a_clear() -> anyhow::Result<()> {
     let none = cx.reef(&repo, &["loop", "ls"]).await?;
     assert_eq!(
         none,
-        "no loop feeds `cli`: `reef loop start` starts one in this pane\n"
+        "no loop feeds `cli`: `! reef start` starts one in this pane\n"
     );
     // started in a pane, fed by the session that ran it, then started again, running already
     let pane = "claude:4242";
@@ -4408,12 +4408,14 @@ async fn a_loop_follows_its_pane_through_a_clear() -> anyhow::Result<()> {
     let out = cx.reef(&repo, &start).await?;
     assert_eq!(
         out,
-        "started a loop in Claude Code process 4242, feeding it every plan of `cli`\n"
+        "started a loop in Claude Code process 4242, feeding it every plan of `cli`\n\
+         nothing queued is ready to take yet: queue one, then say `next`\n"
     );
     let again = cx.reef(&repo, &["loop", "start", "--pane", pane]).await?;
     assert_eq!(
         again,
-        "the loop in Claude Code process 4242 is running, feeding it every plan of `cli`\n"
+        "the loop in Claude Code process 4242 is running, feeding it every plan of `cli`\n\
+         nothing queued is ready to take yet: queue one, then say `next`\n"
     );
     // a start of one plan where it feeds every plan is busy
     let (_, busy) = cx
@@ -4500,7 +4502,7 @@ async fn a_loop_follows_its_pane_through_a_clear() -> anyhow::Result<()> {
         .failing(&repo, &["loop", "pause", "--pane", pane])
         .await?;
     assert!(
-        gone.contains("no loop runs in Claude Code process 4242: `reef loop start` starts one"),
+        gone.contains("no loop runs in Claude Code process 4242: `! reef start` starts one"),
         "{gone}"
     );
     let mut printed = Vec::new();
@@ -4624,9 +4626,12 @@ async fn a_loop_started_on_a_branch_takes_only_that_branchs_plan() -> anyhow::Re
     let out = cx.reef(&linked, &["loop", "start", "--pane", pane]).await?;
     assert_eq!(
         out,
-        "started a loop in Claude Code process 6001, feeding it `reef/side`\n"
+        "started a loop in Claude Code process 6001, feeding it `reef/side`\n\
+         nothing queued is ready to take yet: queue one, then say `next`\n"
     );
-    // and takes S, passing over `central`'s A, which it doesn't feed
+    // and takes S once it is queued, passing over `central`'s A, which it doesn't feed
+    cx.reef(&linked, &["queue", "add", "S"]).await?;
+    cx.reef(&repo, &["queue", "add", "A"]).await?;
     let took = cx.reef(&linked, &["loop", "take", "--pane", pane]).await?;
     assert!(took.contains("S Some work"), "{took}");
     assert!(!took.contains("A Some work"), "{took}");
@@ -4636,7 +4641,8 @@ async fn a_loop_started_on_a_branch_takes_only_that_branchs_plan() -> anyhow::Re
         .await?;
     assert_eq!(
         out,
-        "started a loop in Claude Code process 6002, feeding it `reef/central`\n"
+        "started a loop in Claude Code process 6002, feeding it `reef/central`\n`reef/central/A` \
+         is first: say `next` to take it\n"
     );
     Ok(())
 }
@@ -4653,7 +4659,8 @@ async fn a_paused_loop_is_resumed_as_it_was_kept() -> anyhow::Result<()> {
     let out = cx.reef(&repo, &["loop", "start", "--pane", pane]).await?;
     assert_eq!(
         out,
-        "started a loop in Claude Code process 7001, feeding it every plan of `reef`\n"
+        "started a loop in Claude Code process 7001, feeding it every plan of `reef`\n\
+         nothing queued is ready to take yet: queue one, then say `next`\n"
     );
     cx.reef(&repo, &["loop", "pause", "--pane", pane]).await?;
     // a second plan, following `b2`, so the main checkout now picks `central`
@@ -4664,7 +4671,8 @@ async fn a_paused_loop_is_resumed_as_it_was_kept() -> anyhow::Result<()> {
     let out = cx.reef(&repo, &["loop", "start", "--pane", pane]).await?;
     assert_eq!(
         out,
-        "the loop in Claude Code process 7001 is running, feeding it every plan of `reef`\n"
+        "the loop in Claude Code process 7001 is running, feeding it every plan of `reef`\n\
+         nothing queued is ready to take yet: queue one, then say `next`\n"
     );
     Ok(())
 }

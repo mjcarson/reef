@@ -1,18 +1,25 @@
 //! The injector: `/clear` and the next node's kickoff typed into the session's own pane, once a
-//! loop's node is done
+//! loop's node is done, or once a node is queued for a loop that waits on an empty queue
 //!
 //! ```text
-//! reef hook clear --pane KEY --session ID --pid PID --after NODE   # Stop's, in the background
+//! reef hook clear --pane KEY --session ID --pid PID [--holds NODE] [--acted NODE] [--clear]
+//!                 [--paused] [--wait]                    # Stop's, or a start's, in the background
 //! ```
 //!
 //! - **Started by Stop, in the background.** No hook output, tool or command clears an
 //!   interactive session. So once the node the pane's loop holds is done and another is next,
 //!   Stop starts this as a process of its own ([`spawn`]) and lets Claude stop.
-//! - **Or by a start between nodes.** Stop acts on a node's end once, so after a paused loop's
-//!   node, or once the injector stepped aside, `! reef loop start` hands off as Stop did
-//!   ([`hand_off`]). Claude Code answers a `!` command with a turn of its own, busy from the
+//! - **Or by a start.** Stop acts on a node's end once, so after a paused loop's node, or once
+//!   the injector stepped aside, `! reef start` hands off as Stop did ([`hand_off`]). A new loop,
+//!   and `! reef take <node>`, ask the session for its node at once, with no `/clear`, since it
+//!   worked none yet. Claude Code answers a `!` command with a turn of its own, busy from the
 //!   command's Enter to the reply's end, so the injector, started inside it, waits it out as it
 //!   waits out the turn that ended a node.
+//! - **Where the loop must stand,** the order says ([`Clear`]): the node it holds and the one
+//!   whose end it acted on last, as they were when it was handed off, and whether a paused loop
+//!   is typed into, as the one-node loop `reef take` starts is paused.
+//! - **Or it waits for a node to be queued** ([`crate::wait`]), when nothing queued was ready,
+//!   then holds that node for the loop before it types anything.
 //! - **Only into the session's own pane**, zellij's or tmux's, as X4 typed into it: zellij's
 //!   `write-chars` and `write 13`, tmux's `send-keys`. A session with no multiplexer has no pane
 //!   reef can reach, so its user types `/clear` and `next`.
@@ -23,8 +30,8 @@
 //!   presses Enter only on a box that reads as what it typed, so a line that is partly the
 //!   user's is never sent.
 //! - **It steps aside** without typing once the loop is paused, stopped or on another node, the
-//!   session is cleared or gone, a turn starts that it didn't type, or it has waited ten minutes.
-//!   The user's own `/clear` and `next` then start the next node.
+//!   session is cleared or gone, a turn starts that it didn't type, or it has waited ten minutes
+//!   to type. The user's own `/clear` and `next` then start the next node.
 //! - **Then the kickoff,** once the clear's new session is idle, since `initialUserMessage`
 //!   starts no turn after an interactive clear (X4). SessionStart(clear) names the next node to
 //!   Claude ([`crate::loops::session_start`]).
@@ -43,6 +50,7 @@ use tokio::time::Instant;
 
 use crate::client::Client;
 use crate::task::Ending;
+use crate::wait::Ready;
 
 /// What the injector types once the clear's new session is idle
 pub const KICKOFF: &str = "Take the next node from reef's loop with next_task";
@@ -66,8 +74,8 @@ const SETTLE: Duration = Duration::from_millis(400);
 /// How long it waits for a clear's new session before it steps aside
 const CLEARING: Duration = Duration::from_secs(10);
 
-/// What the injector is handed, by Stop or by a start between nodes: where to type, and after
-/// which node
+/// What the injector is handed, by Stop or by a start: where to type, where the pane's loop must
+/// stand while it does, and whether it clears the session first or waits for a node first
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clear {
     /// The pane the session runs in, zellij's or tmux's
@@ -76,11 +84,95 @@ pub struct Clear {
     pub session: String,
     /// The Claude Code process the session runs in, `CLAUDE_PID`, which a clear keeps
     pub pid: u32,
-    /// The node whose end the loop acted on
-    pub after: NodeName,
+    /// The node the pane's loop must hold, or `None` for a loop holding none
+    pub holds: Option<NodeName>,
+    /// The node whose end the loop must have acted on last, or `None` for one that acted on none
+    pub acted: Option<NodeName>,
+    /// Whether `/clear` is typed before the kickoff, for a session that worked a node already
+    pub clears: bool,
+    /// Whether a paused loop is typed into, as the one-node loop `reef take` starts is paused
+    pub paused: bool,
+    /// Whether it first waits for a queued node and holds it, since nothing queued was ready
+    pub waits: bool,
 }
 
 impl Clear {
+    /// The order Stop hands off once a node is done and another is next: the session cleared,
+    /// then asked for the next node, while the loop still holds the node done and acted on it
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - The pane the session runs in
+    /// * `session` - The session running there
+    /// * `pid` - The Claude Code process the session runs in
+    /// * `done` - The node whose end the loop acted on, which it still holds
+    pub fn after(pane: Pane, session: String, pid: u32, done: NodeName) -> Clear {
+        Clear {
+            pane,
+            session,
+            pid,
+            holds: Some(done.clone()),
+            acted: Some(done),
+            clears: true,
+            paused: false,
+            waits: false,
+        }
+    }
+
+    /// The order for a loop with nothing queued ready to take: it waits for a node to be
+    /// queued, holds it, then clears the session if it worked a node already and asks for it
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - The pane the session runs in
+    /// * `session` - The session running there
+    /// * `pid` - The Claude Code process the session runs in
+    /// * `holds` - The node the loop holds, done and acted on, or `None` for a loop holding none
+    /// * `acted` - The node whose end the loop acted on last
+    pub fn waiting(
+        pane: Pane,
+        session: String,
+        pid: u32,
+        holds: Option<NodeName>,
+        acted: Option<NodeName>,
+    ) -> Clear {
+        // a session that worked a node is cleared before the next, one that worked none isn't
+        let clears = holds.is_some();
+        Clear {
+            pane,
+            session,
+            pid,
+            holds,
+            acted,
+            clears,
+            paused: false,
+            waits: true,
+        }
+    }
+
+    /// The order that asks a session for the node its loop was just handed, as `reef take`
+    /// hands it one: typed while the loop stands as it was left, paused or not
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - The pane the session runs in
+    /// * `session` - The session running there
+    /// * `pid` - The Claude Code process the session runs in
+    /// * `held` - The loop as the hold left it
+    /// * `clears` - Whether the session worked a node already, so it is cleared first
+    pub fn kickoff(pane: Pane, session: String, pid: u32, held: &Loop, clears: bool) -> Clear {
+        Clear {
+            pane,
+            session,
+            pid,
+            holds: held.node.clone(),
+            acted: held.acted.clone(),
+            clears,
+            paused: held.state == LoopState::Paused,
+            waits: false,
+        }
+    }
+
     /// The command line that runs it, after the program and any `--conf`
     ///
     /// # Examples
@@ -88,20 +180,17 @@ impl Clear {
     /// ```
     /// use reef::clear::Clear;
     ///
-    /// let order = Clear {
-    ///     pane: "zellij:work:3".parse().unwrap(),
-    ///     session: "s1".to_string(),
-    ///     pid: 4242,
-    ///     after: "reef/central/C61".parse().unwrap(),
-    /// };
+    /// let done = "reef/central/C61".parse().unwrap();
+    /// let order = Clear::after("zellij:work:3".parse().unwrap(), "s1".to_string(), 4242, done);
     /// assert_eq!(
     ///     order.args().join(" "),
-    ///     "hook clear --pane zellij:work:3 --session s1 --pid 4242 --after reef/central/C61"
+    ///     "hook clear --pane zellij:work:3 --session s1 --pid 4242 --holds reef/central/C61 \
+    ///      --acted reef/central/C61 --clear"
     /// );
     /// ```
     pub fn args(&self) -> Vec<String> {
-        // each part by its flag, the pane and node by their keys
-        vec![
+        // each part by its flag, the pane and nodes by their keys
+        let mut args = vec![
             "hook".to_string(),
             "clear".to_string(),
             "--pane".to_string(),
@@ -110,14 +199,31 @@ impl Clear {
             self.session.clone(),
             "--pid".to_string(),
             self.pid.to_string(),
-            "--after".to_string(),
-            self.after.to_string(),
-        ]
+        ];
+        // where the loop must stand, each node only if it is one
+        if let Some(holds) = &self.holds {
+            args.extend(["--holds".to_string(), holds.to_string()]);
+        }
+        if let Some(acted) = &self.acted {
+            args.extend(["--acted".to_string(), acted.to_string()]);
+        }
+        // and each flag only when it is set
+        for (set, flag) in [
+            (self.clears, "--clear"),
+            (self.paused, "--paused"),
+            (self.waits, "--wait"),
+        ] {
+            if set {
+                args.push(flag.to_string());
+            }
+        }
+        args
     }
 }
 
-/// What the injector is handed, when a node's end has another next and the session can be typed
-/// into: its pane is a multiplexer's, and its session and Claude Code process are known
+/// What the injector is handed, when a node's end has another next, or nothing queued is ready
+/// so it waits for a node, and the session can be typed into: its pane is a multiplexer's, and
+/// its session and Claude Code process are known
 ///
 /// # Arguments
 ///
@@ -131,26 +237,32 @@ pub fn order(
     session: Option<String>,
     pid: Option<u32>,
 ) -> Option<Clear> {
-    // only the end of a node with another next is cleared after
-    let Ending::Next { done, .. } = ending else {
-        return None;
-    };
-    // and only in a pane reef can type into, watching a session it can name
-    let pane = pane.filter(|pane| pane.typed())?;
+    // only a pane reef can type into, watching a session it can name
+    let pane = pane.filter(|pane| pane.typed())?.clone();
     let session = session.filter(|session| !session.trim().is_empty())?;
-    Some(Clear {
-        pane: pane.clone(),
-        session,
-        pid: pid?,
-        after: done.clone(),
-    })
+    let pid = pid?;
+    match ending {
+        // another node next clears the session, then asks for it
+        Ending::Next { done, .. } => Some(Clear::after(pane, session, pid, done.clone())),
+        // nothing queued ready waits for a node to be queued
+        Ending::Finished(done) => Some(Clear::waiting(
+            pane,
+            session,
+            pid,
+            Some(done.clone()),
+            Some(done.clone()),
+        )),
+        // a pause, a group still worked, or nothing to act on, is typed nothing
+        Ending::Paused(_) | Ending::Waiting { .. } | Ending::Nothing => None,
+    }
 }
 
-/// Starts the injector once a node's end has another next and the session can be typed into,
-/// then says what the user is told of the end, if anything
+/// Starts the injector once a node's end has another next, or nothing queued is ready so it
+/// waits for one, and the session can be typed into, then says what the user is told of the end,
+/// if anything
 ///
-/// Stop hands off at a node's end, and `reef loop start` when it sets a loop running between
-/// nodes. Where the injector can't start, the user is told to clear the session, and why.
+/// Stop hands off at a node's end, and `reef start` when it sets a loop running between nodes.
+/// Where the injector can't start, the user is told to clear the session, and why.
 ///
 /// # Arguments
 ///
@@ -191,13 +303,18 @@ where
     if pane.is_some_and(Pane::runs) {
         return ending.run_message();
     }
-    // another node next clears the session, wherever reef can type into its pane
+    // another node next clears the session, and an empty queue is waited on, wherever reef can
+    // type into its pane
     let started = order(ending, pane, session, pid).map(|order| spawn(&order));
     let message = ending.message(matches!(started, Some(Ok(()))))?;
-    // an injector that couldn't start leaves the clear to the user, saying why
+    // an injector that couldn't start leaves the clear, or the wait, to the user, saying why
     match started {
         Some(Err(error)) => Some(format!(
-            "{message} (reef couldn't clear it itself: {error:#})"
+            "{message} (reef couldn't {} itself: {error:#})",
+            match ending {
+                Ending::Finished(_) => "wait for one",
+                _ => "clear it",
+            }
         )),
         _ => Some(message),
     }
@@ -628,7 +745,7 @@ pub fn agent(listed: &str, pid: u32) -> anyhow::Result<Option<Agent>> {
 /// # Arguments
 ///
 /// * `pid` - The Claude Code process, `CLAUDE_PID`
-async fn agent_of(pid: u32) -> anyhow::Result<Option<Agent>> {
+pub(crate) async fn agent_of(pid: u32) -> anyhow::Result<Option<Agent>> {
     // the sessions Claude Code runs, as JSON for scripts
     let mut command = tokio::process::Command::new("claude");
     command.args(["agents", "--json"]).stdin(Stdio::null());
@@ -639,8 +756,12 @@ async fn agent_of(pid: u32) -> anyhow::Result<Option<Agent>> {
 /// What the injector waits on before it types into a session
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Watch {
-    /// The node whose end the loop acted on, which it must still hold
-    pub after: NodeName,
+    /// The node the loop must hold, or `None` for a loop holding none
+    pub holds: Option<NodeName>,
+    /// The node whose end the loop must have acted on last
+    pub acted: Option<NodeName>,
+    /// Whether a paused loop is still typed into
+    pub paused: bool,
     /// The session typed into, which the Claude Code process must still run
     pub session: String,
     /// Whether the session was seen idle, so a turn after it is one reef didn't type
@@ -648,17 +769,34 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Waits on a session, not seen idle yet
+    /// Waits on a session, not seen idle yet, while the loop stands as an order says
     ///
     /// # Arguments
     ///
-    /// * `after` - The node whose end the loop acted on
+    /// * `order` - Where the loop must stand
     /// * `session` - The session to type into
-    pub fn new(after: NodeName, session: String) -> Watch {
+    pub fn new(order: &Clear, session: String) -> Watch {
         Watch {
-            after,
+            holds: order.holds.clone(),
+            acted: order.acted.clone(),
+            paused: order.paused,
             session,
             idle_seen: false,
+        }
+    }
+
+    /// The same watch, the session seen idle already, so any turn from now is one reef didn't
+    /// type
+    pub fn seen_idle(mut self) -> Watch {
+        self.idle_seen = true;
+        self
+    }
+
+    /// Says how the loop left where it had to stand
+    fn moved(&self) -> String {
+        match &self.holds {
+            Some(node) => format!("the loop moved on from `{node}`"),
+            None => "the loop took a node meanwhile".to_string(),
         }
     }
 }
@@ -689,15 +827,16 @@ pub fn judge(
     agent: Option<&Agent>,
     input: Option<&str>,
 ) -> Step {
-    // the loop must still be between the node it acted on and the next
+    // the loop must still stand as it was handed off: running, unless a paused one is typed
+    // into, and holding and having acted on the nodes it did
     let Some(feeding) = feeding else {
         return Step::Quit("the pane's loop was stopped".to_string());
     };
-    if feeding.state != LoopState::Running {
+    if feeding.state != LoopState::Running && !watch.paused {
         return Step::Quit("the loop was paused".to_string());
     }
-    if feeding.node.as_ref() != Some(&watch.after) || feeding.acted.as_ref() != Some(&watch.after) {
-        return Step::Quit(format!("the loop moved on from `{}`", watch.after));
+    if feeding.node != watch.holds || feeding.acted != watch.acted {
+        return Step::Quit(watch.moved());
     }
     // and Claude Code must still run the session typed into
     let Some(agent) = agent else {
@@ -721,13 +860,14 @@ pub fn judge(
     }
 }
 
-/// Clears the session running in the pane and asks for the next node, once it is idle and its
-/// box empty, or steps aside, saying why
+/// Clears the session running in the pane, if the order says to, and asks for the next node,
+/// once it is idle and its box empty, or steps aside, saying why; an order that waits first waits
+/// for a node to be queued, and holds it for the loop
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `order` - Where to type, and after which node
+/// * `order` - Where to type, where the loop must stand, and whether to clear or wait first
 /// * `log` - Where to say what it did
 pub async fn run<W: Write>(client: &Client, order: &Clear, log: &mut W) -> anyhow::Result<()> {
     // only a multiplexer's pane can be typed into
@@ -737,32 +877,58 @@ pub async fn run<W: Write>(client: &Client, order: &Clear, log: &mut W) -> anyho
             order.pane.describe()
         );
     };
-    let said = |log: &mut W, what: &str| writeln!(log, "reef: {}: {what}", order.pane);
-    said(
-        log,
-        &format!("clearing session {} after `{}`", order.session, order.after),
-    )?;
-    let started = Instant::now();
-    // the session that stopped is cleared once it is idle with nothing typed
-    let mut watch = Watch::new(order.after.clone(), order.session.clone());
-    if let Some(why) = settle(client, order, &typist, &mut watch, started).await? {
-        return said(log, &format!("stepped aside before `/clear`: {why}")).map_err(Into::into);
-    }
-    if !typed(&typist, "/clear").await? {
-        return said(
+    let pane = order.pane.clone();
+    let said = |log: &mut W, what: &str| writeln!(log, "reef: {pane}: {what}");
+    let mut order = order.clone();
+    // a loop with nothing queued ready waits for a node first, holding it once one is ready
+    let mut watch = Watch::new(&order, order.session.clone());
+    if order.waits {
+        said(
             log,
-            "the box held more than `/clear`, so Enter wasn't pressed",
-        )
-        .map_err(Into::into);
+            &format!("waiting for a queued node for session {}", order.session),
+        )?;
+        match crate::wait::until_ready(client, &order, &typist).await? {
+            // held for the loop, which must stand as the hold left it from now on
+            Ready::Held(held) => {
+                if let Some(node) = &held.node {
+                    said(log, &format!("took `{node}` for the loop"))?;
+                }
+                order.holds = held.node;
+                order.acted = held.acted;
+            }
+            // a round or a group, which next_task takes itself
+            Ready::Ready(node) => said(log, &format!("`{node}` is ready, for next_task"))?,
+            Ready::Quit(why) => {
+                return said(log, &format!("stopped waiting: {why}")).map_err(Into::into);
+            }
+        }
+        // the session was idle with nothing typed just now, so any turn from here isn't reef's
+        watch = Watch::new(&order, order.session.clone()).seen_idle();
     }
-    said(log, "typed `/clear`")?;
-    // then the clear's new session, in the same process
-    let Some(session) = cleared(order).await? else {
-        return said(log, "no new session followed `/clear`").map_err(Into::into);
-    };
+    let started = Instant::now();
+    if order.clears {
+        // the session that stopped is cleared once it is idle with nothing typed
+        said(log, &format!("clearing session {}", order.session))?;
+        if let Some(why) = settle(client, &order, &typist, &mut watch, started).await? {
+            return said(log, &format!("stepped aside before `/clear`: {why}")).map_err(Into::into);
+        }
+        if !typed(&typist, "/clear").await? {
+            return said(
+                log,
+                "the box held more than `/clear`, so Enter wasn't pressed",
+            )
+            .map_err(Into::into);
+        }
+        said(log, "typed `/clear`")?;
+        // then the clear's new session, in the same process
+        let Some(session) = cleared(&order).await? else {
+            return said(log, "no new session followed `/clear`").map_err(Into::into);
+        };
+        watch = Watch::new(&order, session);
+    }
     // which asks for the next node once it too is idle with nothing typed
-    let mut watch = Watch::new(order.after.clone(), session.clone());
-    if let Some(why) = settle(client, order, &typist, &mut watch, started).await? {
+    let session = watch.session.clone();
+    if let Some(why) = settle(client, &order, &typist, &mut watch, started).await? {
         return said(log, &format!("stepped aside before the kickoff: {why}")).map_err(Into::into);
     }
     if !typed(&typist, KICKOFF).await? {
@@ -926,6 +1092,20 @@ mod tests {
         }
     }
 
+    /// Stop's order once a node of `reef/central` is done and another is next, in a zellij pane
+    ///
+    /// # Arguments
+    ///
+    /// * `done` - The id of the node done
+    fn after(done: &str) -> Clear {
+        Clear::after(
+            "zellij:work:3".parse().unwrap(),
+            "s1".to_string(),
+            4242,
+            named(done),
+        )
+    }
+
     /// The box is read as Claude Code 2.1.330 draws it in zellij and in tmux: empty under a
     /// faint placeholder or suggestion, under a rule holding the session's name, a draft of one
     /// line or two, `/clear` with its menu open above it, and the last box after a clear's own
@@ -1023,7 +1203,7 @@ mod tests {
     #[test]
     fn it_types_only_into_an_idle_session_with_an_empty_box() {
         let feeding = between("C61");
-        let mut watch = Watch::new(named("C61"), "s1".to_string());
+        let mut watch = Watch::new(&after("C61"), "s1".to_string());
         // still busy, just after the Stop, is waited on
         let busy = running("s1", false);
         assert_eq!(
@@ -1058,7 +1238,7 @@ mod tests {
             matches!(judge(watch, feeding, agent, Some("")), Step::Quit(_))
         };
         // a turn once it was seen idle is the user's own prompt
-        let mut watch = Watch::new(named("C61"), "s1".to_string());
+        let mut watch = Watch::new(&after("C61"), "s1".to_string());
         judge(&mut watch, Some(&feeding), Some(&idle), Some("a draft"));
         assert!(quits(
             &mut watch,
@@ -1066,7 +1246,7 @@ mod tests {
             Some(&running("s1", false))
         ));
         // a loop stopped, paused, or holding another node
-        let mut watch = Watch::new(named("C61"), "s1".to_string());
+        let mut watch = Watch::new(&after("C61"), "s1".to_string());
         assert!(quits(&mut watch, None, Some(&idle)));
         let paused = Loop {
             state: LoopState::Paused,
@@ -1121,12 +1301,12 @@ mod tests {
         // a zellij or tmux pane, its session and its process named, is cleared after
         assert_eq!(
             order(&next, Some(&zellij), session(), Some(4242)),
-            Some(Clear {
-                pane: zellij.clone(),
-                session: "s1".to_string(),
-                pid: 4242,
-                after: done.clone(),
-            })
+            Some(Clear::after(
+                zellij.clone(),
+                "s1".to_string(),
+                4242,
+                done.clone()
+            ))
         );
         let tmux: Pane = "tmux:/tmp/tmux-1000/default:%3".parse().unwrap();
         assert!(order(&next, Some(&tmux), session(), Some(4242)).is_some());
@@ -1141,14 +1321,112 @@ mod tests {
             None
         );
         assert_eq!(order(&next, Some(&zellij), session(), None), None);
-        // and a pause, a finished plan or nothing to act on clears nothing
-        for ending in [
-            Ending::Paused(done.clone()),
-            Ending::Finished(done.clone()),
-            Ending::Nothing,
-        ] {
+        // nothing queued ready waits for a node, then clears the session that worked this one
+        let waits = order(
+            &Ending::Finished(done.clone()),
+            Some(&zellij),
+            session(),
+            Some(4242),
+        )
+        .unwrap();
+        assert_eq!(
+            waits,
+            Clear::waiting(
+                zellij.clone(),
+                "s1".to_string(),
+                4242,
+                Some(done.clone()),
+                Some(done.clone())
+            )
+        );
+        assert!(waits.waits && waits.clears && !waits.paused);
+        assert_eq!(
+            order(
+                &Ending::Finished(done.clone()),
+                Some(&bare),
+                session(),
+                Some(4242)
+            ),
+            None
+        );
+        // and a pause, a group still worked or nothing to act on is typed nothing
+        let waiting = Ending::Waiting {
+            done: done.clone(),
+            on: vec![named("C60")],
+            member: false,
+        };
+        for ending in [Ending::Paused(done.clone()), waiting, Ending::Nothing] {
             assert_eq!(order(&ending, Some(&zellij), session(), Some(4242)), None);
         }
+    }
+
+    /// A loop that never worked a node waits with no `/clear`, and one a take left paused is
+    /// typed into while it stays where the take left it
+    #[test]
+    fn a_new_or_paused_loop_is_typed_into_as_it_was_left() {
+        let zellij: Pane = "zellij:work:3".parse().unwrap();
+        let idle = running("s1", true);
+        // a new loop holds none and acted on none, so its session isn't cleared first
+        let fresh = Clear::waiting(zellij.clone(), "s1".to_string(), 4242, None, None);
+        assert!(fresh.waits && !fresh.clears);
+        let new = Loop {
+            node: None,
+            acted: None,
+            ..between("C61")
+        };
+        let mut watch = Watch::new(&fresh, "s1".to_string());
+        assert_eq!(
+            judge(&mut watch, Some(&new), Some(&idle), Some("")),
+            Step::Type
+        );
+        // once it holds a node it didn't, it moved on
+        let mut watch = Watch::new(&fresh, "s1".to_string());
+        assert_eq!(
+            judge(&mut watch, Some(&between("C61")), Some(&idle), Some("")),
+            Step::Quit("the loop took a node meanwhile".to_string())
+        );
+        // a take's paused loop, holding its one node, is typed into though paused
+        let taken = Loop {
+            node: Some(named("C70")),
+            acted: None,
+            state: LoopState::Paused,
+            ..between("C61")
+        };
+        let kickoff = Clear::kickoff(zellij.clone(), "s1".to_string(), 4242, &taken, false);
+        assert!(kickoff.paused && !kickoff.clears && !kickoff.waits);
+        let mut watch = Watch::new(&kickoff, "s1".to_string());
+        assert_eq!(
+            judge(&mut watch, Some(&taken), Some(&idle), Some("")),
+            Step::Type
+        );
+        // and so is it once a start sets it running, but not once it holds another node
+        let running_again = Loop {
+            state: LoopState::Running,
+            ..taken.clone()
+        };
+        assert_eq!(
+            judge(&mut watch, Some(&running_again), Some(&idle), Some("")),
+            Step::Type
+        );
+        let other = Loop {
+            node: Some(named("C71")),
+            ..taken
+        };
+        assert_eq!(
+            judge(&mut watch, Some(&other), Some(&idle), Some("")),
+            Step::Quit("the loop moved on from `reef/central/C70`".to_string())
+        );
+        // a watch seen idle already takes the next busy look as a turn reef didn't type
+        let mut watch = Watch::new(&after("C61"), "s1".to_string()).seen_idle();
+        assert!(matches!(
+            judge(
+                &mut watch,
+                Some(&between("C61")),
+                Some(&running("s1", false)),
+                Some("")
+            ),
+            Step::Quit(_)
+        ));
     }
 
     /// Handing off starts the injector once where it can type, and says reef clears; where it

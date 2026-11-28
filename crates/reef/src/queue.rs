@@ -37,7 +37,7 @@ use crate::client::Client;
 /// * `cwd` - The working directory
 /// * `pick` - The project and plan named, if they were
 /// * `text` - The node as typed: a bare id in the picked plan, or a full name
-async fn target(
+pub(crate) async fn target(
     client: &Client,
     cwd: &Path,
     pick: &PlanPick,

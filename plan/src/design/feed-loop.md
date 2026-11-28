@@ -25,8 +25,9 @@ where they are today:
    ([C56](../milestones/m7.md)).
 5. **The Stop hook** (`reef hook stop`) clears the context and starts the next node once the
    node is done ([C61](../milestones/m8.md)). While Claude waits on the user, the hook lets it
-   stop. After a paused node's end, `! reef loop start` moves on the same way
-   ([C71](../milestones/m8.md)).
+   stop. After a paused node's end, `! reef start` moves on the same way
+   ([C71](../milestones/m8.md)). With nothing queued, it waits for a node to be queued, typing nothing
+   ([C135](../milestones/m8.md)).
 
 ### Design choices
 
@@ -37,9 +38,9 @@ where they are today:
   the last one's.
 - **reef never owns a session.** It doesn't wrap Claude's terminal or hold its input. It types
   only into the pane a session already runs in, and only from a hook of that session or its
-  group, or from a `! reef loop start` typed in it. The one session it starts is a group's
-  member, in a pane of its own beside the loop's, for a loop the user started wider than one
-  node ([C60](../milestones/m8.md)).
+  group, or from a `! reef start` or `! reef take` typed in it. The one session it starts is a
+  group's member, in a pane of its own beside the loop's, for a loop the user started wider than
+  one node ([C60](../milestones/m8.md)).
 - **Cleared by typing into the pane.** No hook output, tool or command clears an interactive
   session. Once a node is done and another is next, the Stop hook lets Claude stop and starts an
   injector in the background, `reef hook clear` ([C61](../milestones/m8.md)). The injector waits
@@ -54,7 +55,7 @@ where they are today:
   - **In its own process group,** with nothing piped back to Claude Code, and what it did
     appended to `$XDG_STATE_HOME/reef/clear.log`.
   - **A start between nodes hands off as Stop does** ([C71](../milestones/m8.md)). Stop acts on a node's
-    end once, so after a paused loop's node, or once the injector stepped aside, `! reef loop
+    end once, so after a paused loop's node, or once the injector stepped aside, `! reef
     start` starts the same injector in zellij or tmux, handed the session and process from
     `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID`. Elsewhere it says `/clear`, then `next`. A start
     naming a pane with `--pane` types nothing, since that pane's session isn't known.
@@ -69,15 +70,16 @@ where they are today:
   - **Enter only on its own line.** After typing, it reads the box back, and presses Enter only
     if the box holds what it typed, so a key the user pressed meanwhile never sends their line.
   - **It steps aside** once a turn starts that it didn't type, such as the user sending their
-    draft, or after ten minutes. The user's own `/clear` and `next`, or `! reef loop start`,
-    then start the next node.
+    draft, or after ten minutes. The user's own `/clear` and `next`, or `! reef start`, then
+    start the next node.
 - **Without a multiplexer, the user types `/clear` and `next`.** The Stop hook's message says
   which node is next, and SessionStart(clear) names it to Claude, so one word after the clear
   starts it. A clear mid-node, a plan approval's, is told nothing.
 - **next_task starts the node,** before plan mode, since plan mode stops writes. It records the
-  start in the session's checkout as `reef start` does, so the node's changes are captured as its
-  own, and marks it in progress ([C40](../milestones/m8.md)). A call before the node is done hands out the
-  same node, and a pane with no loop is refused, since starting a loop is the user's to do.
+  start in the session's checkout as `reef take --here` does, so the node's changes are captured
+  as its own, and marks it in progress ([C40](../milestones/m8.md)). A call before the node is done hands
+  out the same node, and a pane with no loop is refused, since starting a loop is the user's to
+  do.
 - **The hook acts once per finished node.** It records the node whose end it acted on, and never
   acts on it again. `stop_hook_active` stays true across a whole chain, so it can't be the
   guard.
@@ -94,12 +96,12 @@ where they are today:
     multiplexer variables, but Claude Code 2.1.330 hands an MCP server `CLAUDE_CODE_SESSION_ID`
     and not `CLAUDE_PID`. It starts the server itself, so the server's parent is the Claude Code
     process `CLAUDE_PID` names to Bash.
-  - **Run in the session's own pane.** `reef loop start`, typed as `! reef loop start`, finds
-    its pane and its session from Claude Code's variables, or `--pane` names one.
+  - **Run in the session's own pane.** `reef start`, typed as `! reef start`, finds its pane
+    and its session from Claude Code's variables, or `--pane` names one.
   - **A loop keeps** its project, the one plan it narrows to if any, its session, the node it
     holds and the node whose end it acted on. `reef loop pause` lets it finish its node, `reef
-    loop start` sets it running again, moving on when it is between nodes, `reef loop stop` ends
-    it and lets go of its node, and `reef loop ls` lists the project's.
+    start` sets it running again, moving on when it is between nodes, `reef stop` ends it and
+    lets go of its node, and `reef loop ls` lists the project's.
   - **Kept by central reef**, all loops in one partition, so whether another loop holds a node
     is one read under one lock.
 - **Sessions at once work in their own worktrees**, which reef makes, so two nodes' changes never
@@ -120,6 +122,45 @@ where they are today:
   for the plan to end with them, as a round's plan carries its own. An approval's clear leaves
   the plan alone, and a seal takes only what is tracked, so a plan that never says to commit
   leaves the node sealed without its new files.
+- **Five commands drive it** ([C135](../milestones/m8.md)), each typed in the session with a `!`:
+  `reef start` starts the pane's loop, attaches the session to central reef and asks for its
+  first node at once; `reef take <node>` works a node next, by its id or its full name; `reef
+  stop` stops the loop, letting go of its node; `reef attach` and `reef detach` show the session
+  in the app and stop showing it. `reef loop start`, `stop`, `take`, `attach` and `detach` are
+  their older names, `attach` now `reef join`. `reef start <ID>`, which recorded a node's start,
+  is `reef take <ID> --here`, which the skill runs where next_task can't.
+  - **A new loop's first node is asked for at once.** A start of a loop holding no node hands
+    the injector a waiting order with no `/clear`, since the session worked no node: it waits out
+    the start's own turn, holds the queue's first ready node and types the kickoff. Elsewhere the
+    start says `next`.
+  - **A take** in a pane with no loop starts one holding the node alone, paused, so it stops
+    once the node is done. A loop holding none, or between nodes, running or paused, holds it at
+    once and asks for it, clearing first if it worked a node. A loop mid-node, or one whose last
+    group's members are its to merge, has it queued at the top. Outside Claude Code, or with
+    `--here`, it records the node's start in this checkout alone, since reef can't tell a user's
+    `!` from Claude's own Bash, which would start a loop.
+- **The queue alone** ([C135](../milestones/m8.md)). A loop takes only the user's queue's ready work, in
+  its order, with rounds of a done node's comments before it, and never goes on to ready work no
+  one queued. `reef next` still lists plan order after the queue.
+- **Then it waits, typing nothing** ([C135](../milestones/m8.md)). A node's end with nothing queued ready,
+  or a start with none, hands the injector a waiting order in zellij or tmux (`reef hook clear
+  --wait`). It runs outside Claude, in the injector's own process, so no turn starts, nothing in
+  Claude polls and no token is spent until a node is queued.
+  - **Every ten seconds** it asks central reef what next_task would take, only while the session
+    is idle with nothing typed, and every half second until it first sees the session idle.
+  - **It holds the node before it types**: a queued node, for a loop one node wide, so a node
+    another loop took first never starts a turn. A round, or a group for a wider loop, is left to
+    next_task, which starts those itself and asks for the last group's branches to be merged.
+  - **It steps aside for the user** once the session is busy after it was seen idle, or its
+    transcript holds a prompt or a reply made since then, which catches a turn between two looks.
+    A record is told by its timestamp, since Claude Code writes a turn's last records only once
+    its Stop hooks have run, and rewrites the file to keep its metadata at its end. A draft holds
+    it, as it holds the injector. After it steps aside, `! reef start` waits again.
+  - **It ends** once the loop is paused, stopped or holds another node, the session is cleared,
+    a session it saw attached is detached, Claude Code exits, or a newer waiter for the same
+    Claude Code process takes over its lock, `$XDG_STATE_HOME/reef/wait/<CLAUDE_PID>`. It has no
+    time limit, and never outlives its Claude Code process.
+  - **Without a multiplexer**, the node's end says to queue one, then say `next`.
 
 ### What X4 found
 
@@ -254,6 +295,36 @@ the review. The second run came after next_task handed each node out with its fi
   In the second run every plan ended with the commit, every node was committed in its first
   pass, and each node's revisions held only its own file.
 
+### What C135 found
+
+Tried with Claude Code 2.1.332, running Sonnet 5.5 at low effort, against the service's
+in-memory twin. Each loop ran on a private tmux server with a scrubbed environment: one in plain
+tmux, one in zellij inside tmux, one with neither, and two left waiting an hour. A stand-in
+script approved each plan with its clear, and made the user's moves.
+
+- **`! reef start` alone set reef working.** With two nodes queued, the start attached the
+  session, the waiter held the first node and typed the kickoff once Claude had answered the
+  start, and Stop's injector cleared and took the second, with nothing typed. Without a
+  multiplexer the start said `next`, and each end said to queue one, then say `next`.
+- **A node queued while it waited was taken in about five seconds,** 5.1 s in tmux and in zellij,
+  and N4 held 4.0 s after the draft above it was erased.
+- **The wait spent nothing.** Two loops each waited an hour on an empty queue, one on this
+  build and one on its first, before the transcript fix. Each session's transcript held the
+  same 3 prompts and replies, and the same context (33,164 and 33,171 tokens), at the hour's
+  end as at its start, with one waiter process throughout. A node queued then was held 4.1 s
+  and 5.1 s later.
+- **It never got in the user's way.** A draft left in the box held it for 30 s, untouched. A
+  prompt of the user's made it step aside, and a node queued then waited for `! reef start`. A
+  pause, a detach and a stop from outside each ended it within its ten-second look, and `/exit`
+  within 4 s, with no injector left.
+- **`! reef take` worked a node next.** By its full name while the loop waited, it held the node
+  and cleared first. By its id in a pane with no loop, it worked that node alone and left the
+  loop paused.
+- **A transcript isn't append-only.** The first waiters stepped aside ten seconds in with no
+  turn of the user's. Claude Code rewrites the file to keep its metadata at its end, so a tail
+  read by offset misread it, and it writes a turn's last records only once its Stop hooks have
+  run, after the session reads as idle. A turn is told by its records' timestamps instead.
+
 ## Groups of nodes at once
 
 Ready nodes never need each other, so a loop can work several side by side. Each still needs an
@@ -261,8 +332,8 @@ interactive session of its own, since a subagent can't plan or ask.
 
 ### Design choices
 
-- **As wide as the user starts it.** `! reef loop start --width N` has a loop take up to N
-  ready nodes at once, the queue's first, held as one under the loops' lock so no other loop
+- **As wide as the user starts it.** `! reef start --width N` has a loop take up to N queued
+  ready nodes at once, in the queue's order, held as one under the loops' lock so no other loop
   takes any of them. A width of one is the loop as it was.
 - **The loop's session works the first.** It works it in its own checkout, as a loop one wide
   does. Each other node of the group is a *member*, worked by a session of its own.
@@ -282,7 +353,7 @@ interactive session of its own, since a subagent can't plan or ask.
     member's kickoff as its first prompt and every `CLAUDE*` variable unset. `--no-open` leaves
     the members to the other two ways.
   - The user runs `claude -w <id>` from the loop's checkout.
-  - `! reef loop attach [ID]` in a Claude session already open makes the member's worktree,
+  - `! reef join [NODE]` in a Claude session already open makes the member's worktree,
     starts its node there, and tells Claude to enter the worktree with EnterWorktree.
 - **A pane joins its member.**
   - WorktreeCreate and `attach` join the session's pane to its member, and the loop's row keeps
@@ -304,14 +375,15 @@ interactive session of its own, since a subagent can't plan or ask.
     never shows up as the loop's done node's next revision.
 - **A member can be let go of** (C72). A member that never gets a session, or is blocked,
   keeps its group waiting, and only a stop of the whole loop let go of it before.
-  - `reef loop release <ID>`, from any terminal, finds the loop holding the member by its id. It
+  - `reef loop release <NODE>`, from any terminal, finds the loop holding the member by its id or
+    its full name. It
     has that loop let go of it under the loops' lock (`LoopEdit::Release`), which keeps the rest
     of the group, and the loops' history keeps the release.
   - The group waits on it no more, and no loop holds it, so any loop may take it again, the one
     that let go of it included. Its branch is never asked to be merged before the next group.
   - It keeps its status, its start, its worktree and its branch. So a loop that takes it again
     as a member works it in that worktree again, and a blocked one waits until it is unblocked.
-  - A loop's own node is no member: its own session works it, and `reef loop stop` lets go of it.
+  - A loop's own node is no member: its own session works it, and `reef stop` lets go of it.
     A member done already is refused too, since its group waits on it no more and its branch is
     merged before the next group.
   - Where the rest of the group is done, no Stop is left to find it so. The release acts on the
@@ -392,8 +464,8 @@ Plan mode blocks Bash, so while Claude plans it can't run the CLI.
   `reef queue ls` and next_task name the needs it waits on. Queuing a node from the app whose
   needs aren't done or queued ahead of it offers to queue them ahead of it, in plan order
   ([C132](../milestones/m15.md)).
-- **When the queue runs out**, next falls back to ready work in plan order. A loop can be told to
-  stop instead.
+- **When the queue runs out**, next falls back to ready work in plan order, but a loop stops
+  there and waits for a node to be queued ([C135](../milestones/m8.md)).
 - **Done and missing entries stay until taken off.** next passes over an entry that is done or
   started without a word, and lists one that is blocked, or whose node or plan is gone, with the
   waiting ones it skipped ([C22](../milestones/m5.md)).
@@ -547,9 +619,9 @@ the app, and the app's answers back ([M9](../milestones/m9.md)).
   - **Only decisions, in shoal.** A row a decision, partitioned by node. Transcripts stay in
     memory and on disk, as Claude Code keeps them.
 - **A terminal's own session attaches as itself** ([C84](../milestones/m8.md)). Typed in a Claude Code
-  session, `reef loop run` sees `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` outside a runner's
-  pane. It attaches that session, on its terminal's pane under an id of its own, and returns.
-  Nothing is spawned but a follower, and nothing changes in the terminal.
+  session, `reef attach`, or `reef start`, sees `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PID` outside
+  a runner's pane. It attaches that session, on its terminal's pane under an id of its own, and
+  returns. Nothing is spawned but a follower, and nothing changes in the terminal.
   - **A follower streams the transcript on disk.** It reads the file Claude Code writes, each
     complete line once, as the hooks read decisions: questions and plans as asked and answered,
     nothing raised as a prompt. It reports through the runner's own relay, one report at a time,
@@ -559,7 +631,7 @@ the app, and the app's answers back ([M9](../milestones/m9.md)).
     would be a node of its own.
   - **An inbox for each Claude Code process.** The attach writes who follows it, SessionStart
     each session the process starts, so a `/clear` is followed into its new file, and `! reef
-    loop detach` asks the follower to let go. The follower also ends once the process is gone,
+    detach` asks the follower to let go. The follower also ends once the process is gone,
     or once another session attaches on its pane, which shows one.
 - **Answering is approving.** Whoever can answer a session's prompts can let its tools run on the
   runner's machine, so sign-in ([C48](../milestones/m10.md)) guards these routes as it guards every other,

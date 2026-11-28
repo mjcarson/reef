@@ -4,7 +4,7 @@ A project can be registered by its git URL rather than a directory on the servic
 service its users don't share a disk with. The service keeps a clone of the branch it was
 registered by and of each branch a plan of it follows, and reads each plan's docs from its clone
 at the commit it last fetched of that plan's branch. A node's changes still
-come from the user's own checkout, as `reef start` and `reef node capture` read them there.
+come from the user's own checkout, as `reef take --here` and `reef node capture` read them there.
 How to register one, reach a private repo and fetch it is in [By its git
 URL](../central/projects/register.md#by-its-git-url).
 

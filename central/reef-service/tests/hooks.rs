@@ -93,7 +93,7 @@ struct Hx {
 
 impl Hx {
     /// Serves a fresh twin, registers project `cli` for a fresh repo with plan `docs` holding
-    /// the nodes named, and installs reef's git hooks in the repo
+    /// the nodes named, each queued in turn, and installs reef's git hooks in the repo
     ///
     /// # Arguments
     ///
@@ -123,6 +123,10 @@ impl Hx {
             std::fs::write(&file, work(id))?;
             let file = file.to_str().expect("the case's dir is utf-8");
             hx.reef(&hx.repo, &["node", "put", file]).await?;
+        }
+        // each queued in turn, since a loop takes only the user's queue
+        for id in ids {
+            hx.reef(&hx.repo, &["queue", "add", id]).await?;
         }
         // and reef's git hooks where every worktree of the repo runs them
         hx.install()?;
@@ -297,9 +301,9 @@ impl Hx {
         Ok((String::from_utf8(out)?, spawned))
     }
 
-    /// Runs `reef loop start` as Claude Code runs it in a session's own pane, `! reef loop
-    /// start`, returning what it printed and each injector it would have started, which is
-    /// recorded rather than started
+    /// Runs `reef start` as Claude Code runs it in a session's own pane, `! reef start`,
+    /// returning what it printed and each injector it would have started, which is recorded
+    /// rather than started
     ///
     /// # Arguments
     ///
@@ -338,6 +342,69 @@ impl Hx {
         )
         .await?;
         Ok((String::from_utf8(out)?, spawned))
+    }
+
+    /// Runs `reef take <node>` as Claude Code runs it in a session's own pane, `! reef take`,
+    /// returning what it printed and each injector it would have started, which is recorded
+    /// rather than started
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - The session's working directory
+    /// * `pane` - The pane's key
+    /// * `session` - The session running there, `CLAUDE_CODE_SESSION_ID`
+    /// * `pid` - Its Claude Code process, `CLAUDE_PID`
+    /// * `node` - The node as typed, by its id or its full name
+    async fn taken_by(
+        &self,
+        cwd: &Path,
+        pane: &str,
+        session: &str,
+        pid: u32,
+        node: &str,
+    ) -> anyhow::Result<(String, Vec<reef::clear::Clear>)> {
+        // the pane, session and process Claude Code names to its `!` commands
+        let here = reef::loops::Here {
+            pane: pane.parse()?,
+            session: Some(session.to_string()),
+            pid: Some(pid),
+        };
+        // each injector it starts recorded, never run, so no pane is typed into
+        let mut spawned = Vec::new();
+        let spawn = |order: &reef::clear::Clear| {
+            spawned.push(order.clone());
+            Ok(())
+        };
+        let mut out = Vec::new();
+        reef::loops::take(
+            &self.client()?,
+            cwd,
+            &here,
+            node,
+            &reef::cli::PlanPick::default(),
+            spawn,
+            &mut out,
+        )
+        .await?;
+        Ok((String::from_utf8(out)?, spawned))
+    }
+
+    /// Puts another piece of work in the plan, queued at the bottom if asked
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The node's id
+    /// * `queued` - Whether it is queued
+    async fn put_work(&self, id: &str, queued: bool) -> anyhow::Result<()> {
+        // its YAML, put as the CLI puts it
+        let file = self.ax.dir.join(format!("{id}.yml"));
+        std::fs::write(&file, work(id))?;
+        let file = file.to_str().expect("the case's dir is utf-8");
+        self.reef(&self.repo, &["node", "put", file]).await?;
+        if queued {
+            self.reef(&self.repo, &["queue", "add", id]).await?;
+        }
+        Ok(())
     }
 
     /// Calls Claude Code's SessionStart hook as it is called when a clear starts a new session
@@ -442,7 +509,14 @@ impl Hx {
             opens: (!opens).then_some(false),
         };
         let mut out = Vec::new();
-        let spawn = |_: &reef::clear::Clear| anyhow::bail!("a fresh start clears nothing");
+        // a fresh start only waits for its first node, with no clear
+        let spawn = |order: &reef::clear::Clear| {
+            anyhow::ensure!(
+                order.waits && !order.clears && order.holds.is_none(),
+                "a fresh start only waits for its first node: {order:?}"
+            );
+            Ok(())
+        };
         reef::loops::start(
             &self.client()?,
             cwd,
@@ -965,7 +1039,7 @@ async fn a_loop_acts_once_on_each_nodes_end() -> anyhow::Result<()> {
     hx.reef(&a, &["status", "B", "done"]).await?;
     let said = told(&hx.stopped_in(&a, Some(pane), true).await?);
     assert!(
-        said.ends_with("reef: `cli/docs/B` is done, and the loop is paused: `! reef loop start` moves on to the next node"),
+        said.ends_with("reef: `cli/docs/B` is done, and the loop is paused: `! reef start` moves on to the next node"),
         "{said}"
     );
     assert!(!said.contains("is next"), "{said}");
@@ -977,7 +1051,7 @@ async fn a_loop_acts_once_on_each_nodes_end() -> anyhow::Result<()> {
     hx.reef(&a, &["status", "C", "done"]).await?;
     let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
     assert!(
-        said.ends_with("reef: `cli/docs/C` is done, and nothing else is ready to take: `reef next` says what everything waits on"),
+        said.ends_with("reef: `cli/docs/C` is done, and nothing queued is ready to take: queue one, then say `next`"),
         "{said}"
     );
     assert_eq!(hx.stopped_in(&a, Some(pane), false).await?, "");
@@ -1022,12 +1096,12 @@ async fn a_loop_in_zellij_clears_between_nodes() -> anyhow::Result<()> {
     );
     assert_eq!(
         spawned,
-        vec![reef::clear::Clear {
-            pane: pane.parse()?,
-            session: "s1".to_string(),
-            pid: 4242,
-            after: "cli/docs/A".parse()?,
-        }]
+        vec![reef::clear::Clear::after(
+            pane.parse()?,
+            "s1".to_string(),
+            4242,
+            "cli/docs/A".parse()?,
+        )]
     );
     let (said, spawned) = hx
         .stopped_by(&a, Some(pane), true, Some(4242), false)
@@ -1073,7 +1147,7 @@ async fn a_loop_in_zellij_clears_between_nodes() -> anyhow::Result<()> {
     assert!(took.starts_with("Took `cli/docs/C`"), "{took}");
     hx.reef(&a, &["status", "C", "done"]).await?;
     let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
-    assert!(said.contains("nothing else is ready"), "{said}");
+    assert!(said.contains("nothing queued is ready"), "{said}");
     Ok(())
 }
 
@@ -1134,18 +1208,35 @@ async fn a_clear_tells_the_sessions_follower_where_it_moved() -> anyhow::Result<
 
 /// A start in a session's own zellij pane moves a loop between nodes on as Stop does: once a
 /// paused loop's node is done, it starts the injector once, handed the session, its Claude Code
-/// process and the node, and says reef clears. A fresh start, one mid-node, one naming the pane,
-/// and one with nothing else ready start none, the named one saying `/clear`, then `next`.
+/// process and the node, and says reef clears. A fresh start asks for the queue's first node with
+/// no clear, one with nothing queued ready waits for a node, and one mid-node or naming the pane
+/// starts none, the named one saying `/clear`, then `next`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_start_between_nodes_moves_on() -> anyhow::Result<()> {
     let hx = Hx::new("loop-starts", &["A", "B", "C"]).await?;
     committed(&hx.repo, "base.txt", "base\n", "base").await?;
     let pane = "zellij:work:3";
     let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
-    // a fresh start holds nothing, so it starts nothing
+    // a fresh start holds nothing, so it asks for the queue's first node, waiting with no clear
     let (said, spawned) = hx.started_by(&a, pane, "s1", 4242).await?;
     assert!(said.starts_with("started a loop in zellij"), "{said}");
-    assert_eq!(spawned.len(), 0);
+    assert!(
+        said.ends_with(
+            "\n`cli/docs/A` is first: reef asks for it once Claude is idle and the input box is \
+             empty\n"
+        ),
+        "{said}"
+    );
+    assert_eq!(
+        spawned,
+        vec![reef::clear::Clear::waiting(
+            pane.parse()?,
+            "s1".to_string(),
+            4242,
+            None,
+            None
+        )]
+    );
     // nor does a start mid-node, which leaves the session on its node
     let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
     assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
@@ -1157,7 +1248,7 @@ async fn a_start_between_nodes_moves_on() -> anyhow::Result<()> {
     hx.reef(&a, &["status", "A", "done"]).await?;
     let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
     assert!(
-        said.ends_with("`! reef loop start` moves on to the next node"),
+        said.ends_with("`! reef start` moves on to the next node"),
         "{said}"
     );
     // a start then moves on: the injector started once, and reef says it clears
@@ -1171,12 +1262,12 @@ async fn a_start_between_nodes_moves_on() -> anyhow::Result<()> {
     );
     assert_eq!(
         spawned,
-        vec![reef::clear::Clear {
-            pane: pane.parse()?,
-            session: "s2".to_string(),
-            pid: 4242,
-            after: "cli/docs/A".parse()?,
-        }]
+        vec![reef::clear::Clear::after(
+            pane.parse()?,
+            "s2".to_string(),
+            4242,
+            "cli/docs/A".parse()?,
+        )]
     );
     // a start naming the pane, from wherever, types nothing and leaves the clear to the user
     let said = hx.reef(&a, &["loop", "start", "--pane", pane]).await?;
@@ -1184,16 +1275,270 @@ async fn a_start_between_nodes_moves_on() -> anyhow::Result<()> {
         said.ends_with("`cli/docs/A` is done. `cli/docs/B` is next: `/clear`, then say `next`\n"),
         "{said}"
     );
-    // and once the last ready node is done, a start finds nothing next to clear for
+    // and once the last queued node is done, a start waits for a node to be queued
     let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
     assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
     hx.reef(&a, &["status", "C", "done"]).await?;
     hx.reef(&a, &["status", "B", "done"]).await?;
-    let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
-    assert!(said.contains("nothing else is ready"), "{said}");
+    // B's end waits for a node to be queued, with the process the loop keeps
+    let (said, spawned) = hx.stopped_by(&a, Some(pane), false, None, false).await?;
+    assert!(told(&said).contains("nothing queued is ready"), "{said}");
+    assert_eq!(spawned.len(), 1);
+    assert!(spawned[0].waits, "{spawned:?}");
+    // and a start then waits again, the newer waiter taking over
     let (said, spawned) = hx.started_by(&a, pane, "s3", 4242).await?;
-    assert!(said.contains("nothing else is ready to take"), "{said}");
-    assert_eq!(spawned.len(), 0);
+    assert!(
+        said.ends_with(
+            "nothing queued is ready to take: reef takes the next node queued once Claude is \
+             idle and the input box is empty\n"
+        ),
+        "{said}"
+    );
+    assert_eq!(
+        spawned,
+        vec![reef::clear::Clear::waiting(
+            pane.parse()?,
+            "s3".to_string(),
+            4242,
+            Some("cli/docs/B".parse()?),
+            Some("cli/docs/B".parse()?),
+        )]
+    );
+    Ok(())
+}
+
+/// `! reef start` sets reef working on the queue alone: a fresh loop asks for the queue's first
+/// node at once, with no clear, or waits for one when nothing queued is ready, and ready work no
+/// one queued is never taken. Without a multiplexer the user says `next`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_kicks_off_the_queue() -> anyhow::Result<()> {
+    let hx = Hx::new("kickoff", &["A", "B"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    let pane = "zellij:work:3";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    // with nothing queued, a fresh start waits for the first node queued
+    hx.reef(&a, &["queue", "rm", "A", "B"]).await?;
+    let (said, spawned) = hx.started_by(&a, pane, "s1", 4242).await?;
+    assert!(
+        said.ends_with(
+            "\nnothing queued is ready to take yet: reef takes the first node queued once \
+             Claude is idle and the input box is empty\n"
+        ),
+        "{said}"
+    );
+    let fresh = reef::clear::Clear::waiting(pane.parse()?, "s1".to_string(), 4242, None, None);
+    assert_eq!(spawned, vec![fresh.clone()]);
+    assert!(!fresh.clears);
+    // and A and B, ready but not queued, are never taken
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(
+        took.starts_with(
+            "Nothing queued is ready to take for the loop in zellij session `work`, pane 3, \
+             which takes only the user's queue"
+        ),
+        "{took}"
+    );
+    // with B queued, a start names it first, and waits the same way
+    hx.reef(&a, &["loop", "stop", "--pane", pane]).await?;
+    hx.reef(&a, &["queue", "add", "B"]).await?;
+    let (said, spawned) = hx.started_by(&a, pane, "s2", 4242).await?;
+    assert!(
+        said.ends_with(
+            "\n`cli/docs/B` is first: reef asks for it once Claude is idle and the input box is \
+             empty\n"
+        ),
+        "{said}"
+    );
+    assert_eq!(spawned.len(), 1);
+    assert!(spawned[0].waits && spawned[0].holds.is_none());
+    // which the waiter holds for the loop at once, so next_task hands it out as taken
+    let client = hx.client()?;
+    let loops = client.loops().await?;
+    let feeding = loops
+        .iter()
+        .find(|feeding| feeding.pane.to_string() == pane)
+        .expect("the start's loop");
+    match reef::task::waited(&client, feeding, &loops).await? {
+        Some(reef::task::Found::Held(held)) => {
+            assert_eq!(held.node, Some("cli/docs/B".parse()?));
+        }
+        other => panic!("waited for {other:?}"),
+    }
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(
+        took.starts_with("Took `cli/docs/B` for the loop in zellij"),
+        "{took}"
+    );
+    // a session with no multiplexer is told to say `next`, and nothing is started
+    hx.reef(&a, &["queue", "add", "A"]).await?;
+    let (said, spawned) = hx.started_by(&a, "claude:5151", "s9", 5151).await?;
+    assert!(
+        said.ends_with("\n`cli/docs/A` is first: say `next` to take it\n"),
+        "{said}"
+    );
+    assert!(spawned.is_empty(), "{spawned:?}");
+    Ok(())
+}
+
+/// `! reef take <node>` works that node next, named by its id or its full name: in a pane with
+/// no loop it starts one holding the node alone, paused, and asks for it at once; between nodes
+/// it holds the node and clears first; mid-node it queues the node at the top. It refuses a
+/// done node and another loop's, and `--here` records a start alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_take_works_a_node_next() -> anyhow::Result<()> {
+    let hx = Hx::new("take", &["A", "B", "C", "D"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    let pane = "zellij:work:3";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    // a pane with no loop starts one holding B alone, paused, and asks for it with no clear
+    let (said, spawned) = hx.taken_by(&a, pane, "s1", 4242, "B").await?;
+    assert_eq!(
+        said,
+        "started a loop in zellij session `work`, pane 3 holding `cli/docs/B` alone, which stops \
+         once `cli/docs/B` is done, for `! reef start` to move on to the queue: reef asks for it \
+         once Claude is idle and the input box is empty\n"
+    );
+    assert_eq!(spawned.len(), 1);
+    let order = &spawned[0];
+    assert_eq!(order.holds, Some("cli/docs/B".parse()?));
+    assert_eq!(order.acted, None);
+    assert!(order.paused && !order.clears && !order.waits);
+    // so next_task hands B out as taken, though the loop is paused and A is first in the queue
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
+    // and B's end stops the loop there
+    hx.reef(&a, &["status", "B", "done"]).await?;
+    let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
+    assert!(
+        said.ends_with("is paused: `! reef start` moves on to the next node"),
+        "{said}"
+    );
+    // between nodes, a take by full name holds C at once, clearing B's context first
+    let (said, spawned) = hx.taken_by(&a, pane, "s2", 4242, "cli/docs/C").await?;
+    assert_eq!(
+        said,
+        "the loop in zellij session `work`, pane 3 holds `cli/docs/C` now: reef clears the \
+         context and asks for it once Claude is idle and the input box is empty\n"
+    );
+    assert_eq!(spawned.len(), 1);
+    assert_eq!(spawned[0].holds, Some("cli/docs/C".parse()?));
+    assert_eq!(spawned[0].acted, Some("cli/docs/B".parse()?));
+    assert!(spawned[0].clears && spawned[0].paused);
+    // mid-node, a take queues A at the top, to come once C is done
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(took.starts_with("Took `cli/docs/C`"), "{took}");
+    hx.reef(&a, &["queue", "move", "A", "--bottom"]).await?;
+    let (said, spawned) = hx.taken_by(&a, pane, "s3", 4242, "A").await?;
+    assert_eq!(
+        said,
+        "queued `cli/docs/A` at the top, so the loop in zellij session `work`, pane 3 takes it \
+         once `cli/docs/C` is done\n"
+    );
+    assert!(spawned.is_empty(), "{spawned:?}");
+    let queue = hx.reef(&a, &["queue", "ls"]).await?;
+    assert!(queue.starts_with("1. A  "), "{queue}");
+    // a done node, and another loop's, are refused, saying why
+    let done = hx.taken_by(&a, "claude:5151", "s9", 5151, "B").await;
+    let done = format!("{:#}", done.expect_err("a done node is refused"));
+    assert!(done.contains("`cli/docs/B` is done"), "{done}");
+    let held = hx.taken_by(&a, "claude:5151", "s9", 5151, "C").await;
+    let held = format!("{:#}", held.expect_err("another loop's node is refused"));
+    assert!(
+        held.contains("`cli/docs/C` is held by the loop in zellij session `work`, pane 3"),
+        "{held}"
+    );
+    // a session with no multiplexer is told to say `next`
+    let (said, spawned) = hx.taken_by(&a, "claude:5151", "s9", 5151, "D").await?;
+    assert!(said.ends_with(": say `next` to take it\n"), "{said}");
+    assert!(spawned.is_empty(), "{spawned:?}");
+    // and `--here` records a start in this checkout alone, as `reef start <ID>` did
+    hx.put_work("E", false).await?;
+    let started = hx.reef(&a, &["take", "E", "--here"]).await?;
+    assert!(started.contains("`E`"), "{started}");
+    let record = hx.reef(&a, &["work", "E"]).await?;
+    assert!(record.contains(&a.display().to_string()), "{record}");
+    let older = hx.reef(&a, &["start", "E"]).await;
+    assert!(
+        older.is_err(),
+        "the older start of E refuses it, as started already"
+    );
+    Ok(())
+}
+
+/// A node's end with nothing queued ready hands the loop's zellij pane to the waiter, which holds
+/// the next node queued for it, never one no one queued; a pane with no multiplexer is told to
+/// queue one and say `next`
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_on_an_empty_queue_waits() -> anyhow::Result<()> {
+    let hx = Hx::new("empty-queue", &["A", "B"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    let pane = "zellij:work:3";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    let b = git::worktree(&hx.repo, &hx.ax.dir.join("cli-b"))?;
+    // A taken and done, with B taken by a bare Claude Code process's loop
+    hx.started_by(&a, pane, "s1", 4242).await?;
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
+    hx.started_by(&b, "claude:5151", "s9", 5151).await?;
+    let (took, _) = hx.taken_in(&b, "claude:5151").await?;
+    assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    // so A's end waits for a node to be queued, in its own pane with its session and process
+    let (said, spawned) = hx
+        .stopped_by(&a, Some(pane), false, Some(4242), false)
+        .await?;
+    assert!(
+        told(&said).ends_with(
+            "reef: `cli/docs/A` is done, and nothing queued is ready to take: reef takes the next \
+             node queued once Claude is idle and the input box is empty"
+        ),
+        "{said}"
+    );
+    let a_done: reef_model::NodeName = "cli/docs/A".parse()?;
+    assert_eq!(
+        spawned,
+        vec![reef::clear::Clear::waiting(
+            pane.parse()?,
+            "s1".to_string(),
+            4242,
+            Some(a_done.clone()),
+            Some(a_done.clone()),
+        )]
+    );
+    // the waiter finds nothing while ready work is unqueued, and holds C once it is queued
+    let client = hx.client()?;
+    let feeding = |loops: &[reef_api::Loop]| {
+        loops
+            .iter()
+            .find(|feeding| feeding.pane.to_string() == pane)
+            .cloned()
+            .expect("A's loop")
+    };
+    hx.put_work("C", false).await?;
+    let loops = client.loops().await?;
+    assert_eq!(
+        reef::task::waited(&client, &feeding(&loops), &loops).await?,
+        None
+    );
+    hx.reef(&a, &["queue", "add", "C"]).await?;
+    let loops = client.loops().await?;
+    match reef::task::waited(&client, &feeding(&loops), &loops).await? {
+        Some(reef::task::Found::Held(held)) => {
+            assert_eq!(held.node, Some("cli/docs/C".parse()?));
+            assert_eq!(held.acted, Some(a_done.clone()));
+        }
+        other => panic!("waited for {other:?}"),
+    }
+    // and B's end in the bare process's pane is the user's to move on
+    hx.reef(&b, &["status", "B", "done"]).await?;
+    let (said, spawned) = hx
+        .stopped_by(&b, Some("claude:5151"), false, Some(5151), false)
+        .await?;
+    assert!(
+        told(&said).ends_with("nothing queued is ready to take: queue one, then say `next`"),
+        "{said}"
+    );
+    assert!(spawned.is_empty(), "{spawned:?}");
     Ok(())
 }
 
@@ -1210,7 +1555,7 @@ async fn a_group_is_worked_at_once_and_ends_once() -> anyhow::Result<()> {
     let lead = "zellij:work:3";
     let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
     let said = hx.started_wide(&a, lead, 2, true).await?;
-    assert!(said.ends_with(", 2 nodes at once\n"), "{said}");
+    assert!(said.contains(", 2 nodes at once\n"), "{said}");
     // it takes A for itself and B beside it, opening B's pane from its own checkout
     let (took, opened) = hx.taken_in(&a, lead).await?;
     assert!(
@@ -1298,12 +1643,12 @@ async fn a_group_is_worked_at_once_and_ends_once() -> anyhow::Result<()> {
     );
     assert_eq!(
         spawned,
-        vec![reef::clear::Clear {
-            pane: lead.parse()?,
-            session: "s1".to_string(),
-            pid: 4242,
-            after: "cli/docs/A".parse()?,
-        }]
+        vec![reef::clear::Clear::after(
+            lead.parse()?,
+            "s1".to_string(),
+            4242,
+            "cli/docs/A".parse()?,
+        )]
     );
     // each captured only its own changes
     for (id, file) in [("A", "a.txt"), ("B", "b.txt")] {
@@ -1389,7 +1734,7 @@ async fn a_member_let_go_of_is_waited_on_no_more() -> anyhow::Result<()> {
     assert!(
         format!("{refused:#}").contains(
             "`A` is the loop in zellij session `work`, pane 3's own node, which its own session \
-             works, not a member of its group: `reef loop stop --pane zellij:work:3` lets go of \
+             works, not a member of its group: `reef stop --pane zellij:work:3` lets go of \
              it"
         ),
         "{refused:#}"
@@ -1406,12 +1751,12 @@ async fn a_member_let_go_of_is_waited_on_no_more() -> anyhow::Result<()> {
     );
     assert_eq!(
         spawned,
-        vec![reef::clear::Clear {
-            pane: lead.parse()?,
-            session: "s1".to_string(),
-            pid: 4242,
-            after: "cli/docs/A".parse()?,
-        }]
+        vec![reef::clear::Clear::after(
+            lead.parse()?,
+            "s1".to_string(),
+            4242,
+            "cli/docs/A".parse()?,
+        )]
     );
     let listed = hx.reef(&a, &["loop", "ls"]).await?;
     assert!(!listed.contains("cli/docs/B"), "{listed}");
@@ -1499,12 +1844,22 @@ async fn a_blocked_member_let_go_of_keeps_its_worktree() -> anyhow::Result<()> {
     assert!(
         said.ends_with(
             ", which is kept with its branch\n`cli/docs/B` was the last its group waited on, so \
-             the loop's pane moves on. `cli/docs/A` is done, and nothing else is ready to take: \
-             `reef next` says what everything waits on\n"
+             the loop's pane moves on. `cli/docs/A` is done, and nothing queued is ready to take: \
+             reef takes the next node queued once Claude is idle and the input box is empty\n"
         ),
         "{said}"
     );
-    assert!(spawned.is_empty(), "{spawned:?}");
+    // so the loop's pane waits for a node to be queued, with its own session and process
+    assert_eq!(
+        spawned,
+        vec![reef::clear::Clear::waiting(
+            lead.parse()?,
+            "s1".to_string(),
+            4242,
+            Some("cli/docs/A".parse()?),
+            Some("cli/docs/A".parse()?),
+        )]
+    );
     assert!(b.join("b.txt").exists());
     assert_eq!(git::run(&b, &["branch", "--show-current"])?, "reef/B");
     // B's session works no member now, so its Stop acts on nothing
@@ -1540,7 +1895,7 @@ async fn worktrees_are_made_for_nodes_and_attached() -> anyhow::Result<()> {
         assert!(
             took.contains(&format!(
                 "cli/docs/{id}  waits for a session of its own: `claude -w {id}` run from {}, or \
-                 `! reef loop attach {id}` in a Claude session already open",
+                 `! reef join {id}` in a Claude session already open",
                 a.display()
             )),
             "{took}"
@@ -2278,7 +2633,17 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
     let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
     let (said, spawned) = hx.started_by(&a, pane, "s1", 4242).await?;
     assert!(said.starts_with("started a loop in zellij"), "{said}");
-    assert!(spawned.is_empty(), "{spawned:?}");
+    assert!(said.contains("`cli/docs/C` is first"), "{said}");
+    assert_eq!(
+        spawned,
+        vec![reef::clear::Clear::waiting(
+            pane.parse()?,
+            "s1".to_string(),
+            4242,
+            None,
+            None
+        )]
+    );
     // C, the queue's first, is taken first, with the steps that finish it for its plan
     let (took, _) = hx.taken_in(&a, pane).await?;
     assert!(took.starts_with("Took `cli/docs/C`"), "{took}");
@@ -2333,12 +2698,12 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
         "{said}"
     );
     let clear = |session: &str, after: &str| -> anyhow::Result<reef::clear::Clear> {
-        Ok(reef::clear::Clear {
-            pane: pane.parse()?,
-            session: session.to_string(),
-            pid: 4242,
-            after: after.parse()?,
-        })
+        Ok(reef::clear::Clear::after(
+            pane.parse()?,
+            session.to_string(),
+            4242,
+            after.parse()?,
+        ))
     };
     assert_eq!(spawned, vec![clear("s1", "cli/docs/C")?]);
     // the clear's session is told the round comes next, and takes C again before A
@@ -2411,7 +2776,7 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
     );
     assert!(
         said.ends_with(
-            "\nreef: `cli/docs/A` is done, and the loop is paused: `! reef loop start` moves on \
+            "\nreef: `cli/docs/A` is done, and the loop is paused: `! reef start` moves on \
              to the next node"
         ),
         "{said}"
@@ -2472,7 +2837,7 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
         "{said}"
     );
     assert_eq!(spawned, vec![clear("s4", "cli/docs/A")?]);
-    // B, the queue's last, then nothing else is ready, and nothing is cleared
+    // B, the queue's last, then nothing queued is ready, so the pane waits for a node
     hx.cleared_in(pane, "s5").await?;
     let (took, _) = hx.taken_in(&a, pane).await?;
     assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
@@ -2483,12 +2848,21 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
     let said = told(&said);
     assert!(
         said.ends_with(
-            "reef: `cli/docs/B` is done, and nothing else is ready to take: `reef next` says \
-             what everything waits on"
+            "reef: `cli/docs/B` is done, and nothing queued is ready to take: reef takes the \
+             next node queued once Claude is idle and the input box is empty"
         ),
         "{said}"
     );
-    assert!(spawned.is_empty(), "{spawned:?}");
+    assert_eq!(
+        spawned,
+        vec![reef::clear::Clear::waiting(
+            pane.parse()?,
+            "s5".to_string(),
+            4242,
+            Some("cli/docs/B".parse()?),
+            Some("cli/docs/B".parse()?),
+        )]
+    );
     // each node is one commit, its round's fix squashed in where it had one
     let commits = git::run(&a, &["log", "--format=%s", &format!("{base}..HEAD")])?;
     assert_eq!(commits, "Add b\nAdd a\nAdd c");
