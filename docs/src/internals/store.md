@@ -31,7 +31,9 @@ is the twin's oracle.
 - **A project's queue is one row an entry** (`Store::edit_queue`), sorted by a rank string
   (`rank`), so an edit writes one row. A move writes its new row, then deletes its old one; of a
   node's two rows the later write wins, and the next edit prunes the other. A rank grown past 32
-  characters spreads the queue anew, an entry at a time, last first.
+  characters spreads the queue anew, an entry at a time, last first. An `AddAll` of several
+  nodes of one plan (C131) places them a node at a time under the one lock, the first where
+  asked and each after the one before, and keeps them as one history entry.
 - **Each plan's entries are a queue of their own** (C94), in the same partition. A place is
   found among the node's own plan's entries, then its rank is made between the two rows beside
   that place in the whole partition, since the rank is the partition's sort key and two plans'

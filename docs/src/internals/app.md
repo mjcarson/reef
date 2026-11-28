@@ -117,7 +117,9 @@ the pages and the JSON API alike.
   preventing the browser's own; on nothing, the browser's shows. The menu is HTML beside the
   diagram, placed as the charts' tooltip is, so the boxes' markup stays reef-view's. A fixed
   backdrop under it closes it on the next press, wheel or right-click. Its queue items call
-  `Queue::edit` as the sidebar's buttons do, and its status is set by `calls::set_status`,
+  `Queue::edit` with the edits `Queue::actions` builds, as the sidebar's buttons do: an `Add`
+  for a node, and for a group one `AddAll` of `reef_model::queue::queued_as`, its pieces of
+  work not done in plan order (C131). Its status is set by `calls::set_status`,
   which puts the node back over the version it read, as `reef status` does, and refuses a group.
 - **A node's Decisions tab** lists every plan its sessions asked approval for, with its verdict
   and feedback, and every question with the choice picked, each saying where and when it was

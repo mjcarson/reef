@@ -1,6 +1,7 @@
 //! The node menu: what a right-click on a box or a group offers to do to its node
 //!
-//! It queues the node first or last in its plan's queue, or takes it off, sets its status, opens
+//! It queues the node first or last in its plan's queue, a group as its members not done
+//! (C131), or takes it off, sets its status, opens
 //! its sidebar at a tab, and copies its id. It is HTML inside the view, beside the diagram rather
 //! than in it, so the boxes' markup stays what reef-view draws. A backdrop over the window under
 //! it takes the next press, wheel or right-click and closes it, so a press outside it never
@@ -8,10 +9,10 @@
 
 use super::{View, dom};
 use crate::calls::{self, StatusSet};
-use crate::queue::Queue;
+use crate::queue::{Queue, QueueActions, queue_title};
 use crate::side::Tab;
 use dioxus::prelude::*;
-use reef_api::{Place, QueueEdit};
+use reef_api::QueueEdit;
 use reef_model::{PlanName, Status};
 
 /// A node's menu to show: the node, and the pointer it opened at, in client pixels
@@ -68,12 +69,11 @@ pub fn NodeMenu(project: String, plan: String) -> Element {
     let n = g.node(i);
     // a group's status is its members', so it has none to set
     let statuses = (!g.is_group(i)).then(|| n.status.unwrap_or_default());
-    // the node in full, as the queue names it, and whether it is queued
+    // what queuing it does: itself, or a group's members not done, and whether it is queued
     let queued = PlanName::new(project.clone(), plan.clone())
         .ok()
-        .and_then(|name| name.node(menu.id.clone()).ok())
         .zip(queue)
-        .map(|(node, queue)| (queue.holds(&node), node, queue));
+        .and_then(|(name, queue)| queue.actions(&g, i, &name));
     // beside the pointer, or before it where the view ends
     let c = view
         .root
@@ -134,37 +134,33 @@ pub fn NodeMenu(project: String, plan: String) -> Element {
                 }
             },
             div { class: "reef-app-menu-head", "{n.title}" }
-            if let Some((held, node, queue)) = queued {
+            if let Some(QueueActions { queue, node, held, first, last }) = queued {
                 div { class: "reef-app-menu-items",
-                    {
-                        let top = node.clone();
-                        rsx! {
-                            button {
-                                class: "reef-app-menu-item",
-                                "data-act": "menu-queue-top",
-                                title: "Put it first in the queue, or move it there",
-                                onclick: move |_| {
-                                    queue.edit(QueueEdit::Add { node: top.clone(), at: Place::Top });
-                                    view.close_menu();
-                                },
-                                "Queue first"
+                    button {
+                        class: "reef-app-menu-item",
+                        "data-act": "menu-queue-top",
+                        disabled: first.is_none(),
+                        title: queue_title(&first, "first"),
+                        onclick: move |_| {
+                            if let Some(edit) = first.clone() {
+                                queue.edit(edit);
                             }
-                        }
+                            view.close_menu();
+                        },
+                        "Queue first"
                     }
-                    {
-                        let bottom = node.clone();
-                        rsx! {
-                            button {
-                                class: "reef-app-menu-item",
-                                "data-act": "menu-queue-bottom",
-                                title: "Put it last in the queue, or move it there",
-                                onclick: move |_| {
-                                    queue.edit(QueueEdit::Add { node: bottom.clone(), at: Place::Bottom });
-                                    view.close_menu();
-                                },
-                                "Queue last"
+                    button {
+                        class: "reef-app-menu-item",
+                        "data-act": "menu-queue-bottom",
+                        disabled: last.is_none(),
+                        title: queue_title(&last, "last"),
+                        onclick: move |_| {
+                            if let Some(edit) = last.clone() {
+                                queue.edit(edit);
                             }
-                        }
+                            view.close_menu();
+                        },
+                        "Queue last"
                     }
                     if held {
                         button {

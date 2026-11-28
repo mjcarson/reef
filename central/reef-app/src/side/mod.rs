@@ -9,7 +9,7 @@
 //! who made each edit of the node, what it changed and when. **Timeline** is everything that
 //! happened to it, its edits, starts, captures and comments, newest first. **Edit** is the node's
 //! YAML, saved as `reef node put` saves it. Inside a plan's page, its actions queue the node first or last in its project's
-//! queue, or take it off, its switch shows the plan's docs in its place (C124), and its button
+//! queue, a group as its members not done (C131), or take it off, its switch shows the plan's docs in its place (C124), and its button
 //! floats it free of the stage's edge or docks it again (C125).
 
 mod changes;
@@ -30,14 +30,14 @@ pub use decisions::picked;
 use crate::canvas::{DockToggle, View, dom};
 use crate::panel::NodeEditor;
 use crate::panes::SidePanes;
-use crate::queue::Queue;
+use crate::queue::{Queue, QueueActions, queue_title};
 use changes::Changes;
 use comments::Comments;
 use decisions::Decisions;
 use details::Details;
 use dioxus::prelude::*;
 use history::History;
-use reef_api::{Anchor, Place, QueueEdit};
+use reef_api::{Anchor, QueueEdit};
 use reef_draw::markup::{status_class, status_label};
 use reef_model::PlanName;
 use std::collections::{HashMap, HashSet};
@@ -234,12 +234,11 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
     let (history_project, history_plan, history_id) = (project.clone(), plan.clone(), id.clone());
     let (timeline_project, timeline_plan, timeline_id) =
         (project.clone(), plan.clone(), id.clone());
-    // the node in full, as the queue names it, and whether it is queued
+    // what queuing it does: itself, or a group's members not done, and whether it is queued
     let queued = PlanName::new(project.clone(), plan.clone())
         .ok()
-        .and_then(|name| name.node(id.clone()).ok())
         .zip(queue)
-        .map(|(node, queue)| (queue.holds(&node), node, queue));
+        .and_then(|(name, queue)| queue.actions(&g, i, &name));
     let (status, status_text) = (status_class(&g, i), status_label(&g, i));
     let tab = *view.tab.read();
     let tab_class = |t: Tab| {
@@ -321,31 +320,31 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                     "Show in diagram"
                 }
             }
-            if let Some((held, node, queue)) = queued {
+            if let Some(QueueActions { queue, node, held, first, last }) = queued {
                 div { class: "reef-actions reef-app-queue-actions",
-                    {
-                        let top = node.clone();
-                        rsx! {
-                            button {
-                                class: "reef-button",
-                                "data-act": "queue-top",
-                                title: "Put it first in the queue, or move it there",
-                                onclick: move |_| queue.edit(QueueEdit::Add { node: top.clone(), at: Place::Top }),
-                                "Queue first"
+                    button {
+                        class: "reef-button",
+                        "data-act": "queue-top",
+                        disabled: first.is_none(),
+                        title: queue_title(&first, "first"),
+                        onclick: move |_| {
+                            if let Some(edit) = first.clone() {
+                                queue.edit(edit);
                             }
-                        }
+                        },
+                        "Queue first"
                     }
-                    {
-                        let bottom = node.clone();
-                        rsx! {
-                            button {
-                                class: "reef-button",
-                                "data-act": "queue-bottom",
-                                title: "Put it last in the queue, or move it there",
-                                onclick: move |_| queue.edit(QueueEdit::Add { node: bottom.clone(), at: Place::Bottom }),
-                                "Queue last"
+                    button {
+                        class: "reef-button",
+                        "data-act": "queue-bottom",
+                        disabled: last.is_none(),
+                        title: queue_title(&last, "last"),
+                        onclick: move |_| {
+                            if let Some(edit) = last.clone() {
+                                queue.edit(edit);
                             }
-                        }
+                        },
+                        "Queue last"
                     }
                     if held {
                         button {

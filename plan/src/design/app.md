@@ -267,8 +267,14 @@ selecting it first: queue it, set its status, open its sidebar at a tab, or copy
   closes it too.
 - **The queue as the sidebar queues it.** Queue first and Queue last put the node at either end
   of its plan's queue, moving it if it is queued already, and Off the queue shows for a queued
-  node alone. A menu drawn outside a plan's page has no queue, and none of them. A group is
-  queued as any node is.
+  node alone. A menu drawn outside a plan's page has no queue, and none of them.
+- **A group queued as its members** ([C131](../milestones/m15.md)). Queue first or last on a group queues
+  each of its pieces of work that isn't done, a group within it as its own, in plan order at
+  the end picked, so each is an entry to drag or take off alone. They go in one
+  `QueueEdit::AddAll`: the first at the end, each after the one before, under one lock, one
+  history entry and one `queue-changed`, so the panel redraws once. A member queued already
+  moves among them. A group with every member done greys both out, and Off the queue shows for
+  a group only where the group itself was queued.
 - **Status written as `reef status` writes it.** The app's server reads the node, sets its
   status and puts it back over the version it read, checked as any put is. A group's status is
   its members', so a group's menu offers none.

@@ -827,12 +827,13 @@ impl<B: Backend> Service<B> {
         Ok(QueueListing { plans, entries })
     }
 
-    /// Edits a plan's queue: puts a node in it, moves one, or takes one off, among the entries
-    /// of the node's own plan
+    /// Edits a plan's queue: puts a node in it, or several, moves one, or takes one off, among
+    /// the entries of the node's own plan
     ///
-    /// A node added must be in its plan, or the edit is [`Queued::NotInPlan`], and its plan must
-    /// be listed. A node moved or taken off need not be, so an entry whose node is gone can
-    /// still be taken off.
+    /// Each node added must be in its plan, or the edit is [`Queued::NotInPlan`] for the first
+    /// that isn't and writes nothing, and its plan must be listed. A node moved or taken off
+    /// need not be, so an entry whose node is gone can still be taken off. However many nodes
+    /// it adds, an edit made is one change to the stream.
     ///
     /// # Arguments
     ///
@@ -850,21 +851,22 @@ impl<B: Backend> Service<B> {
         if self.store.project(project).await?.is_none() {
             return Err(NotRegistered(project.to_string()).into());
         }
-        // a node added is one of this project's plans has, which the store checks is its own
-        if let QueueEdit::Add { node, .. } = &edit
-            && node.plan.project == project
-            && self.store.get(&node.plan, &node.id).await?.is_none()
-        {
-            return Ok(Queued::NotInPlan { node: node.clone() });
+        // each node added is one of this project's plans has, which the store checks is its own,
+        // before any is written
+        for node in edit.added() {
+            if node.plan.project == project && self.store.get(&node.plan, &node.id).await?.is_none()
+            {
+                return Ok(Queued::NotInPlan { node: node.clone() });
+            }
         }
-        // edited under the queue's lock, and told to the change stream once it is, as a change
-        // to the queue of the node's plan
-        let plan = edit.node().plan.clone();
+        // edited under the queue's lock, and told to the change stream once it is, as one
+        // change to the queue of the nodes' plan
+        let plan = edit.nodes().first().map(|node| node.plan.clone());
         let queued = self.store.edit_queue(project, edit, author).await?;
         if let Queued::Applied { .. } = &queued {
             self.publish(Change::QueueChanged {
                 project: project.to_string(),
-                plan: Some(plan),
+                plan,
             });
         }
         Ok(queued)

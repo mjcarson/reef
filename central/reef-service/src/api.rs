@@ -1201,7 +1201,8 @@ async fn plan_queue<S: Serves>(
 }
 
 /// Edits a plan's queue, among its own entries: 200 if made, 400 if placed beside another
-/// plan's entry, 409 if a node named isn't queued, 422 if the node added is not in its plan
+/// plan's entry or if it adds no node, one twice or several plans', 409 if a node named isn't
+/// queued, 422 if a node added is not in its plan
 ///
 /// # Arguments
 ///
@@ -1216,7 +1217,7 @@ async fn edit_queue<S: Serves>(
     Segments(segments): Segments<ProjectSegments>,
     Body(edit): Body<QueueEdit>,
 ) -> Result<(StatusCode, Json<Queued>), Failure> {
-    // one row written, under the queue's lock
+    // a row written for each node placed, under the queue's lock
     let queued = serves
         .service()
         .edit_queue(&segments.project, edit, &caller.author())

@@ -10,6 +10,9 @@
 //!   drag began, so a change read mid-drag can't put it elsewhere.
 //! - **Dragged with the pointer, as the canvas is**: pointer capture and a movement threshold,
 //!   so touch works too, and the arrow keys, Home, End and Delete do the same from the keyboard.
+//! - **A group is queued as its members** (C131). The node menu and the sidebar queue each of
+//!   its pieces of work that isn't done, in plan order, in one edit, so each is an entry of its
+//!   own and the panel redraws once.
 
 use crate::calls;
 use crate::canvas::dom::{self, El};
@@ -17,7 +20,8 @@ use crate::live::use_queue_changes;
 use dioxus::prelude::*;
 use reef_api::{Listed, Place, Placed, QueueEdit, QueueListing, Queued};
 use reef_model::next::needs_lines;
-use reef_model::{EntryState, NodeName};
+use reef_model::queue::queued_as;
+use reef_model::{EntryState, Graph, NodeName, PlanName};
 
 /// How far a press must move before it is a drag rather than a click, in CSS pixels
 const MIN_DRAG: f64 = 4.0;
@@ -46,6 +50,27 @@ impl Queue {
         }
     }
 
+    /// What a node's queue actions do, `None` for an id the plan's names can't hold
+    ///
+    /// # Arguments
+    ///
+    /// * `graph` - The plan, built
+    /// * `i` - The node
+    /// * `plan` - The plan's full name
+    pub fn actions(self, graph: &Graph, i: usize, plan: &PlanName) -> Option<QueueActions> {
+        // the node in full, and whether it is queued itself
+        let node = plan.node(graph.node(i).id.clone()).ok()?;
+        let held = self.holds(&node);
+        // and what queuing it at either end puts in the queue
+        Some(QueueActions {
+            queue: self,
+            held,
+            first: queuing(graph, i, plan, Place::Top),
+            last: queuing(graph, i, plan, Place::Bottom),
+            node,
+        })
+    }
+
     /// Sends an edit, keeps why if it changed nothing, and reads the queue again
     ///
     /// # Arguments
@@ -66,6 +91,71 @@ impl Queue {
             // the change stream says so too, but this page needn't wait for it
             listing.restart();
         });
+    }
+}
+
+/// What a node's queue actions do: queue it first or last, or take it off if it is queued itself
+#[derive(Clone)]
+pub struct QueueActions {
+    /// The plan's queue
+    pub queue: Queue,
+    /// The node in full, as the queue names it
+    pub node: NodeName,
+    /// Whether the node itself is queued, which Off the queue shows for
+    pub held: bool,
+    /// The edit that queues it first, `None` for a group with nothing left to do
+    pub first: Option<QueueEdit>,
+    /// The edit that queues it last, `None` for a group with nothing left to do
+    pub last: Option<QueueEdit>,
+}
+
+/// What a Queue first or Queue last button says on hover: what it does, or why it does nothing
+///
+/// # Arguments
+///
+/// * `edit` - The edit it sends, `None` for a group with nothing left to do
+/// * `end` - Which end it queues at, "first" or "last"
+///
+/// # Examples
+///
+/// ```
+/// use reef_app::queue::queue_title;
+///
+/// assert_eq!(queue_title(&None, "first"), "Every member is done");
+/// ```
+pub fn queue_title(edit: &Option<QueueEdit>, end: &str) -> String {
+    // a group's members, a node itself, or nothing left
+    match edit {
+        Some(QueueEdit::AddAll { .. }) => {
+            format!("Put each of its members not done {end} in the queue, or move them there")
+        }
+        Some(_) => format!("Put it {end} in the queue, or move it there"),
+        None => "Every member is done".to_string(),
+    }
+}
+
+/// The edit that queues a node at a place: the node itself, or for a group each of its pieces
+/// of work that isn't done, in plan order, in one edit
+///
+/// A group with every member done has nothing to queue, and is `None`.
+///
+/// # Arguments
+///
+/// * `graph` - The plan, built
+/// * `i` - The node to queue
+/// * `plan` - The plan's full name, which the queue names its nodes in
+/// * `at` - Where it goes, or its first member
+pub fn queuing(graph: &Graph, i: usize, plan: &PlanName, at: Place) -> Option<QueueEdit> {
+    // what it is queued as, each named in full
+    let mut nodes: Vec<NodeName> = queued_as(graph, i)
+        .into_iter()
+        .filter_map(|m| plan.node(graph.node(m).id.clone()).ok())
+        .collect();
+    // a group as all its members at once, and a node as itself
+    match graph.is_group(i) {
+        true if nodes.is_empty() => None,
+        true => Some(QueueEdit::AddAll { nodes, at }),
+        false => nodes.pop().map(|node| QueueEdit::Add { node, at }),
     }
 }
 
@@ -374,9 +464,9 @@ fn details(node: &NodeName, state: &EntryState) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Drag;
+    use super::{Drag, queuing};
     use reef_api::{Place, QueueEdit};
-    use reef_model::NodeName;
+    use reef_model::{Graph, Node, NodeName, PlanName, Status};
 
     /// A drag of an entry from one place to another
     ///
@@ -434,5 +524,49 @@ mod tests {
             ..drag(2, 0)
         };
         assert_eq!(still.edit(), None);
+    }
+
+    /// A node is queued as itself, a group as its members not done in one edit, and a group all
+    /// done not at all
+    #[test]
+    fn a_group_is_queued_in_one_edit() {
+        // a group with a group inside it, a done member, and a node of its own
+        let node = |id: &str, parent: Option<&str>, status: Option<Status>| Node {
+            id: id.into(),
+            parent: parent.map(Into::into),
+            status,
+            ..Node::default()
+        };
+        let (graph, problems) = Graph::build(vec![
+            node("G", None, None),
+            node("a", Some("G"), Some(Status::Done)),
+            node("H", Some("G"), None),
+            node("h1", Some("H"), None),
+            node("b", Some("G"), None),
+            node("E", None, None),
+            node("e1", Some("E"), Some(Status::Done)),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let plan = PlanName::new("p", "a").unwrap();
+        let at = |id: &str| graph.index_of(id).unwrap();
+        let named = |n: &str| -> NodeName { n.parse().unwrap() };
+        // the group as its members not done, a group within it as its own, in one edit
+        assert_eq!(
+            queuing(&graph, at("G"), &plan, Place::Top),
+            Some(QueueEdit::AddAll {
+                nodes: vec![named("p/a/h1"), named("p/a/b")],
+                at: Place::Top
+            })
+        );
+        // a node as itself, as before
+        assert_eq!(
+            queuing(&graph, at("b"), &plan, Place::Bottom),
+            Some(QueueEdit::Add {
+                node: named("p/a/b"),
+                at: Place::Bottom
+            })
+        );
+        // and a group with nothing left to do queues nothing
+        assert_eq!(queuing(&graph, at("E"), &plan, Place::Top), None);
     }
 }

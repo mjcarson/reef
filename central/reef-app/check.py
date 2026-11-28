@@ -3322,6 +3322,111 @@ def c90_the_timeline_says_what_happened(page):
            "newest": again, "picked": picked})
 
 
+# a plan whose group holds a member done, a group of its own, and a member after that group, for
+# C131 to queue as its members
+MEMBERS = """id: Q1
+title: "Q1 The members"
+description:
+  why: "The members are loose."
+  what: "The members are gathered."
+nodes:
+  - id: Q1A
+    title: "Q1A Done already"
+    status: done
+    description:
+      why: "It was missing."
+      what: "It is there."
+  - id: Q1B
+    title: "Q1B After the inner group"
+    needs: [Q2]
+    description:
+      why: "It waits."
+      what: "It follows."
+  - id: Q2
+    title: "Q2 The inner group"
+    description:
+      why: "The inner work is loose."
+      what: "The inner work is gathered."
+    nodes:
+      - id: Q2A
+        title: "Q2A Inside first"
+        description:
+          why: "It is missing."
+          what: "It is there."
+      - id: Q2B
+        title: "Q2B Inside second"
+        description:
+          why: "It is missing."
+          what: "It is there."
+  - id: Q1C
+    title: "Q1C Last of all"
+    description:
+      why: "It is missing."
+      what: "It is there."
+"""
+
+
+def c131_a_group_is_queued_as_its_members(page):
+    """C131: Queue first and Queue last on a group queue each of its members that isn't done, a group within
+    it as its own members, in plan order at the end picked, a member queued already moved rather than queued
+    twice, from the node menu and the sidebar alike, and `reef queue ls` agrees."""
+    reef("plan", "new", "members")
+    put("members", MEMBERS)
+    put("members", node_yaml("N1", "N1 On its own"))
+    reef("queue", "add", "check/members/N1")
+    full = lambda *ids: [f"check/members/{i}" for i in ids]
+    # the project's queue as `reef queue ls --all` lists it, whichever plan the checkout picks, this plan's
+    # entries alone
+    listed = lambda: [line.split()[1] for line in reef("queue", "ls", "--all").splitlines()
+                      if line[:1].isdigit() and line.split()[1].startswith("check/members/")]
+    page.goto(URL + "/plans/check/members")
+    wait_drawn(page)
+    page.wait_for_selector(".reef-app-queue-entry")
+    page.click("button[data-act=expand]")
+    page.wait_for_timeout(300)
+    head = lambda title: page.locator(".reef-viewport .reef-group .reef-head", has_text=title).first
+    order_is = lambda nodes: page.wait_for_function(
+        "nodes => JSON.stringify([...document.querySelectorAll('.reef-app-queue-entry')].map(e => e.dataset.node))"
+        " === JSON.stringify(nodes)", arg=nodes, timeout=10000)
+    seen = {}
+    # Q1 queued last from its menu: its members not done, Q2's as its own, after N1
+    menu_on(page, head("Q1 The members"))
+    seen["menu titles"] = (page.get_attribute(".reef-app-menu [data-act=menu-queue-bottom]", "title"),
+                           page.locator(".reef-app-menu [data-act=menu-unqueue]").count())
+    page.click(".reef-app-menu [data-act=menu-queue-bottom]")
+    last = full("N1", "Q2A", "Q2B", "Q1B", "Q1C")
+    order_is(last)
+    menu_gone(page)
+    seen["queued last"] = (panel_order(page), listed())
+    # queued first from its menu: the members move to the top, each once, and N1 is left last
+    menu_on(page, head("Q1 The members"))
+    page.click(".reef-app-menu [data-act=menu-queue-top]")
+    first = full("Q2A", "Q2B", "Q1B", "Q1C", "N1")
+    order_is(first)
+    menu_gone(page)
+    seen["queued first"] = (panel_order(page), listed())
+    # Q2 queued last from its sidebar: its own members alone move, and no Off the queue for a group not
+    # queued itself
+    menu_on(page, head("Q2 The inner group"))
+    page.click(".reef-app-menu [data-act=menu-tab][data-tab=details]")
+    page.wait_for_selector(".reef-side [data-act=queue-bottom]", timeout=5000)
+    seen["sidebar off"] = page.locator(".reef-side [data-act=unqueue]").count()
+    page.click(".reef-side [data-act=queue-bottom]")
+    inner = full("Q1B", "Q1C", "N1", "Q2A", "Q2B")
+    order_is(inner)
+    seen["inner last"] = (panel_order(page), listed())
+    page.screenshot(path=str(SHOTS / "reef-app-queue-members.png"))
+    page.click(".reef-side .reef-close")
+    # its entries taken off again, so no later check sees them
+    reef("queue", "rm", *full("Q1B", "Q1C", "N1", "Q2A", "Q2B"))
+    check("C131 a group is queued as its members, in plan order at the end picked, from its menu and sidebar",
+          seen["menu titles"][0].startswith("Put each of its members not done last") and seen["menu titles"][1] == 0
+          and seen["queued last"] == (last, last)
+          and seen["queued first"] == (first, first)
+          and seen["sidebar off"] == 0 and seen["inner last"] == (inner, inner),
+          seen)
+
+
 def c87_http_lands_on_https(page):
     """C87: a server that names no certificate serves reef's own, made under its `certs`, over HTTPS and HTTP/2, and
     a page asked for over http:// lands there, its path kept."""
@@ -4083,6 +4188,7 @@ def main():
                 c76_a_nodes_decisions_show_in_its_sidebar,
                 c88_history_pages_back,
                 c90_the_timeline_says_what_happened,
+                c131_a_group_is_queued_as_its_members,
             ]
             for step in checks:
                 # every check, or those `--only` names

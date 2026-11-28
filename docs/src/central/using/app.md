@@ -46,7 +46,9 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
 
   Right-click a box, or a group, for its menu: **Queue first** and **Queue last** put it at
   either end of the plan's queue, or move it there, and **Off the queue** takes a queued node
-  off. **Status** sets a node's to do, in progress, blocked or done, as `reef status` does; a
+  off. A group is queued as its members: each that isn't done, a group inside it as its own,
+  in plan order, so you can move or take off each on its own. `reef queue add` of a group
+  still queues the group, which stands for its members. **Status** sets a node's to do, in progress, blocked or done, as `reef status` does; a
   group has none, since its status is its members'. **Open** shows the node's panel at any of
   its tabs, and **Copy id** copies its id. Escape, or a click anywhere outside it, closes the
   menu.

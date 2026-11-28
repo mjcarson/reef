@@ -1045,6 +1045,71 @@ pub async fn queue_edit_is_a_change_and_a_refusal_none<B: Backend>(
     Ok(())
 }
 
+/// One queue edit adding several nodes is one change to the stream, however many it adds, and
+/// one naming a node not in its plan writes none of them and tells the stream nothing
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn adding_several_nodes_is_one_change<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    sx.service
+        .put(
+            &sx.plan,
+            new(vec![work("A", 0), work("B", 0), work("C", 0)]),
+            &reef_api::NOBODY,
+        )
+        .await?;
+    let mut changes = sx.service.changes();
+    // A and C at the bottom, then B and C at the top, in their order
+    let add_all = |ids: &[&str], at: Place| -> anyhow::Result<QueueEdit> {
+        let nodes = ids
+            .iter()
+            .map(|id| sx.plan.node(*id))
+            .collect::<Result<_, _>>()?;
+        Ok(QueueEdit::AddAll { nodes, at })
+    };
+    let expected = Change::QueueChanged {
+        project: "reef".to_string(),
+        plan: Some(sx.plan.clone()),
+    };
+    for (ids, at) in [
+        (&["A", "C"][..], Place::Bottom),
+        (&["B", "C"][..], Place::Top),
+    ] {
+        let edit = add_all(ids, at)?;
+        let queued = sx
+            .service
+            .edit_queue("reef", edit, &reef_api::NOBODY)
+            .await?;
+        assert!(matches!(queued, Queued::Applied { .. }), "{queued:?}");
+        // each edit told once, not once a node
+        assert_eq!(changes.try_recv()?, expected);
+        assert!(changes.try_recv().is_err());
+    }
+    let order = |listing: reef_api::QueueListing| -> Vec<String> {
+        listing
+            .entries
+            .into_iter()
+            .map(|listed| listed.entry.node.id)
+            .collect()
+    };
+    let before = order(sx.service.queue("reef").await?);
+    assert_eq!(before, ["B", "C", "A"]);
+    // A, then one not in its plan: neither is written, and the stream hears nothing
+    let edit = add_all(&["A", "nope"], Place::Top)?;
+    assert_eq!(
+        sx.service
+            .edit_queue("reef", edit, &reef_api::NOBODY)
+            .await?,
+        Queued::NotInPlan {
+            node: sx.plan.node("nope")?
+        }
+    );
+    assert_eq!(order(sx.service.queue("reef").await?), before);
+    assert!(changes.try_recv().is_err());
+    Ok(())
+}
+
 /// Puts a page into a plan, at the version its writer read, failing unless it is written
 ///
 /// # Arguments

@@ -370,7 +370,9 @@ Plan mode blocks Bash, so while Claude plans it can't run the CLI.
 - **Readiness stays derived.** A node is ready when everything it and its groups need is done.
   The user's order never makes a waiting node ready.
 - **The queue decides among ready nodes.** next takes the first ready entry in the queue. A
-  queued group stands for its members, in plan order.
+  queued group stands for its members, in plan order. The app queues a group as its members
+  instead, each not done an entry of its own ([C131](../milestones/m15.md)); `reef queue add` of a group
+  still queues the group.
 - **A waiting entry says why.** An entry queued ahead of its needs is skipped, and both
   `reef queue ls` and next_task name the needs it waits on.
 - **When the queue runs out**, next falls back to ready work in plan order. A loop can be told to

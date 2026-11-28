@@ -1674,7 +1674,7 @@ impl<B: Backend> Store<B> {
         ranked_all(&rows)
     }
 
-    /// Edits a plan's queue: puts a node in it, moves one, or takes one off
+    /// Edits a plan's queue: puts a node in it, or several, moves one, or takes one off
     ///
     /// Each plan's entries are a queue of their own, so a node is placed among its plan's
     /// entries alone: `Top` before its plan's first, `Bottom` after every row, and beside a node
@@ -1684,11 +1684,15 @@ impl<B: Backend> Store<B> {
     /// nothing. A placement that would make a rank longer than [`rank::LONG`] spreads the
     /// project's ranks anew first.
     ///
+    /// Several nodes added at once are placed one at a time under the one lock: the first at
+    /// the place asked, each after the one before it. They must be of one plan, each named
+    /// once, and at least one.
+    ///
     /// The store keeps rows; it doesn't check the nodes named are in their plans. The service
     /// does.
     ///
-    /// An edit that changed the queue keeps an entry in its plan's queue's history and in the
-    /// project's, under the queue's lock.
+    /// An edit that changed the queue keeps one entry in its plan's queue's history and one in
+    /// the project's, under the queue's lock, listing what it did to each node.
     ///
     /// # Arguments
     ///
@@ -1703,7 +1707,8 @@ impl<B: Backend> Store<B> {
         author: &Author,
     ) -> anyhow::Result<Queued> {
         // every node the edit names is of this project's
-        let named = std::iter::once(edit.node()).chain(edit.place().and_then(Place::anchor));
+        let nodes = edit.nodes();
+        let named = nodes.iter().chain(edit.place().and_then(Place::anchor));
         for node in named {
             if node.plan.project != project {
                 let message =
@@ -1711,8 +1716,25 @@ impl<B: Backend> Store<B> {
                 return Err(Unkeepable(message).into());
             }
         }
+        // an edit names a node, each once and all of one plan
+        let Some(first) = nodes.first() else {
+            return Err(Unkeepable("a queue edit adds at least one node".to_string()).into());
+        };
+        let plan = &first.plan;
+        if let Some(other) = nodes.iter().find(|node| node.plan != *plan) {
+            let message = format!(
+                "`{other}` is in `{}`'s queue, not `{plan}`'s: one edit adds the nodes of one \
+                 plan",
+                other.plan
+            );
+            return Err(Unkeepable(message).into());
+        }
+        let mut seen = HashSet::new();
+        if let Some(twice) = nodes.iter().find(|node| !seen.insert(*node)) {
+            let message = format!("`{twice}` is named twice in one queue edit");
+            return Err(Unkeepable(message).into());
+        }
         // and a node is placed among its own plan's entries
-        let plan = &edit.node().plan;
         if let Some(anchor) = edit.place().and_then(Place::anchor)
             && anchor.plan != *plan
         {
@@ -1726,15 +1748,21 @@ impl<B: Backend> Store<B> {
         // one write to a project's queue at a time, its history kept under the same lock
         let lock = self.queue_lock(project);
         let _write = lock.lock().await;
-        let (queued, edited) = self.edit_queue_held(project, &edit).await?;
-        if let Some(edited) = edited {
+        let (queued, edited) = match &edit {
+            QueueEdit::AddAll { nodes, at } => self.add_all_held(project, nodes, at).await?,
+            _ => {
+                let (queued, edited) = self.edit_queue_held(project, &edit).await?;
+                (queued, edited.into_iter().collect())
+            }
+        };
+        if !edited.is_empty() {
             // in its plan's queue's history, and in the project's, which spans every plan
             let pending = [history::queue_subject(plan), QUEUE_SUBJECT.to_string()]
                 .into_iter()
                 .map(|subject| history::Pending {
                     subject,
                     version: None,
-                    edits: vec![edited.clone()],
+                    edits: edited.clone(),
                     went_done: false,
                 })
                 .collect();
@@ -1743,18 +1771,64 @@ impl<B: Backend> Store<B> {
         Ok(queued)
     }
 
+    /// Adds several nodes of one plan to its queue under its project's lock, which the caller
+    /// holds: the first at a place, and each after the one before it, so they read in the order
+    /// given, a node queued already moved among them
+    ///
+    /// Answers what came of the last, and what each placement changed. Only the first can be
+    /// refused, as [`Queued::NotQueued`] for a place beside a node that isn't queued, and then
+    /// nothing was written; each after it is placed beside a node just queued.
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project whose queue to edit
+    /// * `nodes` - The nodes to add, in their order, at least one
+    /// * `at` - Where the first goes
+    #[instrument(name = "Store::add_all_held", skip_all, err(Debug))]
+    async fn add_all_held(
+        &self,
+        project: &str,
+        nodes: &[NodeName],
+        at: &Place,
+    ) -> anyhow::Result<(Queued, Vec<Edited>)> {
+        let mut edited = Vec::with_capacity(nodes.len());
+        let mut last = None;
+        for (k, node) in nodes.iter().enumerate() {
+            // the first where it was asked, and each after the one before it
+            let at = match k.checked_sub(1) {
+                None => at.clone(),
+                Some(before) => Place::After(nodes[before].clone()),
+            };
+            let add = QueueEdit::Add {
+                node: node.clone(),
+                at,
+            };
+            let (queued, change) = self.edit_queue_held(project, &add).await?;
+            // a refusal can only be the first's, before anything was written
+            if !matches!(queued, Queued::Applied { .. }) {
+                return Ok((queued, edited));
+            }
+            edited.extend(change);
+            last = Some(queued);
+        }
+        // the caller refuses an edit that adds no node
+        let queued = last.ok_or_else(|| anyhow::anyhow!("a queue edit added no node"))?;
+        Ok((queued, edited))
+    }
+
     /// Edits a plan's queue under its project's lock, which the caller holds, and answers what
     /// came of it, the plan's entries alone, and what it changed, `None` for an edit that changed
     /// nothing
     ///
     /// A place is among the entries of the plan the node is in, and its rank is made between
     /// the two rows beside that place in the whole partition, so no two plans' rows ever share
-    /// a rank, which sorts the partition.
+    /// a rank, which sorts the partition. The edit names one node: an add of several is placed
+    /// a node at a time, by [`Store::add_all_held`].
     ///
     /// # Arguments
     ///
     /// * `project` - The project whose queue to edit
-    /// * `edit` - The edit
+    /// * `edit` - The edit, of one node
     async fn edit_queue_held(
         &self,
         project: &str,
@@ -1765,7 +1839,10 @@ impl<B: Backend> Store<B> {
         let mut seq = read.iter().map(|row| row.seq).max().unwrap_or(0);
         let (mut rows, leftovers) = settle(read);
         self.prune_queue(leftovers).await?;
-        let node = edit.node();
+        // an edit of one node, as several added are placed one at a time
+        let [node] = edit.nodes() else {
+            anyhow::bail!("a queue edit of several nodes is placed one node at a time");
+        };
         let plan = node.plan.plan.as_str();
         let queued = rows.iter().any(|row| is_entry_of(row, node));
         let at = match edit {
@@ -1784,7 +1861,9 @@ impl<B: Backend> Store<B> {
             QueueEdit::Move { .. } if !queued => {
                 return Ok((Queued::NotQueued { node: node.clone() }, None));
             }
-            QueueEdit::Add { at, .. } | QueueEdit::Move { at, .. } => at,
+            QueueEdit::Add { at, .. }
+            | QueueEdit::AddAll { at, .. }
+            | QueueEdit::Move { at, .. } => at,
         };
         // a queued node placed beside itself stays where it is
         if queued && at.anchor() == Some(node) {

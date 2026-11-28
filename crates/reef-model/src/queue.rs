@@ -157,6 +157,62 @@ fn state(graph: &Graph, i: usize) -> EntryState {
     }
 }
 
+/// A group's pieces of work: every member under it that isn't a group, in plan order
+///
+/// # Arguments
+///
+/// * `graph` - The plan, built
+/// * `group` - The group whose pieces of work to list
+pub fn leaves(graph: &Graph, group: usize) -> Vec<usize> {
+    // its members in the order the work happens, a group within it by its own
+    graph
+        .plan_order(group)
+        .into_iter()
+        .filter(|&m| !graph.is_group(m))
+        .collect()
+}
+
+/// What queuing a node puts in the queue: a node that isn't a group is itself, and a group is
+/// each of its pieces of work that isn't done, in plan order (C131)
+///
+/// The app queues a group so, so each of its members is an entry of its own, moved or taken
+/// off alone. A group with every member done queues nothing.
+///
+/// # Arguments
+///
+/// * `graph` - The plan, built
+/// * `i` - The node to queue
+///
+/// # Examples
+///
+/// ```
+/// use reef_model::queue::queued_as;
+/// use reef_model::{Graph, Node, Status};
+///
+/// let member = |id: &str, status| Node {
+///     id: id.into(),
+///     parent: Some("G".into()),
+///     status,
+///     ..Node::default()
+/// };
+/// let group = Node { id: "G".into(), ..Node::default() };
+/// let (graph, _) = Graph::build(vec![group, member("a", Some(Status::Done)), member("b", None)]);
+/// let g = graph.index_of("G").unwrap();
+/// let ids: Vec<&str> = queued_as(&graph, g).into_iter().map(|m| graph.node(m).id.as_str()).collect();
+/// assert_eq!(ids, ["b"]);
+/// ```
+pub fn queued_as(graph: &Graph, i: usize) -> Vec<usize> {
+    // a node that isn't a group is queued as itself, whatever its status
+    if !graph.is_group(i) {
+        return vec![i];
+    }
+    // and a group as its pieces of work not done yet
+    leaves(graph, i)
+        .into_iter()
+        .filter(|&m| graph.status(m) != Status::Done)
+        .collect()
+}
+
 /// What a queued group is now: done, its ready members, what its waiting members wait on, or
 /// how far along the rest are
 ///
@@ -170,11 +226,7 @@ fn group_state(graph: &Graph, group: usize) -> EntryState {
         return EntryState::Done;
     }
     // its pieces of work, in plan order
-    let leaves: Vec<usize> = graph
-        .plan_order(group)
-        .into_iter()
-        .filter(|&m| !graph.is_group(m))
-        .collect();
+    let leaves = leaves(graph, group);
     // any member ready is taken for it
     let ready: Vec<String> = leaves
         .iter()
@@ -426,6 +478,43 @@ mod tests {
             .map(|n| (n.id.as_str(), n.through.as_deref()))
             .collect();
         assert_eq!(named, [("A", None), ("h2", Some("h1"))]);
+    }
+
+    /// A group is queued as each of its pieces of work not done, in plan order, a group within
+    /// it as its own, and a node that isn't a group as itself
+    #[test]
+    fn a_group_is_queued_as_its_members_not_done() {
+        let built = plan(
+            "central",
+            vec![
+                node("G", None, &[], None),
+                node("g1", Some("G"), &[], Some(Status::Done)),
+                node("g3", Some("G"), &["H"], None),
+                node("g2", Some("G"), &[], Some(Status::InProgress)),
+                node("H", Some("G"), &[], None),
+                node("h1", Some("H"), &[], None),
+                node("h2", Some("H"), &["h1"], None),
+                node("D", None, &[], Some(Status::Done)),
+                node("E", None, &[], None),
+                node("e1", Some("E"), &[], Some(Status::Done)),
+            ],
+        );
+        let graph = &built.graph;
+        let ids = |id: &str| -> Vec<&str> {
+            let i = graph.index_of(id).unwrap();
+            super::queued_as(graph, i)
+                .into_iter()
+                .map(|m| graph.node(m).id.as_str())
+                .collect()
+        };
+        // g1 is done and left out, H is queued as its members, and g3 comes after H's
+        assert_eq!(ids("G"), ["g2", "h1", "h2", "g3"]);
+        // a group within is queued as its own members alone
+        assert_eq!(ids("H"), ["h1", "h2"]);
+        // a node that isn't a group is itself, done or not, and a group all done is nothing
+        assert_eq!(ids("h2"), ["h2"]);
+        assert_eq!(ids("D"), ["D"]);
+        assert!(ids("E").is_empty());
     }
 
     /// Whatever the queue says, the same work is ready, and only its order moves

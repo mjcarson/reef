@@ -513,3 +513,97 @@ pub async fn a_node_already_in_place_in_its_plan_changes_nothing<B: Reopen>(
     assert_eq!(history.edits.len(), 2, "{:?}", history.edits);
     Ok(())
 }
+
+/// Adds several nodes of the case's plan at once, the first at a place
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+/// * `ids` - The nodes' ids, in their order
+/// * `at` - Where the first goes
+async fn add_all<B: Backend>(fx: &Fx<B>, ids: &[&str], at: Place) -> anyhow::Result<Queued> {
+    let nodes = ids.iter().map(|id| named(fx, id)).collect();
+    let edit = QueueEdit::AddAll { nodes, at };
+    fx.store.edit_queue("reef", edit, &reef_api::NOBODY).await
+}
+
+/// Several nodes added in one edit land in the order given at either end, a node queued already
+/// moved among them rather than queued twice, and the queue's history keeps the edit as one
+/// entry; one that adds no node, one twice or several plans' is refused, and one placed beside
+/// a node not queued writes nothing
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn several_nodes_are_added_in_order_at_either_end<B: Reopen>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    // X queued, then A, B and C after it, in their order
+    add(&fx, "X", Place::Bottom).await?;
+    let Queued::Applied { queue } = add_all(&fx, &["A", "B", "C"], Place::Bottom).await? else {
+        panic!("adding A, B and C was refused");
+    };
+    let ids: Vec<&str> = queue.iter().map(|entry| entry.node.id.as_str()).collect();
+    assert_eq!(ids, ["X", "A", "B", "C"]);
+    // D and B at the top: B moves there after D, and stays one entry
+    add_all(&fx, &["D", "B"], Place::Top).await?;
+    assert_eq!(order(&fx).await?, ["D", "B", "X", "A", "C"]);
+    assert_eq!(rows(&fx).await?.len(), 5);
+    // each edit is one entry of the queue's history, each node's placement in its order
+    let history = fx
+        .store
+        .queue_history("reef", &reef_api::HistoryQuery::default())
+        .await?
+        .edits;
+    let told: Vec<Vec<reef_api::Edited>> = history.into_iter().map(|logged| logged.edits).collect();
+    let queued = |id: &str, at: Place| reef_api::Edited::Queued {
+        node: named(&fx, id),
+        at,
+    };
+    assert_eq!(
+        told,
+        vec![
+            vec![
+                queued("D", Place::Top),
+                reef_api::Edited::Moved {
+                    node: named(&fx, "B"),
+                    at: Place::After(named(&fx, "D")),
+                },
+            ],
+            vec![
+                queued("A", Place::Bottom),
+                queued("B", Place::After(named(&fx, "A"))),
+                queued("C", Place::After(named(&fx, "B"))),
+            ],
+            vec![queued("X", Place::Bottom)],
+        ]
+    );
+    // an edit of no node, of one twice, or of two plans' nodes is refused
+    let before = rows(&fx).await?;
+    let other = reef_model::PlanName::new("reef", "other")?.node("Y")?;
+    let refused = [
+        Vec::new(),
+        vec![named(&fx, "E"), named(&fx, "E")],
+        vec![named(&fx, "E"), other],
+    ];
+    for nodes in refused {
+        let edit = QueueEdit::AddAll {
+            nodes,
+            at: Place::Top,
+        };
+        let error = fx
+            .store
+            .edit_queue("reef", edit, &reef_api::NOBODY)
+            .await
+            .unwrap_err();
+        assert!(error.downcast_ref::<Unkeepable>().is_some(), "{error:#}");
+    }
+    // and E and F placed beside Z, which isn't queued, write nothing
+    let not_z = Queued::NotQueued {
+        node: named(&fx, "Z"),
+    };
+    let beside = Place::After(named(&fx, "Z"));
+    assert_eq!(add_all(&fx, &["E", "F"], beside).await?, not_z);
+    assert_eq!(rows(&fx).await?, before);
+    Ok(())
+}

@@ -65,6 +65,17 @@ pub enum QueueEdit {
         /// Where it goes
         at: Place,
     },
+    /// Puts several nodes of one plan in the queue in the order given, each moved there if it
+    /// is queued already: the first at a place, and each after the one before it
+    ///
+    /// The app queues a group as its members with one of these (C131), so the queue's lock is
+    /// taken once, its history keeps one entry, and the change stream says so once.
+    AddAll {
+        /// The nodes to queue, in their order, each once
+        nodes: Vec<NodeName>,
+        /// Where the first goes
+        at: Place,
+    },
     /// Moves a queued node
     Move {
         /// The node to move
@@ -80,18 +91,45 @@ pub enum QueueEdit {
 }
 
 impl QueueEdit {
-    /// The node this edit queues, moves or takes off
-    pub fn node(&self) -> &NodeName {
+    /// The nodes this edit queues, moves or takes off, in its order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::{Place, QueueEdit};
+    ///
+    /// let node = "reef/central/C21".parse().unwrap();
+    /// let edit = QueueEdit::Remove { node };
+    /// assert_eq!(edit.nodes().len(), 1);
+    /// let edit = QueueEdit::AddAll { nodes: Vec::new(), at: Place::Top };
+    /// assert!(edit.nodes().is_empty());
+    /// ```
+    pub fn nodes(&self) -> &[NodeName] {
+        // a single node as a slice of one
         match self {
-            QueueEdit::Add { node, .. } | QueueEdit::Move { node, .. } => node,
-            QueueEdit::Remove { node } => node,
+            QueueEdit::Add { node, .. } | QueueEdit::Move { node, .. } => {
+                std::slice::from_ref(node)
+            }
+            QueueEdit::Remove { node } => std::slice::from_ref(node),
+            QueueEdit::AddAll { nodes, .. } => nodes,
         }
     }
 
-    /// Where this edit puts its node, or `None` for one that takes it off
+    /// The nodes this edit puts in the queue, none for a move or a removal
+    pub fn added(&self) -> &[NodeName] {
+        // only an add queues a node that may not be queued yet
+        match self {
+            QueueEdit::Add { node, .. } => std::slice::from_ref(node),
+            QueueEdit::AddAll { nodes, .. } => nodes,
+            QueueEdit::Move { .. } | QueueEdit::Remove { .. } => &[],
+        }
+    }
+
+    /// Where this edit puts its node, or its first, or `None` for one that takes it off
     pub fn place(&self) -> Option<&Place> {
         match self {
             QueueEdit::Add { at, .. } | QueueEdit::Move { at, .. } => Some(at),
+            QueueEdit::AddAll { at, .. } => Some(at),
             QueueEdit::Remove { .. } => None,
         }
     }
@@ -213,6 +251,17 @@ mod tests {
             serde_json::to_string(&top).unwrap(),
             r#"{"move":{"node":"reef/central/C21","at":"top"}}"#
         );
+        // several nodes added at once are listed in their order
+        let all = QueueEdit::AddAll {
+            nodes: vec![node.clone(), "reef/central/C22".parse().unwrap()],
+            at: Place::Bottom,
+        };
+        let json = serde_json::to_string(&all).unwrap();
+        assert_eq!(
+            json,
+            r#"{"add-all":{"nodes":["reef/central/C21","reef/central/C22"],"at":"bottom"}}"#
+        );
+        assert_eq!(serde_json::from_str::<QueueEdit>(&json).unwrap(), all);
         // what came of an edit is tagged the same way
         let applied = Queued::Applied {
             queue: vec![Ranked {

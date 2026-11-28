@@ -69,6 +69,7 @@ suite!(
     plan_of_unknown_project_is_refused,
     queue_of_new_project_is_empty,
     queue_reads_in_the_order_entries_are_placed,
+    several_nodes_are_added_in_order_at_either_end,
     a_move_writes_one_row,
     interrupted_move_leaves_a_duplicate_dropped_on_read,
     long_ranks_are_rebalanced_in_order,
