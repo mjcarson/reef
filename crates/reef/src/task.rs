@@ -38,7 +38,9 @@
 //!   worktree that no pane joined.
 //! - **The group ends once, when all of it is done** ([`group_end`]). Each node's Stop says what
 //!   the group still waits on, and the Stop that finds it all done acts on its end, recorded as
-//!   the loop's own node's, whichever pane it runs in. Only then is the loop's pane cleared.
+//!   the loop's own node's, whichever pane it runs in. Only then is the loop's pane cleared. A
+//!   member let go of with `reef loop release` leaves the group, and the release acts on the end
+//!   it kept waiting ([`act_on_end`]).
 //! - **Merged before the next group.** A group's members are worked on branches of their own,
 //!   so next_task takes no new group while a member's branch isn't in the loop's checkout's HEAD
 //!   yet, and names each one to merge. A branch that is gone, as a squash and a delete leave it,
@@ -535,28 +537,49 @@ pub async fn ended(client: &Client, pane: &Pane) -> anyhow::Result<Ended> {
             None => return Ok(Ended::nothing()),
         },
     };
-    let judged = Ended {
-        ending: Ending::Nothing,
+    // what the end of the pane's node is for its loop's group
+    let ending = act_on_end(client, feeding, &mine, member.is_some(), &loops).await?;
+    Ok(Ended {
+        ending,
         feeding: Some(feeding.clone()),
-        member: member.clone(),
-    };
+        member,
+    })
+}
+
+/// Acts once on the end of a node of a loop's group: nothing while the node isn't done or the
+/// group's end was acted on already, a wait on the rest of the group, or the group's end,
+/// recorded as the loop's own node's before what comes after it is said
+///
+/// The Stop hook asks it of the node its pane works, and `reef loop release` of the loop's own
+/// node once a member is let go of, since no Stop may be left to find the group done.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `feeding` - The loop, as it stands
+/// * `mine` - The node whose end it is: the loop's own, or a member's
+/// * `member` - Whether `mine` is a member's, worked in a pane of its own
+/// * `loops` - Every loop the service keeps, whichever project they feed
+pub async fn act_on_end(
+    client: &Client,
+    feeding: &Loop,
+    mine: &NodeName,
+    member: bool,
+    loops: &[Loop],
+) -> anyhow::Result<Ending> {
     // a group whose end was acted on reads nothing more
     if feeding.node.is_some() && feeding.acted == feeding.node {
-        return Ok(judged);
+        return Ok(Ending::Nothing);
     }
     // where each node of the group stands
     let statuses = statuses(client, feeding.group()).await?;
-    let ending = match group_end(feeding, &mine, |node| stood(&statuses, node)) {
+    let ending = match group_end(feeding, mine, |node| stood(&statuses, node)) {
         GroupEnd::NotYet => Ending::Nothing,
-        GroupEnd::Waiting { done, on } => Ending::Waiting {
-            done,
-            on,
-            member: member.is_some(),
-        },
+        GroupEnd::Waiting { done, on } => Ending::Waiting { done, on, member },
         GroupEnd::Done(done) => {
             // what comes after it, over the loops of its project
-            let ending = upcoming(client, feeding, done.clone(), &loops).await?;
-            // recorded before it is told, and told only by the Stop that recorded it
+            let ending = upcoming(client, feeding, done.clone(), loops).await?;
+            // recorded before it is told, and told only by the caller that recorded it
             match edited(client, &feeding.pane, LoopEdit::Acted { node: done }).await? {
                 LoopEdited::Edited { .. } => ending,
                 // another Stop acted on it first, or the loop was stopped meanwhile
@@ -568,7 +591,7 @@ pub async fn ended(client: &Client, pane: &Pane) -> anyhow::Result<Ended> {
             }
         }
     };
-    Ok(Ended { ending, ..judged })
+    Ok(ending)
 }
 
 /// Where each of some nodes stands, each plan they are in read once
@@ -1717,7 +1740,7 @@ async fn joined_here(client: &Client, pane: &Pane, node: &NodeName) -> anyhow::R
 ///
 /// * `client` - The service's client
 /// * `node` - The node's full name
-async fn status_of(client: &Client, node: &NodeName) -> anyhow::Result<Option<Status>> {
+pub(crate) async fn status_of(client: &Client, node: &NodeName) -> anyhow::Result<Option<Status>> {
     // the plan as it stands, the node's status unset meaning to do
     let listing = client.list(&node.plan).await?;
     Ok(listing

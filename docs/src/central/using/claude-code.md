@@ -23,7 +23,9 @@ tools and skill:
   node its worktree is on, and takes from every plan where nothing picks one; a pane's loop
   kept already resumes as it was.
   `reef loop pause`, `reef loop stop` and `reef loop ls` manage it, and `reef loop log` says who
-  started, paused, stopped or handed off each loop, and what each took and let go of.
+  started, paused, stopped or handed off each loop, and what each took and let go of. A member
+  that never gets a session, or is blocked, keeps its group waiting: `reef loop release <ID>`
+  lets go of it, so the group ends without it and any loop may take it again.
 - **A headless loop** runs on your machine and is driven from the app:
 
   ```sh

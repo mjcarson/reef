@@ -122,6 +122,7 @@ suite!(
     holding_the_acted_node_again_clears_its_end,
     a_loop_holds_its_group_as_one,
     a_pane_joins_a_member,
+    a_loop_lets_go_of_a_member,
     decisions_are_kept_by_call,
     users_and_tokens_are_kept_by_key,
     users_are_removed_with_their_tokens,

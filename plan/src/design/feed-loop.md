@@ -302,6 +302,21 @@ interactive session of its own, since a subagent can't plan or ask.
   - A branch gone, as a squash and a delete leave it, counts as merged.
   - git's post-commit drafts nothing for a merge commit, so a merge concluded by `git commit`
     never shows up as the loop's done node's next revision.
+- **A member can be let go of** (C72). A member that never gets a session, or is blocked,
+  keeps its group waiting, and only a stop of the whole loop let go of it before.
+  - `reef loop release <ID>`, from any terminal, finds the loop holding the member by its id. It
+    has that loop let go of it under the loops' lock (`LoopEdit::Release`), which keeps the rest
+    of the group, and the loops' history keeps the release.
+  - The group waits on it no more, and no loop holds it, so any loop may take it again, the one
+    that let go of it included. Its branch is never asked to be merged before the next group.
+  - It keeps its status, its start, its worktree and its branch. So a loop that takes it again
+    as a member works it in that worktree again, and a blocked one waits until it is unblocked.
+  - A loop's own node is no member: its own session works it, and `reef loop stop` lets go of it.
+    A member done already is refused too, since its group waits on it no more and its branch is
+    merged before the next group.
+  - Where the rest of the group is done, no Stop is left to find it so. The release acts on the
+    group's end itself, as the last Stop would: it records the end as the loop's own node's, and
+    clears the loop's pane with the session and Claude Code process the loop keeps.
 
 ### What C60 found
 

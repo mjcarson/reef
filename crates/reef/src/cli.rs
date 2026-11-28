@@ -858,6 +858,15 @@ pub enum LoopCommand {
         #[command(flatten)]
         pick: Pick,
     },
+    /// Let go of a member of a loop's group that never got a session, or is blocked, so the
+    /// group ends without it and any loop may take its node again
+    Release {
+        /// The member's id
+        id: String,
+        /// The project whose loop holds it, if not the working directory's
+        #[command(flatten)]
+        pick: Pick,
+    },
 }
 
 /// Claude Code's and git's hooks
@@ -1557,6 +1566,13 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                 LoopCommand::Attach { id, pane, pick } => {
                     let here = loops::Here::find(pane.as_deref(), var)?;
                     loops::attach(&client, cwd, &here, id.as_deref(), &pick, out).await
+                }
+                LoopCommand::Release { id, pick } => {
+                    // a group done by it moves on, the injector reaching the same service
+                    let spawn = |order: &clear::Clear| {
+                        clear::spawn(order, named.as_deref(), credentials.as_deref())
+                    };
+                    loops::release(&client, cwd, &id, &pick, spawn, out).await
                 }
                 LoopCommand::Run {
                     start,

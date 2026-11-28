@@ -461,6 +461,11 @@ pub enum LoopAct {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         held: Vec<NodeName>,
     },
+    /// The pane's loop let go of one member of its group, which its group waits on no more
+    Released {
+        /// The member's node
+        node: NodeName,
+    },
     /// The pane joined another loop's member, to work its node
     Joined {
         /// The member's node
@@ -551,6 +556,9 @@ impl LoopAct {
             }
             LoopAct::LetGo { held } => {
                 format!("the loop in {pane} let go of {}", named(held))
+            }
+            LoopAct::Released { node } => {
+                format!("the loop in {pane} let go of `{node}`, a member of its group")
             }
             LoopAct::Joined { node, of } => {
                 format!("{pane} joined `{node}` of the loop in {}", of.describe())
@@ -850,6 +858,10 @@ mod tests {
                 held: vec![node("C1"), node("C2")]
             }),
             "the loop in Claude Code process 7 let go of `reef/central/C1`, `reef/central/C2`"
+        );
+        assert_eq!(
+            loop_told(LoopAct::Released { node: node("C3") }),
+            "the loop in Claude Code process 7 let go of `reef/central/C3`, a member of its group"
         );
         assert_eq!(
             loop_told(LoopAct::Answered {

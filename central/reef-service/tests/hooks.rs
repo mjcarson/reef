@@ -585,6 +585,37 @@ impl Hx {
         .await?;
         Ok((String::from_utf8(out)?, spawned))
     }
+
+    /// Runs `reef loop release` from a directory, returning what it printed and each injector it
+    /// would have started, which is recorded rather than started
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - The working directory to run it from
+    /// * `id` - The member's id
+    async fn released(
+        &self,
+        cwd: &Path,
+        id: &str,
+    ) -> anyhow::Result<(String, Vec<reef::clear::Clear>)> {
+        // each injector it starts recorded, never run, so no pane is typed into
+        let mut spawned = Vec::new();
+        let spawn = |order: &reef::clear::Clear| {
+            spawned.push(order.clone());
+            Ok(())
+        };
+        let mut out = Vec::new();
+        reef::loops::release(
+            &self.client()?,
+            cwd,
+            id,
+            &reef::cli::Pick::default(),
+            spawn,
+            &mut out,
+        )
+        .await?;
+        Ok((String::from_utf8(out)?, spawned))
+    }
 }
 
 /// A piece of work's YAML that says why and what
@@ -1317,6 +1348,173 @@ async fn a_group_is_worked_at_once_and_ends_once() -> anyhow::Result<()> {
         "{took}"
     );
     assert!(opened.is_empty());
+    Ok(())
+}
+
+/// A member let go of is no longer waited on, and another loop can take its node: a loop two
+/// wide takes A with B beside it, and B never gets a session; A's end waits on B; `reef loop
+/// release` refuses the loop's own node, then lets go of B, which ends the group and clears the
+/// loop's pane as the last Stop would; A's Stop then says nothing, another loop takes B, the
+/// first loop's next group is C alone, and B, now another loop's own node, is no member to let go
+/// of
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_let_go_of_is_waited_on_no_more() -> anyhow::Result<()> {
+    let hx = Hx::new("release", &["A", "B", "C"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    // a loop two wide in a zellij pane takes A, with B beside it whose session never comes
+    let lead = "zellij:work:3";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    hx.started_wide(&a, lead, 2, true).await?;
+    let (took, _) = hx.taken_in(&a, lead).await?;
+    assert!(
+        took.contains("with 1 more of its group beside it"),
+        "{took}"
+    );
+    // A done: its end waits on B, and nothing is cleared
+    committed(&a, "a.txt", "A's\n", "A").await?;
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    let (said, spawned) = hx.stopped_as(&a, lead, "s1", 4242).await?;
+    assert!(
+        told(&said).ends_with(
+            "Its group waits on `cli/docs/B`: this pane moves on once they are all done"
+        ),
+        "{said}"
+    );
+    assert!(spawned.is_empty(), "{spawned:?}");
+    // the loop's own node is its session's, and no member to let go of
+    let refused = hx
+        .reef(&a, &["loop", "release", "A"])
+        .await
+        .expect_err("the loop's own node was let go of");
+    assert!(
+        format!("{refused:#}").contains(
+            "`A` is the loop in zellij session `work`, pane 3's own node, which its own session \
+             works, not a member of its group: `reef loop stop --pane zellij:work:3` lets go of \
+             it"
+        ),
+        "{refused:#}"
+    );
+    // B let go of ends the group, clearing the loop's own pane with its session
+    let (said, spawned) = hx.released(&a, "B").await?;
+    assert_eq!(
+        said,
+        "let go of `cli/docs/B`, a member of the group of the loop in zellij session `work`, \
+         pane 3: its group waits on it no more, and any loop may take it again\n`cli/docs/B` was \
+         the last its group waited on, so the loop's pane moves on. `cli/docs/A` is done. \
+         `cli/docs/B` is next: reef clears the context and asks for it once Claude is idle and \
+         the input box is empty\n"
+    );
+    assert_eq!(
+        spawned,
+        vec![reef::clear::Clear {
+            pane: lead.parse()?,
+            session: "s1".to_string(),
+            pid: 4242,
+            after: "cli/docs/A".parse()?,
+        }]
+    );
+    let listed = hx.reef(&a, &["loop", "ls"]).await?;
+    assert!(!listed.contains("cli/docs/B"), "{listed}");
+    let logged = hx.reef(&a, &["loop", "log"]).await?;
+    assert!(
+        logged.contains(
+            "the loop in zellij session `work`, pane 3 let go of `cli/docs/B`, a member of its \
+             group"
+        ),
+        "{logged}"
+    );
+    // so the group's end is acted on once, and A's Stop says nothing more
+    let (said, spawned) = hx.stopped_as(&a, lead, "s1", 4242).await?;
+    assert_eq!((said.as_str(), spawned.len()), ("", 0));
+    // another loop, in a checkout of its own, takes B
+    let other = "zellij:work:9";
+    let b = git::worktree(&hx.repo, &hx.ax.dir.join("cli-b"))?;
+    hx.started_by(&b, other, "s9", 9999).await?;
+    let (took, _) = hx.taken_in(&b, other).await?;
+    assert!(
+        took.starts_with("Took `cli/docs/B` for the loop in zellij session `work`, pane 9."),
+        "{took}"
+    );
+    // the first loop's next group is C alone, B being the other loop's
+    let (took, opened) = hx.taken_in(&a, lead).await?;
+    assert!(
+        took.starts_with("Took `cli/docs/C` for the loop in zellij session `work`, pane 3."),
+        "{took}"
+    );
+    assert!(opened.is_empty());
+    // and B, the other loop's own node now, and C, the first's, are no members to let go of
+    for (id, pane) in [("B", "pane 9"), ("C", "pane 3")] {
+        let refused = hx
+            .reef(&a, &["loop", "release", id])
+            .await
+            .expect_err("a loop's own node was let go of");
+        assert!(
+            format!("{refused:#}").contains(&format!(
+                "`{id}` is the loop in zellij session `work`, {pane}'s own node"
+            )),
+            "{refused:#}"
+        );
+    }
+    Ok(())
+}
+
+/// A blocked member let go of keeps its status, worktree and branch, and the group ends without
+/// it, its branch never asked to be merged: a loop two wide takes A with B beside it, B's session
+/// commits in its worktree and is blocked, A's end waits on B, and once B is let go of the group
+/// ends with nothing else ready, B's Stop says nothing, and the loop's next take names no merge
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_blocked_member_let_go_of_keeps_its_worktree() -> anyhow::Result<()> {
+    let hx = Hx::new("release-blocked", &["A", "B"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    // a loop two wide takes A with B beside it, and B's session gets its worktree
+    let lead = "zellij:work:3";
+    let member = "zellij:work:7";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    hx.started_wide(&a, lead, 2, true).await?;
+    hx.taken_in(&a, lead).await?;
+    hx.worktree_made(&a, "B", Some(member)).await?;
+    let b = hx.repo.join(".claude/worktrees/B").canonicalize()?;
+    hx.taken_in(&b, member).await?;
+    // B commits, then is blocked, while A is done and waits on it
+    committed(&b, "b.txt", "B's\n", "B").await?;
+    hx.reef(&b, &["status", "B", "blocked"]).await?;
+    committed(&a, "a.txt", "A's\n", "A").await?;
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    let (said, _) = hx.stopped_as(&a, lead, "s1", 4242).await?;
+    assert!(
+        told(&said).contains("Its group waits on `cli/docs/B`"),
+        "{said}"
+    );
+    // B let go of stays blocked in its worktree, and the group ends with nothing else ready
+    let (said, spawned) = hx.released(&hx.repo, "B").await?;
+    assert!(
+        said.starts_with(&format!(
+            "let go of `cli/docs/B`, a member of the group of the loop in zellij session `work`, \
+             pane 3: its group waits on it no more, and any loop may take it again. It stays \
+             blocked, started in {} on `reef/B` at ",
+            b.display()
+        )),
+        "{said}"
+    );
+    assert!(
+        said.ends_with(
+            ", which is kept with its branch\n`cli/docs/B` was the last its group waited on, so \
+             the loop's pane moves on. `cli/docs/A` is done, and nothing else is ready to take: \
+             `reef next` says what everything waits on\n"
+        ),
+        "{said}"
+    );
+    assert!(spawned.is_empty(), "{spawned:?}");
+    assert!(b.join("b.txt").exists());
+    assert_eq!(git::run(&b, &["branch", "--show-current"])?, "reef/B");
+    // B's session works no member now, so its Stop acts on nothing
+    let (said, spawned) = hx.stopped_as(&b, member, "w1", 7777).await?;
+    assert!(!said.contains("reef:"), "{said}");
+    assert!(spawned.is_empty(), "{spawned:?}");
+    // and the loop's next take asks for no merge of B's branch
+    let (took, _) = hx.taken_in(&a, lead).await?;
+    assert!(!took.contains("git merge reef/B"), "{took}");
+    assert!(!took.contains("so no new group is taken"), "{took}");
     Ok(())
 }
 

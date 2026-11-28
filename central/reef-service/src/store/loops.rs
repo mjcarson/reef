@@ -18,6 +18,9 @@
 //!   holds its node ([`LoopEdit::Join`]), moving off any member it joined before, since a pane
 //!   runs one session at a time. A member another pane joined is [`LoopEdited::Held`]. A pane
 //!   working a member starts no loop of its own, and is [`LoopEdited::Busy`].
+//! - **A member is let go of alone** ([`LoopEdit::Release`]). The loop keeps every other member,
+//!   so its group waits on that node no more and no loop holds it. A node that is none of its
+//!   members is [`LoopEdited::NotMember`], and changes nothing.
 //! - **Written by version.** A start writes its row `if_absent`, every other change over the
 //!   version read, and a stop deletes it at that version, so a write from another process
 //!   between the read and the write is caught.
@@ -26,8 +29,9 @@
 //! - **Each act names who made it** (C89). A loop keeps who started it and who changed it last,
 //!   and every act that changed something keeps an entry in its project's loops' history, under
 //!   the loops' lock: a start, a resume, a pause, a stop, a hand-off to another session, a take,
-//!   a letting go and a join. A node's end acted on keeps none, since the next take says it, and
-//!   nor does a hand-off to the session the loop had already, which every resume and clear sends.
+//!   a letting go, a member let go of and a join. A node's end acted on keeps none, since the
+//!   next take says it, and nor does a hand-off to the session the loop had already, which every
+//!   resume and clear sends.
 
 use reef_api::loops::{holder, member_of};
 use reef_api::{Author, Loop, LoopAct, LoopEdit, LoopEdited, LoopState, Member, Pane};
@@ -371,6 +375,20 @@ impl<B: Backend> Store<B> {
             }
             // a join is taken by the caller
             LoopEdit::Join { .. } => anyhow::bail!("a join was handed to a loop's change"),
+            // a member it doesn't hold is none of its to let go of
+            LoopEdit::Release { node } if current.member(&node).is_none() => {
+                return Ok(LoopEdited::NotMember { node });
+            }
+            // else every member but that one, so its group waits on it no more
+            LoopEdit::Release { node } => {
+                let members = current
+                    .members
+                    .iter()
+                    .filter(|member| member.node != node)
+                    .cloned()
+                    .collect();
+                Loop { members, ..current }
+            }
             // handed to the session now in its pane, keeping everything else
             LoopEdit::Session { session, pid } => {
                 let pid = pid.or(current.pid);
@@ -607,6 +625,9 @@ fn loop_act(
             node: node.clone(),
             members: members.clone(),
         },
+        (LoopEdit::Release { node }, LoopEdited::Edited { .. }) => {
+            LoopAct::Released { node: node.clone() }
+        }
         (LoopEdit::Hold { node: None, .. }, LoopEdited::Edited { .. }) => {
             let held = held(current?);
             if held.is_empty() {

@@ -12,6 +12,8 @@
 //! - **A group at once.** A loop wider than one node takes a group of ready nodes: its own
 //!   session works the first, and each other one, a [`Member`], is worked by a session of its
 //!   own in a worktree, which joins it from its own pane ([`LoopEdit::Join`]).
+//! - **A member let go of** ([`LoopEdit::Release`]) leaves the group, which ends without it, and
+//!   its node is free for any loop to take again.
 //! - **Paused after the node it is on.** A paused loop keeps its node, and stops once that node
 //!   is done.
 //! - **The node whose end it acted on** is kept, so the Stop hook acts on each node's end once.
@@ -512,6 +514,12 @@ pub enum LoopEdit {
         /// The member's node
         node: NodeName,
     },
+    /// Let go of one member of its group, so the group waits on it no more and any loop may
+    /// take its node
+    Release {
+        /// The member's node
+        node: NodeName,
+    },
     /// Record the node whose end it acted on, unless it acted on that node's end already
     Acted {
         /// The node
@@ -593,7 +601,8 @@ pub enum LoopEdited {
         /// The loop whose member it joined, as it now stands
         r#loop: Loop,
     },
-    /// No loop holds the node as a member, so the pane joined nothing
+    /// No loop holds the node as a member, so the pane joined nothing, or the loop let go of
+    /// nothing
     NotMember {
         /// The node
         node: NodeName,
@@ -914,5 +923,14 @@ mod tests {
             started
         );
         assert_eq!(LoopState::Paused.as_str(), "paused");
+        // a release names the member's node
+        let release: LoopEdit =
+            serde_json::from_str(r#"{"edit":"release","node":"reef/central/C40"}"#).unwrap();
+        assert_eq!(
+            release,
+            LoopEdit::Release {
+                node: "reef/central/C40".parse().unwrap()
+            }
+        );
     }
 }

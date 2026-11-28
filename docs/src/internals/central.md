@@ -31,7 +31,8 @@ start|pause|stop|ls`, which keep the terminal loop of the pane a session runs in
 setting how many nodes it works at once, `reef loop take`, which takes that loop's next node and
 starts it, as the MCP tool next_task does, or the next group for a loop wider than one, or a
 done node again for a round of its open comments, `reef
-loop attach`, which has an open session work a group's member, `reef hook session-start`, which
+loop attach`, which has an open session work a group's member, `reef loop release`, which lets
+go of a member so its group ends without it, `reef hook session-start`, which
 hands the loop to each session that starts there and names the next node to a clear between
 nodes, `reef hook stop`, which seals a node done and says once what comes after the loop's node
 or its group, `reef hook clear`, which Stop, or a `reef loop start` between nodes, starts in the

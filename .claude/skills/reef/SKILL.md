@@ -40,6 +40,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Find work | `mcp__reef__next` | `reef next` |
   | Take the loop's next node | `mcp__reef__next_task` | `reef loop take` |
   | Work a group's member here | | `reef loop attach <ID>` |
+  | Let go of a group's member | | `reef loop release <ID>` |
   | Show this session in the app | | `! reef loop run`, then `! reef loop detach` |
   | Read a node's YAML | `mcp__reef__get` | `reef node get <ID>` |
   | Read its body too | | `reef node get <ID> --md` |
@@ -111,6 +112,9 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   - **Once a node is done and the rest of its group isn't,** Stop says what the group waits on:
     end the turn. A member's session can be closed then. The Stop that finds the whole group
     done clears the loop's own pane, whichever session it ran in.
+  - **A member that never gets a session, or is blocked, keeps its group waiting.** Letting go of
+    it is the user's call: say so, and that `reef loop release <ID>` lets go of it, so the group
+    ends without it and any loop may take it again.
   - **After the group's clear, next_task may ask for each member's branch to be merged**
     (`git merge reef/<ID>`). Merge each into the loop's checkout, resolving any conflict as the
     repo's own instructions say, then call next_task again for the next group.

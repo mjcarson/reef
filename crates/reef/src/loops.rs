@@ -7,6 +7,7 @@
 //! reef loop stop [--pane KEY]                       # end it, letting go of its node
 //! reef loop ls                                      # the project's loops
 //! reef loop attach [ID] [--pane KEY]                # work a group's member in this session
+//! reef loop release <ID>                            # let go of a group's member
 //! reef hook session-start [--pane KEY]              # Claude Code's SessionStart hook
 //! ```
 //!
@@ -33,9 +34,13 @@
 //! - **An open session can work a member.** `! reef loop attach [ID]` in a session with no loop
 //!   of its own makes the member's worktree, starts the node there, joins the pane to it, and
 //!   tells Claude to enter that worktree with EnterWorktree before it takes the node.
+//! - **A member can be let go of.** `reef loop release <ID>`, from any terminal, has the loop
+//!   holding a member that never got a session, or is blocked, let go of it ([`release`]). Its
+//!   group waits on it no more, and any loop may take it again. Where that leaves the rest of the
+//!   group done, the release acts on its end as the last Stop would, clearing the loop's pane.
 
 use reef_api::{EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Pane};
-use reef_model::NodeName;
+use reef_model::{NodeName, Status};
 use serde::Deserialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -369,6 +374,141 @@ pub async fn attach<W: Write>(
         made.branch,
         made.path.display()
     )?;
+    Ok(())
+}
+
+/// Lets go of a member of a loop's group, so the group waits on it no more and any loop may take
+/// its node, then acts on the group's end if that leaves the rest of it done
+///
+/// The member is found by its id among the project's loops, so this runs from any terminal. A
+/// member done already is refused, since its group waits on it no more and its branch is merged
+/// before the next group. The node keeps its status, and its worktree and branch are kept.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, which picks the project
+/// * `id` - The member's id
+/// * `pick` - The project named, if one was
+/// * `spawn` - Starts the injector in the background, as [`crate::clear::spawn`] does
+/// * `out` - Where to print what came of it
+pub async fn release<W, S>(
+    client: &Client,
+    cwd: &Path,
+    id: &str,
+    pick: &Pick,
+    spawn: S,
+    out: &mut W,
+) -> anyhow::Result<()>
+where
+    W: Write,
+    S: FnOnce(&Clear) -> anyhow::Result<()>,
+{
+    // the project, and the loop holding the member
+    let project = cli::picked(client, cwd, pick).await?;
+    let loops = client.project_loops(&project.name).await?;
+    let found = loops.iter().find_map(|feeding| {
+        feeding
+            .members
+            .iter()
+            .find(|member| member.node.id == id)
+            .map(|member| (feeding, member.node.clone()))
+    });
+    let Some((by, node)) = found else {
+        // a loop's own node is its session's, which only a stop lets go of
+        if let Some(own) = loops
+            .iter()
+            .find(|feeding| feeding.node.as_ref().is_some_and(|node| node.id == id))
+        {
+            anyhow::bail!(
+                "`{id}` is the loop in {}'s own node, which its own session works, not a member \
+                 of its group: `reef loop stop --pane {}` lets go of it, with the whole loop",
+                own.pane.describe(),
+                own.pane
+            );
+        }
+        anyhow::bail!(
+            "no loop of `{}` holds `{id}` as a member of its group: `reef loop ls` lists each \
+             loop's members",
+            project.name
+        );
+    };
+    // a member done keeps its group waiting no more, and its branch is merged before the next
+    let status = task::status_of(client, &node).await?;
+    if status == Some(Status::Done) {
+        anyhow::bail!(
+            "`{node}` is done, so the group of the loop in {} waits on it no more: its branch is \
+             merged into the loop's checkout before the next group",
+            by.pane.describe()
+        );
+    }
+    // let go of by the loop holding it, under the loops' lock
+    let feeding = match edited(client, &by.pane, LoopEdit::Release { node: node.clone() }).await? {
+        LoopEdited::Edited { r#loop } => r#loop,
+        LoopEdited::NotMember { .. } => anyhow::bail!(
+            "the loop in {} let go of `{node}` meanwhile, so nothing was changed",
+            by.pane.describe()
+        ),
+        other => return unexpected(&by.pane, other),
+    };
+    // where its node now stands, which a release leaves as it was
+    let kept = match (status, client.work_of(&node).await?) {
+        (Some(status), Some(record)) => format!(
+            ". It stays {}, started {}, which is kept with its branch",
+            status.as_str(),
+            crate::start::where_started(&record)
+        ),
+        _ => String::new(),
+    };
+    writeln!(
+        out,
+        "let go of `{node}`, a member of the group of the loop in {}: its group waits on it no \
+         more, and any loop may take it again{kept}",
+        feeding.pane.describe()
+    )?;
+    // the rest of the group, which may have been waiting on it alone
+    let Some(own) = feeding.node.clone() else {
+        return Ok(());
+    };
+    let every = client.loops().await?;
+    let ending = task::act_on_end(client, &feeding, &own, false, &every).await?;
+    match &ending {
+        // its end acted on already, as a member gone from its plan leaves it
+        Ending::Nothing if feeding.acted.as_ref() == Some(&own) => writeln!(
+            out,
+            "Its group was done already, and the loop moves on as it was told"
+        )?,
+        // else the loop's own node isn't done yet, and its Stop ends the group
+        Ending::Nothing => writeln!(
+            out,
+            "Its group ends once `{own}`, the loop's own node, and the rest of it are done"
+        )?,
+        Ending::Waiting { on, .. } => writeln!(
+            out,
+            "Its group still waits on {}",
+            on.iter()
+                .map(|node| format!("`{node}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )?,
+        // the rest of it is done, so the loop's pane moves on as the last Stop would have it
+        _ => {
+            let told = clear::hand_off(
+                &ending,
+                Some(&feeding.pane),
+                feeding.session.clone(),
+                feeding.pid,
+                spawn,
+            );
+            if let Some(told) = told {
+                writeln!(
+                    out,
+                    "`{node}` was the last its group waited on, so the loop's pane moves on. \
+                     {told}"
+                )?;
+            }
+        }
+    }
     Ok(())
 }
 

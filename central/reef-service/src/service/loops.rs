@@ -43,8 +43,8 @@ impl<B: Backend> Service<B> {
     }
 
     /// Changes a pane's loop: starts, pauses or stops it, hands it to a session, has it take or
-    /// let go of a node or a group, joins the pane to another loop's member, or records the node
-    /// whose end it acted on
+    /// let go of a node or a group, or one member of its group, joins the pane to another loop's
+    /// member, or records the node whose end it acted on
     ///
     /// # Arguments
     ///

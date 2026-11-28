@@ -570,3 +570,71 @@ pub async fn a_pane_joins_a_member<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
     assert_eq!(joined_by(&read, "C41"), Some(member));
     Ok(())
 }
+
+/// A loop lets go of one member of its group: it keeps the rest, the member's node is free for
+/// another loop to hold, a node that is none of its members changes nothing, and the release is
+/// kept in the loops' history
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_loop_lets_go_of_a_member<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    // a loop three wide holding C39, with C40 and C41 beside it, and another a node wide
+    let (lead, other) = (pane(1), pane(2));
+    edited(&fx, &lead, wide(&fx, 3)).await?;
+    edited(&fx, &other, start(&fx, "s2")).await?;
+    let held = edited(&fx, &lead, group(&fx, &["C39", "C40", "C41"])).await?;
+    // C40 is let go of, and the loop keeps the rest of its group
+    let release = |id: &str| LoopEdit::Release {
+        node: node_of(&fx, id),
+    };
+    let released = edited(&fx, &lead, release("C40")).await?;
+    let ids: Vec<&str> = released.group().map(|node| node.id.as_str()).collect();
+    assert_eq!(ids, ["C39", "C41"]);
+    assert_eq!(released.version, held.version + 1);
+    // so the other loop holds it
+    let taken = edited(&fx, &other, group(&fx, &["C40"])).await?;
+    assert_eq!(taken.node, Some(node_of(&fx, "C40")));
+    // the loop's own node, a member let go of already, and a node no loop holds are no member
+    // of its, and change nothing
+    for id in ["C39", "C40", "C42"] {
+        assert_eq!(
+            fx.store
+                .edit_loop(&lead, release(id), &reef_api::NOBODY)
+                .await?,
+            LoopEdited::NotMember {
+                node: node_of(&fx, id)
+            }
+        );
+    }
+    assert_eq!(fx.store.loop_in(&lead).await?, Some(released.clone()));
+    // a pane with no loop has none to let go of
+    assert_eq!(
+        fx.store
+            .edit_loop(&pane(3), release("C41"), &reef_api::NOBODY)
+            .await?,
+        LoopEdited::NoLoop { pane: pane(3) }
+    );
+    // and the release is kept in the loops' history, once
+    let history = fx
+        .store
+        .loop_history(&fx.plan.project, &reef_api::HistoryQuery::default())
+        .await?
+        .edits;
+    let told: Vec<String> = history
+        .iter()
+        .map(|logged| logged.describe())
+        .filter(|told| told.contains("a member of its group"))
+        .collect();
+    let name = node_of(&fx, "C40");
+    assert_eq!(
+        told,
+        [format!(
+            "the loop in Claude Code process 1 let go of `{name}`, a member of its group"
+        )]
+    );
+    // and it reads back once the store is reopened
+    let fx = fx.reopen().await?;
+    assert_eq!(fx.store.loop_in(&lead).await?, Some(released));
+    Ok(())
+}
