@@ -7,7 +7,8 @@
 //! server holding a plan's pages does. [`Layered`] reads one source over another, as a plan's
 //! pages over its repo, and [`Cached`] reads each doc of a source once. [`render_page`] renders
 //! a doc as the page mdbook would write for it, for a server with no book to serve, and
-//! [`render_runs`] as the app's docs view draws it, its ```` ```reef ```` fences as views.
+//! [`render_runs`] as the app's docs view draws it, its ```` ```reef ```` fences as views. With
+//! the `highlight` feature, a fenced block is highlighted by its language (`highlight`).
 //!
 //! A book's own files are read by [`book`]: its node files, and the plan they make, checked
 //! and briefed, as mdbook-reef draws it and `reef import` lifts it into a central plan. The
@@ -19,6 +20,7 @@ pub mod book;
 pub mod chapters;
 pub mod docs;
 pub mod extract;
+pub mod highlight;
 pub mod links;
 pub mod markdown;
 pub mod paths;

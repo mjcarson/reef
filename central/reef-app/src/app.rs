@@ -18,10 +18,12 @@ use reef_api::{Branched, PlanInfo, Project};
 /// mdbook lacks, and the shell's own layout
 const THEME: &str = r#"
 :root { --fg: #333; --bg: #fff; --links: #2b79a2; --muted: #6b6b6b; --line: #ddd; --panel: #f6f6f6;
-  --add-bg: #e6ffec; --add-fg: #1a7f37; --del-bg: #ffebe9; --del-fg: #cf222e; --hunk-bg: #ddf4ff; }
+  --add-bg: #e6ffec; --add-fg: #1a7f37; --del-bg: #ffebe9; --del-fg: #cf222e; --hunk-bg: #ddf4ff;
+  --hl-comment: #575757; --hl-keyword: #9d00ec; --hl-string: #008200; --hl-number: #b21e00; --hl-title: #0030f2; --hl-variable: #d70025; }
 @media (prefers-color-scheme: dark) {
   :root { --fg: #ddd; --bg: #1f1f23; --links: #6fb3d9; --muted: #9a9a9a; --line: #3a3a40; --panel: #26262b;
-    --add-bg: #12301d; --add-fg: #56d364; --del-bg: #3a1618; --del-fg: #f85149; --hunk-bg: #172a3d; }
+    --add-bg: #12301d; --add-fg: #56d364; --del-bg: #3a1618; --del-fg: #f85149; --hunk-bg: #172a3d;
+    --hl-comment: #969896; --hl-keyword: #b294bb; --hl-string: #b5bd68; --hl-number: #de935f; --hl-title: #81a2be; --hl-variable: #e58585; }
 }
 html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; color: var(--fg); background: var(--bg); }
 a { color: var(--links); }
@@ -367,6 +369,14 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-book-main :not(pre) > code { padding: 0.1em 0.3em; border-radius: 3px; background: var(--panel); }
 .reef-app-book-main pre { padding: 1rem; overflow-x: auto; border-radius: 4px; background: var(--panel); line-height: 1.4; }
 .reef-app-book-main pre > code { font-size: 0.875em; }
+.reef-hl .hl-comment { color: var(--hl-comment); }
+.reef-hl .hl-string, .reef-hl .hl-markup.hl-raw { color: var(--hl-string); }
+.reef-hl .hl-keyword, .reef-hl .hl-storage { color: var(--hl-keyword); }
+.reef-hl .hl-constant, .reef-hl .hl-support.hl-type, .reef-hl .hl-variable.hl-language, .reef-hl .hl-meta.hl-annotation { color: var(--hl-number); }
+.reef-hl .hl-entity.hl-name, .reef-hl .hl-entity.hl-section, .reef-hl .hl-markup.hl-heading, .reef-hl .hl-support.hl-function, .reef-hl .hl-support.hl-macro, .reef-hl .hl-variable.hl-function { color: var(--hl-title); }
+.reef-hl .hl-entity.hl-name.hl-tag, .reef-hl .hl-keyword.hl-name, .reef-hl .hl-variable.hl-other.hl-readwrite, .reef-hl .hl-variable.hl-parameter.hl-option { color: var(--hl-variable); }
+.reef-hl .hl-keyword.hl-operator { color: inherit; }
+.reef-hl .hl-markup.hl-bold { font-weight: 700; }
 .reef-app-fence { position: relative; }
 .reef-app-fence.fills { flex: 1 1 auto; min-height: 240px; display: flex; flex-direction: column; }
 .reef-app-fence .reef { font-size: 13px; line-height: normal; }

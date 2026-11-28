@@ -2740,6 +2740,130 @@ def c124_the_panes_are_kept_across_reloads(page):
           {"graphed": graphed, "left": left})
 
 
+# the C126 check's plan's docs: a block in each of two languages a syntax knows, one in a language none does, and one
+# naming none
+CODE_PAGE = ("# Code\n\n```rust\nfn main() {\n    let s = \"text\"; // a note\n    if s.is_empty() { return; }\n}\n```\n\n"
+             "```toml\n[api]\naddress = \"127.0.0.1\" # here\nport = 80\n```\n\n"
+             "```nonesuch\nplain words\n```\n\n```\nno language\n```\n")
+# and its node, whose body holds a rust block
+CODE_NODE = """---
+id: CD1
+title: "CD1 Code in its body"
+description:
+  why: "The plan has no code in a body."
+  what: "The plan has code in a body."
+---
+
+```rust
+pub fn run() -> u32 { 42 }
+```
+"""
+
+
+def code_colors(page, scope):
+    """Each code block under a selector: its classes, how many highlighted spans it holds, its plain text's colour and
+    its background, and the colour of its first keyword, storage, string and comment spans with each one's contrast
+    against the background, as WCAG measures it."""
+    return page.evaluate("""(scope) => {
+        const lum = (rgb) => {
+            const [r, g, b] = rgb.match(/[\\d.]+/g).slice(0, 3).map(Number).map(v => {
+                v /= 255;
+                return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const contrast = (a, b) => {
+            const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p);
+            return Math.round((hi + 0.05) / (lo + 0.05) * 100) / 100;
+        };
+        const back = (el) => {
+            for (let e = el; e; e = e.parentElement) {
+                const c = getComputedStyle(e).backgroundColor;
+                if (c && c !== 'transparent' && c !== 'rgba(0, 0, 0, 0)') return c;
+            }
+            return 'rgb(255, 255, 255)';
+        };
+        return [...document.querySelectorAll(scope + ' pre > code')].map(code => {
+            const bg = back(code.parentElement);
+            const plain = getComputedStyle(code).color;
+            const kinds = {};
+            for (const kind of ['keyword', 'storage', 'string', 'comment']) {
+                const span = code.querySelector('.hl-' + kind + ':not(.hl-operator)');
+                if (span) {
+                    const c = getComputedStyle(span).color;
+                    kinds[kind] = [c, contrast(c, bg)];
+                }
+            }
+            return { classes: code.className, spans: code.querySelectorAll('[class^="hl-"]').length, plain, bg, kinds };
+        });
+    }""", scope)
+
+
+def code_reads(blocks):
+    """Whether a page's code blocks read as C126 asks: the rust block highlighted, its keyword, string and comment each
+    a colour of its own, and those and its storage apart from the plain text and at least 4.5 times as bright or dark
+    as its background; the toml block highlighted; and the blocks in no language or one none knows left plain."""
+    if len(blocks) != 4:
+        return False
+    rust, toml, unknown, bare = blocks
+    colours = [rust["kinds"].get(k, [None, 0]) for k in ["keyword", "storage", "string", "comment"]]
+    return ("reef-hl" in rust["classes"] and rust["spans"] > 0
+            and all(c is not None and c != rust["plain"] and ratio >= 4.5 for c, ratio in colours)
+            and len({colours[0][0], colours[2][0], colours[3][0]}) == 3
+            and "reef-hl" in toml["classes"] and toml["spans"] > 0
+            and unknown["spans"] == 0 and "reef-hl" not in unknown["classes"]
+            and bare["spans"] == 0 and "reef-hl" not in bare["classes"])
+
+
+def c126_code_reads_in_light_and_dark(page):
+    """C126: a fenced block with a language a syntax knows is highlighted in the docs view, each kind of span a colour
+    of its own that reads against its block in the light theme and the dark, and a block in no language, or one none
+    knows, is left plain; the sidebar's docs and a node's body are highlighted too."""
+    # a plan of its own, with its docs and a node whose body holds code
+    reef("plan", "new", "code")
+    node = WORK / "code-cd1.md"
+    node.write_text(CODE_NODE)
+    reef("node", "put", str(node), "--plan", "code")
+    source = WORK / "code-README.md"
+    source.write_text(CODE_PAGE)
+    reef("page", "put", "code/README.md", str(source), "--plan", "code")
+    reef("plan", "docs", "code", "code")
+    # the docs view, in either theme
+    page.goto(URL + "/plans/check/code/docs")
+    wait_heading(page, "Code")
+    page.wait_for_selector(".reef-app-book-main pre > code.reef-hl", timeout=10000)
+    light = code_colors(page, ".reef-app-book-main")
+    page.screenshot(path=str(SHOTS / "reef-app-code.png"))
+    page.emulate_media(color_scheme="dark")
+    page.wait_for_timeout(200)
+    dark = code_colors(page, ".reef-app-book-main")
+    page.screenshot(path=str(SHOTS / "reef-app-code-dark.png"))
+    page.emulate_media(color_scheme="light")
+    check("C126 a fenced block is highlighted by its language and reads in the light theme", code_reads(light), light)
+    check("C126 and in the dark theme", code_reads(dark), dark)
+    # the docs in the plan page's sidebar, and the node's body in its own
+    page.goto(URL + "/plans/check/code")
+    wait_plan_drawn(page)
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    try:
+        page.wait_for_selector(".reef-app-side-docs pre > code.reef-hl", timeout=10000)
+    except Exception:
+        pass
+    side = code_colors(page, ".reef-app-side-docs")
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.locator(PLAN_SVG + " .reef-node", has_text="CD1 Code in its body").click()
+    try:
+        page.wait_for_selector(".reef-side .reef-body pre > code.reef-hl", timeout=10000)
+    except Exception:
+        pass
+    body = code_colors(page, ".reef-side .reef-body")
+    page.click(".reef-side .reef-close")
+    check("C126 the sidebar's docs and a node's body are highlighted",
+          code_reads(side) and len(body) == 1 and "reef-hl" in body[0]["classes"]
+          and body[0]["kinds"].get("storage", [None, 0])[1] >= 4.5,
+          {"side": side, "body": body})
+
+
 def c76_a_nodes_decisions_show_in_its_sidebar(page):
     """C76: a node's Decisions tab shows each question with the choice picked, each plan with its
     verdict and feedback, the last approved one open, and a new decision appears live."""
@@ -3670,6 +3794,7 @@ def main():
                 c124_the_sidebar_shows_the_docs,
                 c124_a_node_link_opens_it_in_the_sidebar,
                 c124_the_panes_are_kept_across_reloads,
+                c126_code_reads_in_light_and_dark,
                 c76_a_nodes_decisions_show_in_its_sidebar,
                 c88_history_pages_back,
                 c90_the_timeline_says_what_happened,

@@ -556,6 +556,10 @@ plan names its docs, and reads them as a book beside the graph or in its place
   and next, with mdbook's content width, headings, tables and code, written in the app's own
   styles rather than an mdbook build in a frame. The service answers a chapter as runs of HTML and
   views, mdbook's heading ids kept, so a ```` ```reef ```` fence draws as a live view of the plan.
+  A fenced block with a language is highlighted by it, as mdbook's are
+  ([C126](../milestones/m15.md)): the service writes it as spans of its scopes, and the app's theme
+  colours them in the light theme and the dark, while a block in no language or one no syntax
+  knows stays plain.
 - **Links stay inside the docs.** A link to another chapter opens it in the view, a heading's
   anchor scrolls to it, a `node:` link opens that node, and a link outside the book opens its
   served page. A chapter has a route of its own, `/plans/{project}/{plan}/docs/{path}`, where

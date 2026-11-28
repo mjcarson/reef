@@ -40,6 +40,14 @@ the pages and the JSON API alike.
   scrolls to its heading or its top, and one read again after a change stays where it was. The
   chapter bar is keyed by the open chapter, so sections folded by hand unfold again for the next
   one, as mdbook draws each page's bar afresh.
+- **Code is highlighted by the service** (C126). reef-render's `highlight` feature, which only
+  reef-service turns on, writes a fenced block whose language bat's syntaxes know (syntect and
+  two-face, over pure-Rust regexes) as spans of its scopes' atoms, each class prefixed `hl-`,
+  in a `code` marked `reef-hl`. A chapter's runs, a doc's page and a node's body all pass
+  through it, so the docs view, both panes, a doc's section and a body show it alike, and a
+  block in no language or an unknown one is written as before. The theme colours six kinds,
+  after mdbook's light highlight and Tomorrow Night for dark: comments, strings, keywords,
+  numbers and types, titles, and keys and variables. mdbook-reef and the CLI build without it.
 - **Either pane of a plan's page shows the docs** (C124, `panes.rs`). `PlanPage` makes the plan's
   `Panes`, what the main area shows (Graph or Docs), what the sidebar shows (Node or Docs) and
   the chapter each has open, kept in local storage as JSON under `reef-app-panes:{plan}`

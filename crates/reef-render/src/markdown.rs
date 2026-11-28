@@ -1,6 +1,7 @@
 //! Rendering a node's markdown for the sidebar, and finding the headings of a doc with the ids
 //! mdbook gives them.
 
+use crate::highlight;
 use crate::paths::{self, Target};
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 use reef_model::{Run, ViewSpec};
@@ -127,6 +128,8 @@ pub fn render(md: &str, source: &str, title: Option<&str>, drop_struck: bool) ->
     let mut skip_fence = false;
     let mut first_heading: Option<Vec<Event<'_>>> = None;
     let mut seen_block = false;
+    // the fenced block being read, to be highlighted by its language
+    let mut code: Option<Code> = None;
     for ev in Parser::new_ext(md, md_options()) {
         match &ev {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) if is_reef(info) => {
@@ -167,6 +170,11 @@ pub fn render(md: &str, source: &str, title: Option<&str>, drop_struck: bool) ->
                 continue;
             }
             seen_block = true;
+        }
+        // a fenced block is read whole, and written highlighted by its language once it ends
+        if let Some(event) = Code::read(&mut code, &ev) {
+            events.extend(event);
+            continue;
         }
         // each link leads where it did, or to the box of the node it names
         events.push(links.event(ev).into_static());
@@ -440,8 +448,17 @@ pub fn render_runs(md: &str, source: &str) -> Vec<Run> {
     let mut events = Vec::new();
     // the fence being read, by its body so far
     let mut fence: Option<String> = None;
+    // and any other fenced block being read, to be highlighted by its language
+    let mut code: Option<Code> = None;
     let mut links = Links::new(source);
     for ev in Parser::new_ext(md, md_options()) {
+        // a fenced block is read whole, and written highlighted by its language once it ends
+        if fence.is_none()
+            && let Some(event) = Code::read(&mut code, &ev)
+        {
+            events.extend(event);
+            continue;
+        }
         let ev = match ev {
             // a plan drawn on the doc ends the run before it, and is read whole
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) if is_reef(&info) => {
@@ -493,6 +510,57 @@ fn html_run(runs: &mut Vec<Run>, events: &mut Vec<Event<'_>>) {
     runs.push(Run::Html { html });
 }
 
+/// A fenced code block being read whole, to be written highlighted by its language once it ends
+struct Code {
+    /// The fence's info string
+    info: String,
+    /// The block's text so far
+    text: String,
+}
+
+impl Code {
+    /// Reads an event into the fenced block being read, or starts one, and says what to write
+    /// for it: nothing while the block is read, the block highlighted or as written once it
+    /// ends, or `None` for an event outside a block, which is written as ever
+    ///
+    /// A ```` ```reef ```` fence is never read here, since it is a view, not code.
+    ///
+    /// # Arguments
+    ///
+    /// * `code` - The block being read, if one is
+    /// * `ev` - The event
+    fn read(code: &mut Option<Code>, ev: &Event<'_>) -> Option<Vec<Event<'static>>> {
+        match (code.as_mut(), ev) {
+            // a fenced block that isn't a view starts being read
+            (None, Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))) if !is_reef(info) => {
+                *code = Some(Code { info: info.to_string(), text: String::new() });
+                Some(Vec::new())
+            }
+            // its text is kept until it ends
+            (Some(block), Event::Text(text)) => {
+                block.text.push_str(text);
+                Some(Vec::new())
+            }
+            // and it is written once it ends
+            (Some(_), Event::End(TagEnd::CodeBlock)) => code.take().map(Code::events),
+            _ => None,
+        }
+    }
+
+    /// The block's events: its highlighted HTML, or the block as written for a language no
+    /// syntax knows, or a build that highlights none
+    fn events(self) -> Vec<Event<'static>> {
+        match highlight::code_block(&self.info, &self.text) {
+            Some(html) => vec![Event::Html(CowStr::from(html))],
+            None => vec![
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(CowStr::from(self.info)))),
+                Event::Text(CowStr::from(self.text)),
+                Event::End(TagEnd::CodeBlock),
+            ],
+        }
+    }
+}
+
 /// Whether a fenced code block's info string makes it a ```` ```reef ```` fence
 ///
 /// # Arguments
@@ -505,6 +573,55 @@ pub fn is_reef(info: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The HTML of a doc's runs, joined
+    ///
+    /// # Arguments
+    ///
+    /// * `md` - The doc's markdown
+    fn runs_html(md: &str) -> String {
+        render_runs(md, "docs/code.md")
+            .into_iter()
+            .filter_map(|run| match run {
+                Run::Html { html } => Some(html),
+                Run::View { .. } | Run::Unread { .. } => None,
+            })
+            .collect()
+    }
+
+    /// A rust fence is written as spans of its scopes, its text escaped, and so is a toml one,
+    /// in a doc's runs and in a node's body alike
+    #[cfg(feature = "highlight")]
+    #[test]
+    fn a_rust_fence_is_highlighted() {
+        // a rust fence, with what a page must escape in its string
+        let html = runs_html("# Code\n\n```rust,ignore\nfn main() {\n    let s = \"<b>\"; // say it\n}\n```\n");
+        assert!(html.contains("<pre><code class=\"language-rust reef-hl\">"), "{html}");
+        assert!(html.contains("<span class=\"hl-storage hl-type hl-function hl-rust\">fn</span>"), "{html}");
+        assert!(html.contains("hl-keyword"), "{html}");
+        assert!(html.contains("hl-string"), "{html}");
+        assert!(html.contains("hl-comment"), "{html}");
+        assert!(html.contains("&lt;b&gt;") && !html.contains("<b>"), "{html}");
+        // a toml fence too
+        let toml = runs_html("```toml\n[api]\naddress = \"127.0.0.1\"\n```\n");
+        assert!(toml.contains("class=\"language-toml reef-hl\"") && toml.contains("hl-string"), "{toml}");
+        // and a node's body
+        let body = render_body("```sh\necho hi # there\n```\n", "a/n.md", "T");
+        assert!(body.contains("class=\"language-sh reef-hl\"") && body.contains("hl-comment"), "{body}");
+    }
+
+    /// A fence with no language, or one no syntax knows, is written as the markdown writer
+    /// writes it, as is an indented block
+    #[test]
+    fn a_fence_with_no_language_or_an_unknown_one_is_plain() {
+        assert_eq!(runs_html("```\nplain <b>\n```\n"), "<pre><code>plain &lt;b&gt;\n</code></pre>\n");
+        assert_eq!(
+            runs_html("```nonesuch\nx\ny\n```\n"),
+            "<pre><code class=\"language-nonesuch\">x\ny\n</code></pre>\n"
+        );
+        assert_eq!(runs_html("    indented\n"), "<pre><code>indented\n</code></pre>\n");
+        assert_eq!(render_body("```text\nnotes\n```\n", "a/n.md", "T"), "<pre><code class=\"language-text\">notes\n</code></pre>\n");
+    }
 
     #[test]
     fn renders_links_book_relative() {

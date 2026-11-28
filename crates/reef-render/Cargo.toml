@@ -14,4 +14,14 @@ serde_json.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # a ```reef fence's view, read for the app's docs view
 toml = "1"
+# a fenced block highlighted by its language (C126), as spans of its scopes' classes, over
+# pure-Rust regexes, so nothing builds C for it
+syntect = { version = "5.3", default-features = false, features = ["html", "regex-fancy"], optional = true }
+# bat's syntaxes for syntect, which add TOML, INI and Dockerfile, among others, to its own
+two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"], optional = true }
+
+[features]
+# code highlighted in what is rendered, for the app's docs: the service turns it on, and a book
+# or the CLI, which never draws code, does without it
+highlight = ["dep:syntect", "dep:two-face"]
 
