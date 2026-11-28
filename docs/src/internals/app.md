@@ -69,6 +69,23 @@ the pages and the JSON API alike.
   a `.reef`. Keys pressed in the docs' text, or while the docs fill the main area, are the
   page's, but Escape. **Graph** on the docs' own route keeps the main area's choice as the graph
   before it goes.
+- **The sidebar floats on a plan's page** (C125, `canvas/float.rs`). `View::floating` holds
+  the panel's place and size in the window's pixels, `None` while it is docked, and only a canvas
+  with `Panes` floats it (`View::floats`), so a fence's view keeps its sidebar docked. *Detach*
+  takes the docked sidebar's own box from the stage's bounds and `side_width`. While it floats,
+  `free_width` gives the whole stage, so fitting, zooming and showing a node centre in it, and
+  the canvas drops `reef-has-side`, so the docs in the main area take the whole width too. The
+  stage draws the sidebar in one `SideSlot` either way, `display: contents` while docked and a
+  `position: fixed` `.reef-float` while floating, holding a head and eight edge and corner
+  grips. Floating or docking never mounts the sidebar afresh, so its tabs keep their state, an
+  editor's draft among them. Each grip captures the pointer as the docked edge's does and
+  drags `Rect::dragged` from the box it had at the press, so a stop at the window's edge or at
+  the least size, 240 × 160, never drifts, and the arrows step it 32 pixels through the same
+  function. A head dropped within 48 pixels of the stage's right edge (`near_dock`) docks it,
+  while `DockZone` lights at the docked width, and since `side_w` is left alone while it floats,
+  it docks at its last docked width. The box is kept as JSON under `reef:side-float:page`,
+  forgotten on docking, read after hydration and kept in the window, and the stage's `onresize`
+  keeps it there as the window changes.
 - **The editor saves as `reef node put` does,** through `reef_api::puts_for`, at the version it
   read: another writer's change since comes back stale with the newer version, and a save that
   would add a problem comes back with check's messages.

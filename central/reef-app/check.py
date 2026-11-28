@@ -2740,6 +2740,287 @@ def c124_the_panes_are_kept_across_reloads(page):
           {"graphed": graphed, "left": left})
 
 
+# the C125 checks' plan, made once, the floating panel, its head, and the key the browser keeps it under
+FLOATS_MADE = []
+FLOAT = ".reef-float"
+FLOAT_HEAD = FLOAT + " > .reef-float-head"
+FLOAT_KEY = "reef:side-float:page"
+
+
+def floats_plan():
+    """The C125 checks' plan, `floats`, made once: three nodes, each needing the one before."""
+    if FLOATS_MADE:
+        return
+    reef("plan", "new", "floats")
+    put("floats", node_yaml("F1", "F1 Float the sidebar"))
+    put("floats", node_yaml("F2", "F2 Move it", "needs: [F1]\n"))
+    put("floats", node_yaml("F3", "F3 Dock it", "needs: [F2]\n"))
+    FLOATS_MADE.append("floats")
+
+
+def box_of(page, selector):
+    """An element's box, [x, y, width, height] in whole pixels, or None with no such element shown."""
+    found = page.locator(selector)
+    if found.count() == 0:
+        return None
+    b = found.first.bounding_box()
+    return None if b is None else [round(b["x"]), round(b["y"]), round(b["width"]), round(b["height"])]
+
+
+def close_to(a, b, slack=1):
+    """Whether two boxes, or two lists of numbers, match to within a pixel or so."""
+    return (a is not None and b is not None and len(a) == len(b)
+            and all(abs(x - y) <= slack for x, y in zip(a, b)))
+
+
+def open_floats(page, place=None, title="F2 Move it"):
+    """Opens the floats plan's page with a node's sidebar open, docked, or floating at a place the browser kept."""
+    floats_plan()
+    page.goto(URL + "/plans/check/floats")
+    page.evaluate("([key, place]) => place ? localStorage.setItem(key, JSON.stringify(place))"
+                  " : localStorage.removeItem(key)", [FLOAT_KEY, place])
+    page.reload()
+    wait_plan_drawn(page)
+    page.locator(PLAN_SVG + " .reef-node", has_text=title).click()
+    page.wait_for_selector(".reef-side .reef-id", timeout=5000)
+    page.wait_for_timeout(150)
+
+
+def drag_by(page, selector, dx=0, dy=0, to=None, hold=None):
+    """Drags an element from its middle by a distance, or to a point, and lets go, after calling `hold` while it is
+    still held, returning what `hold` returned."""
+    b = page.locator(selector).bounding_box()
+    x, y = b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+    end = to or (x + dx, y + dy)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(end[0], end[1], steps=8)
+    # what is shown while it is held settles first, as the dock's zone widens
+    page.wait_for_timeout(300 if hold else 100)
+    held = hold() if hold else None
+    page.mouse.up()
+    page.wait_for_timeout(150)
+    return held
+
+
+def drawn_middle(page):
+    """The middle of the plan's drawing across, in client pixels, once the view is fitted."""
+    page.focus(PLAN_VIEW)
+    page.keyboard.press("0")
+    page.wait_for_timeout(200)
+    drawn = page.locator(PLAN_SVG + " > .reef-viewport").bounding_box()
+    return drawn["x"] + drawn["width"] / 2
+
+
+def has_side(page):
+    """Whether the plan's view says a docked sidebar takes the stage's right."""
+    return page.evaluate("(s) => document.querySelector(s).classList.contains('reef-has-side')", PLAN_VIEW)
+
+
+def c125_detach_floats_where_it_was(page):
+    """C125: Detach floats the sidebar where it was docked, keeping its tabs' state, its docked edge gone, and the
+    graph, fitted again, takes the width it freed."""
+    open_floats(page)
+    seen = {}
+    # fitted beside the docked sidebar, the plan centres in the part of the stage it leaves free
+    docked = box_of(page, ".reef-side")
+    before = drawn_middle(page)
+    # a draft in the editor, once it has read the node, which floating the sidebar, and docking it, keep, in the
+    # same sidebar, drawn once
+    page.click(".reef-side .reef-app-tab:text-is('Edit')")
+    page.wait_for_function("() => document.querySelector('.reef-side .reef-app-yaml')?.value.includes('id: F2')",
+                           timeout=5000)
+    draft = page.input_value(".reef-side .reef-app-yaml") + "\n# kept while it floats\n"
+    page.fill(".reef-side .reef-app-yaml", draft)
+    page.evaluate("() => { document.querySelector('.reef-side').dataset.c125 = 'drawn once'; }")
+    same = "() => document.querySelector('.reef-side')?.dataset.c125 === 'drawn once'"
+    page.click(".reef-side [data-act=detach]")
+    page.wait_for_selector(FLOAT, timeout=5000)
+    page.wait_for_timeout(150)
+    seen["where it was"] = [docked, box_of(page, FLOAT)]
+    seen["draft floating"] = page.input_value(".reef-side .reef-app-yaml") == draft and page.evaluate(same)
+    seen["edge gone"] = not page.locator(".reef-side-grip").is_visible() and not has_side(page)
+    # fitted again, the plan centres in the whole stage: half the docked width further right
+    after = drawn_middle(page)
+    seen["middle moved, half the docked width"] = [round(after - before), round(docked[2] / 2)]
+    page.click(".reef-side [data-act=dock]")
+    page.wait_for_selector(FLOAT, state="detached", timeout=5000)
+    seen["draft docked"] = page.input_value(".reef-side .reef-app-yaml") == draft and page.evaluate(same)
+    # floated over the graph, shorter and to its left, as the screenshots show it
+    page.click(".reef-side .reef-app-tab:text-is('Details')")
+    page.click(".reef-side [data-act=detach]")
+    page.wait_for_selector(FLOAT, timeout=5000)
+    drag_by(page, f"{FLOAT} > .reef-float-grip[data-grip=s]", 0, -300)
+    drag_by(page, FLOAT_HEAD, -560, 60)
+    page.screenshot(path=str(SHOTS / "reef-app-float.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(SHOTS / "reef-app-float-dark.png"))
+    page.emulate_media(color_scheme="light")
+    page.click(".reef-side [data-act=dock]")
+    check("C125 Detach floats the sidebar where it was, and the graph takes the width it freed",
+          close_to(*seen["where it was"]) and seen["draft floating"] and seen["draft docked"] and seen["edge gone"]
+          and close_to(*[[v] for v in seen["middle moved, half the docked width"]], slack=2), seen)
+
+
+def c125_the_panel_moves_and_resizes(page):
+    """C125: the floating panel moves by its head and resizes from each edge and corner, each moving only its own
+    sides, no smaller than its least size and inside the window, which a window resize brings it back into."""
+    open_floats(page, place={"x": 360, "y": 160, "w": 520, "h": 520})
+    seen = {"opened": box_of(page, FLOAT)}
+    # its head moves all of it
+    drag_by(page, FLOAT_HEAD, -120, 60)
+    seen["moved"] = box_of(page, FLOAT)
+    moves = seen["moved"] == [240, 220, 520, 520] if seen["moved"] else False
+    # each edge and corner, dragged out by 40, moves its own sides out by 40, and back in again
+    sides_held = {"n": "t", "s": "b", "e": "r", "w": "l", "ne": "tr", "nw": "tl", "se": "br", "sw": "bl"}
+    wrong = {}
+    for grip, held in sides_held.items():
+        for way in [1, -1]:
+            dx = (-40 if "l" in held else 40 if "r" in held else 0) * way
+            dy = (-40 if "t" in held else 40 if "b" in held else 0) * way
+            x, y, w, h = box_of(page, FLOAT)
+            want = [x + (dx if "l" in held else 0), y + (dy if "t" in held else 0),
+                    w + (-dx if "l" in held else dx if "r" in held else 0),
+                    h + (-dy if "t" in held else dy if "b" in held else 0)]
+            drag_by(page, f"{FLOAT} > .reef-float-grip[data-grip={grip}]", dx, dy)
+            got = box_of(page, FLOAT)
+            if not close_to(got, want):
+                wrong[f"{grip} {'out' if way > 0 else 'in'}"] = [want, got]
+    seen["edges and corners wrong"] = wrong
+    # shrunk far past its least size from a corner, it stops there, its other corner staying
+    x, y, w, h = box_of(page, FLOAT)
+    drag_by(page, f"{FLOAT} > .reef-float-grip[data-grip=se]", -2000, -2000)
+    seen["least"] = [[x, y, 240, 160], box_of(page, FLOAT)]
+    # dragged past the window's edges, it stops at them: its head to the bottom left, its top up, its right edge
+    # to the right
+    drag_by(page, FLOAT_HEAD, to=(1, 899))
+    seen["bottom left"] = box_of(page, FLOAT)
+    drag_by(page, f"{FLOAT} > .reef-float-grip[data-grip=n]", to=(100, 1))
+    drag_by(page, f"{FLOAT} > .reef-float-grip[data-grip=e]", to=(1399, 400))
+    seen["to the edges"] = box_of(page, FLOAT)
+    inside = (seen["bottom left"] and seen["bottom left"][0] == 0
+              and seen["bottom left"][1] + seen["bottom left"][3] == 900
+              and seen["to the edges"] == [0, 0, 1400, 900])
+    # a smaller window brings it back inside, no smaller than its least size
+    drag_by(page, f"{FLOAT} > .reef-float-grip[data-grip=sw]", to=(700, 500))
+    page.set_viewport_size({"width": 1000, "height": 640})
+    page.wait_for_timeout(300)
+    seen["window shrunk"] = box_of(page, FLOAT)
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.wait_for_timeout(300)
+    shrunk = seen["window shrunk"]
+    back = (shrunk is not None and shrunk[0] >= 0 and shrunk[1] >= 0 and shrunk[0] + shrunk[2] <= 1000
+            and shrunk[1] + shrunk[3] <= 640 and shrunk[2] >= 240 and shrunk[3] >= 160)
+    page.click(".reef-side [data-act=dock]")
+    check("C125 the floating panel moves by its head and resizes from each edge and corner, inside the window",
+          close_to(seen["opened"], [360, 160, 520, 520]) and moves and not wrong and close_to(*seen["least"])
+          and inside and back, seen)
+
+
+def c125_dock_and_drop_dock(page):
+    """C125: Dock, or the panel's head dropped on the stage's right edge, which lights as it nears it, docks the
+    sidebar at the width it last had docked."""
+    open_floats(page)
+    seen = {}
+    # a docked width of its own, dragged by the docked sidebar's edge
+    grip = page.locator(".reef-side-grip").bounding_box()
+    page.mouse.move(grip["x"] + 4, grip["y"] + 200)
+    page.mouse.down()
+    page.mouse.move(grip["x"] - 90, grip["y"] + 200, steps=5)
+    page.mouse.up()
+    page.wait_for_timeout(150)
+    docked = box_of(page, ".reef-side")
+    # floated, moved and widened, then docked by its button, at that width
+    page.click(".reef-side [data-act=detach]")
+    page.wait_for_selector(FLOAT, timeout=5000)
+    drag_by(page, FLOAT_HEAD, -300, 40)
+    drag_by(page, f"{FLOAT} > .reef-float-grip[data-grip=w]", -120, 0)
+    seen["floating"] = box_of(page, FLOAT)
+    page.click(".reef-side [data-act=dock]")
+    page.wait_for_timeout(150)
+    seen["docked by its button"] = [docked, box_of(page, ".reef-side"), page.locator(FLOAT).count()]
+    # floated again, its head dragged short of the right edge shows the zone unlit, and onto it lit
+    page.click(".reef-side [data-act=detach]")
+    page.wait_for_selector(FLOAT, timeout=5000)
+    drag_by(page, FLOAT_HEAD, -300, 40)
+    stage = box_of(page, PLAN_VIEW + " > .reef-stage")
+    zone = lambda: [page.locator(".reef-dock-zone").count(), page.locator(".reef-dock-zone.on").count(),
+                    box_of(page, ".reef-dock-zone.on")]
+    head = page.locator(FLOAT_HEAD).bounding_box()
+    seen["short of the edge"] = drag_by(page, FLOAT_HEAD, to=(stage[0] + stage[2] - 200, head["y"] + 9), hold=zone)
+    seen["still floating"] = page.locator(FLOAT).count()
+    seen["on the edge"] = drag_by(page, FLOAT_HEAD, to=(stage[0] + stage[2] - 12, head["y"] + 9), hold=zone)
+    seen["dropped"] = [box_of(page, ".reef-side"), page.locator(FLOAT).count(), page.locator(".reef-dock-zone").count()]
+    page.evaluate("() => localStorage.removeItem('reef:side-w:page')")
+    lit = seen["on the edge"]
+    check("C125 Dock, or a drop on the right edge, docks the sidebar at its last docked width",
+          seen["floating"] is not None and seen["floating"][2] != docked[2]
+          and close_to(seen["docked by its button"][0], seen["docked by its button"][1])
+          and seen["docked by its button"][2] == 0
+          and seen["short of the edge"][:2] == [1, 0] and seen["still floating"] == 1
+          and lit[:2] == [1, 1] and lit[2] is not None and abs(lit[2][2] - docked[2]) <= 1
+          and close_to(seen["dropped"][0], docked) and seen["dropped"][1:] == [0, 0], seen)
+
+
+def c125_kept_across_reloads_and_keys(page):
+    """C125: docked or floating, and the panel's place and size, are kept across reloads, and its grips move and
+    resize it from the keyboard."""
+    open_floats(page)
+    seen = {}
+    # floated and moved, it floats there again after a reload
+    page.click(".reef-side [data-act=detach]")
+    page.wait_for_selector(FLOAT, timeout=5000)
+    drag_by(page, FLOAT_HEAD, -380, 80)
+    drag_by(page, f"{FLOAT} > .reef-float-grip[data-grip=s]", 0, -120)
+    placed = box_of(page, FLOAT)
+    page.reload()
+    wait_plan_drawn(page)
+    page.locator(PLAN_SVG + " .reef-node", has_text="F1 Float the sidebar").click()
+    page.wait_for_selector(FLOAT, timeout=5000)
+    seen["floating kept"] = [placed, box_of(page, FLOAT)]
+    # its grips are separators, its edges named across or upright, and its head moves it, all from the keyboard
+    seen["roles"] = page.evaluate("""(f) => [...document.querySelectorAll(f + ' > [data-grip]')].map(g =>
+        [g.dataset.grip, g.getAttribute('role'), g.getAttribute('aria-orientation'), g.tabIndex])""", FLOAT)
+    x, y, w, h = box_of(page, FLOAT)
+    page.focus(FLOAT_HEAD)
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowUp")
+    seen["head keys"] = [[x - 32, y - 32, w, h], box_of(page, FLOAT)]
+    page.focus(f"{FLOAT} > .reef-float-grip[data-grip=e]")
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowDown")
+    seen["right edge keys"] = [[x - 32, y - 32, w + 32, h], box_of(page, FLOAT)]
+    page.focus(f"{FLOAT} > .reef-float-grip[data-grip=sw]")
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowDown")
+    stepped = box_of(page, FLOAT)
+    seen["corner keys"] = [[x - 64, y - 32, w + 64, h + 32], stepped]
+    # what the keys did is kept too
+    page.reload()
+    wait_plan_drawn(page)
+    page.locator(PLAN_SVG + " .reef-node", has_text="F1 Float the sidebar").click()
+    page.wait_for_selector(FLOAT, timeout=5000)
+    seen["keys kept"] = [stepped, box_of(page, FLOAT)]
+    # docked, it opens docked after a reload
+    page.click(".reef-side [data-act=dock]")
+    page.reload()
+    wait_plan_drawn(page)
+    page.locator(PLAN_SVG + " .reef-node", has_text="F1 Float the sidebar").click()
+    page.wait_for_selector(".reef-side .reef-id", timeout=5000)
+    page.wait_for_timeout(150)
+    seen["docked kept"] = [page.locator(FLOAT).count(), page.locator(".reef-side [data-act=detach]").count(),
+                           has_side(page)]
+    roles = {grip: rest for grip, *rest in seen["roles"]}
+    check("C125 docked or floating, and the panel's place and size, are kept across reloads",
+          close_to(*seen["floating kept"]) and close_to(*seen["keys kept"]) and seen["docked kept"] == [0, 1, True],
+          seen)
+    check("C125 the panel's grips move and resize it from the keyboard",
+          roles.get("head") == [None, None, 0] and roles.get("e") == ["separator", "vertical", 0]
+          and roles.get("n") == ["separator", "horizontal", 0] and roles.get("se") == ["separator", None, 0]
+          and len(roles) == 9 and close_to(*seen["head keys"]) and close_to(*seen["right edge keys"])
+          and close_to(*seen["corner keys"]), seen)
+
+
 # the C126 check's plan's docs: a block in each of two languages a syntax knows, one in a language none does, and one
 # naming none
 CODE_PAGE = ("# Code\n\n```rust\nfn main() {\n    let s = \"text\"; // a note\n    if s.is_empty() { return; }\n}\n```\n\n"
@@ -3794,6 +4075,10 @@ def main():
                 c124_the_sidebar_shows_the_docs,
                 c124_a_node_link_opens_it_in_the_sidebar,
                 c124_the_panes_are_kept_across_reloads,
+                c125_detach_floats_where_it_was,
+                c125_the_panel_moves_and_resizes,
+                c125_dock_and_drop_dock,
+                c125_kept_across_reloads_and_keys,
                 c126_code_reads_in_light_and_dark,
                 c76_a_nodes_decisions_show_in_its_sidebar,
                 c88_history_pages_back,

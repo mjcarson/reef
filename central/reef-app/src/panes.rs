@@ -9,7 +9,7 @@
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::canvas::{View, dom};
+use crate::canvas::{DockToggle, View, dom};
 use crate::docs::DocsView;
 
 /// What the main area shows
@@ -389,6 +389,7 @@ pub fn DocsSide(panes: Panes, project: String, plan: String, changes: ReadSignal
         aside { class: "reef-side reef-app-side-docs",
             div { class: "reef-app-side-head",
                 SidePanes {}
+                DockToggle {}
                 button {
                     class: "reef-close",
                     "data-act": "close",

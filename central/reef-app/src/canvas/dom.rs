@@ -314,6 +314,14 @@ mod web {
             .unwrap_or(0.0)
     }
 
+    /// How tall the window is, which a floating sidebar is kept inside
+    pub fn viewport_height() -> f64 {
+        window()
+            .and_then(|w| w.inner_height().ok())
+            .and_then(|h| h.as_f64())
+            .unwrap_or(0.0)
+    }
+
     /// Milliseconds since the page started, for timing a layout
     pub fn now() -> f64 {
         window()
@@ -570,6 +578,11 @@ mod server {
 
     /// The server has no window
     pub fn viewport_width() -> f64 {
+        0.0
+    }
+
+    /// The server has no window
+    pub fn viewport_height() -> f64 {
         0.0
     }
 

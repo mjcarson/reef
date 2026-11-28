@@ -322,6 +322,36 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-side-head { flex: none; display: flex; align-items: flex-start; gap: 0.5rem; }
 .reef-app-side-head .reef-close { position: static; float: none; margin-left: auto; }
 .reef-app-side-docs > .reef-app-book { flex: 1; min-height: 0; }
+.reef-side-slot { display: contents; }
+.reef-float { position: fixed; z-index: 10; display: flex; flex-direction: column; box-sizing: border-box; color: var(--sidebar-fg, var(--fg)); background: var(--sidebar-bg, var(--bg)); border: 1px solid var(--sidebar-spacer, var(--reef-border)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28); }
+.reef-float > .reef-side { position: relative; inset: auto; width: auto; flex: 1; min-height: 0; border-left: 0; border-radius: 0 0 8px 8px; box-shadow: none; }
+.reef-float-head { flex: none; height: 18px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; background: var(--reef-frame); border-bottom: 1px solid var(--sidebar-spacer, var(--reef-border)); border-radius: 7px 7px 0 0; }
+.reef-float-head::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--reef-border); transition: background 120ms; }
+.reef-float-head:hover::before, .reef-float-head:focus-visible::before { background: var(--links); }
+.reef-float-head:focus, .reef-float-grip:focus { outline: none; }
+.reef-float-grip { position: absolute; z-index: 3; touch-action: none; }
+.reef-float-grip::after { content: ""; position: absolute; border-radius: 2px; background: transparent; transition: background 120ms; }
+.reef-float-grip:hover::after, .reef-float-grip:focus-visible::after { background: var(--links); }
+.reef-float-grip[data-grip=n] { top: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.reef-float-grip[data-grip=s] { bottom: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.reef-float-grip[data-grip=e] { right: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.reef-float-grip[data-grip=w] { left: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.reef-float-grip[data-grip=ne] { top: -5px; right: -5px; width: 14px; height: 14px; cursor: nesw-resize; }
+.reef-float-grip[data-grip=nw] { top: -5px; left: -5px; width: 14px; height: 14px; cursor: nwse-resize; }
+.reef-float-grip[data-grip=se] { bottom: -5px; right: -5px; width: 14px; height: 14px; cursor: nwse-resize; }
+.reef-float-grip[data-grip=sw] { bottom: -5px; left: -5px; width: 14px; height: 14px; cursor: nesw-resize; }
+.reef-float-grip[data-grip=n]::after, .reef-float-grip[data-grip=s]::after { left: 0; right: 0; top: 3px; height: 2px; }
+.reef-float-grip[data-grip=e]::after, .reef-float-grip[data-grip=w]::after { top: 0; bottom: 0; left: 3px; width: 2px; }
+.reef-float-grip[data-grip=ne]::after, .reef-float-grip[data-grip=nw]::after, .reef-float-grip[data-grip=se]::after, .reef-float-grip[data-grip=sw]::after { inset: 4px; border-radius: 50%; }
+.reef-float-drag, .reef-float-drag * { cursor: var(--reef-drag-cursor) !important; user-select: none !important; }
+.reef-dock { position: sticky; top: 0; float: right; z-index: 2; display: inline-flex; align-items: center; padding: 4px 6px; border: 0; background: none; color: inherit; cursor: pointer; opacity: 0.75; }
+.reef-dock:hover, .reef-dock:focus-visible { opacity: 1; color: var(--links); }
+.reef-dock-icon { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.reef-dock-icon .reef-dock-fill { fill: currentColor; stroke: none; }
+.reef-app-side-head .reef-dock { position: static; float: none; margin-left: auto; }
+.reef-app-side-head .reef-dock ~ .reef-close { margin-left: 0; }
+.reef-dock-zone { position: absolute; top: 0; right: 0; bottom: 0; z-index: 9; width: 10px; pointer-events: none; background: color-mix(in srgb, var(--links) 30%, transparent); transition: width 120ms, background 120ms; }
+.reef-dock-zone.on { width: var(--reef-side-w); background: color-mix(in srgb, var(--links) 16%, transparent); box-shadow: inset 3px 0 0 var(--links); }
 .reef-app-book.compact { flex-direction: column; }
 .reef-app-book-toc { flex: none; max-height: 45%; overflow-y: auto; border-bottom: 1px solid var(--line); font-size: 0.875rem; }
 .reef-app-book-toc > summary { cursor: pointer; padding: 0.2rem 0 0.4rem; color: var(--muted); }

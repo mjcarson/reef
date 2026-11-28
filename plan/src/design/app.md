@@ -588,14 +588,22 @@ it covers the graph behind it. It floats free as a panel, and docks back ([C125]
 
 ### Design choices
 
-- **Docked or floating.** *Detach* floats the sidebar where it was. The panel moves by its head
-  and resizes from every edge and corner, and the graph takes back the width it freed
-  (`View::free_width`).
-- **Docked again** by the panel's *Dock*, or by dropping it in a zone at the right edge, which
-  lights as the panel nears it. It docks at its last docked width.
-- **Kept in the window.** A move or a resize stops at the window's edges and at a least size, and
-  a window resize brings the panel back into view.
+- **Docked or floating, on the plan's page.** *Detach*, a button beside the sidebar's ×,
+  floats it where it was, in the docked sidebar's own box. The panel moves by a slim head above
+  its content and resizes from every edge and corner. The graph takes back the width it freed
+  (`View::free_width`), and so do the docs in the main area. A fence's view in a chapter keeps
+  its sidebar docked, since it sits in the text.
+- **Drawn in one place.** The sidebar is drawn in the same slot docked or floating, so floating
+  or docking it never draws it afresh, and its tabs keep their state, an editor's draft among
+  them.
+- **Docked again** by the same button, *Dock* while it floats, or by dropping the panel's head
+  within 48 pixels of the stage's right edge. A zone shows there while the head is dragged, and
+  lights, as wide as the docked sidebar, while the pointer is near. It docks at its last docked
+  width.
+- **Kept in the window.** A move or a resize stops at the window's edges and at a least size of
+  240 by 160 pixels. It is measured from where the drag began, so a stop never drifts, and a
+  window resize brings the panel back into view.
 - **Kept per browser.** Docked or floating, and the panel's place and size, are kept in
-  localStorage beside the docked width.
-- **From the keyboard too.** Its grips are separators that arrows move and resize, as the docked
-  edge's grip is.
+  localStorage under `reef:side-float:page`, beside the docked width, and forgotten on docking.
+- **From the keyboard too.** Its edges and corners are separators, and its head a grip, that
+  the arrows move and resize 32 pixels at a time, as the docked edge's grip is.

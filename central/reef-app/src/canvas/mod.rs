@@ -5,14 +5,17 @@
 //! id: the open groups, the selection and the acceptance filter. A newer revision of the plan
 //! is drawn where the old one was, keeping all of it, and another plan remounts the canvas,
 //! which [`PlanPage`](crate::app::PlanPage) keys by the plan's name. On a plan's page the docs
-//! can take the diagram's place, or the sidebar's, as its [`Panes`] say (C124).
+//! can take the diagram's place, or the sidebar's, as its [`Panes`] say (C124), and its sidebar
+//! can float free of the stage's edge as a panel over the page (C125).
 
 mod diagram;
 pub mod dom;
+pub mod float;
 mod menu;
 mod toolbar;
 
 pub use diagram::{Diagram, Drawing, Hit, Hits, Shown, use_hits};
+pub use float::DockToggle;
 pub use menu::Menu;
 pub use toolbar::Chip;
 
@@ -20,6 +23,7 @@ use crate::panes::{DocsSide, Main, MainDocs, Panes, Side};
 use crate::side::{DiffMode, Sidebar, Tab};
 use dioxus::prelude::*;
 use dom::{El, Measure};
+use float::{DockZone, FloatDrag, Rect, SideSlot};
 use menu::NodeMenu;
 use reef_draw::{Camera, Filter, Scene};
 use reef_layout::Dir;
@@ -108,6 +112,14 @@ pub struct View {
     side_w: Signal<Option<f64>>,
     /// The pointer dragging the sidebar's edge, and whether it has moved
     side_drag: Signal<Option<(i32, bool)>>,
+    /// Where the sidebar floats, in the window's pixels, or `None` while it is docked at the
+    /// stage's right edge
+    floating: Signal<Option<Rect>>,
+    /// The pointer dragging one of the floating panel's grips, if one is
+    float_drag: Signal<Option<FloatDrag>>,
+    /// Whether the pointer dragging the panel's head is near enough the stage's right edge to
+    /// dock it there on a drop
+    dock_near: Signal<bool>,
     /// The stage's size last laid out for, to keep the view centred when it changes
     seen: Signal<(f64, f64)>,
     /// Whether the view has been fitted for the first time
@@ -208,11 +220,12 @@ impl View {
         }
     }
 
-    /// The part of the stage the sidebar leaves free
+    /// The part of the stage the sidebar leaves free: all of it while the sidebar floats
     fn free_width(self) -> f64 {
         let (w, _) = self.stage_size();
-        // the sidebar shows while a node is selected, or the docs are in it
-        if !self.side_now() {
+        // the sidebar shows while a node is selected, or the docs are in it, and covers the
+        // stage's right only while it is docked there
+        if !self.side_now() || self.floating_now() {
             w
         } else {
             (w - self.side_width(w)).max(w * 0.3)
@@ -619,6 +632,10 @@ pub fn Canvas(
 ) -> Element {
     let name = format!("{project}/{plan}");
     let mut view = use_view(name.clone(), spec, panes, select);
+    // whether the sidebar is docked, and the cursor a floating one's drag shows, as memos so a
+    // drag's every move draws only the panel again
+    let docked = use_memo(move || view.floating.read().is_none());
+    let float_cursor = use_memo(move || (*view.float_drag.read()).map(|drag| drag.cursor()));
     // the plan's comment threads, which the toolbar counts and the sidebar shows
     let (threads_project, threads_plan) = (project.clone(), plan.clone());
     crate::side::threads::use_threads(
@@ -678,10 +695,14 @@ pub fn Canvas(
             view.spec.read().height.as_deref().unwrap_or("70vh")
         )),
     };
+    // the sidebar docked takes the stage's right, which a floating one leaves free, and a
+    // floating one's drag keeps its grip's cursor wherever the pointer goes
+    let docked = docked();
+    let float_cursor = float_cursor();
     let classes = format!(
-        "reef{} reef-mounted reef-app-graph{}{}",
+        "reef{} reef-mounted reef-app-graph{}{}{}",
         if page { " reef-page" } else { "" },
-        if view.side_shown() {
+        if view.side_shown() && docked {
             " reef-has-side"
         } else {
             ""
@@ -691,7 +712,19 @@ pub fn Canvas(
         } else {
             ""
         },
+        if float_cursor.is_some() {
+            " reef-float-drag"
+        } else {
+            ""
+        },
     );
+    let style = [
+        height,
+        float_cursor.map(|c| format!("--reef-drag-cursor: {c}")),
+    ]
+    .into_iter()
+    .flatten()
+    .reduce(|a, b| format!("{a}; {b}"));
     let boxes = drawn.as_ref().map(|d| d.scene.vis.items.len().to_string());
     let layout_ms = drawn.as_ref().map(|d| format!("{:.1}", d.ms));
     let draws = drawn.as_ref().map(|d| d.draws.to_string());
@@ -710,7 +743,7 @@ pub fn Canvas(
     rsx! {
         div {
             class: "{classes}",
-            style: height,
+            style,
             tabindex: "0",
             "data-boxes": boxes,
             "data-layout-ms": layout_ms,
@@ -755,7 +788,10 @@ fn use_view(
     let mut filter = use_signal(Filter::default);
     let measure = use_signal(|| None::<Rc<Measure>>);
     let mut side_w = use_signal(|| None);
+    let mut floating = use_signal(|| None::<Rect>);
     let mut diff_mode = use_signal(|| DiffMode::Semantic);
+    // only the plan's page floats its sidebar
+    let floats = panes.is_some();
     // what the browser keeps is read once the page is live, since the server's HTML had none of it
     use_effect(move || {
         if let Some(stored) = dom::load(Filter::STORAGE_KEY) {
@@ -763,6 +799,9 @@ fn use_view(
         }
         if let Some(px) = dom::load(reef_draw::side_w_key(true)).and_then(|w| w.parse().ok()) {
             side_w.set(Some(px));
+        }
+        if let Some(rect) = float::load().filter(|_| floats) {
+            floating.set(Some(rect));
         }
         if let Some(stored) = dom::load(DiffMode::STORAGE_KEY) {
             diff_mode.set(DiffMode::from_stored(&stored));
@@ -825,6 +864,9 @@ fn use_view(
         search_box: use_signal(|| None),
         side_w,
         side_drag: use_signal(|| None),
+        floating,
+        float_drag: use_signal(|| None),
+        dock_near: use_signal(|| false),
         seen: use_signal(|| (0.0, 0.0)),
         fitted: use_signal(|| false),
         flash: use_signal(|| false),
@@ -985,8 +1027,8 @@ fn keyed(view: View, event: KeyboardEvent) {
     }
 }
 
-/// The stage: the diagram, or the plan's docs in its place, the sidebar and its edge, the legend
-/// and the scroll hint
+/// The stage: the diagram, or the plan's docs in its place, the sidebar, docked with its edge or
+/// floating, where a floating one docks, the legend and the scroll hint
 ///
 /// # Arguments
 ///
@@ -1026,9 +1068,12 @@ fn Stage(changes: ReadSignal<u64>, project: String, plan: String) -> Element {
                 let mut stage = view.stage;
                 stage.set(dom::mounted(&event.data()));
             },
+            // the window changing size brings a floating sidebar back inside it
+            onresize: move |_| view.keep_float_in(),
             {main}
-            {side}
+            SideSlot { {side} }
             Grip {}
+            DockZone {}
             if board {
                 Legend {}
                 div { class: if view.hint.read().is_some() { "reef-hint on" } else { "reef-hint" },

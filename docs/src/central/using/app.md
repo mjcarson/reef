@@ -50,6 +50,13 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   group has none, since its status is its members'. **Open** shows the node's panel at any of
   its tabs, and **Copy id** copies its id. Escape, or a click anywhere outside it, closes the
   menu.
+
+  The button beside the panel's × detaches it, to float over the page where it was, and the
+  graph takes the width it freed. Drag its head to move it, and an edge or a corner to resize
+  it, no smaller than 240 by 160 pixels and inside the window. The same button docks it again,
+  at the width it had docked, and so does dropping it by its head on the right edge, which
+  lights as you near it. With its head or one of its edges focused, the arrow keys move or
+  resize it. The browser keeps whether it floats, and where, over a reload.
 - **A plan's docs**, read as a book: the docs it names with `reef plan docs`, or else its
   root node then its pages. **Graph** and **Docs** in the plan's bar show the docs in the
   graph's place and back, the graph as you left it, and **Docs in sidebar** shows them in the
