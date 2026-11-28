@@ -10,6 +10,8 @@
 //!   plan is gone.
 //! - **Done and started entries are passed over quietly.** The queue keeps them until they are
 //!   taken off, and next never takes them.
+//! - **A node's needs can be queued with it** (C132). [`needs_to_queue`] finds those not done
+//!   or queued ahead of it, in turn and in plan order, which the app offers to queue ahead of it.
 
 use crate::graph::Graph;
 use crate::name::{NodeName, PlanName};
@@ -213,6 +215,72 @@ pub fn queued_as(graph: &Graph, i: usize) -> Vec<usize> {
         .collect()
 }
 
+/// The needs to queue ahead of a node so it doesn't wait on them, in plan order (C132)
+///
+/// These are the needs of what the node is queued as that aren't done, its groups' needs
+/// included, then their needs in turn, down to the first that is done or queued ahead of it. A
+/// need that is a group is queued as its members not done, as [`queued_as`] queues a group, and
+/// what the node is queued as is never one of its own needs.
+///
+/// # Arguments
+///
+/// * `graph` - The plan, built
+/// * `i` - The node to queue
+/// * `ahead` - Whether a node is queued ahead of where the node will go
+///
+/// # Examples
+///
+/// ```
+/// use reef_model::queue::needs_to_queue;
+/// use reef_model::{Graph, Node};
+///
+/// let node = |id: &str, needs: &[&str]| Node {
+///     id: id.into(),
+///     needs: needs.iter().map(|n| n.to_string()).collect(),
+///     ..Node::default()
+/// };
+/// let (graph, _) = Graph::build(vec![node("a", &[]), node("b", &["a"]), node("c", &["b"])]);
+/// let c = graph.index_of("c").unwrap();
+/// let ids = |found: Vec<usize>| -> Vec<String> {
+///     found.into_iter().map(|m| graph.node(m).id.clone()).collect()
+/// };
+/// // nothing queued ahead of it, so both its needs, in plan order
+/// assert_eq!(ids(needs_to_queue(&graph, c, |_| false)), ["a", "b"]);
+/// // and `b` queued ahead of it already, so neither
+/// let b = graph.index_of("b").unwrap();
+/// assert!(needs_to_queue(&graph, c, |m| m == b).is_empty());
+/// ```
+pub fn needs_to_queue(graph: &Graph, i: usize, ahead: impl Fn(usize) -> bool) -> Vec<usize> {
+    // what the node is queued as, which is never a need of its own
+    let own: HashSet<usize> = queued_as(graph, i).into_iter().collect();
+    let mut found: HashSet<usize> = HashSet::new();
+    // walk out from it, each need not done in turn
+    let mut stack: Vec<usize> = own.iter().copied().collect();
+    while let Some(x) = stack.pop() {
+        for unmet in graph.unmet_needs(x) {
+            // a need that is a group as its members not done
+            for m in queued_as(graph, unmet.need) {
+                // stopping at one it is queued as, one found already, or one queued ahead
+                if own.contains(&m) || found.contains(&m) || ahead(m) {
+                    continue;
+                }
+                found.insert(m);
+                stack.push(m);
+            }
+        }
+    }
+    // a node with nothing to queue ahead of it never pays for the plan's order
+    if found.is_empty() {
+        return Vec::new();
+    }
+    // the needs found, in the order the work happens
+    graph
+        .whole_order()
+        .into_iter()
+        .filter(|m| found.contains(m))
+        .collect()
+}
+
 /// What a queued group is now: done, its ready members, what its waiting members wait on, or
 /// how far along the rest are
 ///
@@ -361,6 +429,7 @@ impl Next {
 mod tests {
     use super::{EntryState, PlanGraph, entries};
     use crate::{Graph, Next, Node, NodeName, PlanName, Status, WaitsOn};
+    use std::collections::HashSet;
 
     /// A node with a group, needs and a status, titled for its id
     ///
@@ -515,6 +584,48 @@ mod tests {
         assert_eq!(ids("h2"), ["h2"]);
         assert_eq!(ids("D"), ["D"]);
         assert!(ids("E").is_empty());
+    }
+
+    /// The needs to queue for a node are its unmet needs and theirs in turn, its groups'
+    /// included, in plan order, leaving out those done or queued ahead of it
+    #[test]
+    fn needs_to_queue_are_its_unmet_needs_in_turn() {
+        let built = plan(
+            "central",
+            vec![
+                node("A0", None, &[], None),
+                node("A", None, &["A0"], Some(Status::Done)),
+                node("B", None, &["A"], None),
+                node("C", None, &["B"], None),
+                node("W", None, &[], None),
+                node("w1", Some("W"), &[], Some(Status::InProgress)),
+                node("w2", Some("W"), &[], None),
+                node("w3", Some("W"), &[], Some(Status::Done)),
+                node("D", None, &[], None),
+                node("K", None, &["D"], None),
+                node("X", Some("K"), &["C", "W"], None),
+                node("k2", Some("K"), &["X"], None),
+            ],
+        );
+        let graph = &built.graph;
+        // the needs found for a node, by id, with those queued ahead of it named
+        let needs = |id: &str, queued: &[&str]| -> Vec<&str> {
+            let i = graph.index_of(id).unwrap();
+            let ahead: HashSet<usize> = queued.iter().map(|q| graph.index_of(q).unwrap()).collect();
+            super::needs_to_queue(graph, i, |m| ahead.contains(&m))
+                .into_iter()
+                .map(|m| graph.node(m).id.as_str())
+                .collect()
+        };
+        // C and B in turn, A done and A0 below it left out, W as its members not done, an
+        // in-progress one among them, and D through X's group, all in plan order
+        assert_eq!(needs("X", &[]), ["B", "C", "w1", "w2", "D"]);
+        // C queued ahead of it already stops the walk there, so B is left out too
+        assert_eq!(needs("X", &["C"]), ["w1", "w2", "D"]);
+        // a group queued as its members has its members' needs, none of its own members
+        assert_eq!(needs("K", &[]), ["B", "C", "w1", "w2", "D"]);
+        // and a node whose needs are done has nothing to queue
+        assert!(needs("B", &[]).is_empty());
     }
 
     /// Whatever the queue says, the same work is ready, and only its order moves

@@ -1,7 +1,8 @@
 //! The node menu: what a right-click on a box or a group offers to do to its node
 //!
 //! It queues the node first or last in its plan's queue, a group as its members not done
-//! (C131), or takes it off, sets its status, opens
+//! (C131), asking first whether to queue its needs ahead of it too where they aren't done or
+//! queued ahead of it (C132), or takes it off, sets its status, opens
 //! its sidebar at a tab, and copies its id. It is HTML inside the view, beside the diagram rather
 //! than in it, so the boxes' markup stays what reef-view draws. A backdrop over the window under
 //! it takes the next press, wheel or right-click and closes it, so a press outside it never
@@ -12,7 +13,7 @@ use crate::calls::{self, StatusSet};
 use crate::queue::{Queue, QueueActions, queue_title};
 use crate::side::Tab;
 use dioxus::prelude::*;
-use reef_api::QueueEdit;
+use reef_api::{Place, QueueEdit};
 use reef_model::{PlanName, Status};
 
 /// A node's menu to show: the node, and the pointer it opened at, in client pixels
@@ -134,43 +135,50 @@ pub fn NodeMenu(project: String, plan: String) -> Element {
                 }
             },
             div { class: "reef-app-menu-head", "{n.title}" }
-            if let Some(QueueActions { queue, node, held, first, last }) = queued {
+            if let Some(actions) = queued {
                 div { class: "reef-app-menu-items",
-                    button {
-                        class: "reef-app-menu-item",
-                        "data-act": "menu-queue-top",
-                        disabled: first.is_none(),
-                        title: queue_title(&first, "first"),
-                        onclick: move |_| {
-                            if let Some(edit) = first.clone() {
-                                queue.edit(edit);
+                    {
+                        // the question about its needs, if one is asked, outlives the menu
+                        let (top, bottom) = (actions.clone(), actions.clone());
+                        rsx! {
+                            button {
+                                class: "reef-app-menu-item",
+                                "data-act": "menu-queue-top",
+                                disabled: actions.first.is_none(),
+                                title: queue_title(&actions.first, "first"),
+                                onclick: move |_| {
+                                    top.put(Place::Top);
+                                    view.close_menu();
+                                },
+                                "Queue first"
                             }
-                            view.close_menu();
-                        },
-                        "Queue first"
-                    }
-                    button {
-                        class: "reef-app-menu-item",
-                        "data-act": "menu-queue-bottom",
-                        disabled: last.is_none(),
-                        title: queue_title(&last, "last"),
-                        onclick: move |_| {
-                            if let Some(edit) = last.clone() {
-                                queue.edit(edit);
+                            button {
+                                class: "reef-app-menu-item",
+                                "data-act": "menu-queue-bottom",
+                                disabled: actions.last.is_none(),
+                                title: queue_title(&actions.last, "last"),
+                                onclick: move |_| {
+                                    bottom.put(Place::Bottom);
+                                    view.close_menu();
+                                },
+                                "Queue last"
                             }
-                            view.close_menu();
-                        },
-                        "Queue last"
+                        }
                     }
-                    if held {
-                        button {
-                            class: "reef-app-menu-item",
-                            "data-act": "menu-unqueue",
-                            onclick: move |_| {
-                                queue.edit(QueueEdit::Remove { node: node.clone() });
-                                view.close_menu();
-                            },
-                            "Off the queue"
+                    if actions.held {
+                        {
+                            let QueueActions { queue, node, .. } = actions;
+                            rsx! {
+                                button {
+                                    class: "reef-app-menu-item",
+                                    "data-act": "menu-unqueue",
+                                    onclick: move |_| {
+                                        queue.edit(QueueEdit::Remove { node: node.clone() });
+                                        view.close_menu();
+                                    },
+                                    "Off the queue"
+                                }
+                            }
                         }
                     }
                 }

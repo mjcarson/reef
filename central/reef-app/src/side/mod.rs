@@ -9,7 +9,8 @@
 //! who made each edit of the node, what it changed and when. **Timeline** is everything that
 //! happened to it, its edits, starts, captures and comments, newest first. **Edit** is the node's
 //! YAML, saved as `reef node put` saves it. Inside a plan's page, its actions queue the node first or last in its project's
-//! queue, a group as its members not done (C131), or take it off, its switch shows the plan's docs in its place (C124), and its button
+//! queue, a group as its members not done (C131), asking first about its needs not done or queued
+//! ahead of it (C132), or take it off, its switch shows the plan's docs in its place (C124), and its button
 //! floats it free of the stage's edge or docks it again (C125).
 
 mod changes;
@@ -37,7 +38,7 @@ use decisions::Decisions;
 use details::Details;
 use dioxus::prelude::*;
 use history::History;
-use reef_api::{Anchor, QueueEdit};
+use reef_api::{Anchor, Place, QueueEdit};
 use reef_draw::markup::{status_class, status_label};
 use reef_model::PlanName;
 use std::collections::{HashMap, HashSet};
@@ -320,38 +321,41 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                     "Show in diagram"
                 }
             }
-            if let Some(QueueActions { queue, node, held, first, last }) = queued {
+            if let Some(actions) = queued {
                 div { class: "reef-actions reef-app-queue-actions",
-                    button {
-                        class: "reef-button",
-                        "data-act": "queue-top",
-                        disabled: first.is_none(),
-                        title: queue_title(&first, "first"),
-                        onclick: move |_| {
-                            if let Some(edit) = first.clone() {
-                                queue.edit(edit);
+                    {
+                        // each end asks first about its needs not done or queued ahead of it
+                        let (top, bottom) = (actions.clone(), actions.clone());
+                        rsx! {
+                            button {
+                                class: "reef-button",
+                                "data-act": "queue-top",
+                                disabled: actions.first.is_none(),
+                                title: queue_title(&actions.first, "first"),
+                                onclick: move |_| top.put(Place::Top),
+                                "Queue first"
                             }
-                        },
-                        "Queue first"
-                    }
-                    button {
-                        class: "reef-button",
-                        "data-act": "queue-bottom",
-                        disabled: last.is_none(),
-                        title: queue_title(&last, "last"),
-                        onclick: move |_| {
-                            if let Some(edit) = last.clone() {
-                                queue.edit(edit);
+                            button {
+                                class: "reef-button",
+                                "data-act": "queue-bottom",
+                                disabled: actions.last.is_none(),
+                                title: queue_title(&actions.last, "last"),
+                                onclick: move |_| bottom.put(Place::Bottom),
+                                "Queue last"
                             }
-                        },
-                        "Queue last"
+                        }
                     }
-                    if held {
-                        button {
-                            class: "reef-button",
-                            "data-act": "unqueue",
-                            onclick: move |_| queue.edit(QueueEdit::Remove { node: node.clone() }),
-                            "Off the queue"
+                    if actions.held {
+                        {
+                            let QueueActions { queue, node, .. } = actions;
+                            rsx! {
+                                button {
+                                    class: "reef-button",
+                                    "data-act": "unqueue",
+                                    onclick: move |_| queue.edit(QueueEdit::Remove { node: node.clone() }),
+                                    "Off the queue"
+                                }
+                            }
                         }
                     }
                 }

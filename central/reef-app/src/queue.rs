@@ -13,6 +13,10 @@
 //! - **A group is queued as its members** (C131). The node menu and the sidebar queue each of
 //!   its pieces of work that isn't done, in plan order, in one edit, so each is an entry of its
 //!   own and the panel redraws once.
+//! - **A node's needs are offered with it** (C132). Queuing a node whose needs aren't done or
+//!   queued ahead of where it goes asks whether to queue them ahead of it too, naming each. Yes
+//!   queues them and the node in one edit, in plan order, and No queues the node alone. The
+//!   needs are found when the button is pressed, so drawing the sidebar never walks the plan.
 
 use crate::calls;
 use crate::canvas::dom::{self, El};
@@ -20,8 +24,10 @@ use crate::live::use_queue_changes;
 use dioxus::prelude::*;
 use reef_api::{Listed, Place, Placed, QueueEdit, QueueListing, Queued};
 use reef_model::next::needs_lines;
-use reef_model::queue::queued_as;
+use reef_model::queue::{needs_to_queue, queued_as};
 use reef_model::{EntryState, Graph, NodeName, PlanName};
+use std::collections::HashSet;
+use std::rc::Rc;
 
 /// How far a press must move before it is a drag rather than a click, in CSS pixels
 const MIN_DRAG: f64 = 4.0;
@@ -35,6 +41,8 @@ pub struct Queue {
     pub listing: Resource<Result<QueueListing, ServerFnError>>,
     /// Why the last edit changed nothing, or failed, until the next
     pub problem: Signal<Option<String>>,
+    /// The question a queue action is asking, whether to queue a node's needs with it (C132)
+    pub asking: Signal<Option<Asking>>,
 }
 
 impl Queue {
@@ -57,7 +65,7 @@ impl Queue {
     /// * `graph` - The plan, built
     /// * `i` - The node
     /// * `plan` - The plan's full name
-    pub fn actions(self, graph: &Graph, i: usize, plan: &PlanName) -> Option<QueueActions> {
+    pub fn actions(self, graph: &Rc<Graph>, i: usize, plan: &PlanName) -> Option<QueueActions> {
         // the node in full, and whether it is queued itself
         let node = plan.node(graph.node(i).id.clone()).ok()?;
         let held = self.holds(&node);
@@ -68,7 +76,55 @@ impl Queue {
             first: queuing(graph, i, plan, Place::Top),
             last: queuing(graph, i, plan, Place::Bottom),
             node,
+            graph: graph.clone(),
+            index: i,
+            plan: plan.clone(),
         })
+    }
+
+    /// Queues a node with an edit of its queue actions, first asking whether to queue its needs
+    /// ahead of it too if any aren't done or queued ahead of where it goes (C132)
+    ///
+    /// # Arguments
+    ///
+    /// * `graph` - The plan, built
+    /// * `i` - The node to queue
+    /// * `plan` - The plan's full name
+    /// * `alone` - The edit that queues it alone
+    pub fn queue(self, graph: &Graph, i: usize, plan: &PlanName, alone: QueueEdit) {
+        // what is queued now, as the queue was last read, without following it
+        let queued: HashSet<NodeName> = match &*self.listing.peek() {
+            Some(Ok(listing)) => listing
+                .entries
+                .iter()
+                .map(|l| l.entry.node.clone())
+                .collect(),
+            _ => HashSet::new(),
+        };
+        // queued at once, or asked about first
+        match queuing_with_needs(graph, i, plan, alone, &queued) {
+            Queuing::Now(edit) => self.edit(edit),
+            Queuing::Ask(asked) => {
+                let mut asking = self.asking;
+                asking.set(Some(*asked));
+            }
+        }
+    }
+
+    /// Answers the question a queue action asked: sends the edit picked, or nothing for one
+    /// cancelled, and puts the question away
+    ///
+    /// # Arguments
+    ///
+    /// * `edit` - The edit picked, `None` for cancelling
+    pub fn answer(self, edit: Option<QueueEdit>) {
+        // the question is answered either way
+        let mut asking = self.asking;
+        asking.set(None);
+        // and only a pick queues anything
+        if let Some(edit) = edit {
+            self.edit(edit);
+        }
     }
 
     /// Sends an edit, keeps why if it changed nothing, and reads the queue again
@@ -107,6 +163,224 @@ pub struct QueueActions {
     pub first: Option<QueueEdit>,
     /// The edit that queues it last, `None` for a group with nothing left to do
     pub last: Option<QueueEdit>,
+    /// The plan, built, which its needs are found in
+    pub graph: Rc<Graph>,
+    /// The node, in the plan
+    pub index: usize,
+    /// The plan's full name
+    pub plan: PlanName,
+}
+
+impl QueueActions {
+    /// Queues the node at either end, asking first about its needs not done or queued ahead of
+    /// it, and does nothing for a group with nothing left to do
+    ///
+    /// # Arguments
+    ///
+    /// * `at` - Which end, `Place::Top` for Queue first and `Place::Bottom` for Queue last
+    pub fn put(&self, at: Place) {
+        // the edit the button sends alone
+        let alone = match at {
+            Place::Top => self.first.clone(),
+            _ => self.last.clone(),
+        };
+        // and whether to ask about its needs first
+        if let Some(alone) = alone {
+            self.queue.queue(&self.graph, self.index, &self.plan, alone);
+        }
+    }
+}
+
+/// What queuing a node with one of its actions does: queue it at once, or ask first (C132)
+#[derive(Debug, Clone, PartialEq)]
+pub enum Queuing {
+    /// Its needs are all done or queued ahead of it, so this edit queues it now
+    Now(QueueEdit),
+    /// Some aren't, so the question asks whether to queue them too
+    Ask(Box<Asking>),
+}
+
+/// The question queuing a node asks when its needs aren't done or queued ahead of it: whether to
+/// queue them ahead of it too
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asking {
+    /// The node's id
+    pub node: String,
+    /// Whether it is a group, queued as its members
+    pub group: bool,
+    /// The needs it would queue, in plan order, each named in full with its title
+    pub needs: Vec<(NodeName, String)>,
+    /// The edit Yes sends: the needs, then the node, in one edit
+    pub with: QueueEdit,
+    /// The edit No sends: the node alone, as it is queued without asking
+    pub alone: QueueEdit,
+}
+
+/// What queuing a node does: the edit that queues it alone if its needs are all done or queued
+/// ahead of where it goes, and otherwise the question whether to queue them too (C132)
+///
+/// At the bottom, every entry queued already stays ahead of it, and at the top none does, so a
+/// need queued after the top is asked about and moved ahead of it. A need whose group is queued
+/// counts as queued, since the group's entry stands for its members.
+///
+/// # Arguments
+///
+/// * `graph` - The plan, built
+/// * `i` - The node to queue
+/// * `plan` - The plan's full name, which the queue names its nodes in
+/// * `alone` - The edit that queues it alone
+/// * `queued` - The nodes queued now
+pub fn queuing_with_needs(
+    graph: &Graph,
+    i: usize,
+    plan: &PlanName,
+    alone: QueueEdit,
+    queued: &HashSet<NodeName>,
+) -> Queuing {
+    // where it goes, which only an edit that queues it has
+    let Some(at) = alone.place().cloned() else {
+        return Queuing::Now(alone);
+    };
+    // at the bottom every entry is ahead of it, and at the top none is
+    let last = at == Place::Bottom;
+    // a node held by the queue, itself or through a group queued whole
+    let held = |m: usize| {
+        plan.node(graph.node(m).id.clone())
+            .is_ok_and(|name| queued.contains(&name))
+    };
+    let ahead = |m: usize| last && (held(m) || graph.ancestors(m).into_iter().any(&held));
+    // its needs not done or queued ahead of it, in plan order
+    let found = needs_to_queue(graph, i, ahead);
+    if found.is_empty() {
+        return Queuing::Now(alone);
+    }
+    // each named in full, with its title
+    let needs: Vec<(NodeName, String)> = found
+        .into_iter()
+        .filter_map(|m| {
+            let need = graph.node(m);
+            plan.node(need.id.clone())
+                .ok()
+                .map(|name| (name, need.title.clone()))
+        })
+        .collect();
+    // Yes queues the needs, then what the node is queued as, in one edit
+    let nodes = needs
+        .iter()
+        .map(|(name, _)| name.clone())
+        .chain(alone.nodes().iter().cloned())
+        .collect();
+    Queuing::Ask(Box::new(Asking {
+        node: graph.node(i).id.clone(),
+        group: graph.is_group(i),
+        needs,
+        with: QueueEdit::AddAll { nodes, at },
+        alone,
+    }))
+}
+
+/// The question queuing a node asks when its needs aren't done or queued ahead of it: queue them
+/// ahead of it too, queue it alone, or cancel (C132)
+///
+/// The node menu and the sidebar both ask it through the plan's [`Queue`], so it stays once the
+/// menu that asked it closes.
+#[component]
+pub fn QueueQuestion() -> Element {
+    let queue = use_context::<Queue>();
+    // nothing asked, nothing shown
+    let Some(asked) = queue.asking.read().clone() else {
+        return rsx! {};
+    };
+    let Asking {
+        node,
+        group,
+        needs,
+        with,
+        alone,
+    } = asked;
+    // a group's members wait on its needs, and No queues them alone
+    let (waits, just) = match group {
+        true => (
+            "Its members wait on these, which aren't done or queued ahead of them:",
+            "Just its members".to_string(),
+        ),
+        false => (
+            "It waits on these, which aren't done or queued ahead of it:",
+            format!("Just {node}"),
+        ),
+    };
+    rsx! {
+        div {
+            class: "reef-app-question-backdrop",
+            onpointerdown: move |event| {
+                // a press outside the question cancels it, and reaches nothing under it
+                event.prevent_default();
+                event.stop_propagation();
+                queue.answer(None);
+            },
+            oncontextmenu: move |event| {
+                // and so does a right-click, which opens no menu
+                event.prevent_default();
+                queue.answer(None);
+            },
+        }
+        div {
+            class: "reef-app-question",
+            role: "dialog",
+            "aria-modal": "true",
+            "aria-label": "Queue {node}'s needs too?",
+            "data-node": "{node}",
+            onmounted: move |event| {
+                // its first answer takes the keyboard's focus
+                if let Some(first) = dom::mounted(&event.data()).and_then(|el| dom::query(&el, "button")) {
+                    dom::focus(&first);
+                }
+            },
+            onkeydown: move |event| {
+                // the canvas's own keys stay out of it, and Escape cancels it
+                event.stop_propagation();
+                if event.key() == Key::Escape {
+                    event.prevent_default();
+                    queue.answer(None);
+                }
+            },
+            h2 { class: "reef-app-question-head", "Queue {node}'s needs too?" }
+            p { class: "reef-app-question-text", "{waits}" }
+            ol { class: "reef-app-question-needs",
+                for (name , title) in needs {
+                    li { key: "{name}", "data-node": "{name}",
+                        code { class: "reef-app-question-id", "{name.id}" }
+                        if !title.is_empty() {
+                            span { class: "reef-app-question-title", "{title}" }
+                        }
+                    }
+                }
+            }
+            div { class: "reef-actions reef-app-question-answers",
+                button {
+                    class: "reef-button",
+                    "data-act": "queue-with-needs",
+                    title: "Queue each of them ahead of {node}, in plan order",
+                    onclick: move |_| queue.answer(Some(with.clone())),
+                    "Queue them too"
+                }
+                button {
+                    class: "reef-button",
+                    "data-act": "queue-alone",
+                    title: "Queue {node} as it is queued now, without them",
+                    onclick: move |_| queue.answer(Some(alone.clone())),
+                    "{just}"
+                }
+                button {
+                    class: "reef-button",
+                    "data-act": "queue-cancel",
+                    title: "Queue nothing",
+                    onclick: move |_| queue.answer(None),
+                    "Cancel"
+                }
+            }
+        }
+    }
 }
 
 /// What a Queue first or Queue last button says on hover: what it does, or why it does nothing
@@ -175,10 +449,19 @@ pub fn use_queue(project: ReadSignal<String>, plan: ReadSignal<String>) -> Queue
         calls::queue(project(), plan()).await
     });
     let problem = use_signal(|| None::<String>);
+    // a question asked of one plan's queue is put away when the route names another
+    let mut asking = use_signal(|| None::<Asking>);
+    use_effect(move || {
+        let _ = plan();
+        if asking.peek().is_some() {
+            asking.set(None);
+        }
+    });
     use_context_provider(|| Queue {
         project,
         listing,
         problem,
+        asking,
     })
 }
 
@@ -464,9 +747,10 @@ fn details(node: &NodeName, state: &EntryState) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drag, queuing};
+    use super::{Asking, Drag, Queuing, queuing, queuing_with_needs};
     use reef_api::{Place, QueueEdit};
     use reef_model::{Graph, Node, NodeName, PlanName, Status};
+    use std::collections::HashSet;
 
     /// A drag of an entry from one place to another
     ///
@@ -568,5 +852,104 @@ mod tests {
         );
         // and a group with nothing left to do queues nothing
         assert_eq!(queuing(&graph, at("E"), &plan, Place::Top), None);
+    }
+
+    /// A node whose needs aren't done or queued ahead of where it goes asks about them, and one
+    /// whose needs are is queued at once
+    #[test]
+    fn a_nodes_needs_are_asked_about() {
+        // needs in turn, a done need, a group need with a done member, and a group queued whole
+        let node = |id: &str, parent: Option<&str>, needs: &[&str], status: Option<Status>| Node {
+            id: id.into(),
+            title: format!("{id} Some work"),
+            parent: parent.map(Into::into),
+            needs: needs.iter().map(|n| n.to_string()).collect(),
+            status,
+            ..Node::default()
+        };
+        let (graph, problems) = Graph::build(vec![
+            node("R1", None, &[], None),
+            node("R2", None, &[], Some(Status::Done)),
+            node("R3", None, &["R1", "R2"], None),
+            node("RG", None, &[], None),
+            node("RG1", Some("RG"), &["R3"], None),
+            node("RG2", Some("RG"), &[], Some(Status::Done)),
+            node("R4", None, &["RG"], None),
+            node("R6", None, &["R2"], None),
+            node("QG", None, &[], None),
+            node("q1", Some("QG"), &[], None),
+            node("R7", None, &["q1"], None),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let plan = PlanName::new("p", "a").unwrap();
+        let named = |n: &str| -> NodeName { plan.node(n).unwrap() };
+        let queued =
+            |ids: &[&str]| -> HashSet<NodeName> { ids.iter().map(|id| named(id)).collect() };
+        let alone = |id: &str, at: Place| QueueEdit::Add {
+            node: named(id),
+            at,
+        };
+        // what queuing a node at an end does, with some nodes queued already
+        let asks = |id: &str, at: Place, held: &[&str]| {
+            let i = graph.index_of(id).unwrap();
+            queuing_with_needs(&graph, i, &plan, alone(id, at), &queued(held))
+        };
+        // R6's need is done, so it is queued at once
+        assert_eq!(
+            asks("R6", Place::Bottom, &[]),
+            Queuing::Now(alone("R6", Place::Bottom))
+        );
+        // R4's needs in turn are asked about, RG as its member not done, and Yes queues them first
+        let needs = |ids: &[&str]| -> Vec<(NodeName, String)> {
+            ids.iter()
+                .map(|id| (named(id), format!("{id} Some work")))
+                .collect()
+        };
+        assert_eq!(
+            asks("R4", Place::Bottom, &[]),
+            Queuing::Ask(Box::new(Asking {
+                node: "R4".into(),
+                group: false,
+                needs: needs(&["R1", "R3", "RG1"]),
+                with: QueueEdit::AddAll {
+                    nodes: ["R1", "R3", "RG1", "R4"]
+                        .iter()
+                        .map(|id| named(id))
+                        .collect(),
+                    at: Place::Bottom
+                },
+                alone: alone("R4", Place::Bottom),
+            }))
+        );
+        // queued last, R3 queued already is ahead of it, so neither it nor R1 below it is asked
+        let Queuing::Ask(asked) = asks("R4", Place::Bottom, &["R3"]) else {
+            panic!("R4 should ask about RG1");
+        };
+        assert_eq!(asked.needs, needs(&["RG1"]));
+        // and with RG1 queued too, it is queued at once
+        assert_eq!(
+            asks("R4", Place::Bottom, &["R3", "RG1"]),
+            Queuing::Now(alone("R4", Place::Bottom))
+        );
+        // queued first, those queued already would be after it, so all are asked and moved ahead
+        let Queuing::Ask(asked) = asks("R4", Place::Top, &["R3", "RG1"]) else {
+            panic!("R4 should ask about its needs queued after the top");
+        };
+        assert_eq!(asked.needs, needs(&["R1", "R3", "RG1"]));
+        assert_eq!(
+            asked.with,
+            QueueEdit::AddAll {
+                nodes: ["R1", "R3", "RG1", "R4"]
+                    .iter()
+                    .map(|id| named(id))
+                    .collect(),
+                at: Place::Top
+            }
+        );
+        // a need whose group is queued whole is held by the group's entry
+        assert_eq!(
+            asks("R7", Place::Bottom, &["QG"]),
+            Queuing::Now(alone("R7", Place::Bottom))
+        );
     }
 }

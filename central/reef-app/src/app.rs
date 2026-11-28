@@ -8,7 +8,7 @@ use crate::docs::DocsPage;
 use crate::explorer::Explorer;
 use crate::live::use_changes;
 use crate::panes::{PaneSwitch, use_panes};
-use crate::queue::{QueuePanel, use_queue};
+use crate::queue::{QueuePanel, QueueQuestion, use_queue};
 use crate::session::{SessionPanel, SessionsButton, use_runners};
 use crate::sign_in::{CallFailed, SignedInAs};
 use dioxus::prelude::*;
@@ -246,7 +246,15 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-menu-chips .reef-button:disabled { cursor: default; }
 .reef-app-menu-chips + .reef-app-menu-items { border-top: 1px solid var(--line); }
 .reef-app-menu-problem { margin: 4px 10px; font-size: 0.8rem; overflow-wrap: anywhere; }
-.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-user, .reef-app-account, .reef-app-picker { --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
+.reef-app-question-backdrop { position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, 0.25); }
+.reef-app-question { position: fixed; z-index: 30; top: 18vh; left: 50%; transform: translateX(-50%); width: 380px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 0.8rem 1rem; font-size: 0.85rem; color: var(--fg); background: var(--theme-popup-bg, var(--bg)); border: 1px solid var(--theme-popup-border, var(--reef-border)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.3); }
+.reef-app-question-head { margin: 0 0 0.4rem; font-size: 1rem; }
+.reef-app-question-text { margin: 0 0 0.4rem; color: var(--muted); }
+.reef-app-question-needs { margin: 0 0 0.7rem; padding-left: 1.4rem; max-height: 40vh; overflow-y: auto; }
+.reef-app-question-needs li { margin: 0.15rem 0; }
+.reef-app-question-id { margin-right: 0.4rem; overflow-wrap: anywhere; }
+.reef-app-question-answers { justify-content: flex-end; flex-wrap: wrap; }
+.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question { --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
 .reef-app-sessions-toggle { margin-left: auto; }
 .reef-app-waiting { margin-left: 0.35rem; font-size: 0.75rem; color: var(--links); }
 .reef-app-sessions-toggle.some .reef-app-waiting { font-weight: 600; }
@@ -682,6 +690,8 @@ pub fn PlanPage(
             }
             div { class: "reef-app-stage",
                 QueuePanel { project, plan }
+                // what queuing a node asks about its needs, over the whole page (C132)
+                QueueQuestion {}
                 // a key holds only on a block's first node, so the canvas is one of its own
                 {
                     rsx! {

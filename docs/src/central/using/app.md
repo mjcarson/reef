@@ -48,7 +48,11 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   either end of the plan's queue, or move it there, and **Off the queue** takes a queued node
   off. A group is queued as its members: each that isn't done, a group inside it as its own,
   in plan order, so you can move or take off each on its own. `reef queue add` of a group
-  still queues the group, which stands for its members. **Status** sets a node's to do, in progress, blocked or done, as `reef status` does; a
+  still queues the group, which stands for its members. If what you queue waits on needs that
+  aren't done or queued ahead of it, the app first asks whether to queue them too, naming
+  each: **Queue them too** puts them ahead of it in plan order, so next takes them first,
+  **Just** it queues it alone, and **Cancel** queues nothing. At the top nothing is ahead of
+  it, so a need queued further down is offered and moved up. **Status** sets a node's to do, in progress, blocked or done, as `reef status` does; a
   group has none, since its status is its members'. **Open** shows the node's panel at any of
   its tabs, and **Copy id** copies its id. Escape, or a click anywhere outside it, closes the
   menu.

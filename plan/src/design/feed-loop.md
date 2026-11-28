@@ -374,7 +374,9 @@ Plan mode blocks Bash, so while Claude plans it can't run the CLI.
   instead, each not done an entry of its own ([C131](../milestones/m15.md)); `reef queue add` of a group
   still queues the group.
 - **A waiting entry says why.** An entry queued ahead of its needs is skipped, and both
-  `reef queue ls` and next_task name the needs it waits on.
+  `reef queue ls` and next_task name the needs it waits on. Queuing a node from the app whose
+  needs aren't done or queued ahead of it offers to queue them ahead of it, in plan order
+  ([C132](../milestones/m15.md)).
 - **When the queue runs out**, next falls back to ready work in plan order. A loop can be told to
   stop instead.
 - **Done and missing entries stay until taken off.** next passes over an entry that is done or

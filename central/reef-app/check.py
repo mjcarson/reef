@@ -3427,6 +3427,132 @@ def c131_a_group_is_queued_as_its_members(page):
           seen)
 
 
+# a plan whose nodes wait on needs in turn, a done one, and a group with a done member, for C132
+NEEDS = [
+    node_yaml("R2", "R2 Done already", "status: done\n"),
+    node_yaml("R0", "R0 Beside it", "needs: [R2]\n"),
+    node_yaml("R1", "R1 The ground"),
+    node_yaml("R3", "R3 On the ground", "needs: [R1, R2]\n"),
+    """id: RG
+title: "RG The walls"
+description:
+  why: "The walls are loose."
+  what: "The walls stand."
+nodes:
+  - id: RG1
+    title: "RG1 A wall"
+    needs: [R3]
+    description:
+      why: "It is missing."
+      what: "It is there."
+  - id: RG2
+    title: "RG2 Done already"
+    status: done
+    description:
+      why: "It was missing."
+      what: "It is there."
+""",
+    node_yaml("R4", "R4 The roof", "needs: [RG]\n"),
+]
+
+
+def c132_a_nodes_needs_are_queued_with_it(page):
+    """C132: queuing a node whose needs aren't done or queued ahead of it asks whether to queue them, naming each in
+    plan order. Yes queues each ahead of it, and `reef next` takes the first; no queues it alone; cancel queues nothing;
+    and a node whose needs are all done is queued without asking, from the node menu and the sidebar alike."""
+    reef("plan", "new", "needs")
+    for yaml in NEEDS:
+        put("needs", yaml)
+    full = lambda *ids: [f"check/needs/{i}" for i in ids]
+    # the plan's entries in the project's queue, as `reef queue ls --all` lists them
+    listed = lambda: [line.split()[1] for line in reef("queue", "ls", "--all").splitlines()
+                      if line[:1].isdigit() and line.split()[1].startswith("check/needs/")]
+    page.goto(URL + "/plans/check/needs")
+    wait_drawn(page)
+    # the queue read, and empty, before anything is queued
+    page.wait_for_selector(".reef-app-queue-empty")
+    page.click(PLAN_VIEW + " button[data-act=expand]")
+    page.wait_for_timeout(300)
+    box = lambda title: page.locator(PLAN_VIEW + " .reef-viewport .reef-node", has_text=title).first
+    order_is = lambda nodes: page.wait_for_function(
+        "nodes => JSON.stringify([...document.querySelectorAll('.reef-app-queue-entry')].map(e => e.dataset.node))"
+        " === JSON.stringify(nodes)", arg=nodes, timeout=10000)
+    question = ".reef-app-question"
+    asked = lambda: page.eval_on_selector_all(question + " .reef-app-question-needs li",
+                                              "ls => ls.map(l => l.dataset.node)")
+    answered = lambda: page.wait_for_function("() => !document.querySelector('.reef-app-question')", timeout=10000)
+    seen = {}
+    # R4 queued last from its menu asks about R1, R3 and RG1, in plan order, and the question outlives the menu
+    menu_on(page, box("R4 The roof"))
+    page.click(".reef-app-menu [data-act=menu-queue-bottom]")
+    page.wait_for_selector(question, timeout=5000)
+    menu_gone(page)
+    seen["asked"] = (page.get_attribute(question, "data-node"), asked(),
+                     page.inner_text(question + " .reef-app-question-head"),
+                     page.evaluate("() => document.activeElement?.dataset.act"))
+    page.screenshot(path=str(SHOTS / "reef-app-queue-needs.png"))
+    # cancelling queues nothing
+    page.click(question + " [data-act=queue-cancel]")
+    answered()
+    page.wait_for_timeout(500)
+    seen["cancelled"] = (panel_order(page), listed())
+    # asked again, yes queues them ahead of it in plan order, and next takes the first of them
+    menu_on(page, box("R4 The roof"))
+    page.click(".reef-app-menu [data-act=menu-queue-bottom]")
+    page.wait_for_selector(question, timeout=5000)
+    page.click(question + " [data-act=queue-with-needs]")
+    answered()
+    yes = full("R1", "R3", "RG1", "R4")
+    order_is(yes)
+    seen["yes"] = (panel_order(page), listed())
+    report = reef("next", "--plan", "needs").splitlines()
+    seen["next"] = next((report[k + 1].split()[0] for k, line in enumerate(report)
+                         if line.startswith("Ready to start") and k + 1 < len(report)), None)
+    # R0's need is done, so its sidebar queues it last without asking
+    menu_on(page, box("R0 Beside it"))
+    page.click(".reef-app-menu [data-act=menu-tab][data-tab=details]")
+    page.wait_for_selector(".reef-side [data-act=queue-bottom]", timeout=5000)
+    page.click(".reef-side [data-act=queue-bottom]")
+    without = full("R1", "R3", "RG1", "R4", "R0")
+    order_is(without)
+    seen["without asking"] = (page.locator(question).count(), panel_order(page), listed())
+    page.click(".reef-side .reef-close")
+    # queued first, its needs would sit after it, so it asks again, and no puts it alone at the top
+    menu_on(page, box("R4 The roof"))
+    page.click(".reef-app-menu [data-act=menu-queue-top]")
+    page.wait_for_selector(question, timeout=5000)
+    seen["asked at the top"] = asked()
+    page.click(question + " [data-act=queue-alone]")
+    answered()
+    alone = full("R4", "R1", "R3", "RG1", "R0")
+    order_is(alone)
+    seen["no"] = (panel_order(page), listed())
+    # its sidebar asks alike: queued first again, yes moves its needs ahead of it
+    menu_on(page, box("R4 The roof"))
+    page.click(".reef-app-menu [data-act=menu-tab][data-tab=details]")
+    page.wait_for_selector(".reef-side [data-act=queue-top]", timeout=5000)
+    page.click(".reef-side [data-act=queue-top]")
+    page.wait_for_selector(question, timeout=5000)
+    seen["sidebar asked"] = asked()
+    page.click(question + " [data-act=queue-with-needs]")
+    answered()
+    moved = full("R1", "R3", "RG1", "R4", "R0")
+    order_is(moved)
+    seen["sidebar yes"] = (panel_order(page), listed())
+    page.click(".reef-side .reef-close")
+    # its entries taken off again, so no later check sees them
+    reef("queue", "rm", *moved)
+    needs = full("R1", "R3", "RG1")
+    check("C132 queuing a node asks about its needs not done or queued ahead of it, yes queues them ahead in plan order,"
+          " no queues it alone, and one whose needs are done is queued without asking",
+          seen["asked"] == ("R4", needs, "Queue R4's needs too?", "queue-with-needs")
+          and seen["cancelled"] == ([], []) and seen["yes"] == (yes, yes) and seen["next"] == "R1"
+          and seen["without asking"] == (0, without, without)
+          and seen["asked at the top"] == needs and seen["no"] == (alone, alone)
+          and seen["sidebar asked"] == needs and seen["sidebar yes"] == (moved, moved),
+          seen)
+
+
 def c87_http_lands_on_https(page):
     """C87: a server that names no certificate serves reef's own, made under its `certs`, over HTTPS and HTTP/2, and
     a page asked for over http:// lands there, its path kept."""
@@ -4189,6 +4315,7 @@ def main():
                 c88_history_pages_back,
                 c90_the_timeline_says_what_happened,
                 c131_a_group_is_queued_as_its_members,
+                c132_a_nodes_needs_are_queued_with_it,
             ]
             for step in checks:
                 # every check, or those `--only` names

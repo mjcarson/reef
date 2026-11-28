@@ -275,6 +275,18 @@ selecting it first: queue it, set its status, open its sidebar at a tab, or copy
   history entry and one `queue-changed`, so the panel redraws once. A member queued already
   moves among them. A group with every member done greys both out, and Off the queue shows for
   a group only where the group itself was queued.
+- **Its needs offered with it** ([C132](../milestones/m15.md)). Queue first or last on a node that waits
+  on needs not done or queued ahead of it asks whether to queue them too, naming each in plan
+  order. The needs are those of what it is queued as, its groups' included, then theirs in
+  turn, down to the first done or queued ahead of it, a group need as its members not done, as
+  C131 queues a group. In progress counts as not done, and a group's optional members are
+  queued with the rest. Queued last, every entry queued already is ahead of it, a need in a
+  group queued whole included; queued first, none is, so a need queued further down is offered
+  and moved up. Yes sends one `AddAll` of the needs then the node, No the edit it would have
+  sent alone, and Cancel, Escape or a press outside sends nothing. A node with nothing to ask
+  about is queued at once. The question sits over the plan's page rather than in the menu, so
+  it outlives the menu that asked it, and the sidebar asks alike. The needs are found when the
+  button is pressed, so drawing the sidebar never walks the plan.
 - **Status written as `reef status` writes it.** The app's server reads the node, sets its
   status and puts it back over the version it read, checked as any put is. A group's status is
   its members', so a group's menu offers none.
