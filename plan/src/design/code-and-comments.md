@@ -447,3 +447,11 @@ repo being tested doesn't change, and its tests run as they always did where ree
 - **cargo's runner is not the way in.** `CARGO_TARGET_<triple>_RUNNER` would catch a plain
   `cargo test`, but it sees one binary at a time, so no total, and never the build or the doc
   tests; it wraps `cargo run` too, and clashes with a project's own runner.
+- **nextest's runs are one binary.** `reef test --nextest` runs `cargo nextest run`, which runs
+  every binary's tests at once, a process each, and says only the run's total, in
+  `Starting N tests across M binaries`. So the run reports one binary of that total, and the
+  ETA's last time and rate are the whole run's, as they should be for tests that run side by
+  side. Each test's result and time is its last try's status line (`PASS`, `FAIL`,
+  `TRY 2 PASS`, …), and a failure's output is the `stdout` and `stderr` blocks nextest shows
+  under it. Through a pty, nextest's progress display ends its lines by padding them to the
+  terminal's width, not with a newline, so its output is split where a terminal would wrap it.

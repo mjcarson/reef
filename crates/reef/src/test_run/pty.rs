@@ -91,6 +91,12 @@ fn terminal_size() -> Winsize {
     rustix::termios::tcgetwinsize(std::io::stdout()).unwrap_or(FALLBACK)
 }
 
+/// How many columns a pty has, as the terminal `reef test` writes to has, where a line drawn
+/// past them wraps
+pub fn width() -> usize {
+    usize::from(terminal_size().ws_col)
+}
+
 #[cfg(test)]
 mod tests {
     use super::Pty;

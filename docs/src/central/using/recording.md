@@ -24,6 +24,10 @@
     binary's counts and each failure's output.
   - **Telling central reef is best-effort.** Where the checkout is no registered project's, or
     the server doesn't answer, `reef test` says so once and the tests run as they would have.
+  - **With nextest, `reef test --nextest [ARGS]`** runs `cargo nextest run [ARGS]`. The run is
+    told as one binary of the total nextest starts, since nextest runs every binary's tests at
+    once. Each test's last try is its result, and each failure is told with its `stdout` and
+    `stderr`.
   - **Claude runs it too,** as the skill and each node's finishing steps say, with no prompt,
     since `reef claude install` allows it.
 - **Comments are threads** on a revision's lines, or on the node:

@@ -1,0 +1,74 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID ab8e6971-a187-4210-8813-8ff15334e588 with nextest profile: default
+    Starting 3 tests across 2 binaries (4 tests skipped)
+        PASS [   0.002s] (1/3) fixture tests::adds
+  TRY 1 FAIL [   0.002s] (───) fixture tests::prints_then_fails
+  stdout ───
+
+    running 1 test
+    about to fail
+    test tests::prints_then_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::prints_then_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::prints_then_fails' (3677536) panicked at src/lib.rs:30:9:
+    assertion `left == right` failed: one and one
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 1 FAIL [   0.002s] (───) fixture tests::flaky
+  stdout ───
+
+    running 1 test
+    test tests::flaky ... FAILED
+
+    failures:
+
+    failures:
+        tests::flaky
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::flaky' (3677538) panicked at src/lib.rs:43:13:
+    flaked
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 PASS [   0.002s] (2/3) fixture tests::flaky
+  TRY 2 FAIL [   0.002s] (3/3) fixture tests::prints_then_fails
+  stdout ───
+
+    running 1 test
+    about to fail
+    test tests::prints_then_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::prints_then_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::prints_then_fails' (3677542) panicked at src/lib.rs:30:9:
+    assertion `left == right` failed: one and one
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.006s] 3 tests run: 2 passed (1 flaky), 1 failed, 4 skipped
+   FLAKY 2/2 [   0.002s] (2/3) fixture tests::flaky
+  TRY 2 FAIL [   0.002s] (3/3) fixture tests::prints_then_fails
+error: test run failed

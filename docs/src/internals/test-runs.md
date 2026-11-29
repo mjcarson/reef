@@ -61,8 +61,10 @@ output as it comes.
   terminal, cargo writes both its streams to one pty, sized as the terminal and resized with it,
   output processing off so its bytes pass as written. Elsewhere, as under a tool, each stream has
   a pipe, and goes to `reef test`'s own. cargo keeps the terminal's standard input and process
-  group, so Ctrl-C reaches it as ever, and `reef test` passes on any interrupt, terminate or
-  hangup it gets.
+  group, so Ctrl-C reaches it as ever. `reef test` passes on any interrupt, terminate or hangup
+  it gets, but for an interrupt while it runs in its terminal's foreground group: the terminal
+  sent cargo that Ctrl-C too, and a second would have nextest kill its tests at once rather
+  than let them end.
 - **What is read.** cargo's `Running <target> (<path>)`, matched to a built binary by its
   executable's file name, and `Doc-tests <crate>`; libtest's `running N tests`, each
   `test <name> ... ok|FAILED|ignored`, the `---- <name> stdout ----` blocks under `failures:`,
@@ -85,3 +87,39 @@ output as it comes.
   allow rules, after the user's own, so a session runs it with no prompt. The skill says to run
   the tests with it wherever `cargo test` would run, and next_task's first finishing step says
   it again, since the session that does a plan may have only the plan to go on.
+
+### With nextest: `reef test --nextest`
+
+`reef test --nextest [ARGS]` (`crates/reef/src/test_run/nextest.rs`) runs
+`cargo nextest run [ARGS]` as typed, its `--nextest` first, before or after a `+toolchain`. It is
+run the same way, through a pty or pipes, with the same reports and exit code. Only the reading
+differs.
+
+- **Nothing is built or listed first.** nextest prints `Starting N tests across M binaries`
+  before any test runs, and the run is building until it does. nextest runs no doc tests, so
+  none are guessed.
+- **The run is one binary,** package `nextest`, target `all binaries`, of the N tests nextest
+  starts. nextest runs every binary's tests at once and never says how many each holds. One
+  binary keeps the total right from the start, and keeps the ETA, which counts binaries as
+  running one after another, right too: its last time less its time so far, or its rate.
+- **Each test's last try is its result,** from its status line,
+  `[TRY n] WORD [ d.ddds] [(i/N)] <binary-id> <test>`. `PASS` and `LEAK` pass. `FAIL`,
+  `LEAK-FAIL`, `TIMEOUT`, `ABORT` and any `SIG…` fail. `SKIP`, `SLOW` and the rest end nothing,
+  since skipped tests aren't among the N. A test retried counts once, by its last try. A failure
+  is named `<binary-id> <test>`, such as `fixture::more more_one`.
+- **A failure's output is the blocks nextest shows under it,** `stdout ───` and `stderr ───`
+  with their headers, their shared indent taken out. A block ends at the next line of nextest's
+  own: a status line, a rule, its progress display, `Cancelling`, or its summary. A plain `FAIL`
+  is told when its output ends. A `TRY n FAIL` is held until its test tries again or the run
+  ends, so a failure is never told that a later try passed.
+- **The summary has the last word:** `R[/N] tests run: X passed` sets X passed and R − X
+  failed. The binary is done if every test it started ended, else not run, as one fail-fast
+  cancelled is. The status lines it lists after it are left out.
+- **Only standard error is read,** where nextest writes everything of its own. Standard output
+  carries only what a test prints with `--no-capture`, whose failures have no output.
+- **Through a pty, lines end where a terminal wraps them.** nextest's progress display pads
+  each line it draws to the terminal's width, rather than ending it with a newline, and moves
+  the cursor up to draw itself again. So a pty's output is split as a terminal shows it, at the
+  pty's width (`Rows`). A line ends at a newline, at a cursor moved to another row, or at a wrap
+  from a row its padding filled. A row its text filled to the edge, as a long test name does,
+  goes on into the next.

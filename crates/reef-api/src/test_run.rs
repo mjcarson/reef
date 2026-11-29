@@ -94,12 +94,14 @@ pub enum BinaryState {
     NotRun,
 }
 
-/// One test binary of a run: a crate's unit tests, an integration test, or its doc tests
+/// One test binary of a run: a crate's unit tests, an integration test, or its doc tests, or
+/// for a run of nextest, which runs every binary's tests at once, the whole run
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Binary {
-    /// The package it tests, as cargo names it
+    /// The package it tests, as cargo names it, or `nextest` for a run of nextest
     pub package: String,
-    /// What cargo runs it as, such as `unittests src/lib.rs`, `tests/scan.rs` or `doc-tests`
+    /// What cargo runs it as, such as `unittests src/lib.rs`, `tests/scan.rs` or `doc-tests`,
+    /// or `all binaries` for a run of nextest
     pub target: String,
     /// How many tests it holds
     pub total: u64,

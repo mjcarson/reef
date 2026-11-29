@@ -15,15 +15,22 @@
 //!   nothing answers, it says so once and the tests run as they would have.
 //! - **It exits with cargo's code,** or, where a signal ended cargo, ends by that signal too, so
 //!   a shell stops what it was running as it would have for cargo.
+//! - **`reef test --nextest` runs `cargo nextest run` instead,** as typed, with nothing built
+//!   first, read from nextest's own lines: the run is one binary of the total nextest says it
+//!   starts, since nextest runs every binary's tests at once ([`nextest`]).
 
 pub mod cargo;
 pub mod libtest;
+pub mod nextest;
 pub mod pty;
 pub mod report;
 
+use reef_api::test_run::{Binary, FailedTest, RunState};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
 use std::io::{IsTerminal, Write};
+use std::os::fd::AsFd;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
@@ -35,8 +42,9 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
-use cargo::{Args, Built, Manifests, Quieted};
-use libtest::{Ending, Lines, Stream, Tally, visible};
+use cargo::{Args, Built, Manifests, Quieted, Runner};
+use libtest::{Ending, Lines, Planned, Stream, Tally, visible};
+use nextest::Rows;
 use pty::Pty;
 use report::{Telling, elapsed_ms};
 
@@ -137,10 +145,105 @@ pub struct Tests {
     pub mode: Mode,
 }
 
+/// What reads a run's output: libtest's lines as `cargo test` runs them, or nextest's
+pub enum Reader {
+    /// A `cargo test` run, read from cargo's lines and libtest's
+    Libtest(Tally),
+    /// A `cargo nextest run`, read from nextest's lines
+    Nextest(nextest::Tally),
+}
+
+impl Reader {
+    /// The reader for a command line's run, building, its binaries not yet known
+    ///
+    /// # Arguments
+    ///
+    /// * `args` - The command line
+    pub fn new(args: &Args) -> Reader {
+        match args.runner {
+            Runner::Cargo => Reader::Libtest(Tally::new(args.quiet())),
+            Runner::Nextest => Reader::Nextest(nextest::Tally::default()),
+        }
+    }
+
+    /// Where the run stands
+    pub fn state(&self) -> RunState {
+        match self {
+            Reader::Libtest(tally) => tally.state(),
+            Reader::Nextest(tally) => tally.state(),
+        }
+    }
+
+    /// Its binaries as they stand
+    pub fn binaries(&self) -> Vec<Binary> {
+        match self {
+            Reader::Libtest(tally) => tally.binaries(),
+            Reader::Nextest(tally) => tally.binaries(),
+        }
+    }
+
+    /// Its failures so far, oldest first
+    pub fn failures(&self) -> &[FailedTest] {
+        match self {
+            Reader::Libtest(tally) => tally.failures(),
+            Reader::Nextest(tally) => tally.failures(),
+        }
+    }
+
+    /// Reads one line of the run's output
+    ///
+    /// # Arguments
+    ///
+    /// * `stream` - Where it came from
+    /// * `line` - The line, as a terminal shows it
+    /// * `at` - When it came, in milliseconds since the run started
+    pub fn line(&mut self, stream: Stream, line: &str, at: u64) {
+        match self {
+            Reader::Libtest(tally) => tally.line(stream, line, at),
+            Reader::Nextest(tally) => tally.line(stream, line, at),
+        }
+    }
+
+    /// Ends the run as the command ended
+    ///
+    /// # Arguments
+    ///
+    /// * `ending` - How it ended
+    /// * `at` - When, in milliseconds since the run started
+    pub fn end(&mut self, ending: Ending, at: u64) {
+        match self {
+            Reader::Libtest(tally) => tally.end(ending, at),
+            Reader::Nextest(tally) => tally.end(ending, at),
+        }
+    }
+
+    /// Takes the binaries the build made, which only `cargo test` builds first
+    ///
+    /// # Arguments
+    ///
+    /// * `planned` - The binaries
+    pub fn plan(&mut self, planned: Vec<Planned>) {
+        if let Reader::Libtest(tally) = self {
+            tally.plan(planned);
+        }
+    }
+
+    /// Guesses each package's doc tests from its last run, which only `cargo test` runs
+    ///
+    /// # Arguments
+    ///
+    /// * `guesses` - How many doc tests each package had in its last run, by package
+    pub fn guess_doc_tests(&mut self, guesses: HashMap<String, u64>) {
+        if let Reader::Libtest(tally) = self {
+            tally.guess_doc_tests(guesses);
+        }
+    }
+}
+
 /// What the tests and the reports beside them share: the run's tally, and their signals
 pub struct Shared {
     /// What the run's output has said
-    tally: Mutex<Tally>,
+    tally: Mutex<Reader>,
     /// Woken when the tally changes, for the reports
     news: Notify,
     /// What the reports have to say on standard error, once
@@ -151,7 +254,7 @@ pub struct Shared {
 
 impl Shared {
     /// The run's tally, locked
-    fn tally(&self) -> MutexGuard<'_, Tally> {
+    fn tally(&self) -> MutexGuard<'_, Reader> {
         // a tally a panic left half-changed is still the best word on the run
         self.tally
             .lock()
@@ -163,7 +266,7 @@ impl Shared {
     /// # Arguments
     ///
     /// * `change` - The change
-    fn change(&self, change: impl FnOnce(&mut Tally)) {
+    fn change(&self, change: impl FnOnce(&mut Reader)) {
         change(&mut self.tally());
         self.news.notify_one();
     }
@@ -220,7 +323,7 @@ pub async fn run<W: Write, E: Write>(tests: Tests, out: &mut W, err: &mut E) -> 
     let args = Args::parse(tests.args.clone());
     let started = Instant::now();
     let shared = Shared {
-        tally: Mutex::new(Tally::new(args.quiet())),
+        tally: Mutex::new(Reader::new(&args)),
         news: Notify::new(),
         notice: Mutex::new(None),
         noticed: Notify::new(),
@@ -267,7 +370,8 @@ async fn beside<T>(work: impl Future<Output = T>, reports: impl Future<Output = 
     done
 }
 
-/// The signals `reef test` takes while cargo runs, each passed on to cargo
+/// The signals `reef test` takes while cargo runs, each passed on to cargo but a Ctrl-C its
+/// terminal sent cargo too
 struct Signals {
     /// Ctrl-C, which a terminal sends cargo as well
     interrupt: Signal,
@@ -443,7 +547,12 @@ impl Cargo {
                     grace = Some(tokio::time::Instant::now() + GRACE);
                 },
                 () = tokio::time::sleep_until(until), if grace.is_some() => break,
-                _ = signals.interrupt.recv() => self.pass_on(rustix::process::Signal::INT, signals),
+                _ = signals.interrupt.recv() => match interrupts_reach_cargo() {
+                    // the terminal's Ctrl-C reached cargo too, and a second would have nextest
+                    // kill its tests at once rather than let them end
+                    true => signals.stopped = true,
+                    false => self.pass_on(rustix::process::Signal::INT, signals),
+                },
                 _ = signals.terminate.recv() => self.pass_on(rustix::process::Signal::TERM, signals),
                 _ = signals.hangup.recv() => self.pass_on(rustix::process::Signal::HUP, signals),
                 _ = signals.resize.recv() => {
@@ -482,6 +591,18 @@ impl Cargo {
             let _ = rustix::process::kill_process(pid, sent);
         }
     }
+}
+
+/// Whether a Ctrl-C at the terminal reaches cargo as it reaches `reef test`: where `reef test`
+/// runs in its terminal's foreground process group, which cargo shares, the terminal interrupts
+/// the whole group
+fn interrupts_reach_cargo() -> bool {
+    let group = rustix::process::getpgrp();
+    let (stdin, stdout, stderr) = (std::io::stdin(), std::io::stdout(), std::io::stderr());
+    // any of its streams' terminal, whose foreground group is its own
+    [stdin.as_fd(), stdout.as_fd(), stderr.as_fd()]
+        .into_iter()
+        .any(|fd| rustix::termios::tcgetpgrp(fd).is_ok_and(|foreground| foreground == group))
 }
 
 /// Reads cargo's pty, which the select only polls while it has one
@@ -604,12 +725,15 @@ async fn work<W: Write, E: Write>(
         Mode::Pipes => Wiring::Pipes,
     };
     let run = Cargo::spawn(&program, &tests.cwd, &args.run_args(), wiring)?;
+    // nextest's progress display ends a line by padding it to the pty's width, not a newline
+    let rows = (tests.mode == Mode::Pty && args.runner == Runner::Nextest).then(Rows::default);
     let mut shown = Shown {
         out,
         err,
         swap: (!finished.is_empty()).then(|| Quieted::run(finished)),
         through_pty: tests.mode == Mode::Pty,
         lines: [Lines::default(), Lines::default(), Lines::default()],
+        rows,
         shared,
         started,
     };
@@ -733,6 +857,8 @@ struct Shown<'a, W: Write, E: Write> {
     through_pty: bool,
     /// The lines of the pty, the standard output and the standard error
     lines: [Lines; 3],
+    /// The pty's lines as a terminal shows them, where one can end by wrapping, as nextest's do
+    rows: Option<Rows>,
     /// The run's tally
     shared: &'a Shared,
     /// When the run started
@@ -745,15 +871,15 @@ impl<W: Write, E: Write> Shown<'_, W, E> {
     /// # Arguments
     ///
     /// * `stream` - Where they came from
-    /// * `lines` - The lines, each as read
-    fn read(&self, stream: Stream, lines: Vec<Vec<u8>>) {
+    /// * `lines` - The lines, each as a terminal shows it
+    fn read(&self, stream: Stream, lines: Vec<String>) {
         if lines.is_empty() {
             return;
         }
         let at = elapsed_ms(self.started);
         self.shared.change(|tally| {
             for line in &lines {
-                tally.line(stream, &visible(line), at);
+                tally.line(stream, line, at);
             }
         });
     }
@@ -787,7 +913,15 @@ impl<W: Write, E: Write> Sink for Shown<'_, W, E> {
                 (2, Stream::Err)
             }
         };
-        let lines = self.lines[place].push(bytes);
+        // the pty's lines as the terminal draws them, where rows split them, else at newlines
+        let lines = match (&mut self.rows, source) {
+            (Some(rows), Source::Pty) => rows.push(bytes, pty::width()),
+            _ => self.lines[place]
+                .push(bytes)
+                .iter()
+                .map(|line| visible(line))
+                .collect(),
+        };
         self.read(stream, lines);
     }
 
@@ -810,9 +944,12 @@ impl<W: Write, E: Write> Sink for Shown<'_, W, E> {
                 false => write_all(self.err, &held),
             }
         }
+        if let Some(line) = self.rows.as_mut().and_then(Rows::finish) {
+            self.read(Stream::Both, vec![line]);
+        }
         for (place, stream) in [(0, Stream::Both), (1, Stream::Out), (2, Stream::Err)] {
             if let Some(line) = self.lines[place].finish() {
-                self.read(stream, vec![line]);
+                self.read(stream, vec![visible(&line)]);
             }
         }
     }

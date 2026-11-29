@@ -210,7 +210,7 @@ impl Cli {
     ///
     /// * `args` - The command line, the program's name first
     fn typed(mut self, args: &[OsString]) -> Cli {
-        if let Command::Test { args: parsed } = &mut self.command
+        if let Command::Test { args: parsed, .. } = &mut self.command
             && let Some(typed) = test_tail(args)
         {
             *parsed = typed;
@@ -333,8 +333,15 @@ pub enum Command {
     /// code. Each test binary's tests are counted before any runs, and the run is told on the
     /// node this worktree is on. Where no project is found or central reef doesn't answer, it
     /// says so once and the tests run as they would have. reef's own options go before `test`.
+    ///
+    /// `reef test --nextest [ARGS]` runs `cargo nextest run [ARGS]` instead, read from
+    /// nextest's own lines, the run told as one binary of the total nextest says it starts.
     Test {
-        /// cargo test's arguments, `--` and libtest's after it included
+        /// Run `cargo nextest run` rather than `cargo test`, read from nextest's own lines; it
+        /// goes first, before cargo's arguments
+        #[arg(long)]
+        nextest: bool,
+        /// cargo test's arguments, `--` and libtest's after it included, as typed
         #[arg(
             trailing_var_arg = true,
             allow_hyphen_values = true,
@@ -1422,7 +1429,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         return update::version(*json, out);
     }
     // nor can they stop the tests, which run whether or not central reef hears of them
-    if let Command::Test { args } = cli.command {
+    if let Command::Test { args, .. } = cli.command {
         let tests = crate::test_run::Tests {
             conf: cli.conf.map(|path| cwd.join(path)),
             credentials: cli.credentials.map(|path| cwd.join(path)),
@@ -4674,7 +4681,7 @@ mod tests {
     fn test_keeps_its_arguments_as_typed() {
         // the arguments after `test`, for the command parsed
         let typed = |line: &[&str]| match Cli::from_args(line).unwrap().command {
-            Command::Test { args } => args,
+            Command::Test { args, .. } => args,
             other => panic!("parsed as {other:?}"),
         };
         // a leading `--`, which clap alone would take
@@ -4690,11 +4697,17 @@ mod tests {
         // reef's own options before it
         let cli = Cli::from_args(["reef", "--conf", "c.toml", "test", "--workspace"]).unwrap();
         assert_eq!(cli.conf.as_deref(), Some(Path::new("c.toml")));
-        assert!(matches!(cli.command, Command::Test { args } if args == ["--workspace"]));
+        assert!(matches!(cli.command, Command::Test { args, .. } if args == ["--workspace"]));
         assert_eq!(
             typed(&["reef", "--credentials=k.toml", "test", "--", "a"]),
             ["--", "a"]
         );
+        // a leading `--nextest` is reef's flag, and stays among them, which say what runs
+        let cli = Cli::from_args(["reef", "test", "--nextest", "-p", "x"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Test { nextest: true, args } if args == ["--nextest", "-p", "x"]
+        ));
     }
 
     /// The first column is padded to its widest cell

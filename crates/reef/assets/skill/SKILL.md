@@ -200,7 +200,9 @@ If the work has no node, add one.
   cargo's, and tells central reef how far they have got on the node this checkout is on.
   `reef claude install` allows it, so it asks nothing where `cargo test` would. Where nothing
   answers, it says so once and the tests run as they would have. A plan names it for the tests
-  it runs, since the session that does the plan may have only the plan to go on.
+  it runs, since the session that does the plan may have only the plan to go on. Where the
+  project runs its tests with cargo-nextest, `reef test --nextest [ARGS]` runs
+  `cargo nextest run [ARGS]` the same way.
 - A decision that adds, moves or drops work changes the plan when the decision is made: add the
   node, change its `needs`, or ask the user to remove it.
 - Split a node when only part of it waits on something.

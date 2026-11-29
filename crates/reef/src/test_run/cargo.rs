@@ -10,6 +10,8 @@
 //! - **The build shows what cargo shows while it builds,** its own last lines left out, since
 //!   the run that follows says them again: `Executable`, and any errors. Its `Finished` is
 //!   shown in place of the run's own, which times a build that found everything built.
+//! - **A leading `--nextest` runs `cargo nextest run` instead,** as typed, with nothing built or
+//!   listed first, since nextest says how many tests it runs before it runs them.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -48,9 +50,24 @@ const UNLISTED: &[(&str, bool)] = &[
     ("--quiet", false),
 ];
 
+/// reef's own flag, first after `test`, that runs the tests with cargo-nextest
+pub const NEXTEST: &str = "--nextest";
+
+/// What runs the tests
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Runner {
+    /// `cargo test`, whose binaries libtest runs one after another
+    #[default]
+    Cargo,
+    /// `cargo nextest run`, which runs every binary's tests at once, a process each
+    Nextest,
+}
+
 /// A `cargo test` command line, split where cargo's arguments end and libtest's begin
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
+    /// What runs the tests: `cargo test`, or with a leading `--nextest`, `cargo nextest run`
+    pub runner: Runner,
     /// The toolchain a leading `+toolchain` names, which goes before `test`
     pub toolchain: Option<OsString>,
     /// cargo's own arguments, before any `--`
@@ -69,22 +86,40 @@ impl Args {
     /// # Examples
     ///
     /// ```
-    /// use reef::test_run::cargo::Args;
+    /// use reef::test_run::cargo::{Args, Runner};
     ///
     /// let args = Args::parse(["+nightly", "-p", "reef", "--", "--ignored"].map(Into::into).to_vec());
     /// assert_eq!(args.toolchain, Some("+nightly".into()));
     /// assert_eq!(args.libtest(), ["--ignored"]);
+    /// // a leading `--nextest` runs `cargo nextest run`, and is no argument of cargo's
+    /// let args = Args::parse(["--nextest", "-p", "reef"].map(Into::into).to_vec());
+    /// assert_eq!((args.runner, args.cargo.len()), (Runner::Nextest, 2));
     /// ```
     pub fn parse(typed: Vec<OsString>) -> Args {
         let mut typed = typed.into_iter().peekable();
-        // a toolchain comes first, as it does after `cargo`
-        let toolchain = typed.next_if(|arg| arg.to_string_lossy().starts_with('+'));
+        let mut runner = Runner::Cargo;
+        let mut toolchain = None;
+        // a toolchain comes first, as it does after `cargo`, and `--nextest` before or after it
+        loop {
+            if runner == Runner::Cargo && typed.next_if(|arg| arg == NEXTEST).is_some() {
+                runner = Runner::Nextest;
+                continue;
+            }
+            if toolchain.is_none() {
+                toolchain = typed.next_if(|arg| arg.to_string_lossy().starts_with('+'));
+                if toolchain.is_some() {
+                    continue;
+                }
+            }
+            break;
+        }
         // then cargo's arguments, up to the first `--`
         let mut cargo = Vec::new();
         while let Some(arg) = typed.next_if(|arg| arg != "--") {
             cargo.push(arg);
         }
         Args {
+            runner,
             toolchain,
             cargo,
             rest: typed.collect(),
@@ -96,7 +131,15 @@ impl Args {
         self.rest.get(1..).unwrap_or_default()
     }
 
-    /// The command as a run names it: cargo, its toolchain, `test`, then the arguments
+    /// cargo's subcommand that runs the tests: `test`, or nextest's `nextest run`
+    fn subcommand(&self) -> &'static [&'static str] {
+        match self.runner {
+            Runner::Cargo => &["test"],
+            Runner::Nextest => &["nextest", "run"],
+        }
+    }
+
+    /// The command as a run names it: cargo, its toolchain, its subcommand, then the arguments
     pub fn command(&self) -> Vec<String> {
         let mut command = vec!["cargo".to_string()];
         command.extend(
@@ -104,7 +147,7 @@ impl Args {
                 .iter()
                 .map(|arg| arg.to_string_lossy().into_owned()),
         );
-        command.push("test".to_string());
+        command.extend(self.subcommand().iter().map(|word| word.to_string()));
         command.extend(
             self.cargo
                 .iter()
@@ -114,10 +157,11 @@ impl Args {
         command
     }
 
-    /// The arguments cargo is run with for the tests: as typed, `test` after the toolchain
+    /// The arguments cargo is run with for the tests: as typed, its subcommand after the
+    /// toolchain
     pub fn run_args(&self) -> Vec<OsString> {
         let mut args: Vec<OsString> = self.toolchain.iter().cloned().collect();
-        args.push("test".into());
+        args.extend(self.subcommand().iter().map(OsString::from));
         args.extend(self.cargo.iter().chain(&self.rest).cloned());
         args
     }
@@ -150,14 +194,16 @@ impl Args {
     }
 
     /// Whether the binaries are built and listed first: not for a build alone, nor for doc
-    /// tests alone, which cargo won't build without running, nor where JSON is cargo's output
+    /// tests alone, which cargo won't build without running, nor where JSON is cargo's output,
+    /// nor for nextest, which says how many tests it runs before it runs them
     pub fn lists(&self) -> bool {
-        !self.has(&["--no-run", "--doc", "--message-format"])
+        self.runner == Runner::Cargo && !self.has(&["--no-run", "--doc", "--message-format"])
     }
 
-    /// Whether cargo runs doc tests: with `--doc`, or with no flag that picks targets
+    /// Whether cargo runs doc tests: with `--doc`, or with no flag that picks targets, and
+    /// never through nextest, which runs none
     pub fn runs_doc_tests(&self) -> bool {
-        self.has(&["--doc"]) || !self.has(TARGET_PICKS)
+        self.runner == Runner::Cargo && (self.has(&["--doc"]) || !self.has(TARGET_PICKS))
     }
 
     /// Whether cargo runs quietly, naming no binary as it runs it
@@ -758,7 +804,7 @@ fn escapes(bytes: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, Manifest, Manifests, Quieted, built, count_listed, plan};
+    use super::{Args, Manifest, Manifests, Quieted, Runner, built, count_listed, plan};
     use crate::test_run::libtest::visible;
     use std::ffi::OsString;
 
@@ -803,6 +849,38 @@ mod tests {
         // a bare `--` leaves libtest nothing
         assert!(args(&["--"]).libtest().is_empty());
         assert!(args(&[]).libtest().is_empty());
+    }
+
+    /// A leading `--nextest`, before or after a toolchain, runs `cargo nextest run` as typed,
+    /// with nothing built or listed first and no doc tests
+    #[test]
+    fn a_nextest_command_line_runs_cargo_nextest() {
+        let split = args(&["--nextest", "+nightly", "-p", "reef", "--", "scan"]);
+        assert_eq!(split.runner, Runner::Nextest);
+        assert_eq!(split.toolchain, Some("+nightly".into()));
+        assert_eq!(split.cargo, ["-p", "reef"]);
+        assert_eq!(
+            split.command(),
+            [
+                "cargo", "+nightly", "nextest", "run", "-p", "reef", "--", "scan"
+            ]
+        );
+        assert_eq!(
+            split.run_args(),
+            ["+nightly", "nextest", "run", "-p", "reef", "--", "scan"]
+        );
+        // the toolchain first reads the same
+        assert_eq!(
+            args(&["+nightly", "--nextest", "-p", "reef"]).runner,
+            Runner::Nextest
+        );
+        // nextest counts its own tests and runs no doc tests
+        assert!(!split.lists());
+        assert!(!split.runs_doc_tests());
+        // a `--nextest` later on is cargo's, as typed
+        let later = args(&["-p", "reef", "--nextest"]);
+        assert_eq!(later.runner, Runner::Cargo);
+        assert_eq!(later.cargo, ["-p", "reef", "--nextest"]);
     }
 
     /// Doc tests run unless a flag picks targets, the build is skipped where it can't list, and

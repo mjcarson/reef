@@ -1,0 +1,33 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 59057793-343f-44aa-95f7-e8d3962bd625 with nextest profile: default
+    Starting 6 tests across 2 binaries (2 tests skipped)
+        PASS [   0.002s] (1/6) fixture tests::adds
+        FAIL [   0.002s] (2/6) fixture tests::prints_then_fails
+  stdout ───
+
+    running 1 test
+    about to fail
+    test tests::prints_then_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::prints_then_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::prints_then_fails' (3678031) panicked at src/lib.rs:30:9:
+    assertion `left == right` failed: one and one
+      left: 2
+     right: 3
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure
+────────────
+     Summary [   0.004s] 2/6 tests run: 1 passed, 1 failed, 2 skipped
+        FAIL [   0.002s] (2/6) fixture tests::prints_then_fails
+warning: 4/6 tests were not run due to test failure (run with --no-fail-fast to run all tests, or run with --max-fail)
+error: test run failed

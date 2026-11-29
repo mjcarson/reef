@@ -144,10 +144,13 @@ async fn open(telling: &Telling<'_>, shared: &Shared, started: Instant) -> anyho
             .map(|record| record.node),
         Err(_) => None,
     };
-    // each package's doc tests in the command's last run, guessed to still be as many
+    // each package's doc tests in the command's last run, guessed to still be as many, where
+    // the run has doc tests to guess
     let command = telling.args.command();
-    let guesses = guesses(&client, &project, &command).await;
-    shared.tally().guess_doc_tests(guesses);
+    if telling.args.runs_doc_tests() {
+        let guesses = guesses(&client, &project, &command).await;
+        shared.tally().guess_doc_tests(guesses);
+    }
     // opened with whatever the run has found so far
     let mut open = OpenRun {
         id: runner_id(),

@@ -173,6 +173,38 @@ impl Tx {
         }
     }
 
+    /// What `reef test --nextest` is asked: `cargo nextest run` from the repo, building into the
+    /// case's target dir
+    ///
+    /// # Arguments
+    ///
+    /// * `mode` - How nextest's output reaches reef's
+    fn nextest(&self, mode: Mode) -> Tests {
+        let target = self.target.to_string_lossy().into_owned();
+        let args = ["--nextest", "--target-dir", target.as_str()]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        Tests {
+            conf: Some(self.conf.clone()),
+            credentials: Some(self.credentials.clone()),
+            cwd: self.ax.repo.clone(),
+            args,
+            mode,
+        }
+    }
+
+    /// One test run, read whole, each failure with its output
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The run's id
+    async fn run(&self, id: &str) -> anyhow::Result<TestRun> {
+        let (status, run) = self.ax.client.get(&paths::test_run(id)).await?;
+        anyhow::ensure!(status.is_success(), "reading run {id} answered {status}");
+        Ok(run)
+    }
+
     /// The project's test runs, newest first
     async fn runs(&self) -> anyhow::Result<Vec<TestRun>> {
         let (status, runs) = self
@@ -384,6 +416,56 @@ async fn with_nothing_answering_the_tests_run_and_exit_with_cargos_code() -> any
     );
     // nothing reached the twin
     assert!(tx.runs().await?.is_empty());
+    Ok(())
+}
+
+/// `reef test --nextest` runs `cargo nextest run` through a pty, told as one binary of the total
+/// nextest started before its tests ended, and a failure is told with what it printed, the run
+/// exiting with nextest's code
+#[tokio::test]
+#[ignore = "needs cargo-nextest: cargo install --locked cargo-nextest"]
+async fn nextest_runs_report_their_total_and_failures() -> anyhow::Result<()> {
+    let tx = Tx::new("nextest").await?;
+    // held while its two holding tests run, nextest's total known, its ignored test skipped
+    let tests = tx.nextest(Mode::Pty);
+    let running = |run: &TestRun| {
+        run.state == RunState::Running
+            && run
+                .binaries
+                .first()
+                .is_some_and(|binary| binary.state == BinaryState::Running)
+    };
+    let (held, ran, said) = tx.held(tests.clone(), running).await?;
+    ran.map_err(|error| anyhow::anyhow!("{error:#}: {said}"))?;
+    assert_eq!(held.command[..3], ["cargo", "nextest", "run"]);
+    assert_eq!(totals(&held), vec![("all binaries".to_string(), 5, false)]);
+    assert!(held.done() < 5, "{held:#?}");
+    // it passed, every test it started ended, with nextest's colours through the pty
+    let done = tx.runs().await?.remove(0);
+    assert_eq!(done.state, RunState::Passed);
+    assert_eq!((done.done(), done.passed()), (5, 5));
+    assert_eq!(done.binaries[0].state, BinaryState::Done);
+    assert!(said.contains("\x1b["), "no colour through the pty: {said}");
+    // a failing test fails it with nextest's 100, told with what it printed
+    std::fs::write(tx.ax.repo.join("fail"), "")?;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let ran = reef::test_run::run(tests, &mut out, &mut err).await;
+    let error = ran.expect_err("a failing test fails the run");
+    assert_eq!(
+        error.downcast_ref::<reef::Exit>(),
+        Some(&reef::Exit(100)),
+        "{error:#}"
+    );
+    let listed = tx.runs().await?.remove(0);
+    let failed = tx.run(&listed.id).await?;
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!((failed.passed(), failed.failed()), (4, 1));
+    assert_eq!(failed.failures.len(), 1);
+    assert_eq!(failed.failures[0].test, "fixture tests::fails_when_asked");
+    let output = &failed.failures[0].output;
+    assert!(output.contains("asked to fail?"), "{output}");
+    assert!(output.contains("panicked"), "{output}");
     Ok(())
 }
 
