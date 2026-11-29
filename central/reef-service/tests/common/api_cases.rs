@@ -5,6 +5,7 @@
 //! the reef-model types they are built on, as the CLI will. Its plan is `reef/central`, of a
 //! project registered for a fresh git repo.
 
+use reef_api::{ActivityPage, Edited};
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, Anchor, ApiError, CaptureShas, Captured, Change, Checked,
     Commented, EditLoop, ErrorCode, Fetched, FileDiff, FollowedThread, HistoryPage, Listing, Loop,
@@ -2296,6 +2297,80 @@ pub async fn a_bad_cursor_is_refused<B: Backend + 'static>(ax: Ax<B>) -> anyhow:
             "{route}"
         );
     }
+    Ok(())
+}
+
+/// A plan's activity is served a page of writes at a time, newest first, each with what it
+/// changed of each node, past a cursor a page named and no further than its limit, and a cursor
+/// no page named or a plan not listed is refused
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+pub async fn a_plans_activity_is_served<B: Backend + 'static>(ax: Ax<B>) -> anyhow::Result<()> {
+    // a plan never written answers no write
+    let activity = paths::plan_activity(&ax.plan);
+    let (status, empty): (_, ActivityPage) = ax.client.get(&activity).await?;
+    assert_eq!((status, empty), (StatusCode::OK, ActivityPage::default()));
+    // C1 and C2 added in one write, then C1 edited twice
+    let nodes = paths::nodes(&ax.plan);
+    let both = Puts::new(vec![
+        NodePut::new(work("C1", &[], 0), None),
+        NodePut::new(work("C2", &[], 1), None),
+    ]);
+    let (status, _): (_, Checked) = ax.client.post(&nodes, &both).await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut c1 = work("C1", &[], 0);
+    for read in [1, 2] {
+        c1.body = format!("# C1\n\nAs of {read}.\n");
+        let (status, _): (_, Checked) =
+            ax.client.post(&nodes, &one(c1.clone(), Some(read))).await?;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // two a page, the newest first, each naming the node and the version it left
+    let (status, first): (_, ActivityPage) = ax.client.get(&format!("{activity}?limit=2")).await?;
+    assert_eq!(status, StatusCode::OK);
+    let told = |page: &ActivityPage| -> Vec<Vec<(String, Option<u64>)>> {
+        page.writes
+            .iter()
+            .map(|wrote| {
+                wrote
+                    .nodes
+                    .iter()
+                    .map(|touched| (touched.name.clone(), touched.version))
+                    .collect()
+            })
+            .collect()
+    };
+    let c1_at = |version| vec![("C1".to_string(), Some(version))];
+    assert_eq!(told(&first), vec![c1_at(3), c1_at(2)]);
+    assert_eq!(first.writes[0].nodes[0].edits, vec![Edited::Body]);
+    // then, past its cursor, the write that added both, naming no cursor
+    let older = first.older.clone().expect("an older write is kept");
+    let next = format!("{}&limit=2", paths::history_page(&activity, Some(&older)));
+    let (status, last): (_, ActivityPage) = ax.client.get(&next).await?;
+    assert_eq!(status, StatusCode::OK);
+    let added = vec![("C1".to_string(), Some(1)), ("C2".to_string(), Some(1))];
+    assert_eq!((told(&last), last.older), (vec![added], None));
+    // a cursor no page named is refused, saying where one comes from
+    let path = paths::history_page(&activity, Some("nope"));
+    let (status, error): (_, ApiError) = ax.client.get(&path).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::BAD_REQUEST, ErrorCode::BadRequest)
+    );
+    assert!(
+        error.message.contains("no history's cursor"),
+        "{}",
+        error.message
+    );
+    // and so is a plan that isn't listed
+    let unlisted = PlanName::new("reef", "missing")?;
+    let (status, error): (_, ApiError) = ax.client.get(&paths::plan_activity(&unlisted)).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::NOT_FOUND, ErrorCode::NotListed)
+    );
     Ok(())
 }
 

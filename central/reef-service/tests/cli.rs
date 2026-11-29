@@ -311,6 +311,62 @@ async fn logs_page_back() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `reef plan log` prints a plan's newest 200 writes, each a line with one for each node it
+/// wrote, and ends naming the cursor onto the rest, which `--older` prints, and `--all` prints
+/// every write
+#[tokio::test]
+async fn a_plans_log_pages_back() -> anyhow::Result<()> {
+    let cx = Cx::new("plans-log-pages-back").await?;
+    let repo = cx.ax.repo.clone();
+    // a plan never written says so
+    let log = cx.reef(&repo, &["plan", "log"]).await?;
+    assert_eq!(log, "no write to `reef/central` is kept\n");
+    // C1 and C2 added in one write, then C1's body edited 204 times, through the JSON API
+    let nodes = reef_api::paths::nodes(&cx.ax.plan);
+    let both = reef_api::Puts::new(vec![
+        reef_api::NodePut::new(common::work("C1", 0), None),
+        reef_api::NodePut::new(common::work("C2", 1), None),
+    ]);
+    let (status, _): (_, reef_api::Checked) = cx.ax.client.post(&nodes, &both).await?;
+    anyhow::ensure!(status.is_success(), "the batch: {status}");
+    let total = reef_api::HISTORY_MAX as u64 + 5;
+    let mut c1 = common::work("C1", 0);
+    for read in 1..total {
+        c1.body = format!("# C1\n\nEdit {read}.\n");
+        let puts = reef_api::Puts::new(vec![reef_api::NodePut::new(c1.clone(), Some(read))]);
+        let (status, _): (_, reef_api::Checked) = cx.ax.client.post(&nodes, &puts).await?;
+        anyhow::ensure!(status.is_success(), "put {read}: {status}");
+    }
+    // the newest 200, newest first, each a line of when and a line for C1, then the cursor
+    let log = cx.reef(&repo, &["plan", "log"]).await?;
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 401, "{log}");
+    assert!(!lines[0].starts_with(' '), "{log}");
+    assert_eq!(lines[1], format!("  C1 v{total}: edited the body"), "{log}");
+    assert_eq!(lines[399], "  C1 v6: edited the body", "{log}");
+    let cursor = lines[400]
+        .strip_prefix("older writes are kept: pass --older ")
+        .expect("the page names its cursor");
+    // `--older` prints the other five, the write that added both last, and names no cursor
+    let older = cx.reef(&repo, &["plan", "log", "--older", cursor]).await?;
+    let lines: Vec<&str> = older.lines().collect();
+    assert_eq!(lines.len(), 11, "{older}");
+    assert_eq!(lines[1], "  C1 v5: edited the body", "{older}");
+    assert_eq!(&lines[9..], ["  C1 v1: added", "  C2 v1: added"], "{older}");
+    // `--all` prints every write, newest first, and no cursor, as naming the plan does
+    let all = cx.reef(&repo, &["plan", "log", "--all"]).await?;
+    assert_eq!(all.lines().count(), 204 * 2 + 3, "{all}");
+    assert!(!all.contains("--older"), "{all}");
+    let named = cx.reef(&repo, &["plan", "log", "central", "--all"]).await?;
+    assert_eq!(named, all);
+    // and a cursor no page named is refused, saying where one comes from
+    let (_, error) = cx
+        .failing(&repo, &["plan", "log", "--older", "nope"])
+        .await?;
+    assert!(error.contains("no history's cursor"), "{error}");
+    Ok(())
+}
+
 /// `reef node log`, `page log` and `queue log` print who made each edit and what it changed, and
 /// `reef comment ls` and `queue ls` name the user signed in
 #[tokio::test]

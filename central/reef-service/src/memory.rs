@@ -1315,6 +1315,34 @@ impl Backend for MemoryBackend {
             .collect())
     }
 
+    /// Reads the edit rows one write kept under its key, in each of the subjects named that kept
+    /// one
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project every subject belongs to
+    /// * `key` - The write's key, which each of its edit rows shares
+    /// * `subjects` - The subjects whose rows to read
+    async fn edits_at(
+        &self,
+        project: &str,
+        key: &str,
+        subjects: Vec<String>,
+    ) -> anyhow::Result<Vec<EditRow>> {
+        let tables = self.tables();
+        // each subject's row under the key, if its partition holds one
+        Ok(subjects
+            .into_iter()
+            .filter_map(|subject| {
+                tables
+                    .edits
+                    .get(&(project.to_string(), subject))
+                    .and_then(|partition| partition.get(key))
+                    .cloned()
+            })
+            .collect())
+    }
+
     /// Writes edit rows, and the plan-wide activity rows beside them, over whatever is stored
     /// under their keys
     ///

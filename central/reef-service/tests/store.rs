@@ -143,4 +143,6 @@ suite!(
     rows_kept_before_c89_name_nobody,
     a_plan_answers_its_last_update_and_its_nodes_done,
     a_plan_never_written_answers_its_listing,
+    a_plans_activity_pages_newest_first,
+    a_write_of_two_nodes_is_one_entry,
 );

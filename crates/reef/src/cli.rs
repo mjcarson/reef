@@ -757,6 +757,18 @@ pub enum PlanCommand {
         #[command(flatten)]
         pick: Pick,
     },
+    /// Print a plan's writes: who made each, when, and what it changed of each node and page,
+    /// newest first, 200 writes at a time
+    Log {
+        /// The plan's name within its project, else its only plan, or the one the checkout picks
+        name: Option<String>,
+        /// The project the plan is in, if not the working directory's
+        #[command(flatten)]
+        pick: Pick,
+        /// How far back to print
+        #[command(flatten)]
+        paging: Paging,
+    },
 }
 
 /// What can be done with a plan's nodes
@@ -1503,6 +1515,13 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             clear,
             pick,
         }) => plan_docs(&client, cwd, &name, path, clear, &pick, out).await,
+        Command::Plan(PlanCommand::Log { name, pick, paging }) => {
+            // the plan named, else the one the project or the checkout picks
+            let project = picked(&client, cwd, &pick).await?;
+            let plan = plan_in(&client, cwd, project, name.as_deref()).await?;
+            let older = paging.older.as_deref();
+            history::plan(&client, &plan, older, paging.all, out).await
+        }
         Command::Node(NodeCommand::Put { file, pick }) => {
             // the YAML first, so a file that can't be read asks nothing of the service
             let text = node::read_input(cwd, file.as_deref())?;
@@ -3836,6 +3855,21 @@ mod tests {
         assert!(Cli::try_parse_from(["reef", "plan", "docs", "app", "--clear"]).is_ok());
         assert!(Cli::try_parse_from(["reef", "plan", "docs", "app"]).is_ok());
         assert!(Cli::try_parse_from(["reef", "plan", "docs", "app", "docs", "--clear"]).is_err());
+        // a plan's log names its plan or leaves it to the checkout, and pages as a history does
+        let log = Cli::try_parse_from(["reef", "plan", "log", "app", "--all", "--project", "x"]);
+        match log.unwrap().command {
+            Command::Plan(PlanCommand::Log { name, pick, paging }) => {
+                assert_eq!((name.as_deref(), paging.all), (Some("app"), true));
+                assert_eq!(pick.project.as_deref(), Some("x"));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        let log = Cli::try_parse_from(["reef", "plan", "log", "--older", "c"]);
+        assert!(matches!(
+            log.unwrap().command,
+            Command::Plan(PlanCommand::Log { name: None, paging, .. }) if paging.older.as_deref() == Some("c")
+        ));
+        assert!(Cli::try_parse_from(["reef", "plan", "log", "--older", "c", "--all"]).is_err());
         // a project added takes its repo, and `--project` means nothing there
         let add = Cli::try_parse_from(["reef", "project", "add", "reef", "--repo", "../reef"]);
         assert!(matches!(

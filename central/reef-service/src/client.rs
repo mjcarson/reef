@@ -1206,6 +1206,34 @@ impl Backend for ShoalBackend {
         self.read::<_, EditRow>(get).await
     }
 
+    /// Reads the edit rows one write kept under its key, in each of the subjects named that kept
+    /// one
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project every subject belongs to
+    /// * `key` - The write's key, which each of its edit rows shares
+    /// * `subjects` - The subjects whose rows to read
+    #[instrument(name = "ShoalBackend::edits_at", skip_all, err(Debug))]
+    async fn edits_at(
+        &self,
+        project: &str,
+        key: &str,
+        subjects: Vec<String>,
+    ) -> anyhow::Result<Vec<EditRow>> {
+        // no subject is nothing to ask for
+        if subjects.is_empty() {
+            return Ok(Vec::new());
+        }
+        // one get over every subject's partition, naming the write's one key in each
+        let partitions = subjects
+            .into_iter()
+            .map(|subject| (project.to_string(), subject))
+            .collect();
+        let get = EditRowGet::new(partitions).sort_keys(vec![key.to_string()]);
+        self.read::<_, EditRow>(get).await
+    }
+
     /// Writes edit rows, and the plan-wide activity rows beside them, over whatever is stored
     /// under their keys, in one bundle, every answer checked
     ///

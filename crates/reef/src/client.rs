@@ -20,7 +20,7 @@
 //! newer one than this stamped build starts its updater in the background
 //! ([`update`](crate::update)).
 
-use reef_api::HistoryPage;
+use reef_api::{ActivityPage, HistoryPage};
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Checked, Commented,
     Decision, DecisionsRecorded, EditLoop, ErrorCode, Fetched, FileDiff, IssuedToken, Listing,
@@ -767,6 +767,22 @@ impl Client {
         older: Option<&str>,
     ) -> anyhow::Result<HistoryPage> {
         let path = paths::history_page(&paths::plan_queue_history(plan), older);
+        self.send(self.http.get(self.url(&path)), &path).await
+    }
+
+    /// Reads a page of a plan's writes, newest first, each with what it changed of each of its
+    /// nodes and pages
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `older` - The cursor a page named, to read the one older than it, or `None` for the newest
+    pub async fn plan_activity(
+        &self,
+        plan: &PlanName,
+        older: Option<&str>,
+    ) -> anyhow::Result<ActivityPage> {
+        let path = paths::history_page(&paths::plan_activity(plan), older);
         self.send(self.http.get(self.url(&path)), &path).await
     }
 

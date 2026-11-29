@@ -454,6 +454,13 @@ every node's history, since a history is a partition a subject and a plan's row 
 - **Done in a window is done now.** A window is read from its end back, a page at a time, and
   stops at the first entry older than its start. Of the nodes its entries took to done, only
   those done now count, so one set back or removed since isn't counted.
+- **Paged as a history is, joined with its edits by key** ([C140](../overview.md)). A plan's writes
+  are read 200 at a time, newest first, with the same `older` cursor a history names. Each entry
+  is joined with the edit rows its write kept under the same key: one get over its nodes' and
+  pages' partitions naming that one key, a few entries at a time. So a write says what it
+  changed of each node and page, as `reef node log` says it, with no copy of the edits kept
+  twice, and the entries kept before C140 read the same way. A node or page whose edit failed to
+  keep, since it went in a later bundle, is still named, with nothing it changed.
 
 ## Attachments
 

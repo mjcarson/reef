@@ -8,8 +8,11 @@
 //!   [`HISTORY_MAX`](reef_api::HISTORY_MAX) entries, and names the cursor onto the older ones
 //!   when any are kept. An entry is kept once its write lands, so a write whose history failed
 //!   to keep reads as a gap.
+//! - **A plan's writes, each with what it changed** (C140). A plan's activity is read from a
+//!   listed plan the same way, a page of its writes at a time, each naming what it changed of
+//!   every node and page it wrote.
 
-use reef_api::{HistoryPage, HistoryQuery};
+use reef_api::{ActivityPage, HistoryPage, HistoryQuery};
 use reef_model::{NodeName, PlanName};
 use tracing::instrument;
 
@@ -33,6 +36,24 @@ impl<B: Backend> Service<B> {
         // refused if the project isn't registered, or its plan isn't listed
         self.listed(&node.plan).await?;
         self.store.node_history(node, query).await
+    }
+
+    /// Reads a page of a plan's writes, newest first, each with what it changed of each of its
+    /// nodes and pages (C140)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - Which page to read
+    #[instrument(name = "Service::plan_activity", skip_all, err(Debug))]
+    pub async fn plan_activity(
+        &self,
+        plan: &PlanName,
+        query: &HistoryQuery,
+    ) -> anyhow::Result<ActivityPage> {
+        // refused if the project isn't registered, or its plan isn't listed
+        self.listed(plan).await?;
+        self.store.plan_activity(plan, query).await
     }
 
     /// Reads a page of one of a plan's own pages' history, newest first, a page taken out since

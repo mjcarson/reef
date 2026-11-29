@@ -14,7 +14,9 @@
 //! on reef's users ([`UserAct`]).
 //!
 //! Each write to a plan's nodes or pages also keeps one plan-wide entry (C119), an [`Activity`]:
-//! when, who, which nodes and pages, and which nodes went done.
+//! when, who, which nodes and pages, and which nodes went done. A plan's activity is read a page
+//! at a time too (C140), an [`ActivityPage`] of [`Wrote`]s, each entry joined with what its
+//! write changed of each node and page.
 
 use reef_model::{Met, NodeName, Status};
 use serde::{Deserialize, Serialize};
@@ -152,6 +154,91 @@ pub struct Activity {
     /// The paths of the pages it added, edited or removed
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<String>,
+}
+
+/// One page of a plan's activity: its writes, newest first, each with what it changed of each
+/// node and page, and the cursor onto the older ones (C140)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityPage {
+    /// The page's writes, newest first
+    pub writes: Vec<Wrote>,
+    /// The cursor that reads the writes older than these, if any are kept
+    ///
+    /// It is opaque: hand it back as `older` to read the next page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older: Option<String>,
+}
+
+/// One write to a plan's nodes or pages, as its activity tells it: when, who, and what it
+/// changed of each (C140)
+///
+/// It is the write's [`Activity`] joined with the edits its nodes' and pages' histories keep
+/// under the same key, so it says what `reef node log` says of each.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wrote {
+    /// When it was made, in milliseconds since the epoch
+    pub at: u64,
+    /// Who made it
+    #[serde(default, skip_serializing_if = "Author::is_unknown")]
+    pub author: Author,
+    /// Whether it came of writing the whole plan at once, as an import does
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_plan: bool,
+    /// What it changed of each node it added, changed, removed or moved, in the order it told
+    /// them
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<Touched>,
+    /// What it changed of each page it added, edited or removed
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<Touched>,
+    /// The ids of the nodes it took to done: set done, or added done
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub done: Vec<String>,
+}
+
+/// What one write changed of one node or page of a plan (C140)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Touched {
+    /// The node's id, or the page's path
+    pub name: String,
+    /// The version it left it at, or `None` for a removal, an act that leaves none, or an edit
+    /// its history didn't keep
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u64>,
+    /// What it changed, each part in the order a reader is told them, or none where its history
+    /// didn't keep the edit
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<Edited>,
+}
+
+impl Touched {
+    /// What it changed, as a reader is told: each part, split by `; `, or that its history
+    /// didn't keep it
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::{Edited, Touched};
+    /// use reef_model::Status;
+    ///
+    /// let touched = Touched {
+    ///     name: "C1".to_string(),
+    ///     version: Some(4),
+    ///     edits: vec![Edited::Status { from: None, to: Some(Status::Done) }, Edited::Body],
+    /// };
+    /// assert_eq!(touched.describe(), "status unset → done; edited the body");
+    /// let lost = Touched { name: "C2".to_string(), version: None, edits: Vec::new() };
+    /// assert_eq!(lost.describe(), "its edit wasn't kept");
+    /// ```
+    pub fn describe(&self) -> String {
+        // an edit its history failed to keep is said so, rather than as nothing changed
+        if self.edits.is_empty() {
+            return "its edit wasn't kept".to_string();
+        }
+        // else each part in turn
+        let parts: Vec<String> = self.edits.iter().map(Edited::describe).collect();
+        parts.join("; ")
+    }
 }
 
 /// One part of what a write changed
@@ -712,7 +799,7 @@ impl UserAct {
 
 #[cfg(test)]
 mod tests {
-    use super::{Edited, HistoryPage, Logged, LoopAct, UserAct};
+    use super::{ActivityPage, Edited, HistoryPage, Logged, LoopAct, Touched, UserAct, Wrote};
     use crate::comment::Writer;
     use crate::loops::Pane;
     use crate::queue::Place;
@@ -808,6 +895,80 @@ mod tests {
         let value = serde_json::to_value(&paged).unwrap();
         assert_eq!(value["older"], "cursor");
         assert_eq!(serde_json::from_value::<HistoryPage>(value).unwrap(), paged);
+    }
+
+    /// A plan's activity page names each write's nodes and pages with what it changed of each,
+    /// leaves out what it doesn't say, and reads back as written
+    #[test]
+    fn activity_pages_read_back_as_written() {
+        // a write by ada that set C1 done, removed C2 and edited a page
+        let page = ActivityPage {
+            writes: vec![Wrote {
+                at: 9,
+                author: Author {
+                    user: Some("ada".to_string()),
+                    since: Some(1),
+                    by: Writer::User,
+                },
+                whole_plan: false,
+                nodes: vec![
+                    Touched {
+                        name: "C1".to_string(),
+                        version: Some(4),
+                        edits: vec![Edited::Status {
+                            from: Some(Status::InProgress),
+                            to: Some(Status::Done),
+                        }],
+                    },
+                    Touched {
+                        name: "C2".to_string(),
+                        version: None,
+                        edits: vec![Edited::Removed],
+                    },
+                ],
+                pages: vec![Touched {
+                    name: "design/a.md".to_string(),
+                    version: Some(2),
+                    edits: vec![Edited::Text],
+                }],
+                done: vec!["C1".to_string()],
+            }],
+            older: Some("cursor".to_string()),
+        };
+        let value = serde_json::to_value(&page).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "writes": [{
+                    "at": 9,
+                    "author": {"user": "ada", "since": 1},
+                    "nodes": [
+                        {"name": "C1", "version": 4, "edits": [
+                            {"edit": "status", "from": "in-progress", "to": "done"},
+                        ]},
+                        {"name": "C2", "edits": [{"edit": "removed"}]},
+                    ],
+                    "pages": [{"name": "design/a.md", "version": 2, "edits": [{"edit": "text"}]}],
+                    "done": ["C1"],
+                }],
+                "older": "cursor",
+            })
+        );
+        assert_eq!(serde_json::from_value::<ActivityPage>(value).unwrap(), page);
+        // a whole-plan write by nobody, whose node's edit wasn't kept, says only that
+        let lost = Wrote {
+            at: 3,
+            whole_plan: true,
+            nodes: vec![Touched {
+                name: "C3".to_string(),
+                ..Touched::default()
+            }],
+            ..Wrote::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&lost).unwrap(),
+            json!({"at": 3, "whole_plan": true, "nodes": [{"name": "C3"}]})
+        );
     }
 
     /// A loop's and a user's acts read back as written, and an act a newer reef keeps, fields

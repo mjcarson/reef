@@ -39,6 +39,7 @@
 //! | `PUT …/plans/{plan}/attachments/{id}/{name}` | `put_attachment` | [`Attached`]: 201, 200 if it replaced one, 400 for a bad name, 404 if the plan has no such node, 413 past the cap, 415 if its bytes aren't the kind its name says |
 //! | `DELETE …/plans/{plan}/attachments/{id}/{name}` | `remove_attachment` | [`Detached`]: 200, 404 if there is none, 422 if its node names it |
 //! | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | `page_history` | a page of the page's edits, newest first: a [`HistoryPage`] |
+//! | `GET …/plans/{plan}/activity?older=&limit=` | `plan_activity` | a page of the plan's writes, newest first, each with what it changed of each node and page: an [`ActivityPage`] |
 //! | `GET …/plans/{plan}/work/{id}` | `work_of` | the node's [`WorkRecord`], or 404 |
 //! | `POST …/plans/{plan}/work/{id}` | `start_work` | [`Started`]: 200, 409 if stale, 422 if not in its plan |
 //! | `POST …/plans/{plan}/work/{id}/captures` | `add_capture` | [`Captured`]: 200 if kept or unchanged, its trailers' threads resolved, 409 if started again since, 422 if not started |
@@ -130,6 +131,11 @@ use axum::routing::get;
 use axum::{Json, Router};
 use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
+    ActivityPage, Build, DocsNamed, HistoryPage, HistoryQuery, MoveNodes, Moved, OpenRun,
+    PasswordChange, PasswordChanged, PlanDocs, PlanSummary, Preferences, RunReport, SetPreference,
+    TestRun, TokenInfo, UserRemoved,
+};
+use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Change, Checked,
     Commented, Decision, DecisionsRecorded, EditLoop, ErrorCode, Fetched, FileDiff, IssuedToken,
     Listing, Loop, LoopEdited, MarkReview, MarkThread, Marked, Me, NewPlan, NewProject, NewReply,
@@ -138,11 +144,6 @@ use reef_api::{
     ResolveThread, Resolved, Review, Reviewed, Revision, Rewrite, Session, SessionAct,
     SessionActed, SignIn, SignedOut, StartWork, Started, StoredNode, StoredPage, Thread, TokenKind,
     Transcript, User, UserAdded, WRITE_BODY_MAX, WorkRecord, paths,
-};
-use reef_api::{
-    Build, DocsNamed, HistoryPage, HistoryQuery, MoveNodes, Moved, OpenRun, PasswordChange,
-    PasswordChanged, PlanDocs, PlanSummary, Preferences, RunReport, SetPreference, TestRun,
-    TokenInfo, UserRemoved,
 };
 use reef_model::{AttachmentError, Book, Diagnostic, NameError, Next, NodeName, Payload, PlanName};
 use serde::Deserialize;
@@ -240,6 +241,7 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(paths::PLAN_BRANCH, axum::routing::put(set_plan_branch::<S>))
         .route(paths::PLAN_QUEUE, get(plan_queue::<S>))
         .route(paths::PLAN_QUEUE_HISTORY, get(plan_queue_history::<S>))
+        .route(paths::PLAN_ACTIVITY, get(plan_activity::<S>))
         .route(paths::NODES, get(list::<S>).post(put::<S>))
         .route(paths::NODE, get(node::<S>))
         .route(paths::NODE_MOVE, axum::routing::post(move_nodes::<S>))
@@ -1976,6 +1978,26 @@ async fn plan_queue_history<S: Serves>(
     // none for a plan whose queue was never edited since each plan had one
     let history = serves.service().plan_queue_history(&plan, &query).await?;
     Ok(Json(history))
+}
+
+/// Reads a page of a plan's writes, newest first, each with what it changed of each of its nodes
+/// and pages (C140)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name
+/// * `query` - Which page to read, by the cursor a page ended with, and how many writes it holds
+#[instrument(name = "api::plan_activity", skip_all, err(Debug))]
+async fn plan_activity<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<PlanSegments>,
+    Params(query): Params<HistoryQuery>,
+) -> Result<Json<ActivityPage>, Failure> {
+    let plan = segments.name()?;
+    // none for a plan never written since its activity was kept
+    let activity = serves.service().plan_activity(&plan, &query).await?;
+    Ok(Json(activity))
 }
 
 /// Lists the work records of a project's nodes, by node, across its plans

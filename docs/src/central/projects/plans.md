@@ -8,6 +8,8 @@ reef plan branch launch --clear    # follow the project's own branch again
 reef plan branch launch --merged   # follow the branch its branch was merged into
 reef plan ls                       # each plan, the revision it is at, what it follows, its docs, who listed it
 reef plan ls --long                # and each summed up: its state, nodes done, last update, who works on what
+reef plan log                      # every write to the plan, newest first: who, when, what it changed of each node and page
+reef plan log launch --all         # all of a plan's writes, not only the newest 200
 reef plan docs launch docs/        # read a folder as the plan's docs, unless it isn't there
 reef plan docs launch docs/src/SUMMARY.md   # or a summary in mdbook's format
 reef plan docs launch              # what it reads, and its chapters as an outline
@@ -34,6 +36,12 @@ reef plan docs launch --clear      # name none: its book is its root node, then 
   Then each node in progress names who started its work, and each live session and run its node
   and who attached or started it. A session or run that names no plan is its project's only
   plan's, or no plan's in a project of several.
+- **`reef plan log` prints what changed across a plan**, a write at a time, newest first. A
+  line says when and who for each write, and whether it wrote the whole plan, with a line
+  beneath it for each node and page it wrote, saying what it changed as `reef node log` and
+  `page log` say it. It takes the plan's name, or the plan the checkout picks with none, and
+  pages as a history does: 200 writes, then the cursor that `--older` takes, or all of them with
+  `--all`.
 
 ## A plan follows a branch
 

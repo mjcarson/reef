@@ -13,6 +13,7 @@ reef page get design/checkout.md   # the plan's own pages
 reef node log L2                   # who made each edit of it, what it changed and when
 reef node log L2 --all             # every edit, not only the newest 200
 reef page log design/checkout.md   # the same for a page
+reef plan log                      # every write to the plan, each node and page it changed
 ```
 
 Every change names you, from your login, and Claude, for you, when Claude makes it through

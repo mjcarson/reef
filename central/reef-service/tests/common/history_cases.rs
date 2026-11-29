@@ -7,14 +7,16 @@
 
 use reef_api::{
     Activity, Author, Edited, HISTORY_MAX, HistoryQuery, NodePut, NodeRemove, PageEdit, PageWrite,
-    Place, PlanWrite, Puts, QueueEdit, Updated, Writer,
+    Place, PlanWrite, Puts, QueueEdit, Touched, Updated, Writer, Wrote,
 };
 use reef_api::{LoopEdit, LoopEdited, Pane};
 use reef_model::accept::{Criterion, Kind};
 use reef_model::{Diagnostic, Met, PlanName, Status};
 use reef_service::schema::{ActivityRow, LOOPS, LoopRow, PROJECTS, ProjectRow, USERS, UserRow};
+use reef_service::store::MoveProposal;
 use reef_service::{
-    Backend, Checked, Expect, NodeWrite, PageEdited, Proposal, Queued, Rewrite, StartWork, Started,
+    Backend, BadCursor, Checked, Expect, NodeWrite, PageEdited, Proposal, Queued, Rewrite,
+    StartWork, Started,
 };
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1093,5 +1095,303 @@ pub async fn a_plan_never_written_answers_its_listing<B: Reopen>(fx: Fx<B>) -> a
     // while a plan neither listed nor written answers none
     let never = PlanName::new(&fx.plan.project, "never")?;
     assert_eq!(fx.store.plan_updated(&never).await?, None);
+    Ok(())
+}
+
+/// A move's check that finds no problem, so a case judges only what the move keeps
+///
+/// # Arguments
+///
+/// * `_proposal` - Both plans as they stand and as the move would leave them
+async fn no_move_problems(_proposal: MoveProposal) -> anyhow::Result<Vec<Diagnostic>> {
+    Ok(Vec::new())
+}
+
+/// Who made a write, and what it changed of each of its nodes and pages: each one's name, the
+/// version it left and its edits
+type Told = (
+    Option<String>,
+    Vec<(String, Option<u64>, Vec<Edited>)>,
+    Vec<(String, Option<u64>, Vec<Edited>)>,
+);
+
+/// What a write in a plan's activity tells: who, and each node's and page's change
+///
+/// # Arguments
+///
+/// * `wrote` - The write
+fn told(wrote: &Wrote) -> Told {
+    // each node's or page's name, version and edits
+    let each = |touched: &[Touched]| {
+        touched
+            .iter()
+            .map(|touched| (touched.name.clone(), touched.version, touched.edits.clone()))
+            .collect()
+    };
+    (
+        wrote.author.describe(),
+        each(&wrote.nodes),
+        each(&wrote.pages),
+    )
+}
+
+/// A plan's activity pages its writes newest first, 200 at a time, each naming who made it, its
+/// nodes and pages, and what it changed of each, and the page past its cursor holds the rest
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_plans_activity_pages_newest_first<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let (ada, bob) = (by("ada", Writer::User), by("bob", Writer::User));
+    let plan = fx.plan.clone();
+    // 205 writes: ada adds C1 and C2 in one, bob adds a page, ada edits C1's body 202 times,
+    // and bob sets C2 done
+    let added = vec![
+        NodePut::new(work("C1", 0), None),
+        NodePut::new(work("C2", 1), None),
+    ];
+    put_all(&fx, &plan, added, &ada).await?;
+    let page = PageEdit::Put {
+        page: PageWrite::new("design/a.md", "# A\n"),
+        read: None,
+    };
+    let edited = fx
+        .store
+        .edit_page_checked(&plan, page, &bob, no_problems)
+        .await?;
+    assert!(matches!(edited, PageEdited::Applied { .. }), "{edited:?}");
+    let total = HISTORY_MAX as u64 + 5;
+    let mut c1 = work("C1", 0);
+    for read in 1..total - 2 {
+        c1.body = format!("# C1\n\nEdit {read}.\n");
+        put(&fx, c1.clone(), Some(read), &ada).await?;
+    }
+    put_all(
+        &fx,
+        &plan,
+        vec![at_status("C2", 1, Status::Done, Some(1))],
+        &bob,
+    )
+    .await?;
+    // the newest page holds 200 of them, bob's setting C2 done first
+    let newest = fx
+        .store
+        .plan_activity(&plan, &HistoryQuery::default())
+        .await?;
+    assert_eq!(newest.writes.len(), HISTORY_MAX);
+    let done = Edited::Status {
+        from: None,
+        to: Some(Status::Done),
+    };
+    assert_eq!(
+        told(&newest.writes[0]),
+        (
+            Some("bob".to_string()),
+            vec![("C2".to_string(), Some(2), vec![done])],
+            Vec::new()
+        )
+    );
+    assert_eq!(newest.writes[0].done, ["C2"]);
+    // then ada's edits of C1's body, newest first, each at the version it left
+    for (wrote, version) in newest.writes[1..].iter().zip((5..total - 1).rev()) {
+        assert_eq!(
+            told(wrote),
+            (
+                Some("ada".to_string()),
+                vec![("C1".to_string(), Some(version), vec![Edited::Body])],
+                Vec::new()
+            )
+        );
+        assert!(wrote.done.is_empty() && !wrote.whole_plan);
+    }
+    let older = newest.older.clone().expect("older writes are kept");
+    // the page past its cursor holds the other five, ending with bob's page and ada's batch
+    let rest = fx
+        .store
+        .plan_activity(&plan, &HistoryQuery::older(older.clone()))
+        .await?;
+    assert_eq!(rest.writes.len(), 5);
+    assert_eq!(rest.older, None);
+    let page = told(&rest.writes[3]);
+    assert_eq!(
+        page,
+        (
+            Some("bob".to_string()),
+            Vec::new(),
+            vec![("design/a.md".to_string(), Some(1), vec![Edited::Added])]
+        )
+    );
+    assert_eq!(
+        told(&rest.writes[4]),
+        (
+            Some("ada".to_string()),
+            vec![
+                ("C1".to_string(), Some(1), vec![Edited::Added]),
+                ("C2".to_string(), Some(1), vec![Edited::Added]),
+            ],
+            Vec::new()
+        )
+    );
+    // each write's time is its edits' own, newest first
+    let times = |writes: &[Wrote]| -> Vec<u64> { writes.iter().map(|wrote| wrote.at).collect() };
+    let every: Vec<u64> = times(&newest.writes)
+        .into_iter()
+        .chain(times(&rest.writes))
+        .collect();
+    assert!(every.windows(2).all(|pair| pair[0] > pair[1]), "{every:?}");
+    let c2 = fx
+        .store
+        .node_history(&plan.node("C2")?, &HistoryQuery::default())
+        .await?;
+    assert_eq!(newest.writes[0].at, c2.edits[0].at);
+    // smaller pages walk the same writes, every one once and in order
+    let mut walked = Vec::new();
+    let mut query = HistoryQuery {
+        older: None,
+        limit: Some(7),
+    };
+    loop {
+        let page = fx.store.plan_activity(&plan, &query).await?;
+        assert!(page.writes.len() <= 7, "{}", page.writes.len());
+        walked.extend(times(&page.writes));
+        match page.older {
+            Some(older) => query.older = Some(older),
+            None => break,
+        }
+    }
+    assert_eq!(walked, every);
+    // a page asking for more than 200 gets 200, and a cursor no page named is refused
+    let greedy = HistoryQuery {
+        older: None,
+        limit: Some(5000),
+    };
+    let greedy = fx.store.plan_activity(&plan, &greedy).await?;
+    assert_eq!(greedy.writes.len(), HISTORY_MAX);
+    let refused = fx
+        .store
+        .plan_activity(&plan, &HistoryQuery::older("nope"))
+        .await
+        .expect_err("a cursor no page named was read");
+    assert!(refused.downcast_ref::<BadCursor>().is_some(), "{refused:#}");
+    // and the same pages read back once the store is reopened
+    let fx = fx.reopen().await?;
+    let reread = fx
+        .store
+        .plan_activity(&plan, &HistoryQuery::default())
+        .await?;
+    assert_eq!(reread, newest);
+    Ok(())
+}
+
+/// A write that changed two nodes is one entry of its plan's activity, carrying what it changed
+/// of both; a whole-plan write is tagged so, and a move is an entry in each plan
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_write_of_two_nodes_is_one_entry<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let (ada, bob) = (by("ada", Writer::User), by("bob", Writer::Claude));
+    let plan = fx.plan.clone();
+    // ada adds C1 in progress and C2
+    let added = vec![
+        at_status("C1", 0, Status::InProgress, None),
+        NodePut::new(work("C2", 1), None),
+    ];
+    put_all(&fx, &plan, added, &ada).await?;
+    // bob, in one batch, sets C1 done and renames C2
+    let mut c2 = work("C2", 1);
+    c2.spec.title = Some("C2 Renamed".to_string());
+    let batch = vec![
+        at_status("C1", 0, Status::Done, Some(1)),
+        NodePut::new(c2, Some(1)),
+    ];
+    put_all(&fx, &plan, batch, &bob).await?;
+    // one entry, newest, carrying both nodes' changes, C1 the one it took to done
+    let activity = fx
+        .store
+        .plan_activity(&plan, &HistoryQuery::default())
+        .await?;
+    assert_eq!(activity.writes.len(), 2);
+    let both = &activity.writes[0];
+    let status = Edited::Status {
+        from: Some(Status::InProgress),
+        to: Some(Status::Done),
+    };
+    let title = Edited::Keys {
+        keys: vec!["title".to_string()],
+    };
+    assert_eq!(
+        told(both),
+        (
+            Some("Claude, for bob".to_string()),
+            vec![
+                ("C1".to_string(), Some(2), vec![status]),
+                ("C2".to_string(), Some(2), vec![title]),
+            ],
+            Vec::new()
+        )
+    );
+    assert_eq!(both.done, ["C1"]);
+    assert!(!both.whole_plan);
+    // the whole plan written as it stands, with C3 added, is one entry tagged so, naming C3
+    // alone since it left the rest as they were
+    let nodes = fx.store.list(&plan).await?.nodes;
+    let mut write: Vec<NodeWrite> = nodes.into_iter().map(NodeWrite::from).collect();
+    write.push(work("C3", 2));
+    write_plan(
+        &fx,
+        PlanWrite {
+            nodes: write,
+            pages: None,
+        },
+    )
+    .await?;
+    let activity = fx
+        .store
+        .plan_activity(&plan, &HistoryQuery::default())
+        .await?;
+    let whole = &activity.writes[0];
+    assert!(whole.whole_plan);
+    assert_eq!(
+        told(whole),
+        (
+            None,
+            vec![("C3".to_string(), Some(1), vec![Edited::Added])],
+            Vec::new()
+        )
+    );
+    // and C2 moved to `side` is an entry in each plan, saying it moved
+    let side = PlanName::new(&plan.project, "side")?;
+    fx.store.add_plan(&side, &ada).await?;
+    let ids = ["C2".to_string()];
+    fx.store
+        .move_nodes(&plan, &side, &ids, None, &ada, no_move_problems)
+        .await?;
+    let relisted = Edited::Relisted {
+        from: plan.plan.clone(),
+        to: side.plan.clone(),
+    };
+    let left = fx
+        .store
+        .plan_activity(&plan, &HistoryQuery::default())
+        .await?;
+    assert_eq!(
+        told(&left.writes[0]),
+        (
+            Some("ada".to_string()),
+            vec![("C2".to_string(), None, vec![relisted.clone()])],
+            Vec::new()
+        )
+    );
+    let joined = fx
+        .store
+        .plan_activity(&side, &HistoryQuery::default())
+        .await?;
+    assert_eq!(joined.writes.len(), 1);
+    let (who, nodes, _) = told(&joined.writes[0]);
+    assert_eq!(who.as_deref(), Some("ada"));
+    assert_eq!(nodes.len(), 1);
+    assert_eq!((nodes[0].0.as_str(), &nodes[0].2), ("C2", &vec![relisted]));
+    assert!(nodes[0].1.is_some(), "{nodes:?}");
     Ok(())
 }

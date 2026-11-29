@@ -32,6 +32,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST …/plans/{plan}/pages` `PageEdit` | `PageEdited`: 200, 409 if stale, 422 if it would add a problem |
 | `GET …/plans/{plan}/pages/{*path}` | the `StoredPage`, or 404 |
 | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | a `HistoryPage` of the page's `Logged` edits, newest first |
+| `GET …/plans/{plan}/activity?older=&limit=` | an `ActivityPage` of the plan's writes, newest first, 200 at a time: each a `Wrote` of when, who, and a `Touched` for each node and page it wrote, saying what it changed of it |
 | `GET …/plans/{plan}/attachments` | every `Attachment` of its nodes, by node in written order, then by name: an `AttachmentListing` |
 | `GET …/plans/{plan}/attachments/{id}` | the node's `AttachmentListing` |
 | `GET …/plans/{plan}/attachments/{id}/{name}` | its bytes as their kind, `ETag` its SHA-256, 304 if `If-None-Match` names it, or 404 |

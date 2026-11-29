@@ -144,7 +144,7 @@ impl std::error::Error for BadCursor {}
 /// # Arguments
 ///
 /// * `text` - The text a client sent as a cursor
-fn is_cursor(text: &str) -> bool {
+pub(super) fn is_cursor(text: &str) -> bool {
     // the stamp's part, then the store's number's
     let Some((stamp, nonce)) = text.split_once('.') else {
         return false;

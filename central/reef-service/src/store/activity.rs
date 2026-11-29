@@ -14,20 +14,30 @@
 //! - **Done in a window is done now.** A window reads its entries from its end back, a page at a
 //!   time, and stops at the first older than its start, since keys count down. Of the nodes they
 //!   took to done, only those done now are counted, so one set back or removed since isn't.
+//! - **Paged as a history is, joined with its edits by key** (C140). A plan's activity reads a
+//!   page of at most 200 entries, newest first, one past the page to know whether to name the
+//!   cursor onto the older ones. Each entry is joined with the edit rows its write kept under the
+//!   same key, one get over its nodes' and pages' partitions, a few entries at a time, so a write
+//!   says what it changed of each as `reef node log` does. A subject whose edit failed to keep is
+//!   named with none.
 
-use reef_api::{Activity, Author, Edited, Updated};
+use futures_util::{StreamExt, TryStreamExt, stream};
+use reef_api::{Activity, ActivityPage, Author, Edited, HistoryQuery, Logged, Updated, Wrote};
 use reef_model::{PlanName, Status};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use tracing::instrument;
 
 use super::Store;
-use super::history::Pending;
+use super::history::{self, BadCursor, Pending, is_cursor};
 use crate::backend::Backend;
 use crate::schema::ActivityRow;
 
 /// How many of a plan's entries a window's read takes at a time
 const ACTIVITY_PAGE: usize = 500;
+
+/// How many of a page's entries are joined with their edits at once
+const JOINS_AT_ONCE: usize = 16;
 
 /// What a subject of a write is of its plan: one of its nodes, or one of its pages
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +78,30 @@ fn touched(subject: &str) -> Option<(&str, Touched<'_>)> {
 /// * `end` - The window's end, in milliseconds since the epoch, not in it
 fn window_cursor(end: u64) -> String {
     format!("{:020}/", u64::MAX - end)
+}
+
+/// What a write changed of one of its plan's nodes or pages, from the edit its history kept, or
+/// none where it kept none
+///
+/// # Arguments
+///
+/// * `name` - The node's id, or the page's path
+/// * `subject` - Its subject's partition
+/// * `kept` - The write's edits, by subject
+fn touched_in(name: &str, subject: &str, kept: &HashMap<String, Logged>) -> reef_api::Touched {
+    match kept.get(subject) {
+        // the version it left and what it changed, as its own history tells it
+        Some(logged) => reef_api::Touched {
+            name: name.to_string(),
+            version: logged.version,
+            edits: logged.edits.clone(),
+        },
+        // a subject whose edit failed to keep is named with nothing it changed
+        None => reef_api::Touched {
+            name: name.to_string(),
+            ..reef_api::Touched::default()
+        },
+    }
 }
 
 /// Each plan's activity row for one write, from its subjects' parts: one a plan whose nodes or
@@ -173,6 +207,114 @@ impl<B: Backend> Store<B> {
                 Ok((row.key, entry))
             })
             .collect()
+    }
+
+    /// Reads a page of a plan's writes, newest first, each with what it changed of each of its
+    /// nodes and pages, and the cursor onto the older ones when any are kept (C140)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - Which page to read, and how many writes it may hold
+    #[instrument(name = "Store::plan_activity", skip_all, err(Debug))]
+    pub async fn plan_activity(
+        &self,
+        plan: &PlanName,
+        query: &HistoryQuery,
+    ) -> anyhow::Result<ActivityPage> {
+        // a cursor this store never handed out is refused, rather than read as a key
+        let older = query.older.as_deref();
+        if let Some(older) = older
+            && !is_cursor(older)
+        {
+            return Err(BadCursor(older.to_string()).into());
+        }
+        // one entry past the page, which says whether any older one is kept
+        let limit = query.page_size();
+        let mut entries = self.activity_page(plan, older, limit + 1).await?;
+        let more = entries.len() > limit;
+        entries.truncate(limit);
+        // the page's last key is the cursor onto the next, if there is a next
+        let older = match more {
+            true => entries.last().map(|(key, _)| key.clone()),
+            false => None,
+        };
+        // each entry joined with its edits, a few at a time, in the page's order
+        let writes = stream::iter(entries)
+            .map(|(key, entry)| self.join_activity(plan, key, entry))
+            .buffered(JOINS_AT_ONCE)
+            .try_collect()
+            .await?;
+        Ok(ActivityPage { writes, older })
+    }
+
+    /// One entry of a plan's activity joined with the edits its write kept, under its key, of
+    /// each node and page it names
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `key` - The entry's key, which its write's edit rows share
+    /// * `entry` - The entry
+    #[instrument(name = "Store::join_activity", skip_all, err(Debug))]
+    async fn join_activity(
+        &self,
+        plan: &PlanName,
+        key: String,
+        entry: Activity,
+    ) -> anyhow::Result<Wrote> {
+        // the subject of each node and page it names, in its order
+        let nodes = entry
+            .nodes
+            .iter()
+            .map(|id| Ok(history::node_subject(&plan.node(id)?)))
+            .collect::<anyhow::Result<Vec<String>>>()?;
+        let pages: Vec<String> = entry
+            .pages
+            .iter()
+            .map(|path| history::page_subject(plan, path))
+            .collect();
+        // the edit rows its write kept under its key, one get over them all
+        let wanted: HashSet<&String> = nodes.iter().chain(&pages).collect();
+        let subjects = wanted.iter().map(|subject| (*subject).clone()).collect();
+        let rows = self.backend.edits_at(&plan.project, &key, subjects).await?;
+        // each by its subject, a row of another project, subject or key being a collision
+        let mut kept: HashMap<String, Logged> = HashMap::with_capacity(rows.len());
+        for row in rows {
+            anyhow::ensure!(
+                row.project == plan.project && row.key == key && wanted.contains(&row.subject),
+                "edit row `{}` of `{}/{}` was read as one of `{plan}`'s write `{key}`: their \
+                 partition keys' hashes collide",
+                row.key,
+                row.project,
+                row.subject
+            );
+            let logged = serde_json::from_str(&row.record).map_err(|error| {
+                anyhow::anyhow!("edit `{key}` of `{}/{}`: {error}", row.project, row.subject)
+            })?;
+            kept.insert(row.subject, logged);
+        }
+        // each node and page in the order the entry names them, with what the write changed
+        let nodes = entry
+            .nodes
+            .iter()
+            .zip(&nodes)
+            .map(|(id, subject)| touched_in(id, subject, &kept))
+            .collect();
+        let pages = entry
+            .pages
+            .iter()
+            .zip(&pages)
+            .map(|(path, subject)| touched_in(path, subject, &kept))
+            .collect();
+        Ok(Wrote {
+            at: entry.at,
+            author: entry.author,
+            whole_plan: entry.whole_plan,
+            nodes,
+            pages,
+            done: entry.done,
+        })
     }
 
     /// When a plan was last written, and by whom: its newest write to its nodes or pages, else
@@ -467,6 +609,60 @@ mod tests {
             .await
             .expect_err("a collided row was read as an entry");
         assert!(format!("{done:#}").contains("collide"), "{done:#}");
+        // and so does a page of its activity
+        let page = store
+            .plan_activity(&plan, &HistoryQuery::default())
+            .await
+            .expect_err("a collided row was read as a write");
+        assert!(format!("{page:#}").contains("collide"), "{page:#}");
+        Ok(())
+    }
+
+    /// An edit row stored where one of a write's nodes' edits is, under its key, but of another
+    /// subject, is an error when the write is joined with its edits, never what it changed
+    #[tokio::test]
+    async fn collided_edit_row_in_a_join_is_an_error() -> anyhow::Result<()> {
+        // an entry naming C1, under a key its edit row shares
+        let store = Store::memory();
+        let plan = PlanName::new("reef", "central")?;
+        let key = edit_key(5, 0);
+        let entry = Activity {
+            at: 5,
+            nodes: vec!["C1".to_string()],
+            ..Activity::default()
+        };
+        let row = ActivityRow {
+            project: "reef".to_string(),
+            plan: "central".to_string(),
+            key: key.clone(),
+            record: serde_json::to_string(&entry)?,
+        };
+        store.backend().plant_activity(&plan, row);
+        // with no edit kept, it names C1 with nothing it changed
+        let page = store.plan_activity(&plan, &HistoryQuery::default()).await?;
+        assert_eq!(page.writes.len(), 1);
+        assert_eq!(page.writes[0].nodes[0].name, "C1");
+        assert!(page.writes[0].nodes[0].edits.is_empty());
+        // and C2's edit landing in C1's partition, as a hash collision would, is caught
+        let logged = reef_api::Logged {
+            at: 5,
+            author: Author::default(),
+            version: Some(1),
+            whole_plan: false,
+            edits: vec![Edited::Added],
+        };
+        let stray = crate::schema::EditRow {
+            project: "reef".to_string(),
+            subject: "node/central/C2".to_string(),
+            key,
+            record: serde_json::to_string(&logged)?,
+        };
+        store.backend().plant_edit("reef", "node/central/C1", stray);
+        let error = store
+            .plan_activity(&plan, &HistoryQuery::default())
+            .await
+            .expect_err("a collided edit row was read as the write's");
+        assert!(format!("{error:#}").contains("collide"), "{error:#}");
         Ok(())
     }
 }

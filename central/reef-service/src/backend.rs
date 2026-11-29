@@ -695,6 +695,21 @@ pub trait Backend: Send + Sync {
         limit: usize,
     ) -> impl Future<Output = anyhow::Result<Vec<EditRow>>> + Send;
 
+    /// Reads the edit rows one write kept under its key, in each of the subjects named that kept
+    /// one, in no particular order (C140)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project every subject belongs to
+    /// * `key` - The write's key, which each of its edit rows shares
+    /// * `subjects` - The subjects whose rows to read, such as `node/<plan>/<id>`
+    fn edits_at(
+        &self,
+        project: &str,
+        key: &str,
+        subjects: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<EditRow>>> + Send;
+
     /// Writes edit rows, and the plan-wide activity rows beside them, over whatever is stored
     /// under their keys, in one bundle, every answer checked
     ///

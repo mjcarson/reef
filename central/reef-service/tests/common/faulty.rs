@@ -815,6 +815,22 @@ impl<B: Backend> Backend for Faulty<B> {
         self.inner.edits(project, subject, older, limit).await
     }
 
+    /// Reads the edit rows one write kept under its key, in each of the subjects named
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project every subject belongs to
+    /// * `key` - The write's key
+    /// * `subjects` - The subjects whose rows to read
+    async fn edits_at(
+        &self,
+        project: &str,
+        key: &str,
+        subjects: Vec<String>,
+    ) -> anyhow::Result<Vec<EditRow>> {
+        self.inner.edits_at(project, key, subjects).await
+    }
+
     /// Writes edit rows and the activity rows beside them, failing first if asked to
     ///
     /// # Arguments

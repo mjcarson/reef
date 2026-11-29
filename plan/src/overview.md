@@ -635,6 +635,7 @@ nodes:
   nodes:
   - id: C140
     title: C140 A plan's changes, paged
+    status: done
     needs:
     - C119
     docs:
@@ -650,8 +651,14 @@ nodes:
         is tagged, as History tags it.
     acceptance:
     - integration: A plan's activity pages newest first, 200 at a time, each write naming its author, its nodes and pages, and what it changed of each
+      status: met
+      test: central/reef-service/tests/common/history_cases.rs::a_plans_activity_pages_newest_first
     - integration: A write that changed two nodes is one entry carrying both nodes' changes
+      status: met
+      test: central/reef-service/tests/common/history_cases.rs::a_write_of_two_nodes_is_one_entry
     - feature: '`reef plan log` prints a plan''s writes newest first, and the page before with the cursor the page ends naming'
+      status: met
+      test: central/reef-service/tests/cli.rs::a_plans_log_pages_back
   - id: C141
     title: C141 A plan's timeline in the app
     needs:
