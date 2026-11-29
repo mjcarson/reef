@@ -27,6 +27,16 @@
 //! the running service then trusts a revoked token for up to a minute.
 //!
 //! ```sh
+//! reef-serve initialize [--nodes N] [--conf PATH]
+//! ```
+//!
+//! `initialize` starts the shoal cluster `shoal.address` names, once: it waits for `--nodes`
+//! members to be up, as many as `shoal.address` lists unless told otherwise, places the tablets
+//! over them in that order, activates the wire version this build speaks, and waits for the
+//! cluster to admit writes. It signs in as `shoal.user`, which must be one of the cluster's
+//! `admins`. Run again, it changes nothing a first run did, so it is safe to repeat.
+//!
+//! ```sh
 //! reef-serve version [--json]
 //! ```
 //!
@@ -56,6 +66,7 @@ const RELEASE_WAIT: Duration = Duration::from_secs(2);
 /// What a command line can ask for, and how
 const USAGE: &str = "usage: reef-serve [--conf PATH]\n       \
                      reef-serve recover NAME [--password-file PATH] [--conf PATH]\n       \
+                     reef-serve initialize [--nodes N] [--conf PATH]\n       \
                      reef-serve version [--json]";
 
 /// What reef-serve is asked to do
@@ -69,6 +80,11 @@ enum Command {
         name: String,
         /// Where to read their new password from instead of the terminal
         password_file: Option<PathBuf>,
+    },
+    /// Initialize the shoal cluster reef's config names, and activate its wire version
+    Initialize {
+        /// How many members to place tablets over, else as many as `shoal.address` lists
+        nodes: Option<usize>,
     },
     /// Print the schema this binary reads and writes
     Version {
@@ -124,6 +140,7 @@ fn main() -> ExitCode {
             name,
             password_file,
         } => runtime.block_on(recover(args.conf, &name, password_file.as_deref())),
+        Command::Initialize { nodes } => runtime.block_on(initialize(args.conf, nodes)),
         // printed above, before the runtime started
         Command::Version { .. } => Ok(()),
     };
@@ -231,6 +248,32 @@ async fn recover(
     // a running service over an external node trusted a token it looked up for a minute
     if mode == Mode::External {
         eprintln!("reef-serve: a service running now may trust a revoked token for up to a minute");
+    }
+    Ok(())
+}
+
+/// Initializes the shoal cluster reef's config names, then activates its wire version, saying
+/// each step
+///
+/// # Arguments
+///
+/// * `conf` - The config file named on the command line, if one was
+/// * `nodes` - How many members to place tablets over, else as many as `shoal.address` lists
+#[instrument(name = "reef_serve::initialize", skip_all, err(Debug))]
+async fn initialize(conf: Option<PathBuf>, nodes: Option<usize>) -> anyhow::Result<()> {
+    // reef's config, which names the cluster's members and the user reef signs in as
+    let conf = Conf::load(conf.as_deref())?;
+    // each step said as it goes, since waiting for members can take a while
+    let mut say = |line: &str| eprintln!("reef-serve: {line}");
+    let done = reef_service::cluster::initialize(&conf, nodes, &mut say).await?;
+    // and what it left
+    match done.already {
+        true => eprintln!("reef-serve: the cluster was initialized already; nothing to place"),
+        false => eprintln!(
+            "reef-serve: placed the tablets over {} nodes: {}",
+            done.nodes.len(),
+            done.nodes.join(", ")
+        ),
     }
     Ok(())
 }
@@ -410,7 +453,8 @@ async fn released(mut service: Arc<Service>) -> Option<Service> {
 }
 
 /// Reads a command line: `--conf PATH` alone to serve, `recover NAME`, with
-/// `--password-file PATH` and `--conf PATH` in any order, or `version`, with `--json` after it
+/// `--password-file PATH` and `--conf PATH` in any order, `initialize`, with `--nodes N` and
+/// `--conf PATH` in any order, or `version`, with `--json` after it
 ///
 /// # Arguments
 ///
@@ -420,10 +464,14 @@ fn read_args(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let mut recover = false;
     let mut name = None;
     let mut password_file = None;
+    let mut initialize = false;
+    let mut nodes = None;
     let mut version = false;
     let mut json = false;
     while let Some(arg) = args.next() {
         let text = arg.to_str().unwrap_or_default();
+        // a command once any is named, which none of the others may follow
+        let commanded = recover || initialize || version;
         // `--conf X` or `--conf=X`, once
         if !version && let Some(path) = flag(&arg, "--conf", &mut args)? {
             if conf.replace(path).is_some() {
@@ -434,13 +482,26 @@ fn read_args(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             if password_file.replace(path).is_some() {
                 return Err("`--password-file` is given twice".to_string());
             }
+        // and how many nodes an initialize places tablets over, once
+        } else if initialize && let Some(count) = flag(&arg, "--nodes", &mut args)? {
+            let count = count
+                .to_str()
+                .and_then(|count| count.parse::<usize>().ok())
+                .filter(|count| *count > 0)
+                .ok_or_else(|| "`--nodes` needs a whole number of nodes, 1 or more".to_string())?;
+            if nodes.replace(count).is_some() {
+                return Err("`--nodes` is given twice".to_string());
+            }
         // `version` reads no config, so it takes only `--json`, once, after it
-        } else if text == "version" && !version && !recover && conf.is_none() {
+        } else if text == "version" && !commanded && conf.is_none() {
             version = true;
         } else if version && text == "--json" && !json {
             json = true;
+        // `initialize` takes no name
+        } else if text == "initialize" && !commanded {
+            initialize = true;
         // the command comes first, then the name
-        } else if text == "recover" && !recover && !version {
+        } else if text == "recover" && !commanded {
             recover = true;
         } else if recover && name.is_none() && !text.starts_with('-') && !text.is_empty() {
             name = Some(text.to_string());
@@ -450,6 +511,7 @@ fn read_args(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     }
     let command = match (recover, name) {
         (false, _) if version => Command::Version { json },
+        (false, _) if initialize => Command::Initialize { nodes },
         (false, _) => Command::Serve,
         (true, Some(name)) => Command::Recover {
             name,
@@ -566,6 +628,37 @@ mod tests {
         );
         assert!(read(&["recover", "ada", "--admin"]).is_err());
         assert!(read(&["recover", "ada", "--password-file"]).is_err());
+    }
+
+    /// `initialize` takes `--nodes` and a config in any order, and no name
+    #[test]
+    fn initialize_reads_its_nodes_and_a_conf() {
+        // alone, as many nodes as the config lists
+        let initialize = |conf: Option<&str>, nodes| Args {
+            conf: conf.map(PathBuf::from),
+            command: Command::Initialize { nodes },
+        };
+        assert_eq!(read(&["initialize"]), Ok(initialize(None, None)));
+        // with both flags, before and after it, either spelling
+        assert_eq!(
+            read(&["--conf", "r.toml", "initialize", "--nodes", "3"]),
+            Ok(initialize(Some("r.toml"), Some(3)))
+        );
+        assert_eq!(
+            read(&["initialize", "--nodes=5", "--conf=r.toml"]),
+            Ok(initialize(Some("r.toml"), Some(5)))
+        );
+        // no count, a count that isn't one, none at all, twice, or with a name is refused
+        assert!(read(&["initialize", "--nodes"]).is_err());
+        assert!(read(&["initialize", "--nodes", "three"]).is_err());
+        assert!(read(&["initialize", "--nodes", "0"]).is_err());
+        assert!(read(&["initialize", "--nodes", "3", "--nodes", "3"]).is_err());
+        assert!(read(&["initialize", "ada"]).is_err());
+        // and so is `--nodes` without it, or beside another command
+        assert!(read(&["--nodes", "3"]).is_err());
+        assert!(read(&["recover", "ada", "--nodes", "3"]).is_err());
+        assert!(read(&["initialize", "recover", "ada"]).is_err());
+        assert!(read(&["initialize", "version"]).is_err());
     }
 
     /// `version` takes `--json` after it, and nothing else

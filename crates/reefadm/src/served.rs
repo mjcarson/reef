@@ -44,9 +44,17 @@ pub struct Served {
 /// `[shoal]`'s keys
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShoalKeys {
-    /// An external node's address; none means shoal runs in the service's process
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub address: Option<String>,
+    /// An external node's address, or a cluster's members'; none means shoal runs in the
+    /// service's process
+    ///
+    /// Written as one address or a list of them (C52). The keys reef signs in to a cluster
+    /// with sit beside it, and reefadm leaves them be.
+    #[serde(
+        default,
+        deserialize_with = "one_or_many",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub address: Vec<String>,
     /// The data directory
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<PathBuf>,
@@ -56,6 +64,31 @@ pub struct ShoalKeys {
     /// Each shard's memory budget, such as `256MiB`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<String>,
+}
+
+/// Reads `[shoal] address` as one address or a list of them, as the service does
+///
+/// # Arguments
+///
+/// * `deserializer` - What the key's value is read from
+fn one_or_many<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    /// The two ways the key may be written
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        /// One node, standalone or a cluster's member
+        One(String),
+        /// Several of a cluster's members
+        Many(Vec<String>),
+    }
+    // either way, a list
+    Ok(match Written::deserialize(deserializer)? {
+        Written::One(address) => vec![address],
+        Written::Many(addresses) => addresses,
+    })
 }
 
 /// `[api]`'s keys
@@ -163,7 +196,7 @@ impl Served {
         };
         Served {
             shoal: ShoalKeys {
-                address: None,
+                address: Vec::new(),
                 data: Some(layout.data()),
                 cores: Some(flags.cores),
                 memory: Some(flags.memory.clone()),
@@ -489,6 +522,24 @@ mod tests {
             Some(Path::new("/etc/reef/reef-ca.pem"))
         );
         assert!(text.starts_with("# Written by `reefadm deploy`"));
+    }
+
+    /// `[shoal] address` names one node or a cluster's members, beside keys reefadm doesn't
+    /// read, and none at all is a store in the service's process (C52)
+    #[test]
+    fn shoal_is_one_node_or_a_clusters_members() {
+        let path = Path::new("/etc/reef/config.toml");
+        // nothing said is in process
+        let served = Served::read("", path).unwrap();
+        assert!(served.shoal.address.is_empty());
+        // one address, as an external node's config has it
+        let served = Served::read("[shoal]\naddress = \"127.0.0.1:12100\"\n", path).unwrap();
+        assert_eq!(served.shoal.address, ["127.0.0.1:12100"]);
+        // and a cluster's, with the keys reef signs in with, which reefadm leaves be
+        let text = "[shoal]\naddress = [\"10.0.0.1:12000\", \"10.0.0.2:12000\"]\nuser = \"reef\"\n\
+                    password_file = \"/etc/reef/shoal-password\"\nca = \"/etc/reef/shoal-ca.pem\"\n";
+        let served = Served::read(text, path).unwrap();
+        assert_eq!(served.shoal.address, ["10.0.0.1:12000", "10.0.0.2:12000"]);
     }
 
     /// A config turning sign-in off has the key taken out, its comments and other tables kept,

@@ -11,8 +11,13 @@ What central reef can't do yet, and the plan's node for each where there is one.
   who asked.
 - **Sign-ins aren't logged.** The users' log keeps adds, removals, passwords and revokes, but not
   who signed in or out, or when.
-- **One disk.** Shoal keeps one copy of the data, so a lost disk is a restore from backup
-  (C52).
+- **A cluster is set up by hand.** reefadm deploys shoal in reef's own process, which keeps one
+  copy of the data on one disk, and backs up only that. A cluster of three keeps three
+  ([A shoal cluster](deploy/shoal-cluster.md)), but is deployed, initialized and backed up by
+  hand (C156).
+- **A request in a failover fails.** When a cluster's node is lost, a request that reaches one
+  of its tablets fails until they have elected new leaders, about ten seconds at shoal's
+  defaults, and reef doesn't retry it for its caller.
 - **No push webhook.** A pushed doc is seen at the next fetch, or after `reef project fetch`
   (C78).
 - **A removal finds what names its rows.** Removing a project deletes everything found from its

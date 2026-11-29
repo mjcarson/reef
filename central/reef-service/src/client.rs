@@ -1,16 +1,21 @@
-//! reef's client of shoal: a pool started in this process, or an external node
+//! reef's client of shoal: a pool started in this process, or an external node or cluster
 //!
 //! The client is the same either way. Only start-up differs: in-process starts a pool first and
-//! connects to the address it bound, while external connects to the address it was given.
+//! connects to the address it bound, while external connects to the addresses it was given,
+//! signing in and over TLS if reef's config says to. Every read is served at `Quorum`: on a
+//! cluster that is a barrier from the group's leader, so a read through any member sees every
+//! write acknowledged before it, and a standalone node serves every level at `One`.
 
 use reef_model::PlanName;
-use shoal::client::PutOptions;
+use shoal::client::{PutOptions, ReadLevel, SendOptions, ShoalBuilder};
+use shoal::shared::auth::Credentials;
 use shoal::shared::objects::Attributes;
 use shoal::shared::protocol::object::ObjectOutcome;
 use shoal::shared::queries::{ConditionRefusal, ConditionalInsert, ConditionalWrite, SortRange};
+use shoal::shared::tls::TlsClientOptions;
 use shoal::{Errors, FromShoal, Shoal};
-use std::net::SocketAddr;
 use std::ops::Bound;
+use std::path::Path;
 use std::time::Duration;
 use tracing::instrument;
 
@@ -77,34 +82,43 @@ pub struct ShoalBackend {
 }
 
 impl ShoalBackend {
-    /// Reaches shoal: the external node reef's config names, else a pool in this process
+    /// Reaches shoal: the external node or cluster reef's config names, else a pool in this
+    /// process
     ///
     /// # Arguments
     ///
     /// * `conf` - reef's config
     #[instrument(name = "ShoalBackend::open", skip_all, err(Debug))]
     pub async fn open(conf: &Conf) -> anyhow::Result<ShoalBackend> {
-        // an address configured means someone else runs shoal
-        match &conf.shoal.address {
-            Some(addr) => Self::external(addr).await,
-            None => Self::in_process(conf).await,
+        // a key that can't be used as written is refused before anything is reached
+        conf.check_shoal()?;
+        // an address configured means someone else runs shoal, reached boxed, so the connection
+        // and the cluster's check don't deepen every caller's future past the compiler's limit
+        if conf.shoal.is_external() {
+            Box::pin(Self::external(conf)).await
+        } else {
+            Self::in_process(conf).await
         }
     }
 
-    /// Connects to an external node
+    /// Connects to an external node, or to a cluster's members, refusing a cluster that isn't
+    /// initialized yet
     ///
     /// # Arguments
     ///
-    /// * `addr` - The node's address
+    /// * `conf` - reef's config, whose `[shoal]` keys name the nodes and how to reach them
     #[instrument(name = "ShoalBackend::external", skip_all, err(Debug))]
-    pub async fn external(addr: &str) -> anyhow::Result<ShoalBackend> {
-        // resolve the address the node was configured with
-        let addr: SocketAddr = addr
-            .parse()
-            .map_err(|error| anyhow::anyhow!("shoal's address `{addr}`: {error}"))?;
-        // and connect to it the same way an in-process pool is connected to
-        let client = connect(addr).await?;
-        tracing::info!(%addr, "shoal: connected to an external node");
+    pub async fn external(conf: &Conf) -> anyhow::Result<ShoalBackend> {
+        // connect to the addresses configured, signing in and over TLS if they say to
+        let client = connect_to(conf).await?;
+        // a cluster takes no row until it is initialized, which is said now rather than at the
+        // first write
+        let members = crate::cluster::refuse_uninitialized(&client, conf).await?;
+        tracing::info!(
+            addresses = ?conf.shoal.address,
+            members,
+            "shoal: connected to an external node"
+        );
         Ok(ShoalBackend {
             client,
             mode: Mode::External,
@@ -149,8 +163,9 @@ impl ShoalBackend {
             dir = %dir.display(),
             "shoal: in-process pool is ready"
         );
-        // connect to it over loopback, exactly as to an external node
-        let client = connect(pool.addr).await?;
+        // connect to it over loopback, as to an external node
+        let addr = pool.addr.to_string();
+        let client = connect(|| builder().endpoint(&addr), &addr).await?;
         Ok(ShoalBackend {
             client,
             mode: Mode::InProcess,
@@ -1557,24 +1572,106 @@ impl Backend for ShoalBackend {
     }
 }
 
+/// A builder for reef's client of shoal, which serves every read at `Quorum`
+///
+/// On a cluster a `Quorum` read is a barrier from its group's leader, so a read through any
+/// member sees every write acknowledged before it began, as reef's read-then-conditional-write
+/// needs. A standalone node serves every level at `One`, so a pool pays nothing for it.
+fn builder() -> ShoalBuilder<ReefClient> {
+    // every bundle's reads unless the bundle says otherwise, and none does
+    ShoalBuilder::new().read_options(SendOptions::new().read(ReadLevel::Quorum))
+}
+
+/// Connects to the node or the cluster's members reef's config names, signing in and over TLS
+/// if it says to
+///
+/// # Arguments
+///
+/// * `conf` - reef's config, whose `[shoal]` keys name the nodes and how to reach them
+#[instrument(name = "client::connect_to", skip_all, err(Debug))]
+pub(crate) async fn connect_to(conf: &Conf) -> anyhow::Result<Shoal<ReefClient>> {
+    let shoal = &conf.shoal;
+    // the user's password, read from its file now, so the config holds none
+    let credentials = match (&shoal.user, &shoal.password_file) {
+        (Some(user), Some(file)) => Credentials::scram(user, read_password(file, conf)?),
+        _ => Credentials::None,
+    };
+    // TLS if an authority is named, asking for the name configured, else the address's host
+    let tls = shoal.ca.as_ref().map(|ca| {
+        let tls = TlsClientOptions::new(ca);
+        match &shoal.server_name {
+            Some(name) => tls.server_name(name),
+            None => tls,
+        }
+    });
+    // every address, tried in order, so a member that is down is passed over
+    let said = shoal.address.join(", ");
+    connect(
+        || {
+            let mut built = builder()
+                .endpoints(&shoal.address)
+                .credentials(credentials.clone());
+            if let Some(tls) = &tls {
+                built = built.tls(tls.clone());
+            }
+            built
+        },
+        &said,
+    )
+    .await
+}
+
+/// Reads the password of the user reef signs in to shoal as from its file
+///
+/// The file's first line is the password, without the newline an editor ends it with.
+///
+/// # Arguments
+///
+/// * `file` - The file `shoal.password_file` names
+/// * `conf` - reef's config, to name the key in a message
+fn read_password(file: &Path, conf: &Conf) -> anyhow::Result<String> {
+    // the file, which only reef's user should be able to read
+    let text = std::fs::read_to_string(file).map_err(|error| {
+        anyhow::anyhow!(
+            "reading {}, which {} names: {error}",
+            file.display(),
+            conf.key("shoal.password_file")
+        )
+    })?;
+    // its first line, without the line's end
+    let password = text.lines().next().unwrap_or_default();
+    if password.is_empty() {
+        anyhow::bail!(
+            "{}, which {} names, holds no password: write the user's password on its first line",
+            file.display(),
+            conf.key("shoal.password_file")
+        );
+    }
+    Ok(password.to_string())
+}
+
 /// Connects to shoal, retrying while a just-started server finishes binding
 ///
 /// # Arguments
 ///
-/// * `addr` - The address to connect to
+/// * `build` - Makes the builder each try connects with
+/// * `said` - The addresses tried, for the message if every try fails
 #[instrument(name = "client::connect", skip_all, err(Debug))]
-async fn connect(addr: SocketAddr) -> anyhow::Result<Shoal<ReefClient>> {
+async fn connect<F>(build: F, said: &str) -> anyhow::Result<Shoal<ReefClient>>
+where
+    F: Fn() -> ShoalBuilder<ReefClient>,
+{
     // a loaded machine can refuse the very first connection, so try a few times
     let mut last = None;
     for _ in 0..CONNECT_TRIES {
-        match Shoal::<ReefClient>::new(addr).await {
+        match build().build().await {
             Ok(client) => return Ok(client),
             Err(error) => last = Some(error),
         }
         tokio::time::sleep(CONNECT_PAUSE).await;
     }
     Err(anyhow::anyhow!(
-        "could not connect to shoal at {addr}: {:?}",
+        "could not connect to shoal at {said}: {:?}",
         last.expect("the loop ran at least once")
     ))
 }

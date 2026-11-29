@@ -197,7 +197,117 @@ pub fn check_file(file: &Path) -> anyhow::Result<Vec<Problem>> {
     let mut problems = check(&conf, Keys::ShoalYml(file));
     // an external node binds the attachments' bucket itself, as the in-process pool does
     problems.extend(attachment_problems(&conf, file));
+    // and a cluster's member signs its clients in, so reef can initialize it
+    problems.extend(cluster_problems(&conf, file));
     Ok(problems)
+}
+
+/// The problems of a cluster member's config that reef can't initialize, or whose clients and
+/// peers reach it unencrypted (C52)
+///
+/// `reef-serve initialize` signs in as one of the cluster's admins, which the bootstrapping
+/// node's `cluster.admins` names, and a member that signs nobody in serves any client that
+/// reaches it. A standalone node has none of these.
+///
+/// # Arguments
+///
+/// * `conf` - The node's config
+/// * `file` - The file it was read from
+fn cluster_problems(conf: &shoal::Conf, file: &Path) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    // only a cluster's member is initialized, or has peers
+    let Some(cluster) = &conf.cluster else {
+        return problems;
+    };
+    // every member signs its clients in, or anyone who reaches one reads and writes reef's rows
+    if !conf.auth.required {
+        problems.push(Problem::fatal(
+            "this cluster member signs no client in, so `reef-serve initialize` can't sign in as \
+             an admin, and anyone who reaches it reads and writes reef's rows"
+                .to_string(),
+            format!(
+                "set {} to true, with reef's user and its password under `auth.users`, as \
+                 shoal.cluster.example.yml does",
+                yml_key("auth.required", file)
+            ),
+        ));
+    }
+    // the bootstrapping node's admins are the cluster's, and reef's user must be one
+    if cluster.bootstrap {
+        if cluster.admins.is_empty() {
+            problems.push(Problem::fatal(
+                "this node bootstraps a cluster with no admins, so nothing can initialize it"
+                    .to_string(),
+                format!(
+                    "name reef's user in {}, as shoal.cluster.example.yml does",
+                    yml_key("cluster.admins", file)
+                ),
+            ));
+        }
+        // an admin this node can't sign in is one reef can't initialize the cluster as here
+        for admin in &cluster.admins {
+            if conf.auth.required && !conf.auth.users.contains_key(admin) {
+                problems.push(Problem::warning(
+                    format!(
+                        "the admin `{admin}` is no user of this node, so it can't sign in here"
+                    ),
+                    format!(
+                        "add `{admin}` and its password under {}",
+                        yml_key("auth.users", file)
+                    ),
+                ));
+            }
+        }
+    }
+    // a client off this host sends its password and reef's rows in the clear without TLS
+    if !on_loopback(&conf.networking.interface) && conf.networking.tls.is_none() {
+        problems.push(Problem::warning(
+            format!(
+                "clients reach this node on {} unencrypted, reef's password and rows included",
+                conf.networking.interface
+            ),
+            format!(
+                "set {} to a certificate and its key, and `shoal.ca` in reef's config to the \
+                 authority that signed it",
+                yml_key("networking.tls", file)
+            ),
+        ));
+    }
+    // and so does every peer, which copies every row
+    let advertised = cluster
+        .advertise
+        .as_deref()
+        .unwrap_or(&conf.networking.interface);
+    if !on_loopback(advertised) && cluster.tls.is_none() {
+        problems.push(Problem::warning(
+            format!(
+                "peers reach this node on {advertised} unencrypted, every row they copy included"
+            ),
+            format!(
+                "set {} to the node's certificate, its key and the cluster's authority, as \
+                 shoal's deploying guide's certificates section says",
+                yml_key("cluster.tls", file)
+            ),
+        ));
+    }
+    problems
+}
+
+/// Whether an interface or an advertised address is one only this host reaches
+///
+/// # Arguments
+///
+/// * `address` - An interface or an address, with or without a port
+fn on_loopback(address: &str) -> bool {
+    // an address with its port, or bare, or a name only this host knows
+    let host = address
+        .parse::<std::net::SocketAddr>()
+        .map(|addr| addr.ip())
+        .or_else(|_| address.parse::<std::net::IpAddr>());
+    match host {
+        Ok(ip) => ip.is_loopback(),
+        Err(_) => address == "localhost",
+    }
 }
 
 /// The problems of a node's config that leaves the attachments' bucket unbound, which shoal
@@ -432,7 +542,10 @@ pub fn in_memory_fs(path: &Path) -> std::io::Result<Option<&'static str>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Keys, attachment_problems, check, in_memory_fs, memlock_problem};
+    use super::{
+        Keys, attachment_problems, check, cluster_problems, in_memory_fs, memlock_problem,
+        on_loopback,
+    };
     use crate::conf::Conf;
     use shoal::server::conf::{DefaultStorageSettings, Resources, Storage};
     use shoal::server::tables::storage::fs::conf::{
@@ -594,5 +707,89 @@ mod tests {
             .pool("attachments", crate::pool::attachment_pool())
             .bind("Attachments", "attachments");
         assert!(attachment_problems(&bound, file).is_empty());
+    }
+
+    /// A cluster member that signs no client in, or a cluster bootstrapped with no admins, is
+    /// refused before shoal starts, and one reached unencrypted is warned of (C52)
+    #[test]
+    fn a_cluster_member_signs_in_and_names_its_admins() {
+        // configs written beside each other, their data on a disk
+        let dir = std::env::temp_dir().join(format!("reef-cluster-checks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let data = on_disk();
+        let read = |name: &str, interface: &str, rest: &str| -> (shoal::Conf, PathBuf) {
+            // one shard on an interface, and the section the case is about
+            let yml = format!(
+                "resources:\n  cores: 1\n  memory: \"256MiB\"\n\
+                 networking:\n  interface: \"{interface}\"\n  port: 12000\n\
+                 storage:\n  default:\n    filesystem:\n\
+                 \x20     latency_sensitive:\n        path: \"{data}\"\n\
+                 \x20     throughput_sensitive:\n        path: \"{data}\"\n{rest}",
+                data = data.display()
+            );
+            let file = dir.join(name);
+            std::fs::write(&file, yml).expect("the config is written");
+            let conf = shoal::Conf::from_file(file.to_str().expect("a utf-8 path"))
+                .expect("the config is read");
+            (conf, file)
+        };
+        // the problems of one config, fatal or not
+        let problems = |name: &str, interface: &str, rest: &str| {
+            let (conf, file) = read(name, interface, rest);
+            cluster_problems(&conf, &file)
+        };
+        // sign-in on and reef's user an admin node 0 signs in: nothing
+        let signs_in = "auth:\n  required: true\n  users:\n    reef:\n      password: \"pw\"\n";
+        let node0 = format!("{signs_in}cluster:\n  bootstrap: true\n  admins: [\"reef\"]\n");
+        assert_eq!(problems("node0.yml", "127.0.0.1", &node0), []);
+        // and a joiner seeding from it, the same
+        let joiner = format!("{signs_in}cluster:\n  seeds: [\"127.0.0.1:12002\"]\n");
+        assert_eq!(problems("node1.yml", "127.0.0.1", &joiner), []);
+        // a standalone node has no cluster to sign anyone in to
+        assert_eq!(problems("standalone.yml", "127.0.0.1", ""), []);
+        // sign-in off is fatal on any member, naming the key
+        let open = "cluster:\n  seeds: [\"127.0.0.1:12002\"]\n";
+        let found = problems("open.yml", "127.0.0.1", open);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].fatal && found[0].fix.contains("`auth.required`"),
+            "{found:?}"
+        );
+        // a cluster bootstrapped with no admins is too
+        let unadministered = format!("{signs_in}cluster:\n  bootstrap: true\n");
+        let found = problems("no-admins.yml", "127.0.0.1", &unadministered);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].fatal && found[0].fix.contains("`cluster.admins`"),
+            "{found:?}"
+        );
+        // an admin node 0 can't sign in is a warning
+        let stranger = format!("{signs_in}cluster:\n  bootstrap: true\n  admins: [\"ops\"]\n");
+        let found = problems("stranger.yml", "127.0.0.1", &stranger);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            !found[0].fatal && found[0].what.contains("`ops`"),
+            "{found:?}"
+        );
+        // and clients and peers off this host with no TLS are warned of, each by its key
+        let found = problems("wide.yml", "10.0.0.5", &node0);
+        let fixes: Vec<&str> = found.iter().map(|problem| problem.fix.as_str()).collect();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().all(|problem| !problem.fatal), "{found:?}");
+        assert!(fixes[0].contains("`networking.tls`"), "{fixes:?}");
+        assert!(fixes[1].contains("`cluster.tls`"), "{fixes:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Loopback addresses are told from the rest, with a port or without
+    #[test]
+    fn loopback_is_told_from_other_hosts() {
+        assert!(on_loopback("127.0.0.1"));
+        assert!(on_loopback("127.0.0.1:12000"));
+        assert!(on_loopback("[::1]:12000"));
+        assert!(on_loopback("localhost"));
+        assert!(!on_loopback("0.0.0.0"));
+        assert!(!on_loopback("10.0.0.5:12001"));
+        assert!(!on_loopback("shoal.example"));
     }
 }

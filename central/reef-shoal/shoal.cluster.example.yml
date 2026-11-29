@@ -1,0 +1,75 @@
+# Node 0 of a three-node shoal cluster for reef, served by `reef-shoal serve --conf shoal.yml` on
+# each of three hosts (docs/src/central/deploy/shoal-cluster.md). Node 0 bootstraps the cluster
+# and sets its policy; nodes 1 and 2 use the same file with three changes:
+#
+#   - `cluster.bootstrap: true` taken out, and `cluster.seeds: ["10.0.0.1:12002"]` put in its
+#     place: node 0's control port, never its data port
+#   - `cluster.advertise` set to the node's own address
+#   - `networking.tls` and `cluster.tls` naming the node's own certificates
+#
+# A joiner ignores its own copy of the policy (`replication_factor`, `admins` and the pools), so
+# change those on node 0 before its first start. Then start node 0, then the others, and run
+# `reef-serve initialize` once from reef's host. Point reef at all three:
+#
+#   [shoal]
+#   address = ["10.0.0.1:12000", "10.0.0.2:12000", "10.0.0.3:12000"]
+#   user = "reef"
+#   password_file = "/etc/reef/shoal-password"
+#   ca = "/etc/reef/shoal-ca.pem"
+#
+# `memory` must be set: with no `resources` the budget is 0 and eviction never stops. `cores` must
+# be too, or a shard is pinned to every cpu but cpu 0.
+resources:
+  cores: 2
+  memory: "1GiB"
+networking:
+  # every interface, since reef connects from another host
+  interface: "0.0.0.0"
+  port: 12000
+  # reef sends its password and every row over this port, so it is TLS: the node's certificate,
+  # which must name the address reef connects to, and its key. reef trusts the authority that
+  # signed it through `shoal.ca`.
+  tls:
+    cert: "/etc/reef/shoal/client.pem"
+    key: "/etc/reef/shoal/client.key"
+auth:
+  # every client signs in, and reef's user is the one `reef-serve initialize` signs in as, so it
+  # must be one of the cluster's admins. Every node lists it, with the same password as the file
+  # `shoal.password_file` names holds.
+  required: true
+  users:
+    reef:
+      password: "change me"
+storage:
+  default:
+    filesystem:
+      # Absolute paths only, never on tmpfs, where glommio silently loses O_DIRECT.
+      latency_sensitive:
+        path: "/var/lib/reef/shoal-node"
+      throughput_sensitive:
+        path: "/var/lib/reef/shoal-node"
+  # reef's attachments (C133). With no devices, the pool keeps each object inline in its bucket's
+  # rows, and those rows are copied to every replica like any other, so one copy here is three
+  # in the cluster.
+  pools:
+    attachments: {class: ssd, redundancy: {replicas: 1}, inline: 8MiB}
+  buckets:
+    Attachments: {pool: attachments}
+cluster:
+  bootstrap: true
+  # the address the other nodes reach this one at, required with an interface of 0.0.0.0
+  advertise: "10.0.0.1"
+  # the data, bulk and replication lanes, and the control group's
+  port: 12001
+  control_port: 12002
+  # three copies of every tablet, and three voters in the control group
+  replication_factor: 3
+  control_voters: 3
+  # the users who may change the cluster: reef's, to initialize it
+  admins: ["reef"]
+  # the lanes between nodes copy every row, so they are TLS too: each node's own certificate,
+  # bound to its node id, which `reef-shoal claim --conf shoal.yml` prints before its first start
+  tls:
+    cert: "/etc/reef/shoal/node.pem"
+    key: "/etc/reef/shoal/node.key"
+    ca: "/etc/reef/shoal/cluster-ca.pem"

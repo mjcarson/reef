@@ -7,8 +7,16 @@
 //!
 //! ```toml
 //! [shoal]
-//! # an external node, served by `reef-shoal`; unset starts shoal in this process
-//! address = "127.0.0.1:12100"
+//! # an external node, served by `reef-shoal`, or a cluster's members, tried in order; unset
+//! # starts shoal in this process
+//! address = ["10.0.0.1:12000", "10.0.0.2:12000", "10.0.0.3:12000"]
+//! # the user reef signs in to a cluster as, and the file its password is read from
+//! user = "reef"
+//! password_file = "/etc/reef/shoal-password"
+//! # the authority over the nodes' client certificates, which turns TLS to shoal on, and the
+//! # name to ask for if it isn't the address's host
+//! ca = "/etc/reef/shoal-ca.pem"
+//! server_name = "shoal.example"
 //! # the in-process pool's data, absolute and off tmpfs
 //! data = "/home/me/.local/share/reef/shoal"
 //! # how many shards the in-process pool runs, each on a core of its own
@@ -80,12 +88,24 @@ pub struct Conf {
     pub source: Option<PathBuf>,
 }
 
-/// How reef reaches shoal: an external node, or a pool it starts itself
+/// How reef reaches shoal: an external node or a cluster's members, or a pool it starts itself
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShoalSettings {
-    /// An external node's address; unset starts a pool in this process
-    pub address: Option<String>,
+    /// An external node's address, or a cluster's members', tried in order; none starts a pool
+    /// in this process
+    ///
+    /// Written as one address or a list of them, each `host:port`.
+    #[serde(deserialize_with = "one_or_many")]
+    pub address: Vec<String>,
+    /// The user reef signs in to shoal as, named with `password_file`
+    pub user: Option<String>,
+    /// The file holding that user's password, so the config itself holds none
+    pub password_file: Option<PathBuf>,
+    /// The authority over the nodes' client certificates, as PEM, which turns TLS to shoal on
+    pub ca: Option<PathBuf>,
+    /// The name to ask a node's certificate for, if it isn't the address's host
+    pub server_name: Option<String>,
     /// The in-process pool's data directory, or the default under `$XDG_DATA_HOME`
     pub data: Option<PathBuf>,
     /// How many shards the in-process pool runs
@@ -103,13 +123,56 @@ impl Default for ShoalSettings {
     /// In-process, with two shards of 256 MiB each on any core, its data in the default directory
     fn default() -> Self {
         ShoalSettings {
-            address: None,
+            address: Vec::new(),
+            user: None,
+            password_file: None,
+            ca: None,
+            server_name: None,
             data: None,
             cores: 2,
             exclude_cores: Vec::new(),
             memory: "256MiB".to_string(),
         }
     }
+}
+
+impl ShoalSettings {
+    /// Whether these name shoal for reef to connect to, rather than a pool to start
+    pub fn is_external(&self) -> bool {
+        !self.address.is_empty()
+    }
+}
+
+/// Reads `[shoal] address` as one address or a list of them, refusing a list of none
+///
+/// # Arguments
+///
+/// * `deserializer` - What the key's value is read from
+fn one_or_many<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    /// The two ways the key may be written
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        /// One node, standalone or a cluster's member
+        One(String),
+        /// Several of a cluster's members, tried in order
+        Many(Vec<String>),
+    }
+    // either way, a list
+    let addresses = match Written::deserialize(deserializer)? {
+        Written::One(address) => vec![address],
+        Written::Many(addresses) => addresses,
+    };
+    // and a list of none names no node, which leaving the key out says plainly
+    if addresses.is_empty() {
+        return Err(serde::de::Error::custom(
+            "lists no address: name a node's, or leave the key out to start shoal in this process",
+        ));
+    }
+    Ok(addresses)
 }
 
 /// Where the JSON API is served
@@ -240,9 +303,75 @@ impl Conf {
         conf.source = Some(path);
         // a config turning sign-in off is refused before anything is served
         conf.refuse_sign_in_off()?;
+        // as is a shoal key nothing would read, or one missing its other half
+        conf.check_shoal()?;
         // an interval that can't be read is said now, rather than once the service is up
         conf.fetch_every()?;
         Ok(conf)
+    }
+
+    /// Refuses `[shoal]` keys that can't be used as written, naming the key to change
+    ///
+    /// An address must name its port, a user comes with the file holding its password, and a
+    /// user, a password file, an authority or a server name is read only by a store that
+    /// connects to shoal, so each needs `shoal.address`. A server name is asked for over TLS
+    /// alone, so it needs `shoal.ca`.
+    pub fn check_shoal(&self) -> anyhow::Result<()> {
+        let shoal = &self.shoal;
+        // every address names its port, as a node's client port is never guessed
+        for address in &shoal.address {
+            let port = address
+                .rsplit_once(':')
+                .and_then(|(host, port)| (!host.is_empty()).then_some(port));
+            if port.and_then(|port| port.parse::<u16>().ok()).is_none() {
+                anyhow::bail!(
+                    "{} names `{address}`, which is no `host:port`: write each node's client \
+                     address and port, such as `10.0.0.1:12000`",
+                    self.key("shoal.address")
+                );
+            }
+        }
+        // a user signs in with a password, and a password is some user's
+        match (&shoal.user, &shoal.password_file) {
+            (Some(_), None) => anyhow::bail!(
+                "{} is set, but {} isn't: name the file holding the user's password",
+                self.key("shoal.user"),
+                self.key("shoal.password_file")
+            ),
+            (None, Some(_)) => anyhow::bail!(
+                "{} is set, but {} isn't: name the user the password is for",
+                self.key("shoal.password_file"),
+                self.key("shoal.user")
+            ),
+            _ => {}
+        }
+        // each of these is read only to connect to shoal, which an in-process pool never is
+        let connecting = [
+            ("shoal.user", shoal.user.is_some()),
+            ("shoal.password_file", shoal.password_file.is_some()),
+            ("shoal.ca", shoal.ca.is_some()),
+            ("shoal.server_name", shoal.server_name.is_some()),
+        ];
+        if !shoal.is_external()
+            && let Some((key, _)) = connecting.iter().find(|(_, set)| *set)
+        {
+            anyhow::bail!(
+                "{} is set, but {} isn't, so shoal runs in this process and nothing reads it: set \
+                 the address of the node or cluster to connect to, or take the key out",
+                self.key(key),
+                self.key("shoal.address")
+            );
+        }
+        // and a server name is what TLS asks a certificate for
+        if shoal.server_name.is_some() && shoal.ca.is_none() {
+            anyhow::bail!(
+                "{} is set, but {} isn't, and only TLS asks for a name: name the authority over \
+                 the nodes' certificates, or take the name out",
+                self.key("shoal.server_name"),
+                self.key("shoal.ca")
+            );
+        }
+        Ok(())
     }
 
     /// Refuses a config that turns sign-in off, naming the key to take out
@@ -397,7 +526,7 @@ mod tests {
         let conf: Conf = toml::from_str("[shoal]\naddress = \"127.0.0.1:12100\"\ncores = 4\n")
             .expect("the config parses");
         // keeps both, and every default it didn't name
-        assert_eq!(conf.shoal.address.as_deref(), Some("127.0.0.1:12100"));
+        assert_eq!(conf.shoal.address, ["127.0.0.1:12100"]);
         assert_eq!(conf.shoal.cores, 4);
         assert_eq!(conf.shoal.memory, "256MiB");
         assert_eq!(conf.shoal.data, None);
@@ -539,6 +668,78 @@ mod tests {
         let conf: Conf = toml::from_str("[remotes]\nhosts = [\"github.com\", \"git.example\"]\n")
             .expect("it parses");
         assert_eq!(conf.remotes.hosts, ["github.com", "git.example"]);
+    }
+
+    /// `[shoal] address` names one node or a cluster's members, and a key reef can't use as
+    /// written is refused, naming it
+    #[test]
+    fn shoal_keys_name_one_node_or_a_cluster() {
+        // nothing said starts shoal in this process
+        let conf: Conf = toml::from_str("").expect("an empty config parses");
+        assert!(!conf.shoal.is_external());
+        conf.check_shoal().expect("the defaults are refused");
+        // one address is one node
+        let conf: Conf =
+            toml::from_str("[shoal]\naddress = \"127.0.0.1:12100\"\n").expect("it parses");
+        assert!(conf.shoal.is_external());
+        assert_eq!(conf.shoal.address, ["127.0.0.1:12100"]);
+        conf.check_shoal().expect("one address is refused");
+        // and a list, a cluster's members in order, with a user, a password, an authority and a
+        // name to ask for
+        let text = "[shoal]\naddress = [\"10.0.0.1:12000\", \"shoal.example:12000\"]\n\
+                    user = \"reef\"\npassword_file = \"/etc/reef/shoal-password\"\n\
+                    ca = \"/etc/reef/shoal-ca.pem\"\nserver_name = \"shoal.example\"\n";
+        let conf: Conf = toml::from_str(text).expect("it parses");
+        assert_eq!(
+            conf.shoal.address,
+            ["10.0.0.1:12000", "shoal.example:12000"]
+        );
+        assert_eq!(conf.shoal.user.as_deref(), Some("reef"));
+        assert_eq!(
+            conf.shoal.password_file,
+            Some("/etc/reef/shoal-password".into())
+        );
+        assert_eq!(conf.shoal.ca, Some("/etc/reef/shoal-ca.pem".into()));
+        assert_eq!(conf.shoal.server_name.as_deref(), Some("shoal.example"));
+        conf.check_shoal().expect("a cluster is refused");
+        // a list of none names no node
+        let parsed = toml::from_str::<Conf>("[shoal]\naddress = []\n");
+        assert!(parsed.is_err(), "a list of no addresses was read");
+        // each refusal names its key
+        let refused = |text: &str, key: &str| {
+            let conf: Conf = toml::from_str(text).expect("it parses");
+            let said = conf
+                .check_shoal()
+                .expect_err(&format!("`{text}` was used"))
+                .to_string();
+            assert!(said.contains(&format!("`{key}`")), "{key} unnamed: {said}");
+        };
+        // an address with no port
+        refused("[shoal]\naddress = \"10.0.0.1\"\n", "shoal.address");
+        refused(
+            "[shoal]\naddress = [\"10.0.0.1:12000\", \":12000\"]\n",
+            "shoal.address",
+        );
+        // a user with no password, or a password with no user
+        refused(
+            "[shoal]\naddress = \"10.0.0.1:1\"\nuser = \"reef\"\n",
+            "shoal.password_file",
+        );
+        refused(
+            "[shoal]\naddress = \"10.0.0.1:1\"\npassword_file = \"/p\"\n",
+            "shoal.user",
+        );
+        // a key only a connection reads, with no address to connect to
+        refused(
+            "[shoal]\nuser = \"reef\"\npassword_file = \"/p\"\n",
+            "shoal.address",
+        );
+        refused("[shoal]\nca = \"/ca.pem\"\n", "shoal.ca");
+        // and a name to ask for with no TLS to ask it over
+        refused(
+            "[shoal]\naddress = \"10.0.0.1:1\"\nserver_name = \"shoal.example\"\n",
+            "shoal.ca",
+        );
     }
 
     /// A misspelled key is refused rather than ignored

@@ -43,7 +43,7 @@ pub fn recover(cx: &mut Cx, args: &RecoverArgs) -> Result<()> {
             Mode::User => As::Me,
         });
     // an in-process store is locked while reef runs, so it stops around the recovery
-    let external = served.shoal.address.is_some();
+    let external = !served.shoal.address.is_empty();
     if !external {
         super::stop(cx.runner, &systemd)?;
     }

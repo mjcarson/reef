@@ -26,6 +26,9 @@ hosts = ["github.com"]              # the only hosts a remote may be cloned from
 ```
 
 - **A misspelt key stops the server,** naming it, rather than being ignored.
+- **A store on a shoal cluster** names its members with `[shoal] address`, and the user and
+  password it signs in with ([A shoal cluster](shoal-cluster.md)). The password stays in a file
+  of its own, readable by `reef` alone, so this file still holds no secret.
 - **Every caller signs in, on loopback too.** Nothing in the config turns it off. An older
   config's `[auth] required = false` stops the server, naming the key, and `reefadm upgrade`,
   or `deploy --adopt`, takes it out ([Upgrades](../admin/upgrades.md)).

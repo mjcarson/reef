@@ -19,3 +19,5 @@ anyhow.workspace = true
 tokio.workspace = true
 # stops the node the way a supervisor does, with SIGTERM
 libc.workspace = true
+# the authority a cluster's nodes serve their clients over TLS by, minted for the test
+rcgen.workspace = true

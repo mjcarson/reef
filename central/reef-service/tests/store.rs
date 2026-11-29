@@ -1,14 +1,29 @@
 //! The store's suite, every case run against the in-memory twin and, with `embedded`, shoal
 //!
 //! Shoal is the twin's oracle: a case that passes on one and fails on the other is a twin that
-//! doesn't answer as shoal does.
+//! doesn't answer as shoal does. With `embedded`, each case runs on a three-node cluster too
+//! (C52), a fresh cluster each, which takes a while, so those are ignored unless asked for:
+//!
+//! ```sh
+//! reef test -p reef-service --features embedded --test store -- --include-ignored cluster::
+//! ```
 
 // an in-process pool's open nests futures past the compiler's default depth
 #![recursion_limit = "256"]
 
 mod common;
 
-/// Expands each case into a test against the twin, and one against an in-process pool
+/// A cluster member, when the cluster fixture runs this binary as one, and nothing otherwise
+#[cfg(feature = "embedded")]
+#[test]
+#[ignore = "a cluster member, which the cluster fixture runs"]
+fn member_process() {
+    // serves until the fixture closes its stdin, if this process is a member
+    common::cluster::serve_member();
+}
+
+/// Expands each case into a test against the twin, one against an in-process pool, and one
+/// against a three-node cluster
 macro_rules! suite {
     ($($case:ident),* $(,)?) => {
         /// Each case against the in-memory twin
@@ -32,6 +47,21 @@ macro_rules! suite {
                     // one pool at a time, over a fresh directory of the case's own
                     let _serial = crate::common::SERIAL.lock().await;
                     let fx = crate::common::Fx::shoal(stringify!($case)).await?;
+                    crate::common::cases::$case(fx).await
+                }
+            )*
+        }
+
+        /// Each case against a three-node cluster, one cluster at a time (C52)
+        #[cfg(feature = "embedded")]
+        mod cluster {
+            $(
+                #[tokio::test(flavor = "multi_thread")]
+                #[ignore = "a three-node cluster each: run with --include-ignored cluster::"]
+                async fn $case() -> anyhow::Result<()> {
+                    // one cluster at a time, and no pool beside it, each over fresh directories
+                    let _serial = crate::common::SERIAL.lock().await;
+                    let fx = crate::common::Fx::cluster(stringify!($case)).await?;
                     crate::common::cases::$case(fx).await
                 }
             )*
@@ -148,3 +178,108 @@ suite!(
     a_plans_writes_before_c119_are_told_from_their_histories,
     a_second_fill_in_adds_no_entry,
 );
+
+/// Retries a read or a write while a cluster elects, for up to half a minute
+///
+/// A member's death fails what was in flight on it, and its groups' failover takes a second or
+/// two, so an operation through the cluster meanwhile is refused and is the caller's to send
+/// again.
+///
+/// # Arguments
+///
+/// * `what` - What is tried, for the message if it never goes through
+/// * `op` - Makes each try
+#[cfg(feature = "embedded")]
+async fn retried<T, F, Fut>(what: &str, mut op: F) -> anyhow::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    let started = std::time::Instant::now();
+    loop {
+        match op().await {
+            Ok(done) => return Ok(done),
+            // refused while the cluster elects, until it has had long enough
+            Err(error) if started.elapsed() < std::time::Duration::from_secs(30) => {
+                eprintln!("{what}: {error:#}, trying again");
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            Err(error) => return Err(error.context(format!("{what} never went through"))),
+        }
+    }
+}
+
+/// With any one of a cluster's three nodes killed, the store reads what it wrote and writes on,
+/// and a killed node catches up once it is back (C52)
+///
+/// Node 2 is killed, then brought back, then node 0, which bootstrapped the cluster and is the
+/// first address reef connects to, and a store opened then reaches the other two. Last, node 1
+/// is killed once node 0 is back: node 0 missed one write and node 2 another, so the two of them
+/// elect a leader holding both only once the one that was down has caught up.
+#[cfg(feature = "embedded")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a three-node cluster: run with --include-ignored a_cluster_serves_with_a_node_down"]
+async fn a_cluster_serves_with_a_node_down() -> anyhow::Result<()> {
+    use common::{Fx, ids, node};
+    // one cluster at a time, and no pool beside it
+    let _serial = common::SERIAL.lock().await;
+    let mut fx = Fx::cluster("a_cluster_serves_with_a_node_down").await?;
+    // every id the plan should list, in written order, and a put of the next one that reads back
+    let mut written: Vec<String> = Vec::new();
+    async fn put_next(
+        fx: &Fx<reef_service::ShoalBackend>,
+        written: &mut Vec<String>,
+    ) -> anyhow::Result<()> {
+        let id = format!("C{}", written.len() + 1);
+        let order = written.len() as u64;
+        // a put retried after an outcome it never heard may find its node there already
+        retried(&format!("putting {id}"), || {
+            fx.store.put(&fx.plan, node(&id, order), None)
+        })
+        .await?;
+        let got = retried(&format!("getting {id}"), || fx.store.get(&fx.plan, &id)).await?;
+        anyhow::ensure!(got.is_some(), "{id} was put and isn't there");
+        written.push(id);
+        Ok(())
+    }
+    // two nodes in while every member is up
+    put_next(&fx, &mut written).await?;
+    put_next(&fx, &mut written).await?;
+    // node 2 killed, as a crash would: what was written reads back, and more goes in
+    fx.cluster
+        .as_mut()
+        .expect("the fixture is a cluster's")
+        .kill(2);
+    let listed = retried("listing with node 2 down", || ids(&fx)).await?;
+    assert_eq!(listed, written);
+    put_next(&fx, &mut written).await?;
+    // node 2 back, and node 0 killed, the first address reef connects to
+    fx.cluster
+        .as_mut()
+        .expect("the fixture is a cluster's")
+        .restart(2)?;
+    put_next(&fx, &mut written).await?;
+    fx.cluster
+        .as_mut()
+        .expect("the fixture is a cluster's")
+        .kill(0);
+    let listed = retried("listing with node 0 down", || ids(&fx)).await?;
+    assert_eq!(listed, written);
+    put_next(&fx, &mut written).await?;
+    // a store opened now passes over node 0 to the others
+    let fx = fx.reopen().await?;
+    let listed = retried("listing after a reopen with node 0 down", || ids(&fx)).await?;
+    assert_eq!(listed, written);
+    // node 0 back, and node 1 killed: the two left hold every write between them only once
+    // each has caught up on what it missed while it was down
+    let mut fx = fx;
+    let cluster = fx.cluster.as_mut().expect("the fixture is a cluster's");
+    cluster.restart(0)?;
+    cluster.kill(1);
+    let listed = retried("listing with node 1 down", || ids(&fx)).await?;
+    assert_eq!(listed, written);
+    put_next(&fx, &mut written).await?;
+    let listed = retried("listing at the end", || ids(&fx)).await?;
+    assert_eq!(listed, written);
+    Ok(())
+}

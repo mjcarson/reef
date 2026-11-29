@@ -1,7 +1,9 @@
-//! The store suite's fixtures: a store over the twin or over shoal, and a project and plan in it
+//! The store suite's fixtures: a store over the twin, over shoal, or over a three-node shoal
+//! cluster, and a project and plan in it
 //!
 //! Every case is written once, generic over the backend, and `tests/store.rs` runs each against
-//! both. Shoal's cases run one at a time, each over a fresh data directory of its own. Each store
+//! each. Shoal's cases run one at a time, each over a fresh data directory of its own, and a
+//! cluster's over a fresh cluster of its own (`cluster`). Each store
 //! sits over a [`Faulty`] backend, so a case can kill a write midway, then reopen the store over
 //! what it left. Each case's project is registered for a fresh git repo of its own.
 
@@ -11,6 +13,7 @@ pub mod api_cases;
 pub mod attachment_cases;
 pub mod author_cases;
 pub mod cases;
+pub mod cluster;
 pub mod comment_cases;
 pub mod decision_cases;
 pub mod faulty;
@@ -39,7 +42,7 @@ use std::sync::Arc;
 
 use faulty::{Faults, Faulty};
 
-/// Held by each shoal case, so only one runs its pool at a time
+/// Held by each shoal case, so only one runs its pool or its cluster at a time
 #[cfg(feature = "embedded")]
 pub static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -92,6 +95,8 @@ pub struct Fx<B> {
     pub dir: PathBuf,
     /// The config the store was opened with
     conf: Conf,
+    /// The cluster the store is over, if it is over one, whose members stop with it
+    pub cluster: Option<cluster::Cluster>,
 }
 
 /// A service over a store, the faults its backend can be armed with, and the project and plan a
@@ -109,6 +114,8 @@ pub struct Sx<B> {
     pub dir: PathBuf,
     /// The config the store was opened with
     conf: Conf,
+    /// The cluster the store is over, if it is over one, whose members stop with it
+    pub cluster: Option<cluster::Cluster>,
 }
 
 /// A fresh directory for one case, under cargo's target dir rather than a tmpfs `/tmp`
@@ -158,6 +165,27 @@ impl Fx<reef_service::ShoalBackend> {
         let backend = reef_service::ShoalBackend::open(&conf).await?;
         Fx::listed(backend, conf, fresh("repos", &format!("shoal-{case}"))?).await
     }
+
+    /// A store over a fresh three-node cluster, initialized, with the case's project registered
+    /// and its plan listed (C52)
+    ///
+    /// Every member's data sits under cargo's target dir. Reopening the store connects to the
+    /// cluster again while its members stay up, as a restarted reef-serve would, and dropping the
+    /// fixture kills them.
+    ///
+    /// # Arguments
+    ///
+    /// * `case` - The case's name, which names its directories
+    pub async fn cluster(case: &str) -> anyhow::Result<Fx<reef_service::ShoalBackend>> {
+        // a fresh cluster for this case alone, initialized as `reef-serve initialize` does it
+        let cluster = cluster::Cluster::start(&fresh("cluster", case)?).await?;
+        // and a store over every member, signed in as reef's user
+        let backend = reef_service::ShoalBackend::open(&cluster.conf).await?;
+        let conf = cluster.conf.clone();
+        let mut fx = Fx::listed(backend, conf, fresh("repos", &format!("cluster-{case}"))?).await?;
+        fx.cluster = Some(cluster);
+        Ok(fx)
+    }
 }
 
 impl<B: Backend> Fx<B> {
@@ -192,6 +220,7 @@ impl<B: Backend> Fx<B> {
             repo,
             dir,
             conf,
+            cluster: None,
         })
     }
 }
@@ -207,6 +236,7 @@ impl<B: Backend> Fx<B> {
             repo: self.repo,
             dir: self.dir,
             conf: self.conf,
+            cluster: self.cluster,
         }
     }
 }
@@ -250,6 +280,7 @@ impl<B: Reopen> Sx<B> {
             repo: self.repo,
             dir: self.dir,
             conf: self.conf,
+            cluster: self.cluster,
         })
     }
 }
@@ -268,6 +299,7 @@ impl<B: Reopen> Fx<B> {
             repo: self.repo,
             dir: self.dir,
             conf: self.conf,
+            cluster: self.cluster,
         })
     }
 }

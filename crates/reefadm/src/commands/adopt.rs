@@ -304,8 +304,8 @@ pub fn adopt(cx: &mut Cx, args: &DeployArgs) -> Result<()> {
     let plain = found.active && !cx.runner.dry() && plain_http(cx.runner, &found.served);
     // stopped and backed up, started again if the backup fails
     super::stop(cx.runner, &systemd)?;
-    let saved = match &found.served.shoal.address {
-        None => match backup::take(cx.runner, &layout, &found.served, &adopted, cx.now, None) {
+    let saved = match found.served.shoal.address.as_slice() {
+        [] => match backup::take(cx.runner, &layout, &found.served, &adopted, cx.now, None) {
             Ok(saved) => Some(saved),
             Err(error) => {
                 if found.active {
@@ -314,10 +314,11 @@ pub fn adopt(cx: &mut Cx, args: &DeployArgs) -> Result<()> {
                 return Err(error.context("backing up the install made by hand"));
             }
         },
-        Some(address) => {
+        addresses => {
             cx.runner.say(&format!(
-                "reef's store is the shoal node at {address}, which keeps its own data: back that \
-                 up yourself"
+                "reef's store is the shoal node at {}, which keeps its own data: back that up \
+                 yourself",
+                addresses.join(", ")
             ));
             None
         }

@@ -172,7 +172,7 @@ async fn external_round_trip() -> anyhow::Result<()> {
     let node = Node::start(&write_conf(&dir, &data));
     // reef's config names it, so the store connects rather than starting a pool
     let mut conf = Conf::default();
-    conf.shoal.address = Some(node.addr.clone());
+    conf.shoal.address = vec![node.addr.clone()];
     let store = Store::open(&conf).await?;
     assert_eq!(store.mode(), Mode::External);
     // a row goes in and comes back out
@@ -221,4 +221,213 @@ fn tmpfs_data_dir_prints_what_to_change() {
         "{stderr}"
     );
     assert!(stderr.contains(&conf.display().to_string()), "{stderr}");
+}
+
+/// The first port a cluster's nodes bind: below the ephemeral floor, so no outbound connection
+/// takes one, and above the store suite's cluster block, which starts at 30000
+const CLUSTER_BASE_PORT: u16 = 31_000;
+
+/// The next port a cluster's node binds
+static NEXT_PORT: std::sync::atomic::AtomicU16 =
+    std::sync::atomic::AtomicU16::new(CLUSTER_BASE_PORT);
+
+/// Hands out the next port of the block, passing over one something else on this host holds
+fn next_port() -> u16 {
+    loop {
+        let port = NEXT_PORT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(
+            port < 32_768,
+            "the cluster's ports reached the ephemeral floor"
+        );
+        // the number is the reservation, once a plain bind says nothing holds it
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
+/// The PEM files a cluster's nodes serve their clients over TLS with, and the authority reef
+/// trusts them by
+struct Minted {
+    /// The nodes' certificate, signed by the authority, naming 127.0.0.1
+    cert: PathBuf,
+    /// Its private key
+    key: PathBuf,
+    /// The authority's certificate, for `shoal.ca`
+    ca: PathBuf,
+}
+
+/// Mints an authority, and a certificate it signs for `localhost` and `127.0.0.1`
+///
+/// # Arguments
+///
+/// * `dir` - The directory the three PEM files are written in
+fn minted(dir: &Path) -> anyhow::Result<Minted> {
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair};
+    // an authority of the test's own
+    let mut ca_params = CertificateParams::new(Vec::<String>::new())?;
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "reef-shoal's test CA");
+    let ca_key = KeyPair::generate()?;
+    let ca = ca_params.self_signed(&ca_key)?;
+    // the nodes' certificate, for the address reef connects to
+    let params = CertificateParams::new(vec!["localhost".to_string(), "127.0.0.1".to_string()])?;
+    let key = KeyPair::generate()?;
+    let cert = params.signed_by(&key, &ca, &ca_key)?;
+    // each as a PEM file of its own
+    let minted = Minted {
+        cert: dir.join("cert.pem"),
+        key: dir.join("key.pem"),
+        ca: dir.join("ca.pem"),
+    };
+    std::fs::write(&minted.cert, cert.pem())?;
+    std::fs::write(&minted.key, key.serialize_pem())?;
+    std::fs::write(&minted.ca, ca.pem())?;
+    Ok(minted)
+}
+
+/// Writes a cluster node's config: one shard, its clients signed in over TLS, as
+/// shoal.cluster.example.yml has it on loopback
+///
+/// # Arguments
+///
+/// * `dir` - The test's directory, under which the node's config and data go
+/// * `index` - The node's place, node 0 the one that bootstraps the cluster
+/// * `ports` - Its client, data and control ports
+/// * `seed` - Node 0's control port, which every other node seeds from
+/// * `tls` - The certificate it serves its clients
+fn write_cluster_conf(
+    dir: &Path,
+    index: usize,
+    ports: [u16; 3],
+    seed: u16,
+    tls: &Minted,
+) -> PathBuf {
+    // the node's own directory, its data in it
+    let own = dir.join(format!("node-{index}"));
+    let data = own.join("data");
+    std::fs::create_dir_all(&data).expect("the node's data directory is made");
+    // node 0 mints the cluster and names reef's user its admin; every other node joins it
+    let role = match index {
+        0 => "  bootstrap: true\n  admins: [\"reef\"]\n".to_string(),
+        _ => format!("  seeds: [\"127.0.0.1:{seed}\"]\n"),
+    };
+    let yml = format!(
+        "resources:\n  cores: 1\n  memory: \"256MiB\"\n\
+         networking:\n  interface: \"127.0.0.1\"\n  port: {client}\n\
+         \x20 tls:\n    cert: \"{cert}\"\n    key: \"{key}\"\n\
+         auth:\n  required: true\n  users:\n    reef:\n      password: \"a node test's password\"\n\
+         storage:\n  default:\n    filesystem:\n\
+         \x20     latency_sensitive:\n        path: \"{data}\"\n\
+         \x20     throughput_sensitive:\n        path: \"{data}\"\n\
+         \x20 pools:\n    attachments: {{class: ssd, redundancy: {{replicas: 1}}, inline: 8MiB}}\n\
+         \x20 buckets:\n    Attachments: {{pool: attachments}}\n\
+         cluster:\n{role}\
+         \x20 port: {data_port}\n  control_port: {control}\n\
+         \x20 replication_factor: 3\n  control_voters: 3\n\
+         \x20 primary_failover_after: \"1s\"\n\
+         \x20 control_core_shared: true\n",
+        client = ports[0],
+        data_port = ports[1],
+        control = ports[2],
+        cert = tls.cert.display(),
+        key = tls.key.display(),
+        data = data.display(),
+    );
+    let path = own.join("shoal.yml");
+    std::fs::write(&path, yml).expect("the node's config is written");
+    path
+}
+
+/// Three reef-shoal nodes signing their clients in over TLS are initialized by
+/// `reef-serve initialize`'s code and serve the store, and a store opened before that is told
+/// to initialize them (C52)
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cluster_of_reef_shoal_nodes_serves_the_store() -> anyhow::Result<()> {
+    let dir = fresh("node-cluster");
+    // an authority, and the certificate every node serves its clients
+    let tls = minted(&dir)?;
+    // reef's user's password, in the file reef reads it from
+    let password = dir.join("password");
+    std::fs::write(&password, "a node test's password\n")?;
+    // three nodes' ports, the others seeding from node 0's control port
+    let ports: Vec<[u16; 3]> = (0..3)
+        .map(|_| [next_port(), next_port(), next_port()])
+        .collect();
+    let mut nodes = Vec::new();
+    for (index, own) in ports.iter().enumerate() {
+        let conf = write_cluster_conf(&dir, index, *own, ports[0][2], &tls);
+        // reef-shoal's checks pass a member that signs in, with an admin, on loopback
+        let problems = reef_service::checks::check_file(&conf)?;
+        assert!(
+            problems.iter().all(|problem| !problem.fatal),
+            "{problems:?}"
+        );
+        // started as a user would, node 0 first
+        nodes.push(Node::start(&conf));
+    }
+    // reef's config: every node, signed in over TLS
+    let mut conf = Conf::default();
+    conf.shoal.address = nodes.iter().map(|node| node.addr.clone()).collect();
+    conf.shoal.user = Some("reef".to_string());
+    conf.shoal.password_file = Some(password);
+    conf.shoal.ca = Some(tls.ca.clone());
+    // a store opened before the cluster is initialized is told how to initialize it
+    let tripped = async {
+        match Store::open(&conf).await {
+            Ok(_) => anyhow::bail!("a store opened over a cluster that isn't initialized"),
+            Err(error) => {
+                let said = format!("{error:#}");
+                anyhow::ensure!(said.contains("reef-serve initialize"), "{said}");
+            }
+        }
+        // initialized over every node, as `reef-serve initialize` does it
+        let mut said = Vec::new();
+        let mut say = |line: &str| said.push(line.to_string());
+        let done = reef_service::cluster::initialize(&conf, None, &mut say).await?;
+        anyhow::ensure!(
+            done.nodes == conf.shoal.address && !done.already && done.activated,
+            "{done:?} {said:?}"
+        );
+        // and again, which changes nothing
+        let again = reef_service::cluster::initialize(&conf, None, &mut |_| {}).await?;
+        anyhow::ensure!(again.already && !again.activated, "{again:?}");
+        // the store opens over it, and a row goes in and comes back out
+        let store = Store::open(&conf).await?;
+        anyhow::ensure!(store.mode() == Mode::External, "{:?}", store.mode());
+        let tripped = round_trip(&store).await;
+        store.close().await?;
+        tripped
+    }
+    .await;
+    // every node stopped either way
+    for node in nodes {
+        assert!(
+            node.stop(),
+            "a cluster's reef-shoal did not stop cleanly on SIGTERM"
+        );
+    }
+    tripped
+}
+
+/// The cluster example passes reef-shoal's checks, warning of nothing it doesn't mean to
+#[test]
+fn the_cluster_example_passes_reef_shoals_checks() {
+    // the file as shipped, beside this crate's manifest
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("shoal.cluster.example.yml");
+    let problems = reef_service::checks::check_file(&example).expect("the example is read");
+    // nothing fatal: it signs reef in, names it an admin, and binds the attachments' bucket
+    assert!(
+        problems.iter().all(|problem| !problem.fatal),
+        "{problems:?}"
+    );
+    // and nothing about TLS, which it serves to clients and peers alike
+    assert!(
+        problems
+            .iter()
+            .all(|problem| !problem.what.contains("unencrypted")),
+        "{problems:?}"
+    );
 }

@@ -66,12 +66,18 @@ fn paths(runner: &mut dyn Runner, layout: &Layout, served: &Served) -> Result<Ve
 ///
 /// * `served` - reef's config
 fn in_process(served: &Served) -> Result<()> {
-    match &served.shoal.address {
-        Some(address) => bail!(
+    // a node or a cluster that runs on its own keeps its data where its own config says
+    match served.shoal.address.as_slice() {
+        [] => Ok(()),
+        [address] => bail!(
             "reef's store is the shoal node at {address}, which keeps its data where its shoal.yml \
              says: back that up while the node is stopped"
         ),
-        None => Ok(()),
+        addresses => bail!(
+            "reef's store is the shoal cluster at {}, which keeps its data on its nodes: back it \
+             up with shoal's own backups",
+            addresses.join(", ")
+        ),
     }
 }
 
@@ -280,8 +286,16 @@ mod tests {
         assert!(script.files[0].text.contains("cores = 2"));
         // an external node's data isn't reef's to back up
         let mut served = Served::default();
-        served.shoal.address = Some("127.0.0.1:12100".into());
+        served.shoal.address = vec!["127.0.0.1:12100".into()];
         assert!(take(&mut script, &layout, &served, &release(), now, None).is_err());
+        // nor is a cluster's (C52)
+        served.shoal.address = vec!["10.0.0.1:12000".into(), "10.0.0.2:12000".into()];
+        let refused = take(&mut script, &layout, &served, &release(), now, None)
+            .expect_err("a cluster was backed up");
+        assert!(
+            refused.to_string().contains("shoal's own backups"),
+            "{refused}"
+        );
     }
 
     /// A restore moves what is there aside, unpacks the backup where it was, and gives it to reef

@@ -6,11 +6,36 @@ conditional writes the way shoal does: `ShoalBackend`, or `MemoryBackend`, its i
 which needs no shoal and builds on stable. `tests/store.rs` runs every case against both, so shoal
 is the twin's oracle.
 
+With `embedded`, it runs every case on a three-node cluster as well (C52), each case on a fresh
+cluster of its own. Those cases are ignored unless asked for, since the 107 take about two and a
+half minutes:
+
+```sh
+reef test -p reef-service --features embedded --test store -- --include-ignored cluster::
+reef test -p reef-service --features embedded --test store -- --include-ignored a_cluster_serves_with_a_node_down
+```
+
+- **Each member is the test binary run again** as its `member_process` test, as shoal's own
+  fixture does (`tests/common/cluster.rs`). It reads the `shoal.yml` the fixture wrote, starts a
+  pool over reef's schema and serves until its stdin closes. Node 0 bootstraps the cluster and
+  the others seed from its control port. Each signs reef's user in as the cluster's admin, and
+  the fixture initializes the cluster with `cluster::initialize`.
+- **Every port comes from a block below the ephemeral floor**, from 30000, so no outbound
+  connection takes one. A member started again over its directory comes back at the same
+  addresses.
+- **Reopening the store connects again** while the members stay up, as reef-serve restarting
+  would. Dropping the fixture kills every member.
+- **`a_cluster_serves_with_a_node_down`** kills each member in turn and checks that what was
+  written reads back and more goes in, retrying through each failover. Last, the two members
+  left hold every write only once each has caught up on what it missed while it was down.
+- **`reef-shoal/tests/node.rs`** runs the same over three real `reef-shoal` nodes, signing reef
+  in over TLS.
+
 - **A put names the version it read**, or `None` for a new node. One that isn't as expected
   comes back as `Put::Stale`, with whether the node exists, is missing or moved on.
 - **A plan is listed with an empty current revision**, so a put always has somewhere to go.
 - **Writes to a plan take its lock alone, and reads share it**, since reef-service is shoal's
-  only writer.
+  only writer, on one node or a cluster.
 - **Every row read is checked against its full key**, so a partition hash collision is an
   error, never the wrong row.
 - **A project names a repo** (`Store::add_project`), located at its main worktree's root, so a

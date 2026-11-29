@@ -38,3 +38,6 @@ storage:
 
 With an external node, `[shoal]`'s `data`, `cores` and `memory` are ignored, since shoal.yml
 sets them. `reef-serve recover` then runs while the service does.
+
+One node keeps one copy of the data. Three of them, as a cluster, keep three: see
+[A shoal cluster](shoal-cluster.md).

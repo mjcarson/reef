@@ -21,7 +21,8 @@ The examples use `reef.example.com`, port `12443` for other hosts, the account `
   process. An external `reef-shoal` node is a second unit to run, and is worth it only if you
   want to restart reef without restarting its store, or to choose the cores its shards take.
   See [An external shoal node](external-shoal.md), and [Beside a benchmark](benchmarks.md) for
-  a machine that also runs one.
+  a machine that also runs one. Three nodes on three hosts keep three copies of the data,
+  so no one disk or host holds it all: see [A shoal cluster](shoal-cluster.md).
 - **One process a data directory.** Never run reef-app and reef-serve over the same data at
   once. The second one refuses to start.
 

@@ -25,6 +25,7 @@
   - [A systemd unit](central/deploy/systemd.md)
   - [The first admin](central/deploy/first-admin.md)
   - [An external shoal node](central/deploy/external-shoal.md)
+  - [A shoal cluster](central/deploy/shoal-cluster.md)
   - [What not to do](central/deploy/dont.md)
   - [One person on localhost](central/deploy/localhost.md)
   - [Beside a benchmark](central/deploy/benchmarks.md)
