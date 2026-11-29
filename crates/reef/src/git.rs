@@ -14,19 +14,21 @@
 //! - **Trailers through gix:** one trailer's values on each commit HEAD reaches past the commits
 //!   hidden, as `git log --format=%(trailers)` parses them, with each commit's author and when it
 //!   was authored.
-//! - **The snapshots through git's CLI.** gix 0.90 can't stage a worktree, so the worktree's index
-//!   is copied, and git adds to the copy and writes it out as a tree. The user's own index and
-//!   staging are left as they were. A start takes everything `git add -A` would, and a seal only
-//!   what is tracked, and what its base already holds. Every step meets at tree ids in the one
-//!   object store, so gix reads the tree git wrote.
+//! - **The snapshots through gix:** the worktree written as one tree, as `git add` and
+//!   `git write-tree` would write it on a copy of its index, built from gix's status, its filters
+//!   and a tree edit. A start takes everything `git add -A` would, and a seal only what is
+//!   tracked, and what its base already holds. The index is only read, so the user's own staging
+//!   is left as it was.
 //!
 //! - **A checkout's remotes by their URLs alone**, users and passwords left out, which is how the
 //!   service finds the remote project a clone of its repo belongs to.
 //!
-//! Nothing here fetches or pushes. gix is opened from the directory alone, and
-//! git's CLI runs with the variables that would point it at another repo or index removed, as
-//! `reef-service`'s `repo` does, so a git hook's environment can't redirect either. Each gix
-//! step is tested against git's CLI, which stays its oracle.
+//! Nothing here fetches or pushes, and nothing a capture or a start runs needs a git binary.
+//! git's CLI is left to adding and removing a worktree, which gix 0.90 can't, deleting a branch,
+//! finding the hooks dir and asking whether a path is ignored. gix is opened from the directory
+//! alone, and git's CLI runs with the variables that would point it at another repo or index
+//! removed, as `reef-service`'s `repo` does, so a git hook's environment can't redirect either.
+//! Each gix step is tested against git's CLI, which stays its oracle.
 
 use anyhow::Context;
 use gix::bstr::{BString, ByteSlice};
@@ -42,6 +44,8 @@ use reef_model::NodeName;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+mod snapshot;
 
 /// The environment git reads a repo from instead of the directory it runs in
 const GIT_ENV: &[&str] = &[
@@ -62,9 +66,6 @@ const REEF: (&str, &str) = ("reef", "reef@localhost");
 
 /// How many bytes git looks through for a NUL to call a blob binary
 const BINARY_PROBE: usize = 8000;
-
-/// How many paths a seal adds in one `git add`, well under any system's limit on arguments
-const ADD_CHUNK: usize = 500;
 
 /// The ref that pins a node's start, within its project's repo: `refs/reef/start/<plan>/<id>`
 ///
@@ -447,7 +448,7 @@ impl Checkout {
                 .chain([OsStr::new(from)])
                 .collect(),
         };
-        self.git_bytes(args, None)?;
+        self.git_bytes(args)?;
         Ok(())
     }
 
@@ -465,7 +466,7 @@ impl Checkout {
             OsStr::new("remove"),
             path.as_os_str(),
         ];
-        self.git_bytes(args, None)?;
+        self.git_bytes(args)?;
         Ok(())
     }
 
@@ -475,7 +476,7 @@ impl Checkout {
     ///
     /// * `branch` - The branch's short name
     pub fn delete_branch(&self, branch: &str) -> anyhow::Result<()> {
-        self.git(&["branch", "--quiet", "-D", branch], None)?;
+        self.git(&["branch", "--quiet", "-D", branch])?;
         Ok(())
     }
 
@@ -513,10 +514,7 @@ impl Checkout {
     /// the common dir's `hooks`, which every worktree of the repo runs
     pub fn hooks_dir(&self) -> anyhow::Result<PathBuf> {
         // git resolves it as it does to run a hook, a relative `core.hooksPath` included
-        let dir = self.git(
-            &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
-            None,
-        )?;
+        let dir = self.git(&["rev-parse", "--path-format=absolute", "--git-path", "hooks"])?;
         Ok(PathBuf::from(dir))
     }
 
@@ -738,14 +736,11 @@ impl Checkout {
 
     /// Writes the worktree as it is now, committed or not, as one tree: a start's snapshot
     ///
-    /// The worktree's index is copied and everything is added to the copy, untracked files too
-    /// and ignored ones not, so the user's own index and staging are left as they were.
+    /// It holds everything `git add -A` would add, untracked files too and ignored ones not, as
+    /// `git write-tree` would write it. The user's own index and staging are left as they were.
     pub fn snapshot(&self) -> anyhow::Result<String> {
-        // add everything from the worktree's root, then write the copy out as a tree
-        self.on_index_copy(|copy| {
-            self.git(&["add", "-A"], Some(copy))?;
-            self.git(&["write-tree"], Some(copy))
-        })
+        // every untracked file no ignore file names is taken
+        snapshot::write(&self.repo, &self.root, snapshot::Untracked::All)
     }
 
     /// Writes the worktree as a seal takes it, as one tree: what is tracked, and what its base
@@ -763,59 +758,7 @@ impl Checkout {
     pub fn seal_snapshot(&self, base: &str) -> anyhow::Result<String> {
         // the base's tree, which says which untracked files to keep
         let base = self.repo.find_object(id(base)?)?.peel_to_tree()?;
-        self.on_index_copy(|copy| {
-            // every tracked file as the worktree has it
-            self.git(&["add", "-u"], Some(copy))?;
-            // the untracked files that aren't ignored, of which only the base's are kept
-            let others = self.git_bytes(
-                ["ls-files", "--others", "--exclude-standard", "-z"].map(OsStr::new),
-                Some(copy),
-            )?;
-            let mut kept = Vec::new();
-            for path in others
-                .split(|byte| *byte == 0)
-                .filter(|path| !path.is_empty())
-            {
-                let path = gix::path::from_bstr(path.as_bstr())?;
-                if base.lookup_entry_by_path(&path)?.is_some() {
-                    kept.push(path.into_owned());
-                }
-            }
-            // added as the paths they are, never as patterns
-            for chunk in kept.chunks(ADD_CHUNK) {
-                let mut args: Vec<&OsStr> = ["--literal-pathspecs", "add", "--"]
-                    .map(OsStr::new)
-                    .to_vec();
-                args.extend(chunk.iter().map(|path| path.as_os_str()));
-                self.git_bytes(args, Some(copy))?;
-            }
-            self.git(&["write-tree"], Some(copy))
-        })
-    }
-
-    /// Runs a step against a copy of the worktree's index, which goes once the step is done
-    ///
-    /// # Arguments
-    ///
-    /// * `step` - What to run, given the copy's path
-    fn on_index_copy<T, F>(&self, step: F) -> anyhow::Result<T>
-    where
-        F: FnOnce(&Path) -> anyhow::Result<T>,
-    {
-        // the copy lives beside the worktree's own index, in its own git dir
-        let index = self.repo.index_path();
-        let copy = self
-            .repo
-            .git_dir()
-            .join(format!("reef-snapshot-{}.index", std::process::id()));
-        // a repo with nothing staged yet has no index to copy
-        if index.exists() {
-            std::fs::copy(&index, &copy).with_context(|| format!("copying {}", index.display()))?;
-        }
-        let done = step(&copy);
-        // the copy goes whether or not the step worked
-        let _ = std::fs::remove_file(&copy);
-        done
+        snapshot::write(&self.repo, &self.root, snapshot::Untracked::HeldBy(base))
     }
 
     /// The diff between two trees or commits, as `git diff` would show it, files sorted by path
@@ -1015,10 +958,9 @@ impl Checkout {
     /// # Arguments
     ///
     /// * `args` - The arguments after `git -C <root>`
-    /// * `index` - The index file to use instead of the worktree's own, if any
-    fn git(&self, args: &[&str], index: Option<&Path>) -> anyhow::Result<String> {
+    fn git(&self, args: &[&str]) -> anyhow::Result<String> {
         // its output as text, trimmed
-        let out = self.git_bytes(args.iter().map(OsStr::new), index)?;
+        let out = self.git_bytes(args.iter().map(OsStr::new))?;
         Ok(String::from_utf8_lossy(&out).trim().to_string())
     }
 
@@ -1027,8 +969,7 @@ impl Checkout {
     /// # Arguments
     ///
     /// * `args` - The arguments after `git -C <root>`, which may be paths that aren't utf-8
-    /// * `index` - The index file to use instead of the worktree's own, if any
-    fn git_bytes<'a, I>(&self, args: I, index: Option<&Path>) -> anyhow::Result<Vec<u8>>
+    fn git_bytes<'a, I>(&self, args: I) -> anyhow::Result<Vec<u8>>
     where
         I: IntoIterator<Item = &'a OsStr>,
     {
@@ -1048,9 +989,6 @@ impl Checkout {
         git.arg("-C").arg(&self.root).args(&args).env("LC_ALL", "C");
         for var in GIT_ENV {
             git.env_remove(var);
-        }
-        if let Some(index) = index {
-            git.env("GIT_INDEX_FILE", index);
         }
         let output = git
             .stdin(Stdio::null())

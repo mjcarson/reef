@@ -1126,3 +1126,768 @@ fn a_change_is_found_again_after_a_rebase_and_a_remote_says_what_it_holds() {
     assert!(checkout.is_root(&first).unwrap());
     assert!(!checkout.is_root(&rewritten).unwrap());
 }
+
+/// The empty tree's id, the base a seal starts from in a repo with no commit
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// One worktree a snapshot is checked on against git's CLI
+struct SnapshotCase {
+    /// Its name, which names its directory
+    name: &'static str,
+    /// Builds it in a fresh directory, returning the worktree to snapshot
+    build: fn(&Path) -> PathBuf,
+}
+
+/// Makes a symlink in a worktree, its directory first
+///
+/// # Arguments
+///
+/// * `dir` - The worktree
+/// * `path` - The link's path in it
+/// * `target` - What it points at, as written
+fn link(dir: &Path, path: &str, target: &str) {
+    // a link made fresh, replacing whatever was there
+    let path = dir.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    std::os::unix::fs::symlink(target, path).unwrap();
+}
+
+/// Sets a file's permission bits, as `chmod` would
+///
+/// # Arguments
+///
+/// * `dir` - The worktree
+/// * `path` - The file's path in it
+/// * `mode` - The bits, such as `0o755`
+fn chmod(dir: &Path, path: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir.join(path), std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A repo of its own beside the case's, with one commit, for a submodule or a nested repo
+///
+/// # Arguments
+///
+/// * `dir` - Where to make it
+/// * `file` - The file its commit holds
+fn other_repo(dir: &Path, file: &str) -> PathBuf {
+    // an empty repo, then a first commit
+    std::fs::create_dir_all(dir).unwrap();
+    git(dir, &["init", "-q"]);
+    commit(dir, file, "its own\n", "its first");
+    dir.canonicalize().unwrap()
+}
+
+/// Staged, unstaged, untracked, deleted and ignored files, nested ignore files, a tracked file an
+/// ignore file names, and a file whose deletion is staged while it is still there
+fn ordinary(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    write_all(
+        &repo,
+        &[
+            (".gitignore", b"*.log\nbuild/\n"),
+            ("b.txt", b"to delete\n"),
+            ("c.txt", b"unstaged, still there\n"),
+            ("deep/x/y.txt", b"deep\n"),
+        ],
+    );
+    git(&repo, &["add", "."]);
+    std::fs::write(repo.join("tracked.log"), "tracked, though ignored\n").unwrap();
+    git(&repo, &["add", "-f", "tracked.log"]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+    // the work: an edit staged then edited again, a deletion, a file unstaged but kept
+    std::fs::write(repo.join("a.txt"), "staged\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    std::fs::write(repo.join("a.txt"), "staged, then edited\n").unwrap();
+    std::fs::remove_file(repo.join("b.txt")).unwrap();
+    git(&repo, &["rm", "-q", "--cached", "c.txt"]);
+    // new files, deep and shallow, ignored ones, a nested ignore file, and the tracked log edited
+    write_all(
+        &repo,
+        &[
+            ("new.txt", b"untracked\n"),
+            ("deep/x/z.txt", b"untracked, deep\n"),
+            ("newdir/sub/f.txt", b"untracked, in a new dir\n"),
+            ("newdir/.gitignore", b"*.tmp\n"),
+            ("newdir/skip.tmp", b"ignored by the nested file\n"),
+            ("debug.log", b"ignored\n"),
+            ("build/out", b"ignored dir\n"),
+            ("tracked.log", b"tracked, though ignored, edited\n"),
+            ("empty-file", b""),
+        ],
+    );
+    std::fs::create_dir_all(repo.join("empty-dir")).unwrap();
+    repo
+}
+
+/// Symlinks retargeted, turned into files and back, dangling, and pointing at a directory
+fn symlinks(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    link(&repo, "l1", "a.txt");
+    link(&repo, "l2", "a.txt");
+    write_all(&repo, &[("f.txt", b"a file\n"), ("deep/in.txt", b"in\n")]);
+    commit_all(&repo, "links");
+    // retargeted, replaced by a file, a file replaced by one, a new dangling one and one to a dir
+    link(&repo, "l1", "deep/in.txt");
+    std::fs::remove_file(repo.join("l2")).unwrap();
+    std::fs::write(repo.join("l2"), "a file now\n").unwrap();
+    link(&repo, "f.txt", "a.txt");
+    link(&repo, "dangling", "nowhere/at/all");
+    link(&repo, "to-dir", "deep");
+    repo
+}
+
+/// Links checked out as files where `core.symlinks` is false: one as git writes it, one edited,
+/// and a real link made anyway
+fn no_symlinks(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    link(&repo, "kept", "a.txt");
+    link(&repo, "edited", "a.txt");
+    commit_all(&repo, "links");
+    git(&repo, &["config", "core.symlinks", "false"]);
+    // as a checkout without links writes them, one of them then edited
+    for (path, text) in [("kept", "a.txt"), ("edited", "b.txt")] {
+        std::fs::remove_file(repo.join(path)).unwrap();
+        std::fs::write(repo.join(path), text).unwrap();
+    }
+    link(&repo, "real", "a.txt");
+    repo
+}
+
+/// The executable bit set and cleared, alone and with an edit, and a new executable file
+fn exec_bit(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    write_all(
+        &repo,
+        &[
+            ("run.sh", b"#!/bin/sh\n"),
+            ("edited.sh", b"#!/bin/sh\n"),
+            ("plain.txt", b"plain\n"),
+        ],
+    );
+    chmod(&repo, "run.sh", 0o755);
+    chmod(&repo, "edited.sh", 0o755);
+    commit_all(&repo, "modes");
+    // cleared, set, cleared with an edit, and a new one
+    chmod(&repo, "run.sh", 0o644);
+    chmod(&repo, "plain.txt", 0o755);
+    std::fs::write(repo.join("edited.sh"), "#!/bin/sh\necho edited\n").unwrap();
+    chmod(&repo, "edited.sh", 0o644);
+    std::fs::write(repo.join("tool.sh"), "#!/bin/sh\n").unwrap();
+    chmod(&repo, "tool.sh", 0o750);
+    repo
+}
+
+/// The same changes of mode where `core.fileMode` is false, which keeps each file's mode
+fn exec_bit_untrusted(dir: &Path) -> PathBuf {
+    // the changes, then the bit no longer trusted
+    let repo = exec_bit(dir);
+    git(&repo, &["config", "core.fileMode", "false"]);
+    repo
+}
+
+/// A submodule moved to a new commit, one left dirty, one never checked out, a repo embedded
+/// with no `.gitmodules`, and an untracked nested repo
+fn submodules(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    let upstream = other_repo(&dir.join("upstream"), "up.txt");
+    let upstream = upstream.to_str().unwrap();
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    for name in ["moved", "dirty", "unchecked"] {
+        let mut args = add.to_vec();
+        args.extend([upstream, name]);
+        git(&repo, &args);
+    }
+    other_repo(&repo.join("embedded"), "e.txt");
+    git(&repo, &["add", "embedded"]);
+    git(&repo, &["commit", "-q", "-m", "submodules"]);
+    // one moves on, one is edited, one is put away, the embedded one moves, and a new repo
+    commit(&repo.join("moved"), "more.txt", "more\n", "moved on");
+    std::fs::write(repo.join("dirty/up.txt"), "edited, never committed\n").unwrap();
+    git(&repo, &["submodule", "deinit", "-q", "-f", "unchecked"]);
+    commit(&repo.join("embedded"), "e.txt", "moved\n", "moved on");
+    other_repo(&repo.join("nested"), "n.txt");
+    repo
+}
+
+/// Files outside a sparse checkout's cone, one put back and edited, and new files in and out of
+/// it
+fn sparse_cone(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    write_all(
+        &repo,
+        &[
+            ("in/a.txt", b"in\n"),
+            ("in/b.txt", b"in\n"),
+            ("out/c.txt", b"out\n"),
+            ("out/d.txt", b"out\n"),
+        ],
+    );
+    commit_all(&repo, "base");
+    git(&repo, &["sparse-checkout", "set", "--cone", "in"]);
+    // the work, in the cone and out of it
+    write_all(
+        &repo,
+        &[
+            ("in/a.txt", b"in, edited\n"),
+            ("in/new.txt", b"new, in\n"),
+            ("out/c.txt", b"put back and edited\n"),
+            ("out/new.txt", b"new, out\n"),
+        ],
+    );
+    repo
+}
+
+/// A sparse checkout by patterns rather than a cone
+fn sparse_patterns(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    write_all(&repo, &[("keep.md", b"kept\n"), ("drop.txt", b"dropped\n")]);
+    commit_all(&repo, "base");
+    git(&repo, &["sparse-checkout", "set", "--no-cone", "/*.md"]);
+    // an edit kept, and new files the patterns do and don't take
+    write_all(
+        &repo,
+        &[
+            ("keep.md", b"kept, edited\n"),
+            ("new.md", b"new\n"),
+            ("new.txt", b"new\n"),
+        ],
+    );
+    repo
+}
+
+/// A sparse index, whose directories outside the cone are entries of their own
+fn sparse_index(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    write_all(
+        &repo,
+        &[
+            ("in/a.txt", b"in\n"),
+            ("out/c.txt", b"out\n"),
+            ("out/deeper/d.txt", b"out\n"),
+        ],
+    );
+    commit_all(&repo, "base");
+    git(
+        &repo,
+        &["sparse-checkout", "init", "--cone", "--sparse-index"],
+    );
+    git(&repo, &["sparse-checkout", "set", "in"]);
+    // the work, in the cone
+    write_all(
+        &repo,
+        &[("in/a.txt", b"in, edited\n"), ("in/new.txt", b"new\n")],
+    );
+    repo
+}
+
+/// Entries marked skip-worktree by hand, one edited and one deleted
+fn skip_worktree(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    commit(&repo, "b.txt", "two\n", "b");
+    git(
+        &repo,
+        &["update-index", "--skip-worktree", "a.txt", "b.txt"],
+    );
+    std::fs::write(repo.join("a.txt"), "edited, though skipped\n").unwrap();
+    std::fs::remove_file(repo.join("b.txt")).unwrap();
+    repo
+}
+
+/// Intent-to-add entries, one still there and one deleted
+fn intent_to_add(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    write_all(
+        &repo,
+        &[
+            ("new.txt", b"intended\n"),
+            ("gone.txt", b"intended, then deleted\n"),
+        ],
+    );
+    git(&repo, &["add", "-N", "new.txt", "gone.txt"]);
+    std::fs::remove_file(repo.join("gone.txt")).unwrap();
+    repo
+}
+
+/// Entries marked assume-unchanged, one edited and one deleted
+fn assume_unchanged(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    commit(&repo, "b.txt", "two\n", "b");
+    git(
+        &repo,
+        &["update-index", "--assume-unchanged", "a.txt", "b.txt"],
+    );
+    std::fs::write(repo.join("a.txt"), "edited, though assumed unchanged\n").unwrap();
+    std::fs::remove_file(repo.join("b.txt")).unwrap();
+    repo
+}
+
+/// A merge stopped by conflicts: one on a line, its markers in the worktree, and an edit against
+/// a deletion
+fn conflict(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    commit(&repo, "b.txt", "two\n", "b");
+    // each side's edits, which conflict
+    git(&repo, &["checkout", "-q", "-b", "other"]);
+    commit(&repo, "a.txt", "theirs\n", "theirs");
+    git(&repo, &["rm", "-q", "b.txt"]);
+    git(&repo, &["commit", "-q", "-m", "theirs deletes"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    commit(&repo, "a.txt", "ours\n", "ours");
+    commit(&repo, "b.txt", "two, ours\n", "ours edits");
+    assert!(!succeeds(&repo, &["merge", "-q", "other"]));
+    repo
+}
+
+/// A split index, its shared part written before the work
+fn split_index(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    git(&repo, &["update-index", "--split-index"]);
+    commit(&repo, "b.txt", "two\n", "b");
+    write_all(&repo, &[("a.txt", b"edited\n"), ("new.txt", b"new\n")]);
+    git(&repo, &["add", "new.txt"]);
+    repo
+}
+
+/// CRLF under `core.autocrlf`: a new file and an edited one, each written with CRLF
+fn autocrlf(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    git(&repo, &["config", "core.autocrlf", "true"]);
+    write_all(
+        &repo,
+        &[
+            ("a.txt", b"one\r\nedited\r\n"),
+            ("new.txt", b"new\r\nfile\r\n"),
+        ],
+    );
+    repo
+}
+
+/// Line endings by `.gitattributes`: `text=auto`, `eol`, a binary file, mixed endings, and a file
+/// committed with CRLF before any attribute, which `text=auto` leaves as it is
+fn eol_attributes(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    commit(&repo, "kept-crlf.txt", "committed\r\nwith crlf\r\n", "crlf");
+    write_all(
+        &repo,
+        &[(
+            ".gitattributes",
+            b"* text=auto\n*.bat eol=crlf\n*.lf text eol=lf\n*.bin binary\n",
+        )],
+    );
+    commit_all(&repo, "attributes");
+    write_all(
+        &repo,
+        &[
+            ("kept-crlf.txt", b"committed\r\nwith crlf\r\nedited\r\n"),
+            ("crlf.txt", b"one\r\ntwo\r\n"),
+            ("mixed.txt", b"one\r\ntwo\nthree\r\n"),
+            ("run.bat", b"echo\r\n"),
+            ("unix.lf", b"one\r\ntwo\r\n"),
+            ("data.bin", b"\x00one\r\ntwo\r\n"),
+        ],
+    );
+    repo
+}
+
+/// The `ident` attribute, whose clean step collapses `$Id: ... $` to `$Id$`
+fn ident(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    write_all(&repo, &[(".gitattributes", b"*.c ident\n")]);
+    commit_all(&repo, "attributes");
+    write_all(
+        &repo,
+        &[
+            ("new.c", b"/* $Id$ */\n"),
+            ("expanded.c", b"/* $Id: 0123456789abcdef $ */\n"),
+        ],
+    );
+    repo
+}
+
+/// A filter driver's `clean` command, which `git add` runs on each file it names
+fn clean_filter(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    git(&repo, &["config", "filter.upper.clean", "tr a-z A-Z"]);
+    git(&repo, &["config", "filter.upper.smudge", "cat"]);
+    git(&repo, &["config", "filter.upper.required", "true"]);
+    write_all(&repo, &[(".gitattributes", b"*.up filter=upper\n")]);
+    commit_all(&repo, "attributes");
+    write_all(&repo, &[("shout.up", b"quiet words\n")]);
+    repo
+}
+
+/// A file turned into a directory, and a directory into a file
+fn swaps(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    write_all(
+        &repo,
+        &[
+            ("x", b"a file\n"),
+            ("d/a", b"in a dir\n"),
+            ("d/b", b"in a dir\n"),
+        ],
+    );
+    commit_all(&repo, "base");
+    // x becomes a directory and d a file
+    std::fs::remove_file(repo.join("x")).unwrap();
+    write_all(&repo, &[("x/f", b"in what was a file\n")]);
+    std::fs::remove_dir_all(repo.join("d")).unwrap();
+    std::fs::write(repo.join("d"), "what was a dir\n").unwrap();
+    repo
+}
+
+/// Names that aren't utf-8, or that read as patterns, or hold spaces, tabs and newlines
+fn odd_names(dir: &Path) -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = repo(&dir.join("repo"));
+    let latin1 = repo.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"));
+    std::fs::write(&latin1, "latin-1\n").unwrap();
+    commit_all(&repo, "latin-1");
+    std::fs::write(&latin1, "latin-1, edited\n").unwrap();
+    write_all(
+        &repo,
+        &[
+            ("w*.txt", b"a star\n"),
+            ("[ab].txt", b"brackets\n"),
+            ("with space.txt", b"a space\n"),
+            ("-dash.txt", b"a dash\n"),
+            ("tab\there.txt", b"a tab\n"),
+            ("new\nline.txt", b"a newline\n"),
+        ],
+    );
+    std::fs::write(
+        repo.join(std::ffi::OsStr::from_bytes(b"new-\xff.txt")),
+        "not utf-8\n",
+    )
+    .unwrap();
+    repo
+}
+
+/// A linked worktree's own changes, beside the main worktree's
+fn linked_worktree(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    let linked = dir.join("linked");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let linked = linked.canonicalize().unwrap();
+    write_all(&repo, &[("main-only.txt", b"main's own\n")]);
+    write_all(
+        &linked,
+        &[
+            ("a.txt", b"edited in linked\n"),
+            ("b.txt", b"linked's own\n"),
+        ],
+    );
+    linked
+}
+
+/// A repo with no commit yet: a file staged and one not
+fn unborn(dir: &Path) -> PathBuf {
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    write_all(&repo, &[("staged.txt", b"staged\n"), ("new.txt", b"new\n")]);
+    git(&repo, &["add", "staged.txt"]);
+    repo.canonicalize().unwrap()
+}
+
+/// A file rewritten at its own size in the second its index was written, which only its content
+/// tells apart
+fn racy(dir: &Path) -> PathBuf {
+    let repo = repo(&dir.join("repo"));
+    commit(&repo, "same.txt", "aaaa\n", "same size");
+    std::fs::write(repo.join("same.txt"), "bbbb\n").unwrap();
+    repo
+}
+
+/// Every worktree the snapshot is checked on
+const SNAPSHOT_CASES: &[SnapshotCase] = &[
+    SnapshotCase {
+        name: "ordinary",
+        build: ordinary,
+    },
+    SnapshotCase {
+        name: "symlinks",
+        build: symlinks,
+    },
+    SnapshotCase {
+        name: "no-symlinks",
+        build: no_symlinks,
+    },
+    SnapshotCase {
+        name: "exec-bit",
+        build: exec_bit,
+    },
+    SnapshotCase {
+        name: "exec-bit-untrusted",
+        build: exec_bit_untrusted,
+    },
+    SnapshotCase {
+        name: "submodules",
+        build: submodules,
+    },
+    SnapshotCase {
+        name: "sparse-cone",
+        build: sparse_cone,
+    },
+    SnapshotCase {
+        name: "sparse-patterns",
+        build: sparse_patterns,
+    },
+    SnapshotCase {
+        name: "sparse-index",
+        build: sparse_index,
+    },
+    SnapshotCase {
+        name: "skip-worktree",
+        build: skip_worktree,
+    },
+    SnapshotCase {
+        name: "intent-to-add",
+        build: intent_to_add,
+    },
+    SnapshotCase {
+        name: "assume-unchanged",
+        build: assume_unchanged,
+    },
+    SnapshotCase {
+        name: "conflict",
+        build: conflict,
+    },
+    SnapshotCase {
+        name: "split-index",
+        build: split_index,
+    },
+    SnapshotCase {
+        name: "autocrlf",
+        build: autocrlf,
+    },
+    SnapshotCase {
+        name: "eol-attributes",
+        build: eol_attributes,
+    },
+    SnapshotCase {
+        name: "ident",
+        build: ident,
+    },
+    SnapshotCase {
+        name: "clean-filter",
+        build: clean_filter,
+    },
+    SnapshotCase {
+        name: "swaps",
+        build: swaps,
+    },
+    SnapshotCase {
+        name: "odd-names",
+        build: odd_names,
+    },
+    SnapshotCase {
+        name: "linked-worktree",
+        build: linked_worktree,
+    },
+    SnapshotCase {
+        name: "unborn",
+        build: unborn,
+    },
+    SnapshotCase {
+        name: "racy",
+        build: racy,
+    },
+];
+
+/// The names in a directory, sorted, to tell whether anything was left in it
+///
+/// # Arguments
+///
+/// * `dir` - The directory
+fn names_in(dir: &Path) -> Vec<String> {
+    // each entry's name, whatever it is
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Says how two trees differ, path by path, or `None` if they are the same tree
+///
+/// # Arguments
+///
+/// * `dir` - A worktree of the repo both are in
+/// * `what` - Which step wrote them, for the message
+/// * `ours` - The tree gix wrote
+/// * `theirs` - The tree git's CLI wrote
+fn differs(dir: &Path, what: &str, ours: &str, theirs: &str) -> Option<String> {
+    // the same id is the same tree
+    if ours == theirs {
+        return None;
+    }
+    let raw = git(
+        dir,
+        &["diff-tree", "-r", "--raw", "--no-abbrev", ours, theirs],
+    );
+    Some(format!(
+        "{what}: gix wrote {ours}, git {theirs}, from gix to git:\n{raw}"
+    ))
+}
+
+/// Checks a worktree's snapshot and both its seals against git's CLI, and that none of them
+/// changed its index or left anything in its git dir, saying how any fell short
+///
+/// # Arguments
+///
+/// * `worktree` - The worktree
+fn snapshot_agrees(worktree: &Path) -> Result<(), String> {
+    // the index and the git dir as they are now, which the snapshot must leave as they were
+    let git_dir = PathBuf::from(git(
+        worktree,
+        &["rev-parse", "--path-format=absolute", "--git-dir"],
+    ));
+    let index = PathBuf::from(git(
+        worktree,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    ));
+    let index_before = std::fs::read(&index).ok();
+    let names_before = names_in(&git_dir);
+    // gix's snapshot, a seal on HEAD's tree, which takes no untracked file, and a seal on the
+    // snapshot, which takes every one
+    let checkout = Checkout::open(worktree).map_err(|error| format!("{error:#}"))?;
+    let ours = checkout
+        .snapshot()
+        .map_err(|error| format!("snapshot: {error:#}"))?;
+    let head = answer(worktree, &["rev-parse", "--verify", "-q", "HEAD^{tree}"])
+        .unwrap_or_else(|| EMPTY_TREE.to_string());
+    let sealed_on_head = checkout
+        .seal_snapshot(&head)
+        .map_err(|error| format!("seal on HEAD: {error:#}"))?;
+    let sealed_on_all = checkout
+        .seal_snapshot(&ours)
+        .map_err(|error| format!("seal on the snapshot: {error:#}"))?;
+    // the user's index and git dir as they were
+    if std::fs::read(&index).ok() != index_before {
+        return Err("the snapshot changed the worktree's index".to_string());
+    }
+    if names_in(&git_dir) != names_before {
+        return Err(format!(
+            "the snapshot left {:?} in the git dir, which held {:?}",
+            names_in(&git_dir),
+            names_before
+        ));
+    }
+    // and each tree is the one git's CLI writes
+    let theirs = oracle::git_snapshot(worktree);
+    let found: Vec<String> = [
+        differs(worktree, "the snapshot", &ours, &theirs),
+        differs(
+            worktree,
+            "the seal on HEAD",
+            &sealed_on_head,
+            &oracle::git_seal(worktree, &head),
+        ),
+        differs(
+            worktree,
+            "the seal on the snapshot",
+            &sealed_on_all,
+            &oracle::git_seal(worktree, &theirs),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    match found.is_empty() {
+        true => Ok(()),
+        false => Err(found.join("\n")),
+    }
+}
+
+/// The gix snapshot writes the tree `git add -A` and `git write-tree` write, and its seal the
+/// tree git's CLI seals, on every case: symlinks, the executable bit, submodules, sparse checkout,
+/// skip-worktree and the rest of `SNAPSHOT_CASES`, the user's index left as it was each time
+#[test]
+fn snapshot_matches_git_add_on_every_case() {
+    // every case, so one run says all that fell short
+    let mut failed = Vec::new();
+    for case in SNAPSHOT_CASES {
+        let dir = fresh(&format!("snapshot-case/{}", case.name));
+        let worktree = (case.build)(&dir);
+        if let Err(why) = snapshot_agrees(&worktree) {
+            failed.push(format!("{}: {why}", case.name));
+        }
+    }
+    assert!(failed.is_empty(), "\n{}", failed.join("\n\n"));
+}
+
+/// A nested repo with no commit yet is left out of the snapshot, which takes the rest, where
+/// `git add -A` fails and adds nothing; once it has a commit, it is a gitlink as git adds it
+#[test]
+fn a_nested_repo_with_no_commit_is_left_out() {
+    let dir = fresh("nested-unborn");
+    let repo = repo(&dir.join("repo"));
+    let nested = repo.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    git(&nested, &["init", "-q"]);
+    write_all(
+        &repo,
+        &[("nested/f.txt", b"in it\n"), ("top.txt", b"new\n")],
+    );
+    // git refuses the whole add, so it has no tree to say
+    assert!(!succeeds(&repo, &["add", "-A", "--dry-run"]));
+    // the snapshot takes the rest, and leaves the nested repo out
+    let checkout = Checkout::open(&repo).unwrap();
+    let tree = checkout.snapshot().unwrap();
+    let files = git(&repo, &["ls-tree", "-r", "--name-only", &tree]);
+    assert_eq!(files.lines().collect::<Vec<_>>(), ["a.txt", "top.txt"]);
+    // once it has a commit, it is the gitlink git adds
+    commit(&nested, "f.txt", "in it\n", "its first");
+    assert_eq!(snapshot_agrees(&repo), Ok(()));
+}
+
+/// A file under git-lfs's clean filter snapshots as git writes it: a tracked one edited and a new
+/// one each go through git-lfs's own `filter-process`, and the tree holds its pointer
+#[test]
+fn an_lfs_file_snapshots_as_git_writes_it() {
+    let dir = fresh("lfs");
+    let repo = repo(&dir.join("repo"));
+    // git-lfs itself, which this case can't stand in for
+    assert!(
+        answer(&repo, &["lfs", "version"]).is_some(),
+        "install git-lfs, whose clean filter this case runs"
+    );
+    git(&repo, &["lfs", "install", "--local"]);
+    git(&repo, &["lfs", "track", "*.bin"]);
+    write_all(&repo, &[("tracked.bin", b"\x00a large file\n")]);
+    commit_all(&repo, "lfs");
+    // the tracked one edited, and a new one beside it
+    write_all(
+        &repo,
+        &[
+            ("tracked.bin", b"\x00a large file, edited\n"),
+            ("new.bin", b"\x00another large file\n"),
+        ],
+    );
+    // the snapshot and both seals write git's trees
+    assert_eq!(snapshot_agrees(&repo), Ok(()));
+    // and each holds the file's pointer, never its contents
+    let tree = Checkout::open(&repo).unwrap().snapshot().unwrap();
+    for path in ["tracked.bin", "new.bin"] {
+        let blob = git(&repo, &["cat-file", "blob", &format!("{tree}:{path}")]);
+        assert!(
+            blob.starts_with("version https://git-lfs.github.com/spec/v1\noid sha256:"),
+            "{path} holds {blob:?}"
+        );
+    }
+}

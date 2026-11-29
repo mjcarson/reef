@@ -47,15 +47,16 @@ It reads and writes through a `Store`, and checks every write against the whole 
   version. `Service::end_changes` closes every subscriber, as a server does before it stops.
 
 - **A node's work record comes from its checkout** (`Service::start_work`). `reef take --here` reads
-  the worktree it runs in through gix, writes its worktree as a tree through git's CLI, pins the
+  the worktree it runs in through gix, writes its worktree as a tree through gix too, pins the
   start under `refs/reef/start/<plan>/<id>`, and sends what it read. The service keeps it, a
   node only if it is in its plan, and reads no checkout itself. A capture's SHAs
   (`Service::add_capture`) join the start whose pinned commit they name.
 - **A node's changes come from its checkout too.** `reef node capture` diffs the node's start,
   carried over what its base branch brought in, to its worktree as a seal takes it: tracked
-  files as they are, untracked ones only where the base has them. gix takes every step but the
-  snapshot. The service keeps each capture as the node's next revision (`Service::add_capture`),
-  unless its latest already holds it, and tells the change stream of it (`revision-captured`).
+  files as they are, untracked ones only where the base has them. gix takes every step, so
+  neither a start nor a capture needs a git binary. The service keeps each capture as the
+  node's next revision (`Service::add_capture`), unless its latest already holds it, and tells
+  the change stream of it (`revision-captured`).
 - **Comments are threads on a node's work** (`Service::start_thread`): on a line of one of its
   revisions, which must hold that line, or on the node as a whole. Replies follow in a thread
   (`Service::reply`), and a thread is marked open or resolved over the version its writer read

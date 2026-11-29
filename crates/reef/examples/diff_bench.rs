@@ -21,7 +21,9 @@
 //! With `--clone`, a capture's reads are timed too, in a clone of this repo checked out at the
 //! commit with one tracked file edited and one untracked file written: its start the commit's
 //! parent, its seal snapshot and its diff, as `reef node capture` takes them before it sends.
-//! The clone is written to, so it must not be this repo.
+//! So is a start's snapshot, through gix with the checkout opened each round, and through git's
+//! CLI's `git add -A` and `git write-tree` on a copy of the index, which must agree first. The
+//! clone is written to, so it must not be this repo.
 
 #[path = "../tests/support/oracle.rs"]
 mod oracle;
@@ -211,6 +213,23 @@ fn main() -> anyhow::Result<()> {
             take(&Checkout::open(&clone)?, &read).map(|_| ())
         })?;
         report(&format!("capture's reads, {files} files"), &times);
+        // a start's snapshot through gix, as one process takes it, and through git's CLI, which
+        // must write the same tree before either is timed
+        let snapshot = Checkout::open(&clone)?.snapshot()?;
+        anyhow::ensure!(
+            snapshot == oracle::git_snapshot(&clone),
+            "gix and git's CLI snapshot {} differently",
+            clone.display()
+        );
+        let gix = time(args.rounds, || {
+            Checkout::open(&clone)?.snapshot().map(|_| ())
+        })?;
+        report("snapshot, gix", &gix);
+        let cli = time(args.rounds, || {
+            oracle::git_snapshot(&clone);
+            Ok(())
+        })?;
+        report("snapshot, git CLI", &cli);
     }
     Ok(())
 }

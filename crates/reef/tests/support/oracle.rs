@@ -1,7 +1,9 @@
-//! git's CLI as the oracle for reef's gix steps: a diff and a merge of trees, as git takes them
+//! git's CLI as the oracle for reef's gix steps: a diff, a merge of trees, and a worktree's
+//! snapshot and seal, as git takes them
 //!
 //! Both of reef's suites include this file by path, the git module's own and the service's CLI
-//! cases, so the one parser checks every diff reef keeps. Paths and blob ids come from the raw
+//! cases, so the one parser checks every diff reef keeps. A snapshot and a seal run on a copy of
+//! the worktree's index, as reef's did before gix took them, so the user's index is left alone. Paths and blob ids come from the raw
 //! half of `git diff --raw -z -p`, never from a patch's headers, so a quoted path can't confuse
 //! it. Each command runs from its directory alone, with no one's config.
 
@@ -130,6 +132,146 @@ pub fn git_merge_tree(dir: &Path, base: &str, ours: &str, theirs: &str) -> (Stri
     conflicts.sort();
     conflicts.dedup();
     (tree, conflicts)
+}
+
+/// How many paths the seal's oracle adds in one `git add`, well under any system's limit
+const ADD_CHUNK: usize = 500;
+
+/// Arguments as git takes them, for a command that also takes paths
+///
+/// # Arguments
+///
+/// * `args` - The arguments
+fn os(args: &[&'static str]) -> Vec<&'static std::ffi::OsStr> {
+    args.iter().map(|arg| std::ffi::OsStr::new(*arg)).collect()
+}
+
+/// Runs git in a worktree against an index file of the caller's, asserting it succeeded, and
+/// returns what it wrote
+///
+/// # Arguments
+///
+/// * `dir` - The worktree
+/// * `args` - Git's arguments
+/// * `index` - The index file git reads and writes instead of the worktree's own
+fn git_on(dir: &Path, args: &[&std::ffi::OsStr], index: &Path) -> Vec<u8> {
+    // as `git` runs it, with the index named
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("LC_ALL", "C")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
+        command.env_remove(var);
+    }
+    let output = command
+        .env("GIT_INDEX_FILE", index)
+        .stdin(Stdio::null())
+        .output()
+        .expect("git runs");
+    // `git add` adds all it can, and fails only for paths outside the sparse checkout, which it
+    // leaves out as it should
+    let refused = String::from_utf8_lossy(&output.stderr)
+        .contains("outside of your sparse-checkout definition");
+    assert!(
+        output.status.success() || refused,
+        "git {:?} in {}: {}",
+        args,
+        dir.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+/// Runs a step of git's CLI against a copy of a worktree's index, which goes once it is done,
+/// so the worktree's own index is left as it was
+///
+/// # Arguments
+///
+/// * `dir` - The worktree
+/// * `step` - What to run, given the copy's path
+fn on_index_copy<T>(dir: &Path, step: impl FnOnce(&Path) -> T) -> T {
+    // the worktree's own index, and a copy beside it named for this process and call
+    static COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let where_ = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    );
+    let index = std::path::PathBuf::from(String::from_utf8_lossy(&where_.stdout).trim());
+    let n = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let copy = index.with_file_name(format!("oracle-{}-{n}.index", std::process::id()));
+    // a repo with nothing staged yet has no index to copy
+    if index.exists() {
+        std::fs::copy(&index, &copy).expect("the index copies");
+    }
+    let done = step(&copy);
+    // the copy goes once the step is done
+    let _ = std::fs::remove_file(&copy);
+    done
+}
+
+/// The tree `git add -A` and `git write-tree` write of a worktree, on a copy of its index: a
+/// start's snapshot, as git's CLI takes it
+///
+/// # Arguments
+///
+/// * `dir` - The worktree
+pub fn git_snapshot(dir: &Path) -> String {
+    // everything added to the copy, which is then written out as a tree
+    on_index_copy(dir, |copy| {
+        git_on(dir, &os(&["add", "-A"]), copy);
+        let tree = git_on(dir, &os(&["write-tree"]), copy);
+        String::from_utf8_lossy(&tree).trim().to_string()
+    })
+}
+
+/// The tree a seal takes through git's CLI, on a copy of the worktree's index: `git add -u`,
+/// then each untracked file that isn't ignored and that the base holds, then `git write-tree`
+///
+/// # Arguments
+///
+/// * `dir` - The worktree
+/// * `base` - The tree the seal starts from
+pub fn git_seal(dir: &Path, base: &str) -> String {
+    // every path the base holds, trees included, which says which untracked files to keep
+    let listed = git(dir, &["ls-tree", "-r", "-t", "-z", "--name-only", base]);
+    assert!(listed.status.success(), "git ls-tree {base}");
+    let held: std::collections::HashSet<&[u8]> = listed
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .collect();
+    on_index_copy(dir, |copy| {
+        // every tracked file as the worktree has it
+        git_on(dir, &os(&["add", "-u"]), copy);
+        // the untracked files that aren't ignored, of which only the base's are kept, a nested
+        // repo listed with a slash after its name
+        let others = git_on(
+            dir,
+            &os(&["ls-files", "--others", "--exclude-standard", "-z"]),
+            copy,
+        );
+        let kept: Vec<std::ffi::OsString> = others
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .filter(|path| held.contains(path.strip_suffix(b"/").unwrap_or(path)))
+            .map(|path| {
+                use std::os::unix::ffi::OsStrExt;
+                std::ffi::OsStr::from_bytes(path).to_os_string()
+            })
+            .collect();
+        // added as the paths they are, never as patterns
+        for chunk in kept.chunks(ADD_CHUNK) {
+            let mut args = os(&["--literal-pathspecs", "add", "--"]);
+            args.extend(chunk.iter().map(|path| path.as_os_str()));
+            git_on(dir, &args, copy);
+        }
+        let tree = git_on(dir, &os(&["write-tree"]), copy);
+        String::from_utf8_lossy(&tree).trim().to_string()
+    })
 }
 
 /// One record of `git diff --raw -z`, before its patch is joined to it

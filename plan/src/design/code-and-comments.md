@@ -28,9 +28,9 @@ on and when it is completed, and keeps what it read. That needs four things reef
 - **A node's diff runs from its start, carried forward, to its worktree as it is.**
   - `reef take --here` records two things: the worktree as a tree, uncommitted changes included, and
     where it left its base branch.
-  - A capture snapshots the worktree as a seal takes it, on a copy of the index: `git add -u`
-    takes every tracked file as it is, an untracked file is added only where the diff's base
-    holds it, and `git write-tree` writes the copy out. It diffs that from the start.
+  - A capture snapshots the worktree as a seal takes it, as `git add -u` and `git write-tree`
+    would on a copy of the index: every tracked file as it is, and an untracked file only where
+    the diff's base holds it. It diffs that from the start.
   - Sometimes the base branch has brought something in since, by a rebase or a merge. Then the
     start is first carried over it with a three-way `git merge-tree` of trees, the merge a
     rebase does.
@@ -93,16 +93,25 @@ on and when it is completed, and keeps what it read. That needs four things reef
   - Each capture adds the SHAs it read, naming its start by the pinned commit, so a capture of
     a start since replaced adds nothing. The SHAs are provenance only, and may stop resolving
     once squashed.
-- **gix for every step but the snapshot.** The diff, the carry, merge-base and ancestry run
-  in-process through gix, behind reef's own git module, and so do `reef take --here`'s reads and its
-  pin ([C30](../milestones/m7.md)).
-  - The snapshot stays `git add -A` and `git write-tree`, since gix can't stage a worktree. Any
-    git version can do that, so reef needs a git binary but no recent one.
-  - Every step meets at tree ids in the one object store, so gix reads the tree git just wrote.
+- **gix for every step.** The diff, the carry, merge-base and ancestry run in-process through
+  gix, behind reef's own git module, and so do `reef take --here`'s reads and its pin
+  ([C30](../milestones/m7.md)), and the snapshot ([C70](../milestones/m7.md)). So neither a start nor a capture needs a
+  git binary.
+  - gix 0.90 can't stage a worktree, so the snapshot is built from its pieces: its status of the
+    index against the worktree, each untracked file listed on its own, its filter pipeline, which
+    runs `filter.<driver>.clean` and long-running filter processes such as git-lfs's, and a tree
+    edit. It writes the tree `git add` and `git write-tree` would on a copy of the index, and
+    never writes the index itself.
+  - It matches `git add` on symlinks, the executable bit under either `core.fileMode`,
+    submodules and embedded repos, sparse checkout and the sparse index, skip-worktree,
+    assume-unchanged, intent-to-add, conflicts and line endings. Like git, it adds nothing a
+    sparse checkout's patterns leave out. A nested repo with no commit yet is left out, where
+    `git add -A` fails outright.
   - Each gix step is tested against the CLI, which stays as its oracle. gix is pinned, since it
     is 0.x and breaks often.
-  - Moving the snapshot to gix as well, so no git binary is needed, is [C70](../milestones/m7.md), and
-    optional.
+  - git's CLI is left to adding and removing a worktree, which gix can't, deleting a branch,
+    finding the hooks dir and asking whether a path is ignored, none of which a start or a
+    capture runs.
   - Not git2: it builds libgit2 from C, and falls short of git on filter drivers and newer
     index and repo formats ([What X3 found](#what-x3-found)).
 

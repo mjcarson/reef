@@ -3956,6 +3956,124 @@ async fn a_seal_leaves_out_untracked_files() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The variable naming what the no-git case's child captures: its config, its credentials and
+/// its worktree, a line each
+const NO_GIT_CHILD: &str = "REEF_TEST_NO_GIT_CAPTURE";
+
+/// Captures a node as the no-git case's child, whose `PATH` holds no git binary: from the
+/// worktree, config and credentials its variable names
+///
+/// # Arguments
+///
+/// * `named` - The variable's value
+async fn capture_with_no_git(named: &str) -> anyhow::Result<()> {
+    // what the parent named, a line each
+    let mut lines = named.lines();
+    let (Some(conf), Some(credentials), Some(repo)) = (lines.next(), lines.next(), lines.next())
+    else {
+        anyhow::bail!("{NO_GIT_CHILD} names a config, credentials and a worktree: {named:?}");
+    };
+    // the case holds only if no git can be run from here
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path) {
+        anyhow::ensure!(!dir.join("git").exists(), "{} holds git", dir.display());
+    }
+    let spawned = std::process::Command::new("git").arg("--version").output();
+    anyhow::ensure!(spawned.is_err(), "git ran with no git on the PATH");
+    // the capture, as typed in the worktree
+    let line = [
+        "reef",
+        "--conf",
+        conf,
+        "--credentials",
+        credentials,
+        "node",
+        "capture",
+    ];
+    let mut out = Vec::new();
+    reef::run(reef::Cli::from_args(line)?, Path::new(repo), &mut out).await?;
+    Ok(())
+}
+
+/// A capture succeeds with no git binary on the PATH: the case's child, run with a PATH that
+/// holds none, captures a node whose start git made, and its revision is the seal and the diff
+/// git's CLI takes of the same worktree
+#[tokio::test]
+async fn a_capture_needs_no_git_binary() -> anyhow::Result<()> {
+    // the child only captures, from what its parent set up
+    if let Ok(named) = std::env::var(NO_GIT_CHILD) {
+        return capture_with_no_git(&named).await;
+    }
+    let cx = Cx::new("capture-no-git").await?;
+    let repo = cli_project(&cx, &["A"]).await?;
+    git::commit(&repo, "a.py", "print(1)\n", "base")?;
+    git::commit(&repo, "gone.txt", "to be deleted\n", "more")?;
+    // an earlier node's work left untracked, which A's start takes along
+    git::run(&repo, &["checkout", "-q", "-b", "work"])?;
+    write_files_in(&repo, &[("left.txt", b"left by an earlier node\n")])?;
+    cx.reef(&repo, &["start", "A"]).await?;
+    // A edits, stages, deletes and runs, and edits what was left
+    write_files_in(
+        &repo,
+        &[
+            ("a.py", b"print(2)\n"),
+            ("b.py", b"print(3)\n"),
+            ("left.txt", b"left, then edited\n"),
+            ("__pycache__/a.cpython-312.pyc", b"\x00bytecode"),
+        ],
+    )?;
+    git::run(&repo, &["add", "b.py"])?;
+    std::fs::remove_file(repo.join("gone.txt"))?;
+    // this test binary again, running this case alone, with a PATH that holds no git
+    let empty = cx.ax.dir.join("no-git-path");
+    std::fs::create_dir_all(&empty)?;
+    let named = [cx.conf.as_path(), cx.credentials.as_path(), repo.as_path()]
+        .map(|path| path.display().to_string())
+        .join("\n");
+    let exe = std::env::current_exe()?;
+    let child = tokio::task::spawn_blocking(move || {
+        std::process::Command::new(exe)
+            .args(["a_capture_needs_no_git_binary", "--exact", "--nocapture"])
+            .env("PATH", &empty)
+            .env(NO_GIT_CHILD, named)
+            .output()
+    })
+    .await??;
+    anyhow::ensure!(
+        child.status.success(),
+        "the child failed: {}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    // its revision holds A's own, as git's CLI seals and diffs the same worktree
+    let changes = changes_of(&cx, "A").await?;
+    anyhow::ensure!(changes.len() == 1, "{} revisions", changes.len());
+    let (revision, files) = &changes[0];
+    assert_eq!(
+        revision.shas.tree,
+        oracle::git_seal(&repo, &revision.shas.base)
+    );
+    let paths: Vec<(&str, reef_api::FileStatus)> = files
+        .iter()
+        .map(|file| (file.path(), file.status))
+        .collect();
+    use reef_api::FileStatus::{Added, Deleted, Modified};
+    assert_eq!(
+        paths,
+        [
+            ("a.py", Modified),
+            ("b.py", Added),
+            ("gone.txt", Deleted),
+            ("left.txt", Modified)
+        ]
+    );
+    assert_eq!(
+        files,
+        &oracle::git_diff(&repo, &revision.shas.base, &revision.shas.tree)
+    );
+    Ok(())
+}
+
 /// A node's changes still read after its commits are squashed and its branch deleted: its
 /// worktree, branch and pin gone, every reflog expired and git pruned, the heads it read no
 /// longer resolve, and every revision and file reads back as it was
