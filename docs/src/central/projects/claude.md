@@ -14,7 +14,8 @@ It writes:
 - the skill that teaches Claude to keep the plan in step with the work, in
   `.claude/skills/reef`;
 - git's post-commit and post-rewrite hooks;
-- `.claude/settings.local.json`, which enables the server and allows its tools.
+- `.claude/settings.local.json`, which enables the server and allows its tools and `reef test`,
+  so Claude runs the tests through it without asking.
 
 The last two stay out of git, so each user runs `reef claude install` once in their own clone.
 Running it again changes nothing. See [With Claude Code](../using/claude-code.md).

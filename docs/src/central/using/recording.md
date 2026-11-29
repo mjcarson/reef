@@ -24,6 +24,8 @@
     binary's counts and each failure's output.
   - **Telling central reef is best-effort.** Where the checkout is no registered project's, or
     the server doesn't answer, `reef test` says so once and the tests run as they would have.
+  - **Claude runs it too,** as the skill and each node's finishing steps say, with no prompt,
+    since `reef claude install` allows it.
 - **Comments are threads** on a revision's lines, or on the node:
 
   ```sh

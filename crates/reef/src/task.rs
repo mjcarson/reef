@@ -87,6 +87,10 @@ use crate::git::Checkout;
 use crate::open::Open;
 use crate::{comment, node, start, work};
 
+/// What a node's first step says of its tests, so each run reaches central reef
+const TESTS: &str = "Run its tests with `reef test [ARGS]` where you would run `cargo test \
+                     [ARGS]`, so central reef follows the run.";
+
 /// What next_task does for a pane's loop, judged before anything is held
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
@@ -2358,7 +2362,8 @@ async fn hand_out<W: Write>(
 /// A seal takes only what is tracked, so the commit is among them. A thread left on the node
 /// that wants an answer is answered among them: a reply in each one the work answers, then the
 /// commit's trailer naming it. A node worked in auto mode has no plan, so its first step is the
-/// node's own work.
+/// node's own work. Either way, that step runs the tests through `reef test`, so central reef
+/// follows them even where a plan left that out (C106).
 ///
 /// # Arguments
 ///
@@ -2374,6 +2379,7 @@ async fn hand_out<W: Write>(
 /// let node = "reef/central/C44".parse().unwrap();
 /// let steps = reef::task::finish_steps(&node, &[], WorkMode::Plan);
 /// assert!(steps.starts_with("How to finish it:\n1. Do what the approved plan says"));
+/// assert!(steps.contains("Run its tests with `reef test [ARGS]`"));
 /// assert!(steps.contains("3. Commit everything it changed"));
 /// // a thread that wants an answer gets a reply, then the commit's trailer
 /// let steps = reef::task::finish_steps(&node, &[7], WorkMode::Plan);
@@ -2387,10 +2393,12 @@ async fn hand_out<W: Write>(
 pub fn finish_steps(node: &NodeName, wanting: &[u32], mode: WorkMode) -> String {
     let id = &node.id;
     // the plan's work, or the node's own in auto mode, then a reply in each thread it answers
-    let first = match mode {
+    let work = match mode {
         WorkMode::Plan => "Do what the approved plan says.".to_string(),
         WorkMode::Auto => format!("Do what `{id}` asks."),
     };
+    // its tests run through `reef test`, so central reef follows each run
+    let first = format!("{work} {TESTS}");
     let mut steps = vec![first];
     if !wanting.is_empty() {
         let named: Vec<String> = wanting.iter().map(|number| format!("#{number}")).collect();
@@ -3129,7 +3137,8 @@ mod tests {
         assert_eq!(
             plain,
             "How to finish it:\n\
-             1. Do what the approved plan says.\n\
+             1. Do what the approved plan says. Run its tests with `reef test [ARGS]` where you \
+             would run `cargo test [ARGS]`, so central reef follows the run.\n\
              2. Set each of `C40`'s acceptance criteria met or unmet with reef's accept tool, \
              naming the test that checks it, and mark `C40` done with the status tool, as the \
              reef skill says.\n\

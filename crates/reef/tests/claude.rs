@@ -176,7 +176,8 @@ async fn two_runs_leave_one_entry_and_one_of_each_hook() -> anyhow::Result<()> {
         "wrote .mcp.json: the reef MCP server, `reef mcp`",
         "wrote .claude/settings.json: reef's hooks on SessionStart, Stop, SessionEnd, PostToolUse, \
          WorktreeCreate, WorktreeRemove, PreToolUse and PermissionRequest",
-        "wrote .claude/settings.local.json: reef's server enabled, its tools allowed",
+        "wrote .claude/settings.local.json: reef's server enabled, its tools and `reef test` \
+         allowed",
         "wrote .git/hooks/post-commit: git's post-commit running `reef hook post-commit`",
         "wrote .git/hooks/post-rewrite: git's post-rewrite running `reef hook post-rewrite`",
         "wrote .claude/skills/reef: the reef skill",
@@ -215,13 +216,14 @@ async fn two_runs_leave_one_entry_and_one_of_each_hook() -> anyhow::Result<()> {
         settings["hooks"]["PostToolUse"][0]["matcher"],
         "mcp__reef__status"
     );
-    // the server enabled, its tools allowed and approval's clear offered, each once
+    // the server enabled, its tools and `reef test` allowed and approval's clear offered, each
+    // once
     let local = read_json(&root, LOCAL);
     assert_eq!(
         local,
         json!({
             "enabledMcpjsonServers": ["reef"],
-            "permissions": { "allow": ["mcp__reef"] },
+            "permissions": { "allow": ["mcp__reef", "Bash(reef test:*)"] },
             "showClearContextOnPlanAccept": true,
         })
     );
@@ -303,11 +305,12 @@ async fn install_keeps_what_was_there() -> anyhow::Result<()> {
             { "type": "command", "command": "/opt/reef --conf /x hook session-start" }
         ] }])
     );
-    // the user's rules kept, reef's added, and the clear they turned off left off
+    // the user's rules kept, reef's tools and `reef test` allowed beside them, and the clear
+    // they turned off left off
     let local = read_json(&root, LOCAL);
     assert_eq!(
         local["permissions"]["allow"],
-        json!(["Bash(cargo test:*)", "mcp__reef"])
+        json!(["Bash(cargo test:*)", "mcp__reef", "Bash(reef test:*)"])
     );
     assert_eq!(local["showClearContextOnPlanAccept"], json!(false));
     // the shell hook's own lines after reef's block, which its exec can't skip, its mode kept

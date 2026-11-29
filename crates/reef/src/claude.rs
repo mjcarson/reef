@@ -15,7 +15,8 @@
 //!   group's member is checked out from HEAD, so these reach its session once they are
 //!   committed, as the skill does.
 //! - **Local, so trust stays the user's:** `.claude/settings.local.json` enables the server and
-//!   allows its tools, which skips both prompts once the folder is trusted, as X4 found, and
+//!   allows its tools, which skips both prompts once the folder is trusted, as X4 found, allows
+//!   `reef test`, so Claude's runs of the tests reach central reef with no prompt (C106), and
 //!   offers to clear the planning's context when a plan is approved. It goes in the repo's
 //!   `info/exclude`, and reef's WorktreeCreate copies it into each member's worktree.
 //! - **git's hooks where git runs them:** post-commit and post-rewrite, in the directory
@@ -54,6 +55,9 @@ pub const LOCAL_EXCLUDED: &str = "/.claude/settings.local.json";
 
 /// The allow rule for every one of the server's tools
 pub const ALLOW: &str = "mcp__reef";
+
+/// The allow rule for `reef test`, so Claude runs the tests through it without asking
+pub const ALLOW_TESTS: &str = "Bash(reef test:*)";
 
 /// The setting that offers to clear the planning's context when a plan is approved
 pub const CLEAR_ON_ACCEPT: &str = "showClearContextOnPlanAccept";
@@ -266,7 +270,8 @@ pub fn install<W: Write>(dir: &Path, out: &mut W) -> anyhow::Result<Installed> {
         planned_json(&root.join(SETTINGS), hooks_held(), with_hooks)?,
         planned_json(
             &root.join(LOCAL),
-            "reef's server enabled, its tools allowed, and a clear offered at a plan's approval"
+            "reef's server enabled, its tools and `reef test` allowed, and a clear offered at a \
+             plan's approval"
                 .to_string(),
             with_local,
         )?,
@@ -525,10 +530,11 @@ fn with_hooks(settings: &mut Map<String, Value>) -> anyhow::Result<bool> {
     Ok(changed)
 }
 
-/// Enables the reef server, allows its tools and offers a clear at a plan's approval, each
-/// unless it is set already
+/// Enables the reef server, allows its tools and `reef test`, and offers a clear at a plan's
+/// approval, each unless it is set already
 ///
-/// Returns whether it set any. A clear the user turned off stays off.
+/// Returns whether it set any. reef's rules go after the user's own, and a clear the user
+/// turned off stays off.
 ///
 /// # Arguments
 ///
@@ -539,6 +545,8 @@ fn with_local(local: &mut Map<String, Value>) -> anyhow::Result<bool> {
     // its tools allowed, so none of them asks
     let permissions = object_at(local, "permissions")?;
     changed |= with_listed(permissions, "allow", ALLOW)?;
+    // `reef test` allowed, so the tests run through it, and reach central, with no prompt
+    changed |= with_listed(permissions, "allow", ALLOW_TESTS)?;
     // and the clear offered, unless the user said otherwise
     if !local.contains_key(CLEAR_ON_ACCEPT) {
         local.insert(CLEAR_ON_ACCEPT.to_string(), Value::Bool(true));
@@ -830,15 +838,16 @@ mod tests {
         assert_eq!(settings, before);
     }
 
-    /// The server is enabled and its tools allowed once, and a clear turned off stays off
+    /// The server is enabled and its tools and `reef test` allowed once, and a clear turned off
+    /// stays off
     #[test]
     fn the_local_settings_are_set_once() {
-        // beside the user's own rules
+        // after the user's own rules
         let mut local = object(json!({ "permissions": { "allow": ["Bash(cargo test:*)"] } }));
         assert!(with_local(&mut local).unwrap());
         assert_eq!(
             local["permissions"]["allow"],
-            json!(["Bash(cargo test:*)", "mcp__reef"])
+            json!(["Bash(cargo test:*)", "mcp__reef", "Bash(reef test:*)"])
         );
         assert_eq!(local["enabledMcpjsonServers"], json!(["reef"]));
         assert_eq!(local["showClearContextOnPlanAccept"], json!(true));

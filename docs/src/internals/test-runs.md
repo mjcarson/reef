@@ -81,3 +81,7 @@ output as it comes.
   is given 3 seconds once cargo exits.
 - **It exits with cargo's code,** or, where a signal ended cargo, ends by that signal too, so a
   shell stops what it was running, as it would have for cargo.
+- **Claude runs it too.** `reef claude install` puts `Bash(reef test:*)` in the local settings'
+  allow rules, after the user's own, so a session runs it with no prompt. The skill says to run
+  the tests with it wherever `cargo test` would run, and next_task's first finishing step says
+  it again, since the session that does a plan may have only the plan to go on.

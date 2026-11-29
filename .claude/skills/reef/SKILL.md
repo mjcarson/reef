@@ -9,7 +9,8 @@ central reef keeps this repo's plan: a graph of nodes, each a piece of work, ser
 `reef-serve` and reached through the `reef` CLI and its MCP tools. **The service is the source
 of truth.** Every node is YAML with the keys a book's frontmatter takes, and nothing in the repo
 is edited to change it. Every write is checked against the whole plan. Update the plan in the
-**same change** as the work it describes, never as a follow-up.
+**same change** as the work it describes, never as a follow-up. **Run the tests with
+`reef test [ARGS]`, not `cargo test [ARGS]`,** so central reef follows each run (section 3).
 
 The full key reference is in [reference.md](reference.md). Read it before writing
 `description`, `acceptance` or `performance`, or a fence.
@@ -53,6 +54,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Attach one to a node's text | `mcp__reef__attach` | `reef attachment put <ID> <FILE>` |
   | List a node's criteria | | `reef accept <ID>` |
   | Start its code here | | `reef take <ID> --here` |
+  | Run its tests, followed by central | | `reef test [ARGS]` |
   | Fetch a remote project's docs | | `reef project fetch` |
   | Read or change a page | | `reef page ls`, `reef page get <PATH>`, `reef page put <PATH> <FILE>` |
   | See the user's order | | `reef queue ls` |
@@ -193,6 +195,12 @@ If the work has no node, add one.
   records the node's start, so its changes are captured as its own, and marks it
   `in-progress`. Always pass `--here`: without it, `reef take` in a session starts a loop. Where
   that can't run, set `in-progress` with `status`. A node `next_task` took is started already.
+- **Run the tests with `reef test [ARGS]`, never `cargo test [ARGS]`.** It runs `cargo test`
+  with the same arguments, `--` and libtest's after it included, its output and exit code
+  cargo's, and tells central reef how far they have got on the node this checkout is on.
+  `reef claude install` allows it, so it asks nothing where `cargo test` would. Where nothing
+  answers, it says so once and the tests run as they would have. A plan names it for the tests
+  it runs, since the session that does the plan may have only the plan to go on.
 - A decision that adds, moves or drops work changes the plan when the decision is made: add the
   node, change its `needs`, or ask the user to remove it.
 - Split a node when only part of it waits on something.
