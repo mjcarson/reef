@@ -3543,6 +3543,252 @@ nodes:
 """
 
 
+def run_binary(target, total, passed, failed=0, state="running", started=100, ended=None):
+    """One test binary of a run, as `reef test` reports it."""
+    binary = {"package": "c105", "target": target, "total": total, "guessed": False, "passed": passed,
+              "failed": failed, "ignored": 0, "state": state, "started_ms": started}
+    if ended is not None:
+        binary["ended_ms"] = ended
+    return binary
+
+
+def run_report(run_id, elapsed, state, binaries, failures=()):
+    """Reports a test run as `reef test` does, returning the status it was answered with."""
+    status, _ = api("POST", f"/api/v1/test-runs/{run_id}",
+                    {"elapsed_ms": elapsed, "state": state, "binaries": binaries, "failures": list(failures)})
+    return status
+
+
+def run_opened(run_id, node, command):
+    """Opens a test run building on one of the tested plan's nodes, or on none, returning its status."""
+    opened = {"id": run_id, "project": "check", "host": "check-host", "cwd": str(WORK / "repo"),
+              "command": command, "state": "building"}
+    if node:
+        opened.update({"plan": "tested", "node": node})
+    status, _ = api("POST", "/api/v1/test-runs", opened)
+    return status
+
+
+def box_bar(page):
+    """The live run's bar on the plan's boxes: its classes, its tooltip, how full it is and its box's title."""
+    return page.evaluate(
+        "(svg) => { const bar = document.querySelector(svg + ' .reef-run'); if (!bar) return null;"
+        " const width = (part) => +bar.querySelector(part).getAttribute('width');"
+        " return {cls: bar.getAttribute('class'), title: bar.querySelector('title')?.textContent,"
+        " share: width('.reef-run-bar') / width('.reef-run-bg'),"
+        " box: bar.closest('.reef-node').querySelector('.reef-label').textContent}; }", PLAN_SVG)
+
+
+def c105_a_box_shows_its_runs_progress(page):
+    """C105: a node's box shows its test run's progress while it runs, live: a bar pulsing while it builds, filled as
+    its tests end and marked once one fails, saying how far it has got and when it should end on hover, and gone once
+    the run ends."""
+    reef("plan", "new", "tested")
+    put("tested", node_yaml("R1", "R1 Tested as it goes"))
+    put("tested", node_yaml("R2", "R2 Tested after", "needs: [R1]\n"))
+    run_id, command = "c105-box", ["cargo", "test", "-p", "c105"]
+    seen, waits = {}, {}
+    bar = PLAN_SVG + " .reef-run"
+    try:
+        page.goto(URL + "/plans/check/tested")
+        wait_drawn(page)
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        seen["before"] = box_bar(page)
+        # building on R1: the bar shows, empty, saying so
+        seen["opened"] = run_opened(run_id, "R1", command)
+        waits["building"] = shows(page, bar + " title", "Tests building: cargo test -p c105")
+        seen["building"] = box_bar(page)
+        # a quarter of its tests ended, the command's first run, so its estimate is by its rate
+        seen["quarter report"] = run_report(run_id, 2000, "running", [run_binary("unittests src/lib.rs", 4, 1)])
+        waits["quarter"] = shows(page, bar + " title",
+                                 "Tests running: 1 of 4 done, 3 left · ends in about 5 s, by its rate so far")
+        seen["quarter"] = box_bar(page)
+        # three of four ended, one failed: fuller, and marked
+        seen["failing report"] = run_report(
+            run_id, 4000, "running", [run_binary("unittests src/lib.rs", 4, 2, 1)],
+            [{"binary": 0, "test": "tests::it_fails", "output": "thread 'tests::it_fails' panicked at src/lib.rs:4:9"}])
+        waits["failing"] = shows(page, bar + " title",
+                                 "Tests running: 3 of 4 done, 1 left, 1 failed · ends in about 1 s, by its rate so far")
+        seen["failing"] = box_bar(page)
+        # a shot of the box, with some of the plan around it
+        place = page.locator(PLAN_SVG + " .reef-node:has(.reef-run)").bounding_box()
+        if place:
+            page.screenshot(path=str(SHOTS / "reef-app-run-box.png"),
+                            clip={"x": max(place["x"] - 40, 0), "y": max(place["y"] - 40, 0),
+                                  "width": place["width"] + 80, "height": place["height"] + 80})
+        # the run ended, its API tests run last: its bar goes, and the Tests tab's next run is estimated from it
+        seen["ended report"] = run_report(run_id, 5000, "failed", [
+            run_binary("unittests src/lib.rs", 4, 3, 1, state="done", ended=4900),
+            run_binary("tests/api.rs", 3, 3, state="done", started=4900, ended=4950)])
+        try:
+            page.wait_for_function("(sel) => !document.querySelector(sel)", arg=bar, timeout=10000)
+            waits["gone"] = True
+        except PlaywrightTimeout:
+            waits["gone"] = False
+        seen["after"] = box_bar(page)
+        seen["kept"] = page.evaluate("() => window.__kept")
+        seen["waits"] = waits
+        building, quarter, failing = seen["building"] or {}, seen["quarter"] or {}, seen["failing"] or {}
+        check("C105 a node's box shows its run's progress while it runs",
+              seen["before"] is None and seen["opened"] in (200, 201)
+              and building.get("cls") == "reef-run s-building" and building.get("share") == 0
+              and building.get("box") == "R1 Tested as it goes"
+              and quarter.get("cls") == "reef-run s-running" and abs(quarter.get("share", 0) - 0.25) < 0.01
+              and failing.get("cls") == "reef-run s-running failing" and abs(failing.get("share", 0) - 0.75) < 0.01
+              and seen["after"] is None and seen["kept"] == "same page" and all(waits.values()),
+              seen)
+    finally:
+        # the run stopped, should a step before its end have failed
+        if seen.get("ended report") != 200:
+            quietly(lambda: api("POST", f"/api/v1/test-runs/{run_id}", {"elapsed_ms": 6000, "state": "stopped"}))
+
+
+def run_tab(page):
+    """What the Tests tab shows of its run: its id, state, counts, timing, each binary's row and each failure."""
+    return page.evaluate(
+        "() => { const run = document.querySelector('.reef-side .reef-app-run'); if (!run) return null;"
+        " const text = (sel) => run.querySelector(sel)?.textContent ?? null;"
+        " return {id: run.dataset.run, state: text('.reef-app-run-state'), counts: text('.reef-app-run-counts'),"
+        " timing: text('.reef-app-run-timing'),"
+        " rows: [...run.querySelectorAll('tr[data-binary]')].map(tr => [tr.className,"
+        "   ...[...tr.querySelectorAll('td')].map(td => td.textContent)]),"
+        " failures: [...run.querySelectorAll('.reef-app-run-failure')].map(f => [f.querySelector('summary').textContent,"
+        "   f.querySelector('.reef-app-run-output')?.textContent ?? null]),"
+        " others: [...document.querySelectorAll('.reef-side .reef-app-run-pick')].map(b => b.dataset.run)}; }")
+
+
+def c105_the_tests_tab_follows_its_run(page):
+    """C105: a node's Tests tab shows its newest run as it goes, live and with no reload: how many tests are done and
+    left, when it should end, by the command's last run, each binary, and each failure with its output; and the node's
+    other runs, to pick."""
+    run_id, command = "c105-tab", ["cargo", "test", "-p", "c105"]
+    seen, waits = {}, {}
+    run = ".reef-side .reef-app-run"
+    try:
+        page.goto(URL + "/plans/check/tested")
+        wait_drawn(page)
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        page.locator(".reef-viewport .reef-node", has_text="R1 Tested as it goes").click()
+        page.wait_for_selector(".reef-side", timeout=5000)
+        page.click("button[data-tab=tests]")
+        # the box check's run, ended, is R1's newest so far
+        waits["ended"] = shows(page, run + " .reef-app-run-timing", "Took 5.0 s")
+        seen["ended"] = run_tab(page)
+        # a new run on R1 building: the tab follows the newest, and lists the other
+        seen["opened"] = run_opened(run_id, "R1", command)
+        waits["building"] = shows(page, run + " .reef-app-run-state", "building")
+        seen["building"] = run_tab(page)
+        # its unit tests running, its API tests waiting, estimated from the box check's run of the same command
+        seen["running report"] = run_report(run_id, 2100, "running", [
+            run_binary("unittests src/lib.rs", 4, 1), run_binary("tests/api.rs", 3, 0, state="waiting", started=None)])
+        waits["running"] = shows(page, run + " .reef-app-run-counts", "1 of 7 done, 6 left")
+        seen["running"] = run_tab(page)
+        # the unit tests done, one failed and its output told, the API tests running
+        failure = {"binary": 0, "test": "tests::it_fails",
+                   "output": "thread 'tests::it_fails' panicked at src/lib.rs:4:9:\nassertion `left == right` failed"}
+        seen["failing report"] = run_report(run_id, 4100, "running", [
+            run_binary("unittests src/lib.rs", 4, 3, 1, state="done", ended=4000),
+            run_binary("tests/api.rs", 3, 1, started=4000)], [failure])
+        waits["failing"] = shows(page, run + " .reef-app-run-counts", "5 of 7 done, 2 left, 1 failed")
+        try:
+            page.wait_for_function(
+                "() => document.querySelector('.reef-side .reef-app-run-output')?.textContent.includes('src/lib.rs:4:9')",
+                timeout=10000)
+            waits["output"] = True
+        except PlaywrightTimeout:
+            waits["output"] = False
+        seen["failing"] = run_tab(page)
+        page.locator(".reef-side").screenshot(path=str(SHOTS / "reef-app-tests-tab.png"))
+        page.emulate_media(color_scheme="dark")
+        page.locator(".reef-side").screenshot(path=str(SHOTS / "reef-app-tests-tab-dark.png"))
+        page.emulate_media(color_scheme="light")
+        # it ends failed: how long it took, and no estimate
+        seen["ended report"] = run_report(run_id, 6000, "failed", [
+            run_binary("unittests src/lib.rs", 4, 3, 1, state="done", ended=4000),
+            run_binary("tests/api.rs", 3, 3, started=4000, state="done", ended=5900)])
+        waits["took"] = shows(page, run + " .reef-app-run-timing", "Took 6.0 s")
+        # and the other run picked shows in its place
+        page.click(".reef-side .reef-app-run-pick[data-run=c105-box]")
+        try:
+            page.wait_for_function(
+                "() => document.querySelector('.reef-side .reef-app-run')?.dataset.run === 'c105-box'", timeout=5000)
+            waits["picked"] = True
+        except PlaywrightTimeout:
+            waits["picked"] = False
+        seen["kept"] = page.evaluate("() => window.__kept")
+        seen["waits"] = waits
+        ended, building = seen["ended"] or {}, seen["building"] or {}
+        running, failing = seen["running"] or {}, seen["failing"] or {}
+        check("C105 the Tests tab shows done, left, the ETA, each binary and each failure with its output, live",
+              ended.get("id") == "c105-box" and ended.get("state") == "failed"
+              and building.get("id") == run_id and building.get("others") == ["c105-box"]
+              and (running.get("timing") or "").startswith("2.1 s so far, ends in about ")
+              and "by its rate" not in (running.get("timing") or "")
+              and running.get("rows") == [["s-running", "c105 unittests src/lib.rs", "running", "1 of 4", "2.0 s so far"],
+                                          ["s-waiting", "c105 tests/api.rs", "waiting", "0 of 3", ""]]
+              and failing.get("rows") == [["s-done failing", "c105 unittests src/lib.rs", "done", "4 of 4, 1 failed",
+                                           "3.9 s"],
+                                          ["s-running", "c105 tests/api.rs", "running", "1 of 3", "0.1 s so far"]]
+              and len(failing.get("failures") or []) == 1
+              and failing["failures"][0][0] == "tests::it_fails in c105 unittests src/lib.rs"
+              and "assertion `left == right` failed" in (failing["failures"][0][1] or "")
+              and seen["kept"] == "same page" and all(waits.values()),
+              seen)
+    finally:
+        # the run stopped, should a step before its end have failed
+        if seen.get("ended report") != 200:
+            quietly(lambda: api("POST", f"/api/v1/test-runs/{run_id}", {"elapsed_ms": 7000, "state": "stopped"}))
+
+
+def c105_a_run_on_no_node_shows_with_the_sessions(page):
+    """C105: a test run on no node shows in the sessions panel, live: its host, command and state, how far it has got
+    and when it should end, and once it ends, folded away under the runs that ended; no box draws it."""
+    run_id, command = "c105-none", ["cargo", "test", "-p", "c105-none"]
+    row = f".reef-app-sessions .reef-app-test-run[data-run={run_id}]"
+    seen, waits = {}, {}
+    try:
+        page.goto(URL + "/plans/check/tested")
+        wait_drawn(page)
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        page.click(".reef-app-sessions-toggle")
+        page.wait_for_selector(".reef-app-sessions", timeout=5000)
+        # a run on no node, building, then halfway
+        seen["opened"] = run_opened(run_id, None, command)
+        page.wait_for_selector(row, timeout=10000)
+        seen["building"] = page.inner_text(row)
+        seen["running report"] = run_report(run_id, 3000, "running", [run_binary("unittests src/lib.rs", 5, 2)])
+        waits["running"] = shows(page, row + " .reef-app-run-counts",
+                                 "2 of 5 done, 3 left · ends in about 4 s, by its rate so far")
+        seen["running"] = page.inner_text(row)
+        seen["live"] = page.evaluate(f"() => !document.querySelector('{row}').closest('.reef-app-ended')")
+        seen["boxes"] = box_bar(page)
+        page.locator(".reef-app-sessions").screenshot(path=str(SHOTS / "reef-app-sessions-test-run.png"))
+        # it passed: folded away under the runs that ended
+        seen["ended report"] = run_report(
+            run_id, 4000, "passed", [run_binary("unittests src/lib.rs", 5, 5, state="done", ended=3900)])
+        try:
+            page.wait_for_selector(f".reef-app-runs-ended .reef-app-test-run[data-run={run_id}]", state="attached",
+                                   timeout=10000)
+            waits["ended"] = True
+        except PlaywrightTimeout:
+            waits["ended"] = False
+        seen["ended"] = page.evaluate(f"() => document.querySelector('{row}')?.textContent")
+        seen["kept"] = page.evaluate("() => window.__kept")
+        seen["waits"] = waits
+        check("C105 a run on no node is shown with its project's sessions",
+              seen["opened"] in (200, 201) and "check-host" in seen["building"] and "building" in seen["building"]
+              and "cargo test -p c105-none" in seen["building"] and "Started by check" in seen["building"]
+              and "running" in seen["running"] and seen["live"] and seen["boxes"] is None
+              and "passed" in (seen["ended"] or "") and "took 4.0 s" in (seen["ended"] or "")
+              and seen["kept"] == "same page" and all(waits.values()),
+              seen)
+    finally:
+        # the run stopped, should a step before its end have failed, and the panel closed
+        if seen.get("ended report") != 200:
+            quietly(lambda: api("POST", f"/api/v1/test-runs/{run_id}", {"elapsed_ms": 5000, "state": "stopped"}))
+        quietly(lambda: page.click(".reef-app-sessions .reef-app-queue-off"))
+
+
 def c131_a_group_is_queued_as_its_members(page):
     """C131: Queue first and Queue last on a group queue each of its members that isn't done, a group within
     it as its own members, in plan order at the end picked, a member queued already moved rather than queued
@@ -4593,6 +4839,9 @@ def main():
                 c76_a_nodes_decisions_show_in_its_sidebar,
                 c88_history_pages_back,
                 c90_the_timeline_says_what_happened,
+                c105_a_box_shows_its_runs_progress,
+                c105_the_tests_tab_follows_its_run,
+                c105_a_run_on_no_node_shows_with_the_sessions,
                 c131_a_group_is_queued_as_its_members,
                 c132_a_nodes_needs_are_queued_with_it,
                 c133_a_screenshot_shows_in_the_description,

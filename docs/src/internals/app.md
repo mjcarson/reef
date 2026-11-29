@@ -138,6 +138,16 @@ the pages and the JSON API alike.
   reply when Claude's turn ends mid-node. A question's card offers its choices and a box for the
   user's own words, and a plan's shows the plan to approve, or to reject with feedback that
   Claude plans again from.
+- **Test runs are read once for the page** (C105, `test_runs.rs`). The runners' stream counts
+  `test-run-changed` on a counter of its own, `ProjectChanges::runs`, which its first opening
+  bumps too, and `use_test_runs` reads `calls::test_runs`, the project's runs with each
+  failure's output left out, again on each. It shares them as `TestRuns`, and as `BoxRuns`, a
+  memo of the newest live run on each of the plan's nodes, which `Diagram` draws as a bar in
+  each box's foot, inside its padding, so reef-draw's sizes and markup stay as they were. The
+  service tells no change when a run goes silent, so while one is live the runs are read again
+  65 seconds after each read lands. The Tests tab reads its run whole with `calls::test_run`,
+  again only when that run's elapsed time, state or failures change, and the sessions panel
+  lists the runs on no node.
 
 - **It is signed in to as reef-serve is.** Its whole router, pages, server functions and the
   JSON API, sits under `auth::guard`, and `/app/me` reads the `Caller` the guard found, so the bar
@@ -150,7 +160,7 @@ the pages and the JSON API alike.
   address and proxies its own port to it over plain HTTP, the one plain port reef keeps; point
   `[api] url` at `http://` and dx's port to reach it from the CLI.
 - **It speaks HTTP/2, over HTTPS on every port.** A plan's page holds three change streams
-  open, the plan's, its queue's and its runners', and over HTTP/1.1 a browser keeps six
+  open, the plan's, its queue's and its project's, for its runners and its test runs, and over HTTP/1.1 a browser keeps six
   connections to a host across all its tabs, so two tabs leave every other call waiting (C85).
   ALPN offers `h2` first, and a browser carries every tab's streams and calls on one
   connection, up to hyper's 200 streams at once. Browsers speak HTTP/2 only over TLS, which is

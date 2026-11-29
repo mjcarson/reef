@@ -440,8 +440,10 @@ repo being tested doesn't change, and its tests run as they always did where ree
   last times, and the running one's last time less its time so far, or its rate so far where
   that says longer. A command with no earlier run estimates from its rate alone, and says so.
 - **On the node its checkout is on.** A run names the node `reef work` finds there, else only
-  its project. The node's box shows the run's progress while it runs, and its Tests tab shows
-  how many are done and left, the ETA, each failure with its output, and each binary.
+  its project. The node's box shows the run's progress while it runs, as a bar in its foot that
+  leaves the box's size and the layout as they were, and its Tests tab shows how many are done
+  and left, the ETA, each failure with its output, and each binary. A run on no node shows with
+  the project's sessions, since no box would show it.
 - **cargo's runner is not the way in.** `CARGO_TARGET_<triple>_RUNNER` would catch a plain
   `cargo test`, but it sees one binary at a time, so no total, and never the build or the doc
   tests; it wraps `cargo run` too, and clashes with a project's own runner.

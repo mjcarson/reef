@@ -5,6 +5,7 @@
 //! run before the SVG's own as the event bubbles. The SVG takes what they said, so it never
 //! looks the target up in the DOM, and nothing stops the event on its way.
 
+use crate::test_runs::{BoxRun, BoxRuns};
 use dioxus::prelude::*;
 use reef_draw::markup::{HEADER_H, LINE_H, PAD_X, PAD_Y, PILL_H, status_class};
 use reef_draw::{Scene, accept};
@@ -15,6 +16,12 @@ use std::rc::Rc;
 
 /// The gap between a box's pills
 const PILL_GAP: f64 = 4.0;
+
+/// How tall a live test run's bar is along a box's foot
+const RUN_BAR_H: f64 = 3.0;
+
+/// How far above a box's bottom edge its test run's bar starts, inside its padding
+const RUN_BAR_FOOT: f64 = 5.0;
 
 /// The elements rsx can make, with an SVG `<title>`
 ///
@@ -148,9 +155,14 @@ pub fn Diagram(
     uid: String,
     hits: Hits,
 ) -> Element {
+    // the plan's live test runs by node, which only a plan's page has
+    let runs = try_use_context::<BoxRuns>();
     let Some(Shown(d)) = shown.read().clone() else {
         return rsx! {};
     };
+    let runs = runs
+        .map(|BoxRuns(runs)| runs.read().clone())
+        .unwrap_or_default();
     let sel = *sel.read();
     let lit = lit.read().clone().unwrap_or_default();
     let (vis, out) = (&d.scene.vis, &d.scene.out);
@@ -167,8 +179,17 @@ pub fn Diagram(
         .filter(|&i| vis.items[i].open)
         .collect();
     frames.sort_by_key(|&i| depth(i));
-    let boxes: Vec<usize> = (0..vis.items.len())
+    // each box, with the live run on its node, which a collapsed group's own bar leaves out
+    let boxes: Vec<(usize, Option<BoxRun>)> = (0..vis.items.len())
         .filter(|&i| !vis.items[i].open)
+        .map(|i| {
+            let item = &vis.items[i];
+            let run = match item.collapsed {
+                true => None,
+                false => runs.get(&d.graph.node(item.node).id).cloned(),
+            };
+            (i, run)
+        })
         .collect();
     // each arrow drawn, highlighted with the selection and lit with the hover
     let edges: Vec<(usize, bool, bool)> = (0..vis.edges.len())
@@ -186,8 +207,15 @@ pub fn Diagram(
         for (k, hl, lit) in edges {
             Arrow { d: Shown(d.clone()), k, hl, lit, uid: uid.clone() }
         }
-        for i in boxes {
-            NodeBox { d: Shown(d.clone()), i, sel: sel == Some(i), lit: lit.contains(&i), hits }
+        for (i, run) in boxes {
+            NodeBox {
+                d: Shown(d.clone()),
+                i,
+                sel: sel == Some(i),
+                lit: lit.contains(&i),
+                hits,
+                run,
+            }
         }
     }
 }
@@ -326,8 +354,9 @@ struct Pill {
 /// * `sel` - Whether it is selected
 /// * `lit` - Whether the pointer's hover lights it
 /// * `hits` - Where it says it was pressed or moved over
+/// * `run` - The live test run on its node, drawn as a thin bar along its foot, if there is one
 #[component]
-fn NodeBox(d: Shown, i: usize, sel: bool, lit: bool, hits: Hits) -> Element {
+fn NodeBox(d: Shown, i: usize, sel: bool, lit: bool, hits: Hits, run: Option<BoxRun>) -> Element {
     let (g, it, r, sz) = (
         &d.0.graph,
         &d.0.scene.vis.items[i],
@@ -386,6 +415,16 @@ fn NodeBox(d: Shown, i: usize, sel: bool, lit: bool, hits: Hits) -> Element {
         pdone as f64 / ptotal as f64
     };
     let (cy, fw, cx, cty) = (PAD_Y + 12.5, bar_w * frac, r.w - PAD_X, bar_y + 6.0);
+    // a live test run's bar, inside the box's foot, so its size and the layout stay as they were
+    let run = run.map(|run| {
+        let class = match run.failed {
+            0 => format!("reef-run s-{}", run.state.describe()),
+            _ => format!("reef-run s-{} failing", run.state.describe()),
+        };
+        let run_w = (r.w - 2.0 * PAD_X).max(0.0);
+        let filled = run_w * run.fraction();
+        (class, run.title, run_w, filled, r.h - RUN_BAR_FOOT)
+    });
     rsx! {
         g {
             class: "{class}",
@@ -456,6 +495,27 @@ fn NodeBox(d: Shown, i: usize, sel: bool, lit: bool, hits: Hits) -> Element {
                     y: "{cty:.1}",
                     text_anchor: "end",
                     "{pdone}/{ptotal}"
+                }
+            }
+            if let Some((class, title, run_w, filled, run_y)) = run {
+                g { class: "{class}",
+                    svgtitle { "{title}" }
+                    rect {
+                        class: "reef-run-bg",
+                        x: "{PAD_X}",
+                        y: "{run_y:.1}",
+                        width: "{run_w:.1}",
+                        height: "{RUN_BAR_H}",
+                        rx: "1.5",
+                    }
+                    rect {
+                        class: "reef-run-bar",
+                        x: "{PAD_X}",
+                        y: "{run_y:.1}",
+                        width: "{filled:.1}",
+                        height: "{RUN_BAR_H}",
+                        rx: "1.5",
+                    }
                 }
             }
         }

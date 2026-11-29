@@ -11,7 +11,8 @@
 //! without reading the plan's payload again.
 //!
 //! A project's runners, their sessions and loops, follow its stream on a counter of their own,
-//! so a transcript is read again as each entry comes, without reading the queue or the plan.
+//! so a transcript is read again as each entry comes, without reading the queue or the plan. Its
+//! test runs follow the same stream on another, [`ProjectChanges::runs`].
 //!
 //! The front page follows one stream for every project, and counts each change by the project
 //! its data names, so a change reads only its own project's plans again ([`ExplorerChanges`]).
@@ -132,6 +133,9 @@ const QUEUE_KINDS: &[&str] = &[
 /// The changes that mean reading a project's runners again: a session's report or an act on it,
 /// a loop changed, or a gap
 const SESSION_KINDS: &[&str] = &["session-changed", "loop-changed", "missed"];
+
+/// The changes that mean reading a project's test runs again: a run opened or reported, or a gap
+const TEST_RUN_KINDS: &[&str] = &["test-run-changed", "missed"];
 
 /// The changes that mean reading every project again: one registered, or a gap, which may have
 /// dropped any project's changes
@@ -264,30 +268,55 @@ fn changed_project(event: &web_sys::Event) -> Option<String> {
     change.project().map(str::to_string)
 }
 
-/// Counts the changes to a project's runners and loops announced since the page opened, following
-/// its stream again when the route names another project
+/// The changes a project's stream counts on its own, apart from its plans'
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProjectChanges {
+    /// How many changes to its runners' sessions and loops have come
+    pub sessions: ReadSignal<u64>,
+    /// How many changes to its test runs have come, the stream's first opening among them
+    pub runs: ReadSignal<u64>,
+}
+
+/// Counts the changes to a project's runners and loops, and to its test runs, announced since
+/// the page opened, on one stream followed again when the route names another project
 ///
-/// A resource that reads the count reads the sessions, or a transcript, again after each change.
+/// A resource that reads [`ProjectChanges::sessions`] reads the sessions, or a transcript, again
+/// after each change, and one that reads [`ProjectChanges::runs`] reads the test runs again. The
+/// stream follows the whole project, so it tells every plan's runs and those on no plan.
 ///
 /// # Arguments
 ///
 /// * `project` - The project
-pub fn use_session_changes(project: ReadSignal<String>) -> ReadSignal<u64> {
-    // how many changes have come, and the stream they come on
-    let count = use_signal(|| 0u64);
+pub fn use_project_changes(project: ReadSignal<String>) -> ProjectChanges {
+    // how many changes have come to the sessions and to the runs, and the stream they come on
+    let sessions = use_signal(|| 0u64);
+    let runs = use_signal(|| 0u64);
     let mut stream = use_signal(|| None::<Follow>);
-    // follow the project the route names, its runners' sessions and loops
+    // follow the project the route names, its runners' sessions and loops and its test runs
     use_effect(move || {
         let url = reef_api::paths::changes(Some(&project()), None);
-        let counters = [Counter {
-            kinds: SESSION_KINDS,
-            count,
-            docs: false,
-            opened: false,
-        }];
+        let counters = [
+            Counter {
+                kinds: SESSION_KINDS,
+                count: sessions,
+                docs: false,
+                opened: false,
+            },
+            // a run is read as the page mounts, before the stream opens, so its first opening
+            // reads them again in case one opened or ended between the two
+            Counter {
+                kinds: TEST_RUN_KINDS,
+                count: runs,
+                docs: false,
+                opened: true,
+            },
+        ];
         stream.set(follow(&url, &counters));
     });
-    count.into()
+    ProjectChanges {
+        sessions: sessions.into(),
+        runs: runs.into(),
+    }
 }
 
 /// Counts the changes to a plan announced since the page opened it, following its stream again

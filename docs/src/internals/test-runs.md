@@ -28,6 +28,8 @@ reports to the routes in [the JSON API](api.md), `POST /api/v1/test-runs` to ope
 - **A project keeps its latest 32 runs,** letting go of the oldest that ended or went silent,
   and the last run of each command that ended passed or failed, for at most 64 commands, which a
   later run of that command is estimated from.
+- **The app shows each run** (C105): one on a node as a bar on its box while it runs, and
+  whole in its Tests tab, and one on no node in the project's sessions panel.
 - **A running run says when it should end,** as its `eta`: `ends_ms`, in milliseconds since it
   started by its client's clock, and `rough`. The service works it out afresh on each open and
   report. It counts each binary still to run at its time in its command's last finished run, by

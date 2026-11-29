@@ -39,6 +39,14 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
     each start, each capture, and each comment, thread mark and resolution. A capture's line
     opens it in **Changes**, and a comment's opens **Comments**. A comment pending in a review
     isn't there until the review is submitted.
+  - **Tests**: the node's newest test run, from `reef test` in its checkout, as it goes: how
+    many tests are done and left, how many failed, when it should end, each test binary with
+    its counts and time, and each failure with what it printed. **Other runs on this node**
+    picks an earlier one. The service keeps runs in memory only, so a restart forgets them.
+
+  While a run on a node builds or runs, a thin bar along the foot of its box shows how far its
+  tests have got, red once one fails, and says how far and when it should end on hover. It
+  goes once the run ends, and a run whose `reef test` stopped reporting goes a minute later.
 
   Each comment says who wrote it, "Claude, for ada" where Claude wrote it with ada's login, and
   each thread who marked it last. A revision says who captured it, a decision whose session
@@ -89,7 +97,9 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
     answer it in its terminal. `! reef detach` there, or the session's end, shows it ended.
 
   Each row says who attached its session, who started its loop, and who changed the loop last,
-  where that was someone else. [With Claude Code](claude-code.md) says how to attach each.
+  where that was someone else. Beneath, **Test runs** lists each run on no node, `reef test` in
+  a checkout no node was started in: its host, its command, how far it has got and when it
+  should end, and who started it, those that ended folded away under **Ended runs**. [With Claude Code](claude-code.md) says how to attach each.
 - **Your name in the bar** opens your account: your password, your tokens and your preferences,
   and, for an admin, every user, who added each, and the log of acts on users. Each preference
   is picked for everything you work, and each override is listed with the project or plan it is

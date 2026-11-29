@@ -18,14 +18,16 @@
 //!   a Claude Code session attaches it, and its row shows its pane, its loop's node and its
 //!   transcript live, with no buttons, cards or reply box, since its terminal answers it. A
 //!   terminal's loop with no session attached is listed beside, to read.
+//! - **A test run on no node is listed beneath,** to read, since no box shows it: its host,
+//!   command, how far it has got and when it should end, those that ended folded away.
 
 use crate::calls::{self, Runners as Listing};
 use crate::canvas::dom::{self, El};
-use crate::live::use_session_changes;
+use crate::test_runs::{TestRunList, TestRuns};
 use dioxus::prelude::*;
 use reef_api::{
     Answer, Entry, EntryKind, Loop, LoopEdited, LoopState, Prompt, PromptKind, Question, Session,
-    SessionAct, SessionActed, SessionState,
+    SessionAct, SessionActed, SessionState, TestRun,
 };
 use std::collections::BTreeMap;
 
@@ -115,9 +117,11 @@ fn looped(edited: &LoopEdited) -> Option<String> {
 /// # Arguments
 ///
 /// * `project` - The project
-pub fn use_runners(project: ReadSignal<String>) -> Runners {
-    // the project's runners' changes, and the sessions and loops read again after each
-    let changes = use_session_changes(project);
+/// * `changes` - How many changes to its runners have come, from [`use_project_changes`]
+///
+/// [`use_project_changes`]: crate::live::use_project_changes
+pub fn use_runners(project: ReadSignal<String>, changes: ReadSignal<u64>) -> Runners {
+    // the sessions and loops, read again after each change to the project's runners
     let listing = use_resource(move || async move {
         let _ = changes();
         calls::runners(project()).await
@@ -237,6 +241,9 @@ pub fn SessionPanel() -> Element {
                         .find(|session| session.live())
                         .map(|session| session.id.clone())
                 });
+            // whether a test run on no node is live, which the panel shows in place of its hint
+            let testing = try_use_context::<TestRuns>()
+                .is_some_and(|runs| runs.on_no_node().iter().any(TestRun::live));
             // each session beside its loop, a runner's with its buttons and a terminal's to read
             let Rows {
                 live,
@@ -255,7 +262,7 @@ pub fn SessionPanel() -> Element {
                 }
             };
             rsx! {
-                if live.is_empty() {
+                if live.is_empty() && !testing {
                     p { class: "reef-app-muted",
                         "Nothing is attached. Run "
                         code { "reef loop run" }
@@ -279,6 +286,8 @@ pub fn SessionPanel() -> Element {
                         }
                     }
                 }
+                // the project's test runs on no node, which no box shows
+                TestRunList {}
                 if let Some(id) = picked {
                     SessionView { key: "{id}", id }
                 }

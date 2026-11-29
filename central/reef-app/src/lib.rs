@@ -8,6 +8,8 @@
 //! the same port, so the CLI, the MCP server and the app all reach one service. Every caller
 //! signs in, so the bar says whom the server takes the browser for (`sign_in`), and links to
 //! their account page, for their password and tokens, and every user to an admin (`account`).
+//! Each test run reported to central shows on its node's box and Tests tab, or with the
+//! project's sessions if it is on no node (`test_runs`).
 //!
 //! dx builds two sides from this crate: the wasm client with `web`, and the server with
 //! `server`, or `embedded` for shoal in-process.
@@ -34,5 +36,6 @@ pub mod server;
 pub mod session;
 pub mod side;
 pub mod sign_in;
+pub mod test_runs;
 
 pub use app::App;

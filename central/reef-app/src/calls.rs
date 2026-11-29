@@ -8,8 +8,8 @@ use reef_api::{
     Branched, Commented, Decision, FileDiff, HISTORY_MAX, HistoryPage, Loop, Marked, Me,
     PasswordChange, PasswordChanged, PlanInfo, PlanSummary, Preferences, Project, QueueEdit,
     QueueListing, Queued, Review, ReviewState, Reviewed, Revision, Session, SessionAct,
-    SessionActed, SetPreference, SignedOut, Target, Thread, ThreadState, TokenInfo, Transcript,
-    User, UserRemoved,
+    SessionActed, SetPreference, SignedOut, Target, TestRun, Thread, ThreadState, TokenInfo,
+    Transcript, User, UserRemoved,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -698,6 +698,40 @@ pub async fn runners(project: String) -> Result<Runners, ServerFnError> {
     let sessions = service.project_sessions(&project).await.map_err(failed)?;
     let loops = service.project_loops(&project).await.map_err(failed)?;
     Ok(Runners { sessions, loops })
+}
+
+/// A project's test runs, newest first, each gone if its client went silent and each failure's
+/// output left out
+///
+/// # Arguments
+///
+/// * `project` - The project
+#[get("/app/test-runs?project")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::test_runs", skip_all, err(Debug))
+)]
+pub async fn test_runs(project: String) -> Result<Vec<TestRun>, ServerFnError> {
+    // refused for a project that isn't registered
+    crate::server::service()
+        .project_test_runs(&project)
+        .await
+        .map_err(failed)
+}
+
+/// One test run, each failure kept with its output
+///
+/// # Arguments
+///
+/// * `id` - The run's id, as its client named it
+#[get("/app/test-run?id")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::test_run", skip_all, err(Debug))
+)]
+pub async fn test_run(id: String) -> Result<TestRun, ServerFnError> {
+    // refused for a run the service doesn't hold
+    crate::server::service().test_run(&id).await.map_err(failed)
 }
 
 /// A runner's session's transcript after the entries read already

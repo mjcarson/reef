@@ -7,7 +7,9 @@
 //! node's threads, general and on its lines, with how many are open. **Decisions** is each plan
 //! its sessions asked approval for and each question they asked, and what came of it. **History** is
 //! who made each edit of the node, what it changed and when. **Timeline** is everything that
-//! happened to it, its edits, starts, captures and comments, newest first. **Edit** is the node's
+//! happened to it, its edits, starts, captures and comments, newest first. **Tests** is its test run
+//! as it goes, done and left, when it should end, each binary and each failure with its output.
+//! **Edit** is the node's
 //! YAML, saved as `reef node put` saves it. Inside a plan's page, its actions queue the node first or last in its project's
 //! queue, a group as its members not done (C131), asking first about its needs not done or queued
 //! ahead of it (C132), or take it off, its switch shows the plan's docs in its place (C124), and its button
@@ -22,6 +24,7 @@ mod docs;
 pub mod history;
 pub mod outline;
 mod perf;
+pub mod tests;
 pub mod threads;
 pub mod timeline;
 
@@ -42,6 +45,7 @@ use reef_api::{Anchor, Place, QueueEdit};
 use reef_draw::markup::{status_class, status_label};
 use reef_model::PlanName;
 use std::collections::{HashMap, HashSet};
+use tests::Tests;
 use timeline::Timeline;
 
 /// The sidebar's tabs
@@ -60,19 +64,23 @@ pub enum Tab {
     /// Everything that happened to the node, its edits, starts, captures and comments, newest
     /// first
     Timeline,
+    /// The node's test run as it goes: done and left, when it should end, each binary and each
+    /// failure with its output
+    Tests,
     /// The node's YAML, to edit and save
     Edit,
 }
 
 impl Tab {
     /// Every tab, in the order the sidebar shows them
-    pub const ALL: [Tab; 7] = [
+    pub const ALL: [Tab; 8] = [
         Tab::Details,
         Tab::Changes,
         Tab::Comments,
         Tab::Decisions,
         Tab::History,
         Tab::Timeline,
+        Tab::Tests,
         Tab::Edit,
     ];
 
@@ -85,6 +93,7 @@ impl Tab {
             Tab::Decisions => "Decisions",
             Tab::History => "History",
             Tab::Timeline => "Timeline",
+            Tab::Tests => "Tests",
             Tab::Edit => "Edit",
         }
     }
@@ -98,6 +107,7 @@ impl Tab {
             Tab::Decisions => "decisions",
             Tab::History => "history",
             Tab::Timeline => "timeline",
+            Tab::Tests => "tests",
             Tab::Edit => "edit",
         }
     }
@@ -235,6 +245,7 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
     let (history_project, history_plan, history_id) = (project.clone(), plan.clone(), id.clone());
     let (timeline_project, timeline_plan, timeline_id) =
         (project.clone(), plan.clone(), id.clone());
+    let tests_id = id.clone();
     // what queuing it does: itself, or a group's members not done, and whether it is queued
     let queued = PlanName::new(project.clone(), plan.clone())
         .ok()
@@ -410,6 +421,14 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                     "Timeline"
                 }
                 button {
+                    class: tab_class(Tab::Tests),
+                    role: "tab",
+                    "aria-selected": "{tab == Tab::Tests}",
+                    "data-tab": "tests",
+                    onclick: move |_| view.tab.set(Tab::Tests),
+                    "Tests"
+                }
+                button {
                     class: tab_class(Tab::Edit),
                     role: "tab",
                     "aria-selected": "{tab == Tab::Edit}",
@@ -435,6 +454,9 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                 },
                 Tab::Timeline => rsx! {
                     Timeline { project: timeline_project, plan: timeline_plan, id: timeline_id, changes }
+                },
+                Tab::Tests => rsx! {
+                    Tests { id: tests_id }
                 },
                 Tab::Edit => rsx! {
                     NodeEditor { project, plan, id: edit_id, changes }

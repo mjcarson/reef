@@ -978,3 +978,92 @@ fn a_chapter_is_answered_as_runs() -> anyhow::Result<()> {
         anyhow::Ok(())
     })
 }
+
+/// A project's test runs are served as its page reads them: listed newest first with each
+/// failure's output left out, and one read whole with its outputs, its node's and its plan's
+/// names kept
+#[test]
+fn test_runs_are_served_through_server_functions() -> anyhow::Result<()> {
+    use reef_api::{Author, Binary, BinaryState, FailedTest, OpenRun, RunReport, RunState};
+    use reef_app::calls::{test_run, test_runs};
+    let fx = fx();
+    fx.runtime.block_on(async {
+        // a run on A1, and a later one on no node
+        fx.project("testing", &["central"]).await?;
+        let service = reef_app::server::service();
+        let open = |id: &str, node: Option<&str>| OpenRun {
+            id: id.to_string(),
+            project: "testing".to_string(),
+            plan: node.map(|_| "central".to_string()),
+            node: node.map(str::to_string),
+            host: "box".to_string(),
+            cwd: "/src/testing".into(),
+            command: ["cargo", "test"].map(String::from).to_vec(),
+            elapsed_ms: 0,
+            state: RunState::Building,
+            binaries: Vec::new(),
+            failures: Vec::new(),
+        };
+        service
+            .open_test_run(open("on-a1", Some("A1")), &Author::default())
+            .await?;
+        // A1's run has one binary halfway, one of its tests failed
+        let report = RunReport {
+            elapsed_ms: 1_500,
+            state: RunState::Running,
+            binaries: vec![Binary {
+                package: "testing".to_string(),
+                target: "unittests src/lib.rs".to_string(),
+                total: 4,
+                guessed: false,
+                passed: 1,
+                failed: 1,
+                ignored: 0,
+                state: BinaryState::Running,
+                started_ms: Some(200),
+                ended_ms: None,
+            }],
+            failures: vec![FailedTest {
+                binary: 0,
+                test: "tests::it_fails".to_string(),
+                output: "thread 'tests::it_fails' panicked at src/lib.rs:4:9".to_string(),
+            }],
+        };
+        service.report_test_run("on-a1", report).await?;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        service
+            .open_test_run(open("on-none", None), &Author::default())
+            .await?;
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        // listed newest first, the failure named but its output left out
+        let listed = test_runs("testing".into()).await.map_err(failed)?;
+        let ids: Vec<&str> = listed.iter().map(|run| run.id.as_str()).collect();
+        assert_eq!(ids, ["on-none", "on-a1"]);
+        let on_a1 = &listed[1];
+        assert_eq!(
+            (on_a1.plan.as_deref(), on_a1.node.as_deref()),
+            (Some("central"), Some("A1"))
+        );
+        assert_eq!((on_a1.done(), on_a1.left(), on_a1.failed()), (2, 2, 1));
+        assert_eq!(on_a1.failures.len(), 1);
+        assert_eq!(on_a1.failures[0].test, "tests::it_fails");
+        assert!(on_a1.failures[0].output.is_empty(), "{on_a1:?}");
+        assert_eq!(
+            (listed[0].plan.as_deref(), listed[0].node.as_deref()),
+            (None, None)
+        );
+        // read whole, its output is there
+        let whole = test_run("on-a1".into()).await.map_err(failed)?;
+        assert_eq!(whole.state, RunState::Running);
+        assert!(
+            whole.failures[0]
+                .output
+                .contains("panicked at src/lib.rs:4:9"),
+            "{whole:?}"
+        );
+        // and a project or a run the service doesn't hold is refused
+        assert!(test_runs("nowhere".into()).await.is_err());
+        assert!(test_run("never-opened".into()).await.is_err());
+        anyhow::Ok(())
+    })
+}

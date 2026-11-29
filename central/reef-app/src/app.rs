@@ -6,11 +6,12 @@ use crate::calls::{self, ProjectPlans};
 use crate::canvas::{Canvas, Keyed};
 use crate::docs::DocsPage;
 use crate::explorer::Explorer;
-use crate::live::use_changes;
+use crate::live::{use_changes, use_project_changes};
 use crate::panes::{PaneSwitch, use_panes};
 use crate::queue::{QueuePanel, QueueQuestion, use_queue};
 use crate::session::{SessionPanel, SessionsButton, use_runners};
 use crate::sign_in::{CallFailed, SignedInAs};
+use crate::test_runs::use_test_runs;
 use dioxus::prelude::*;
 use reef_api::{Branched, PlanInfo, Project};
 
@@ -323,6 +324,46 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-decision-choices li.picked { color: var(--reef-done); }
 .reef-app-own-answer { margin: 0.15rem 0 0; font-style: italic; }
 .reef-app-ended > .reef-app-runners { margin-top: 0.3rem; opacity: 0.75; }
+.reef-app-test-runs { list-style: none; margin: 0.3rem 0 0; padding: 0; display: grid; gap: 0.3rem; }
+.reef-app-ended > .reef-app-test-runs { opacity: 0.75; }
+.reef-app-test-run { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); padding: 0.35rem 0.5rem; }
+.reef-app-run-state { font-size: 0.75rem; color: var(--muted); }
+.reef-app-run-state.s-building, .reef-app-run-state.s-running { color: var(--reef-progress); }
+.reef-app-run-state.s-passed { color: var(--reef-done); }
+.reef-app-run-state.s-failed, .reef-app-run-state.s-stopped, .reef-app-run-state.s-gone { color: var(--reef-blocked); }
+.reef-app-run-command { display: block; margin-top: 0.15rem; font-size: 0.78rem; overflow-wrap: anywhere; }
+.reef-app-run-bar { display: flex; height: 5px; margin: 0.35rem 0 0.25rem; border-radius: 2.5px; overflow: hidden; background: color-mix(in srgb, var(--fg) 15%, transparent); }
+.reef-app-run-bar > span { display: block; height: 100%; }
+.reef-app-run-bar > .ended { background: var(--reef-progress); }
+.reef-app-run-bar.s-passed > .ended { background: var(--reef-done); }
+.reef-app-run-bar > .failed { background: var(--reef-blocked); }
+.reef-app-run-bar.s-building { animation: reef-app-run-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes reef-app-run-pulse { from { opacity: 0.35; } to { opacity: 1; } }
+.reef-app-run-counts, .reef-app-run-timing { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.reef-app-test-run .reef-app-runner-who { font-size: 0.75rem; color: var(--muted); }
+.reef-app-run { font-size: 0.85rem; display: grid; gap: 0.2rem; margin-top: 0.4rem; }
+.reef-app-run-head { display: flex; gap: 0.45rem; align-items: baseline; flex-wrap: wrap; }
+.reef-app-run-where { color: var(--muted); font-size: 0.78rem; overflow-wrap: anywhere; }
+.reef-app-run-sub { margin: 0.6rem 0 0.2rem; font-size: 0.85rem; color: var(--muted); }
+.reef-app-run-binaries { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+.reef-app-run-binaries th, .reef-app-run-binaries td { text-align: left; padding: 0.15rem 0.3rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.reef-app-run-binaries th { color: var(--muted); font-weight: normal; }
+.reef-app-run-binaries td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.reef-app-run-binaries tr.s-running td { color: var(--reef-progress); }
+.reef-app-run-binaries tr.s-not-run td, .reef-app-run-binaries tr.s-waiting td { color: var(--muted); }
+.reef-app-run-binaries tr.failing td:first-child { box-shadow: inset 3px 0 var(--reef-blocked); }
+.reef-app-run-package { overflow-wrap: anywhere; }
+.reef-app-run-target { color: var(--muted); overflow-wrap: anywhere; }
+.reef-app-run-failure { border: 1px solid var(--line); border-left: 3px solid var(--reef-blocked); border-radius: 6px; padding: 0.3rem 0.5rem; margin-bottom: 0.3rem; background: var(--bg); }
+.reef-app-run-failure > summary { cursor: pointer; overflow-wrap: anywhere; }
+.reef-app-run-output { max-height: 24rem; overflow: auto; margin: 0.3rem 0 0; padding: 0.4rem; font-size: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border-radius: 4px; }
+.reef-app-run-others { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
+button.reef-app-run-pick { display: block; width: 100%; padding: 0.2rem 0.35rem; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; font-size: 0.8rem; text-align: left; cursor: pointer; }
+button.reef-app-run-pick:hover { border-color: var(--links); }
+.reef-run-bg { fill: color-mix(in srgb, var(--fg) 15%, transparent); }
+.reef-run-bar { fill: var(--reef-progress); }
+.reef-run.failing .reef-run-bar { fill: var(--reef-blocked); }
+.reef-run.s-building .reef-run-bg { animation: reef-app-run-pulse 1.2s ease-in-out infinite alternate; }
 .reef-app-pane-link { font-size: 0.9rem; }
 .reef-app-panes .reef-app-mode-pick { font-size: 0.85rem; padding: 0.15rem 0.65rem; }
 .reef-app-mode-pick:disabled { cursor: default; opacity: 0.55; }
@@ -672,8 +713,11 @@ pub fn PlanPage(
     let siblings = use_resource(move || calls::project_plans(project()));
     // the plan's queue, which the panel shows and the sidebar edits
     use_queue(project, plan);
-    // and its runners, which the bar counts and the sessions panel shows
-    use_runners(project);
+    // the project's own changes: its runners', which the bar counts and the sessions panel
+    // shows, and its test runs', which the boxes, the Tests tab and the sessions panel show
+    let followed = use_project_changes(project);
+    use_runners(project, followed.sessions);
+    use_test_runs(project, plan, followed.runs);
     // what its panes show, as the browser kept them for the plan
     let panes = use_panes(project, plan, node);
     let (project_now, plan_now) = (project(), plan());
