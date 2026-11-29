@@ -257,6 +257,13 @@ The user orders a project's ready work, and the terminal sets that order first
   reads, with no stream of their own. A press on a badge lands on what it sits on, a frame's
   selecting the group rather than collapsing it. Only the app draws it: a book has no queue, so
   reef-view draws none.
+- **A click on an entry shows its node** ([C144](../overview.md)). A click anywhere on an entry but
+  its grip and its ×, or Enter on a focused one, selects its node on the canvas, opening any
+  collapsed group hiding it and panning to it, as a docs link naming a node does. The panel is
+  outside the canvas, so the page's queue carries the node picked, which the plan page's own
+  canvas takes and shows. A fence drawn in the docs finds the same queue but leaves it be. With
+  the docs in the main area the node is only selected, so the docs stay in the diagram's place.
+  A press on the grip, a drag let go, and the × show nothing.
 
 ## The node menu
 

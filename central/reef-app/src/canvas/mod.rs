@@ -6,7 +6,8 @@
 //! is drawn where the old one was, keeping all of it, and another plan remounts the canvas,
 //! which [`PlanPage`](crate::app::PlanPage) keys by the plan's name. On a plan's page the docs
 //! can take the diagram's place, or the sidebar's, as its [`Panes`] say (C124), and its sidebar
-//! can float free of the stage's edge as a panel over the page (C125).
+//! can float free of the stage's edge as a panel over the page (C125). There it also shows the
+//! node a click on a queue entry asks for, as a docs link's is shown (C144).
 
 mod diagram;
 pub mod dom;
@@ -21,6 +22,7 @@ pub use toolbar::Chip;
 
 use crate::activity::MainTimeline;
 use crate::panes::{DocsSide, Main, MainDocs, Panes, Side};
+use crate::queue::Queue;
 use crate::side::{DiffMode, Sidebar, Tab};
 use dioxus::prelude::*;
 use dom::{El, Measure};
@@ -666,6 +668,21 @@ pub fn Canvas(
         if view.graph().is_some_and(|g| g.index_of(&id).is_some()) {
             view.asked.set(None);
             view.goto(&id);
+        }
+    });
+    // a queue entry clicked shows its node, on the plan page's own canvas alone, since a fence
+    // drawn in its docs finds the same queue (C144)
+    let queue = try_use_context::<Queue>();
+    use_effect(move || {
+        let Some(queue) = queue.filter(|_| view.panes.is_some()) else {
+            return;
+        };
+        let Some(node) = queue.take_shown() else {
+            return;
+        };
+        // an entry of another plan shows nothing, and goto passes over an id the plan lacks
+        if node.plan.to_string() == *view.name.peek() {
+            view.goto(&node.id);
         }
     });
     // the docs taking the diagram's place let go of what it had under the pointer

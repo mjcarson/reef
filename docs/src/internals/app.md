@@ -179,6 +179,16 @@ the pages and the JSON API alike.
   inside the box's `g`, so a press lands on the box, and on an open group's frame outside its
   head, so a press selects the group rather than collapsing it. reef-draw's sizes and markup
   stay as they were, and a canvas outside a plan's page draws none.
+- **A queue entry's click shows its node** (C144, `queue.rs`). The panel sits beside the
+  canvas, outside it, so it can't reach the canvas's `View`. A click on an entry, or Enter on
+  a focused one, puts the entry's node in `Queue::shown` instead. The plan page's canvas
+  follows it in an effect, takes it with `Queue::take_shown` and runs `View::goto`, as a docs
+  link does. That opens the groups hiding the node, selects it and centres the camera on it,
+  or only selects it while the docs or the timeline fill the main area. A fence's canvas in the
+  docs finds the same `Queue` but has no `Panes`, so it leaves it be, and an entry of another
+  plan shows nothing. The grip and the × stop their clicks from reaching the entry. A press on
+  the grip, or a drag let go, fires its click on the grip, which holds the pointer. The ×
+  stops Enter too, so the key presses the button rather than showing the node.
 - **A node's ended runs and its tests' results are read again when a run on it ends** (C108).
   `TestRuns::ended_on` is the ids of the node's runs that ended, a memo key that changes only
   then, not on each report. The Timeline's `node_timeline` merges `Service::node_test_runs`'s

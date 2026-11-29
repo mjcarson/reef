@@ -776,6 +776,7 @@ nodes:
       test: central/reef-service/tests/common/history_cases.rs::a_second_fill_in_adds_no_entry
 - id: C144
   title: C144 A queue entry's click shows its node
+  status: done
   needs:
   - C25
   docs:
@@ -808,8 +809,14 @@ nodes:
       the canvas's selection lifted out to the page.
   acceptance:
   - feature: Clicking a queue entry selects its node on the canvas, opening the collapsed group that hides it and panning to it, and the sidebar shows its tabs
+    status: met
+    test: central/reef-app/check.py
   - feature: Enter on a focused entry selects its node too, and a press on its grip, a drag of it, or its × selects nothing
+    status: met
+    test: central/reef-app/check.py
   - feature: With the docs in the main area a click only selects the node, leaving the docs there, and with the docs in the sidebar the node's tabs take their place
+    status: met
+    test: central/reef-app/check.py
 - id: M17
   title: M17 Nodes by kind
   docs:

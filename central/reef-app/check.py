@@ -4672,6 +4672,170 @@ def c138_a_queued_nodes_box_shows_its_place(page):
         quietly(unqueue)
 
 
+# C144's plan: a group whose second member is queued hidden while it is collapsed, a node of its
+# own, and docs of one page
+SHOWS = [
+    """id: SG
+title: "SG The shown pair"
+description:
+  why: "The pair is loose."
+  what: "The pair is gathered."
+nodes:
+  - id: SG1
+    title: "SG1 The first shown"
+    description:
+      why: "It is missing."
+      what: "It is there."
+  - id: SG2
+    title: "SG2 The second shown"
+    description:
+      why: "It is missing."
+      what: "It is there."
+""",
+    node_yaml("S1", "S1 Shown alone"),
+]
+
+
+def wait_side_node(page, node, timeout=5000):
+    """Waits for the sidebar to show a node's tabs, by its id, returning the id it shows then, or None."""
+    try:
+        page.wait_for_function("(id) => document.querySelector('.reef-side .reef-id')?.textContent === id",
+                               arg=node, timeout=timeout)
+    except Exception:
+        pass
+    return side_node(page)
+
+
+def side_node(page):
+    """The id of the node whose tabs the sidebar shows, or None."""
+    return page.evaluate("() => document.querySelector('.reef-side .reef-id')?.textContent ?? null")
+
+
+def c144_a_queue_entrys_click_shows_its_node(page):
+    """C144: a click on a queue entry, or Enter on a focused one, selects its node on the canvas, opening the collapsed
+    group hiding it and panning to it, with its tabs in the sidebar; a press on its grip, a drag of it and its ×
+    select nothing; and with the docs in the main area it is only selected, the docs staying, while with the docs in
+    the sidebar its tabs take their place."""
+    reef("plan", "new", "shows")
+    for yaml in SHOWS:
+        put("shows", yaml)
+    source = WORK / "shows-README.md"
+    source.write_text("# The shown book\n\nWhere it starts.\n")
+    reef("page", "put", "shows/README.md", str(source), "--plan", "shows")
+    reef("plan", "docs", "shows", "shows")
+    full = lambda node: f"check/shows/{node}"
+    entry = lambda node: f".reef-app-queue-entry[data-node='{full(node)}']"
+    seen = {}
+    try:
+        # SG2, hidden in its collapsed group, then S1, queued from the terminal
+        reef("queue", "add", full("SG2"))
+        reef("queue", "add", full("S1"))
+        page.goto(URL + "/plans/check/shows")
+        wait_plan_drawn(page)
+        page.wait_for_selector(entry("S1"), timeout=10000)
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        before = plan_state(page)
+        seen["before"] = {"camera": before["camera"],
+                          "SG2 drawn": any("SG2 The second shown" in text for _, text in before["boxes"])}
+        # a click on SG2's entry opens its group, selects it, pans to it and shows its tabs
+        page.click(entry("SG2") + " .reef-app-queue-title")
+        wait_side_node(page, "SG2")
+        page.wait_for_timeout(400)
+        clicked = plan_state(page)
+        where = page.evaluate("""([svg, title]) => {
+            const box = [...document.querySelectorAll(svg + ' .reef-node')].find(e => e.textContent.includes(title));
+            const side = document.querySelector('.reef-side');
+            if (!box || !side) return null;
+            const b = box.getBoundingClientRect(), s = document.querySelector(svg).getBoundingClientRect();
+            const free = side.getBoundingClientRect().left;
+            const x = b.left + b.width / 2, y = b.top + b.height / 2;
+            return {inside: x > s.left && x < free && y > s.top && y < s.bottom,
+                    off_middle: Math.round(Math.abs(x - (s.left + free) / 2))};
+        }""", [PLAN_SVG, "SG2 The second shown"])
+        seen["clicked"] = {"node": clicked["node"], "selected": clicked["selected"], "where": where,
+                           "SG2 drawn": any("SG2 The second shown" in text for _, text in clicked["boxes"]),
+                           "panned": clicked["camera"] != before["camera"]}
+        page.screenshot(path=str(SHOTS / "reef-app-queue-shows.png"))
+        page.click(".reef-side .reef-close")
+        page.wait_for_timeout(200)
+        # Enter on S1's entry, focused, does the same
+        page.locator(entry("S1")).focus()
+        page.keyboard.press("Enter")
+        quiet = {"enter": wait_side_node(page, "S1"), "enter selected": plan_state(page)["selected"]}
+        page.click(".reef-side .reef-close")
+        page.wait_for_timeout(200)
+        # a press on S1's grip that never moves shows nothing
+        page.click(entry("S1") + " .reef-app-queue-grip")
+        page.wait_for_timeout(400)
+        quiet["grip"] = side_node(page)
+        # nor does a drag of it above SG2
+        grip = page.locator(entry("S1") + " .reef-app-queue-grip").bounding_box()
+        top = page.locator(entry("SG2")).bounding_box()
+        x = grip["x"] + grip["width"] / 2
+        page.mouse.move(x, grip["y"] + grip["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(x, top["y"] + 2, steps=8)
+        page.mouse.up()
+        first_entry_is(page, full("S1"))
+        page.wait_for_timeout(400)
+        quiet["drag"] = side_node(page)
+        quiet["dragged"] = panel_order(page)
+        # nor does its ×, which takes it off
+        page.click(entry("S1") + " .reef-app-queue-off")
+        page.wait_for_function("(node) => !document.querySelector(`.reef-app-queue-entry[data-node='${node}']`)",
+                               arg=full("S1"), timeout=10000)
+        page.wait_for_timeout(400)
+        quiet["off"] = side_node(page)
+        quiet["off selected"] = plan_state(page)["selected"]
+        quiet["left"] = panel_order(page)
+        # the docs in the main area: SG2's entry clicked opens its tabs, the docs staying in the diagram's place
+        page.click(".reef-app-bar [data-pane=docs]")
+        wait_pane_heading(page, "main", "The shown book")
+        page.click(entry("SG2") + " .reef-app-queue-title")
+        wait_side_node(page, "SG2")
+        page.wait_for_timeout(300)
+        in_main = plan_state(page)
+        page.screenshot(path=str(SHOTS / "reef-app-queue-shows-docs.png"))
+        page.click(".reef-side .reef-close")
+        # the graph back, and the docs in the sidebar: SG2's entry clicked shows its tabs in their place
+        page.click(".reef-app-bar [data-pane=graph]")
+        wait_plan_drawn(page)
+        page.click(".reef-app-bar [data-pane=side-docs]")
+        wait_pane_heading(page, "side", "The shown book")
+        docs_side = pane_heading(page, "side")
+        page.click(entry("SG2") + " .reef-app-queue-title")
+        wait_side_node(page, "SG2")
+        page.wait_for_timeout(300)
+        in_side = plan_state(page)
+        page.click(".reef-side .reef-close")
+        kept = page.evaluate("() => window.__kept")
+        check("C144 a queue entry's click selects its node, opening its group and panning to it, with its tabs",
+              seen["before"]["SG2 drawn"] is False and seen["clicked"]["node"] == "SG2"
+              and "SG2" in (seen["clicked"]["selected"] or "") and seen["clicked"]["SG2 drawn"]
+              and seen["clicked"]["panned"] and (where or {}).get("inside") is True and kept == "same page",
+              seen)
+        check("C144 Enter on an entry selects its node, and its grip, a drag or its × selects nothing",
+              quiet["enter"] == "S1" and "S1" in (quiet["enter selected"] or "") and quiet["grip"] is None
+              and quiet["drag"] is None and quiet["dragged"] == [full("S1"), full("SG2")]
+              and quiet["off"] is None and quiet["off selected"] is None and quiet["left"] == [full("SG2")],
+              quiet)
+        check("C144 with the docs in the main area an entry's click only selects its node, and in the sidebar its "
+              "tabs take their place",
+              in_main["node"] == "SG2" and in_main["main"] == "The shown book" and in_main["camera"] is None
+              and not in_main["toolbar"] and docs_side == "The shown book" and in_side["node"] == "SG2"
+              and in_side["side"] is None and "SG2" in (in_side["selected"] or ""),
+              {"in main": {k: in_main[k] for k in ["node", "main", "camera", "toolbar"]}, "docs side": docs_side,
+               "in side": {k: in_side[k] for k in ["node", "side", "selected"]}})
+    finally:
+        # its entries taken off again, so no later check sees them, past any not queued
+        def unqueue():
+            listed = reef("queue", "ls", "--all").split()
+            held = [full(node) for node in ["SG2", "S1"] if full(node) in listed]
+            if held:
+                reef("queue", "rm", *held)
+        quietly(unqueue)
+
+
 def c87_http_lands_on_https(page):
     """C87: a server that names no certificate serves reef's own, made under its `certs`, over HTTPS and HTTP/2, and
     a page asked for over http:// lands there, its path kept."""
@@ -5549,6 +5713,7 @@ def main():
                 c131_a_group_is_queued_as_its_members,
                 c132_a_nodes_needs_are_queued_with_it,
                 c138_a_queued_nodes_box_shows_its_place,
+                c144_a_queue_entrys_click_shows_its_node,
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,

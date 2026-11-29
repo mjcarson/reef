@@ -21,7 +21,10 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   each with its branch, to move between them, and picks the branch the plan follows from the
   repo's branches: a pick is checked as `reef plan branch` is, and one that would break a link
   says which. The queue beside it is the plan's own, and a fetch
-  reloads it only when the branch it follows moved. Click a box to open its panel:
+  reloads it only when the branch it follows moved. Click an entry of the queue, or press Enter
+  on one, to show its node: a collapsed group hiding it opens, the graph pans to it, and its
+  panel opens. With the docs in the graph's place, only its panel opens. Click a box to open
+  its panel:
   - its YAML, which you can edit and save, checked as a put is;
   - **Changes**: the node's captured revisions and their diffs. Each Rust file's changes are
     grouped by what they change: a struct, enum or trait with its definition and the methods

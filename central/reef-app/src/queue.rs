@@ -20,6 +20,10 @@
 //! - **A queued node's box shows its place** (C138). The page shares each of the plan's queued
 //!   nodes' place, as the panel numbers it, as [`QueuePlaces`], a memo over the same reads the
 //!   panel draws, so the canvas's badges follow the queue with no stream of their own.
+//! - **A click on an entry shows its node** (C144). A click anywhere on an entry but its grip
+//!   and its ×, or Enter on a focused one, puts its node in [`Queue::shown`], which the plan
+//!   page's own canvas takes and shows as a docs link's node is shown. The grip and the × keep
+//!   their clicks, so a press on the grip, a drag let go and a take-off show nothing.
 
 use crate::calls;
 use crate::canvas::dom::{self, El};
@@ -46,6 +50,8 @@ pub struct Queue {
     pub problem: Signal<Option<String>>,
     /// The question a queue action is asking, whether to queue a node's needs with it (C132)
     pub asking: Signal<Option<Asking>>,
+    /// The node a click on an entry asked the canvas to show, until the canvas takes it (C144)
+    pub shown: Signal<Option<NodeName>>,
 }
 
 impl Queue {
@@ -150,6 +156,27 @@ impl Queue {
             // the change stream says so too, but this page needn't wait for it
             listing.restart();
         });
+    }
+
+    /// Asks the plan page's canvas to show a node, as a click on its entry does (C144)
+    ///
+    /// # Arguments
+    ///
+    /// * `node` - The node to show
+    pub fn show(self, node: NodeName) {
+        let mut shown = self.shown;
+        shown.set(Some(node));
+    }
+
+    /// Takes the node a click asked to show, if one did, so each click shows it once (C144)
+    ///
+    /// It reads the ask, so an effect that calls it runs again on the next click.
+    pub fn take_shown(self) -> Option<NodeName> {
+        // followed, and put back to none once taken
+        let node = self.shown.read().clone()?;
+        let mut shown = self.shown;
+        shown.set(None);
+        Some(node)
     }
 }
 
@@ -538,11 +565,14 @@ pub fn use_queue(project: ReadSignal<String>, plan: ReadSignal<String>) -> Queue
         }
     });
     use_context_provider(|| QueuePlaces(placed.into()));
+    // the node a click on an entry asks the canvas to show (C144)
+    let shown = use_signal(|| None::<NodeName>);
     use_context_provider(|| Queue {
         project,
         listing,
         problem,
         asking,
+        shown,
     })
 }
 
@@ -694,9 +724,16 @@ fn QueueItem(
     // the edits a key makes: a place up or down, to either end, or off
     let keyed = order.clone();
     let off = node.clone();
+    let picked = node.clone();
     let on_key = move |event: KeyboardEvent| {
         let node = keyed[k].clone();
         let at = match event.key() {
+            // Enter shows its node, as a click on it does (C144)
+            Key::Enter => {
+                event.prevent_default();
+                queue.show(node);
+                return;
+            }
             Key::ArrowUp if k == 1 => Place::Top,
             Key::ArrowUp if k > 1 => Place::Before(keyed[k - 1].clone()),
             Key::ArrowDown if k + 1 < keyed.len() => Place::After(keyed[k + 1].clone()),
@@ -719,11 +756,16 @@ fn QueueItem(
             "data-node": "{node}",
             "data-state": "{state}",
             onkeydown: on_key,
+            // a click anywhere but its grip and its × shows its node on the canvas (C144)
+            onclick: move |_| queue.show(picked.clone()),
             span {
                 class: "reef-app-queue-grip",
                 title: "Drag to reorder",
                 "aria-hidden": "true",
                 onmounted: move |event| grip.set(dom::mounted(&event.data())),
+                // the click a press or a drag let go fires lands here, the pointer captured, and
+                // shows nothing
+                onclick: move |event| event.stop_propagation(),
                 onpointerdown: move |event| {
                     // the primary button, or a touch, starts a press on this entry
                     if event.trigger_button() != Some(dioxus::html::input_data::MouseButton::Primary) {
@@ -776,7 +818,17 @@ fn QueueItem(
                 class: "reef-app-queue-off",
                 "data-act": "unqueue",
                 title: "Take off the queue",
-                onclick: move |_| queue.edit(QueueEdit::Remove { node: off.clone() }),
+                onclick: move |event| {
+                    // taking it off shows nothing
+                    event.stop_propagation();
+                    queue.edit(QueueEdit::Remove { node: off.clone() });
+                },
+                onkeydown: move |event| {
+                    // Enter presses the button, rather than showing the entry's node
+                    if event.key() == Key::Enter {
+                        event.stop_propagation();
+                    }
+                },
                 "×"
             }
         }

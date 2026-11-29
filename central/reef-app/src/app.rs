@@ -102,7 +102,8 @@ code { font-size: 0.92em; }
 .reef-app-queue-head { margin: 0 0 0.5rem; font-size: 0.95rem; }
 .reef-app-queue-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
 .reef-app-queue-list.dragging { user-select: none; cursor: grabbing; }
-.reef-app-queue-entry { display: flex; gap: 0.35rem; align-items: flex-start; padding: 0.35rem 0.3rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.reef-app-queue-entry { display: flex; gap: 0.35rem; align-items: flex-start; padding: 0.35rem 0.3rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
+.reef-app-queue-list.dragging .reef-app-queue-entry { cursor: grabbing; }
 .reef-app-queue-entry:focus { outline: 2px solid var(--links); outline-offset: 1px; }
 .reef-app-queue-entry.dragged { opacity: 0.45; }
 .reef-app-queue-entry.drop-before { box-shadow: 0 -3px 0 var(--links); }
