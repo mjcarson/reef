@@ -4,7 +4,8 @@
 //! each plan opens full-window, beside its queue of work to take first (`queue`), or as its docs,
 //! read as a book with its fences drawn live (`docs`), which either of the plan page's panes can
 //! show too, each kept per plan (`panes`), or as its timeline of writes in place of its graph
-//! (`activity`). The server
+//! (`activity`), atop which a calendar shows its node changes by day or by hour (`calendar`).
+//! The server
 //! answers the app's server functions, which call `reef-service`, and serves reef's JSON API on
 //! the same port, so the CLI, the MCP server and the app all reach one service. Every caller
 //! signs in, so the bar says whom the server takes the browser for (`sign_in`), and links to
@@ -25,6 +26,7 @@
 pub mod account;
 pub mod activity;
 pub mod app;
+pub mod calendar;
 pub mod calls;
 pub mod canvas;
 pub mod docs;

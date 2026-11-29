@@ -40,6 +40,7 @@
 //! | `DELETE …/plans/{plan}/attachments/{id}/{name}` | `remove_attachment` | [`Detached`]: 200, 404 if there is none, 422 if its node names it |
 //! | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | `page_history` | a page of the page's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}/activity?older=&limit=` | `plan_activity` | a page of the plan's writes, newest first, each with what it changed of each node and page: an [`ActivityPage`] |
+//! | `GET …/plans/{plan}/activity/counts?by=&tz=&from=&to=` | `plan_activity_counts` | the plan's node changes by day or by hour over a window of days in a time zone: [`ActivityCounts`], or 400 for a zone, a day or a window that can't be counted |
 //! | `GET …/plans/{plan}/work/{id}` | `work_of` | the node's [`WorkRecord`], or 404 |
 //! | `POST …/plans/{plan}/work/{id}` | `start_work` | [`Started`]: 200, 409 if stale, 422 if not in its plan |
 //! | `POST …/plans/{plan}/work/{id}/captures` | `add_capture` | [`Captured`]: 200 if kept or unchanged, its trailers' threads resolved, 409 if started again since, 422 if not started |
@@ -131,9 +132,9 @@ use axum::routing::get;
 use axum::{Json, Router};
 use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
-    ActivityPage, Build, DocsNamed, HistoryPage, HistoryQuery, MoveNodes, Moved, OpenRun,
-    PasswordChange, PasswordChanged, PlanDocs, PlanSummary, Preferences, RunReport, SetPreference,
-    TestRun, TokenInfo, UserRemoved,
+    ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
+    MoveNodes, Moved, OpenRun, PasswordChange, PasswordChanged, PlanDocs, PlanSummary, Preferences,
+    RunReport, SetPreference, TestRun, TokenInfo, UserRemoved,
 };
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Change, Checked,
@@ -168,7 +169,7 @@ use crate::service::{
     NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries,
 };
 use crate::store::{
-    BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, Pending, Unkeepable,
+    BadCounts, BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, Pending, Unkeepable,
 };
 use crate::tls::{self, TlsListener};
 use crate::tree::NotFetched;
@@ -242,6 +243,7 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(paths::PLAN_QUEUE, get(plan_queue::<S>))
         .route(paths::PLAN_QUEUE_HISTORY, get(plan_queue_history::<S>))
         .route(paths::PLAN_ACTIVITY, get(plan_activity::<S>))
+        .route(paths::PLAN_ACTIVITY_COUNTS, get(plan_activity_counts::<S>))
         .route(paths::NODES, get(list::<S>).post(put::<S>))
         .route(paths::NODE, get(node::<S>))
         .route(paths::NODE_MOVE, axum::routing::post(move_nodes::<S>))
@@ -648,6 +650,7 @@ impl From<anyhow::Error> for Failure {
         } else if error.downcast_ref::<Unkeepable>().is_some()
             || error.downcast_ref::<BadRemote>().is_some()
             || error.downcast_ref::<BadCursor>().is_some()
+            || error.downcast_ref::<BadCounts>().is_some()
         {
             ErrorCode::BadRequest
         } else if error.downcast_ref::<FetchFailed>().is_some() {
@@ -1998,6 +2001,25 @@ async fn plan_activity<S: Serves>(
     // none for a plan never written since its activity was kept
     let activity = serves.service().plan_activity(&plan, &query).await?;
     Ok(Json(activity))
+}
+
+/// Counts a plan's node changes by day or by hour over a window of days in a time zone (C142)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name
+/// * `query` - What to count by, in which zone, over which days
+#[instrument(name = "api::plan_activity_counts", skip_all, err(Debug))]
+async fn plan_activity_counts<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<PlanSegments>,
+    Params(query): Params<CountsQuery>,
+) -> Result<Json<ActivityCounts>, Failure> {
+    let plan = segments.name()?;
+    // a cell for each day or hour of the window, nothing counted in one with no write
+    let counts = serves.service().plan_activity_counts(&plan, &query).await?;
+    Ok(Json(counts))
 }
 
 /// Lists the work records of a project's nodes, by node, across its plans

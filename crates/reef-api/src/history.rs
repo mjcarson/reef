@@ -16,7 +16,8 @@
 //! Each write to a plan's nodes or pages also keeps one plan-wide entry (C119), an [`Activity`]:
 //! when, who, which nodes and pages, and which nodes went done. A plan's activity is read a page
 //! at a time too (C140), an [`ActivityPage`] of [`Wrote`]s, each entry joined with what its
-//! write changed of each node and page.
+//! write changed of each node and page, and counted by day or by hour over a window in a time
+//! zone (C142), as [`ActivityCounts`].
 
 use reef_model::{Met, NodeName, Status};
 use serde::{Deserialize, Serialize};
@@ -167,6 +168,98 @@ pub struct ActivityPage {
     /// It is opaque: hand it back as `older` to read the next page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older: Option<String>,
+}
+
+/// What each cell of a plan's activity counts spans: a day, or an hour of one (C142)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CountBy {
+    /// A cell a day
+    #[default]
+    Day,
+    /// A cell an hour of each day
+    Hour,
+}
+
+impl CountBy {
+    /// The word a query names it by
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::CountBy;
+    ///
+    /// assert_eq!(CountBy::Day.as_str(), "day");
+    /// assert_eq!(CountBy::Hour.as_str(), "hour");
+    /// ```
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CountBy::Day => "day",
+            CountBy::Hour => "hour",
+        }
+    }
+}
+
+/// Which counts of a plan's activity to read: by day or by hour, in which time zone, over which
+/// days (C142)
+///
+/// Each part left out takes its default: by day, in UTC, over the window a calendar of that
+/// many cells shows, ending today in that zone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CountsQuery {
+    /// What each cell spans, a day if left out
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<CountBy>,
+    /// The time zone to count in, by its IANA name such as `America/New_York`, UTC if left out
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<String>,
+    /// The window's first day in that zone, as `YYYY-MM-DD`
+    ///
+    /// Left out, it is the Sunday 52 weeks before this week's by day, and 27 days before the
+    /// window's last by hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The window's last day in that zone, as `YYYY-MM-DD`, today if left out
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// A plan's activity counted over a window of days in a time zone: how many node changes its
+/// writes made in each day, or in each hour of each day (C142)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityCounts {
+    /// What each cell spans
+    pub by: CountBy,
+    /// The time zone counted in, by its IANA name
+    pub tz: String,
+    /// The window's first day in that zone, as `YYYY-MM-DD`
+    pub from: String,
+    /// The window's last day in that zone, as `YYYY-MM-DD`
+    pub to: String,
+    /// Each cell, oldest first: one a day, or 24 a day, by hour of the day
+    pub cells: Vec<ActivityCell>,
+    /// When the server counted them, in milliseconds since the epoch
+    pub now: u64,
+}
+
+/// One day, or one hour of a day, of a plan's activity counts (C142)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityCell {
+    /// Its day in the counts' time zone, as `YYYY-MM-DD`
+    pub day: String,
+    /// Its hour of the day, 0 to 23, when counted by hour
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hour: Option<u8>,
+    /// Its day's weekday, 0 for Sunday to 6 for Saturday
+    pub weekday: u8,
+    /// When it starts, in milliseconds since the epoch
+    pub start: u64,
+    /// When it ends, in milliseconds since the epoch, not in it
+    ///
+    /// An hour a change of clocks skips ends where it starts, and one it repeats spans both.
+    pub end: u64,
+    /// How many node changes the writes in it made: each node a write changed counts one
+    pub count: u64,
 }
 
 /// One write to a plan's nodes or pages, as its activity tells it: when, who, and what it

@@ -93,6 +93,13 @@ is the twin's oracle.
   `Store::plan_done` reads a window from its end back, a page at a time, stopping at the first
   entry older than its start, and counts only the nodes done now, so one set back isn't counted.
   A node moved in done counts in neither plan, since its going done was its old plan's.
+  `Store::plan_activity_counts` (C142) reads a window the same way (`each_in_window`), counting
+  each entry's nodes in the cell whose span holds it. `counts::Window` builds the cells with
+  jiff, its zone database built in: a day starts at its zone's start of day, an hour at that
+  hour read the compatible way, and each ends where the next starts, so a skipped hour spans
+  nothing and a repeated one both. `Store::plan_activity_within` reads a page of a window's
+  writes, starting past its end unless a cursor names where, and naming no cursor once an entry
+  falls before its start.
 - **The docs each plan names are a row each** (C122, `PlanDocsRow`), in its project's
   partition, as its branch is: a plan with no row names none. `Store::set_plan_docs` judges a
   change under the plan's write lock and writes it `if_absent` or over the version read, keeping

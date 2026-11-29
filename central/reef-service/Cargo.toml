@@ -46,6 +46,9 @@ httparse = "1"
 # reef's own CA and the certificate it signs, made when none is configured, and their dates
 rcgen.workspace = true
 time = "0.3"
+# a plan's activity counted by day or by hour in the viewer's time zone, the zones built in so
+# a host with no zoneinfo knows them too
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
 
 [dev-dependencies]
 # a client of the JSON API that knows only reef-api's types, and offers HTTP/2 over TLS

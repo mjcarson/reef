@@ -114,6 +114,14 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   named by its id alone. It shows the newest 200 writes, and **Older changes** shows 200 more.
   A write from anywhere, the terminal, Claude or another tab, shows at the top with no reload,
   and the browser keeps the plan on its timeline over a reload.
+- **A plan's activity calendar** sits atop its timeline: a cell a day over the last 53 weeks,
+  as GitHub's contribution graph draws them, or with **Hours** a cell an hour of each day over
+  the last 28 days, so when in the day work happens shows. Each cell is shaded by how many
+  nodes the writes in it changed, in your browser's time zone: empty for none, then five shades
+  from blue to bright green, the brightest kept for a day far busier than the rest, such as an
+  import's. Hovering a cell says its count and its day or hour; pressing it shows only its
+  writes below, and pressing it again, or **All changes**, all of them. The browser keeps Days
+  or Hours for every plan.
 - **The sessions panel**, from the bar, shows each session attached to central reef, live:
   - the headless sessions `reef loop run` started, whose loops it starts, pauses and stops and
     whose questions and plans it answers;

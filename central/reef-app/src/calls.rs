@@ -5,16 +5,16 @@
 
 use dioxus::prelude::*;
 use reef_api::{
-    ActivityPage, Branched, Commented, Decision, FileDiff, HISTORY_MAX, HistoryPage, Loop, Marked,
-    Me, PasswordChange, PasswordChanged, PlanInfo, PlanSummary, Preferences, Project, QueueEdit,
-    QueueListing, Queued, Review, ReviewState, Reviewed, Revision, Session, SessionAct,
-    SessionActed, SetPreference, SignedOut, Target, TestResult, TestRun, Thread, ThreadState,
-    TokenInfo, Transcript, User, UserRemoved,
+    ActivityCounts, ActivityPage, Branched, Commented, CountBy, Decision, FileDiff, HISTORY_MAX,
+    HistoryPage, Loop, Marked, Me, PasswordChange, PasswordChanged, PlanInfo, PlanSummary,
+    Preferences, Project, QueueEdit, QueueListing, Queued, Review, ReviewState, Reviewed, Revision,
+    Session, SessionAct, SessionActed, SetPreference, SignedOut, Target, TestResult, TestRun,
+    Thread, ThreadState, TokenInfo, Transcript, User, UserRemoved,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
 #[cfg(feature = "server")]
-use reef_api::{HistoryQuery, MarkReview, MarkThread, NewReply, NewThread, Writer};
+use reef_api::{CountsQuery, HistoryQuery, MarkReview, MarkThread, NewReply, NewThread, Writer};
 use reef_model::{Book, ChapterText, Payload, Status};
 #[cfg(feature = "server")]
 use reef_model::{NodeSpec, PlanName};
@@ -651,14 +651,17 @@ pub struct PlanActivity {
 /// if any are kept (C141)
 ///
 /// Each read starts from the newest, so a read again after a write shows what was shown before
-/// and the write too, with nothing between them left out.
+/// and the write too, with nothing between them left out. A window, a day's or an hour's the
+/// calendar picked (C142), reads only the writes within it.
 ///
 /// # Arguments
 ///
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan's name within it
 /// * `count` - How many writes to read, a page at the least and [`HISTORY_SHOWN_MAX`] at most
-#[get("/app/activity?project&plan&count")]
+/// * `from` - The window's start, in milliseconds since the epoch, 0 for all of time
+/// * `to` - The window's end, not in it, in milliseconds since the epoch, `u64::MAX` for none
+#[get("/app/activity?project&plan&count&from&to")]
 #[cfg_attr(
     feature = "server",
     tracing::instrument(name = "calls::plan_activity", skip_all, err(Debug))
@@ -667,42 +670,86 @@ pub async fn plan_activity(
     project: String,
     plan: String,
     count: usize,
+    from: u64,
+    to: u64,
 ) -> Result<PlanActivity, ServerFnError> {
     // the clock as the read begins, so a write before it is in what is read
     let now = now_ms();
     // a name that breaks the naming rule is refused before the store is read
     let plan = plan_name(project, plan)?;
-    let page = activity_pages(&plan, count).await.map_err(failed)?;
+    let page = activity_pages(&plan, count, from..to)
+        .await
+        .map_err(failed)?;
     Ok(PlanActivity { page, now })
 }
 
-/// Reads a plan's activity from its newest write, a page at a time, until it holds a number of
-/// writes or none is left
+/// Reads a plan's activity in a window from its newest write, a page at a time, until it holds
+/// a number of writes or none is left
 ///
 /// # Arguments
 ///
 /// * `plan` - The plan's full name
 /// * `count` - How many writes to read, a page at the least and [`HISTORY_SHOWN_MAX`] at most
+/// * `window` - The window, in milliseconds since the epoch, its start in it and its end not
 #[cfg(feature = "server")]
 #[tracing::instrument(name = "calls::activity_pages", skip_all, err(Debug))]
-async fn activity_pages(plan: &PlanName, count: usize) -> anyhow::Result<ActivityPage> {
+async fn activity_pages(
+    plan: &PlanName,
+    count: usize,
+    window: std::ops::Range<u64>,
+) -> anyhow::Result<ActivityPage> {
     let service = crate::server::service();
     // a page at the least, and never more than the most the app reads
     let count = count.clamp(HISTORY_MAX, HISTORY_SHOWN_MAX);
     let mut page = service
-        .plan_activity(plan, &HistoryQuery::default())
+        .plan_activity_within(plan, &HistoryQuery::default(), window.clone())
         .await?;
     // then each older page in turn, until it holds as many as asked or none is left
     while page.writes.len() < count
         && let Some(older) = page.older.take()
     {
         let next = service
-            .plan_activity(plan, &HistoryQuery::older(older))
+            .plan_activity_within(plan, &HistoryQuery::older(older), window.clone())
             .await?;
         page.writes.extend(next.writes);
         page.older = next.older;
     }
     Ok(page)
+}
+
+/// A plan's node changes counted a cell a day over the last 53 weeks, or a cell an hour over the
+/// last 28 days, in the browser's time zone, for the timeline's calendar (C142)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `by` - What each cell spans
+/// * `tz` - The browser's time zone, by its IANA name
+#[get("/app/activity-counts?project&plan&by&tz")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::activity_counts", skip_all, err(Debug))
+)]
+pub async fn activity_counts(
+    project: String,
+    plan: String,
+    by: CountBy,
+    tz: String,
+) -> Result<ActivityCounts, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let plan = plan_name(project, plan)?;
+    // the default window by that unit, ending today in that zone
+    let query = CountsQuery {
+        by: Some(by),
+        tz: Some(tz),
+        from: None,
+        to: None,
+    };
+    crate::server::service()
+        .plan_activity_counts(&plan, &query)
+        .await
+        .map_err(failed)
 }
 
 /// A node's timeline: its edits, starts, captures and comments, newest first, its edits read

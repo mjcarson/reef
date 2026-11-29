@@ -17,13 +17,17 @@
 //!   newest each time, so a write while older ones are shown leaves no gap among them.
 //! - **Read again on each change to the plan,** to its nodes or its pages, so a write from the
 //!   terminal shows at the top while it is open.
+//! - **A calendar of its node changes atop it** (C142, `calendar`), a cell a day or an hour, read
+//!   again on each change as the writes are. Pressing a cell shows only the writes within its
+//!   span, read from the server as the timeline's are, and pressing it again all of them.
 
 use dioxus::prelude::*;
 use reef_api::{Edited, HISTORY_MAX, Touched, Wrote};
 use std::collections::BTreeMap;
 
+use crate::calendar::{Calendar, CalendarSwitch, Picked, keep_by, use_calendar_by};
 use crate::calls;
-use crate::canvas::View;
+use crate::canvas::{View, dom};
 use crate::explorer::{ago, use_clock};
 use crate::panes::{Open, Panes, Side};
 use crate::side::when;
@@ -51,12 +55,50 @@ pub fn MainTimeline(
     let view = use_context::<View>();
     // how many writes to show, more on asking
     let mut count = use_signal(|| HISTORY_MAX);
-    // read in the client alone, after each change to the plan or ask for older writes, the last
-    // read standing meanwhile
+    // the calendar's cell a day or an hour, as the browser kept it, and the cell picked, if any
+    let mut by = use_calendar_by();
+    let mut picked = use_signal(|| None::<Picked>);
+    // the calendar's counts in the browser's zone, read again after each change to the plan
+    let counts = use_resource(move || async move {
+        let _ = changes();
+        calls::activity_counts(project(), plan(), by(), dom::time_zone()).await
+    });
+    // read in the client alone, after each change to the plan, a cell picked or ask for older
+    // writes, the last read standing meanwhile
     let activity = use_resource(move || async move {
         let _ = changes();
-        calls::plan_activity(project(), plan(), count()).await
+        let (from, to) = picked().map_or((0, u64::MAX), |cell| (cell.start, cell.end));
+        calls::plan_activity(project(), plan(), count(), from, to).await
     });
+    // a cell picked or unpicked shows its writes from the newest
+    let on_pick = move |cell: Option<Picked>| {
+        count.set(HISTORY_MAX);
+        picked.set(cell);
+    };
+    // and Days or Hours, kept, lets go of the cell picked
+    let on_by = move |next| {
+        keep_by(next);
+        count.set(HISTORY_MAX);
+        picked.set(None);
+        by.set(next);
+    };
+    let calendar = match &*counts.read() {
+        None => rsx! {
+            p { class: "reef-app-muted reef-app-calendar-wait", "Loading…" }
+        },
+        Some(Err(error)) => rsx! {
+            p { class: "reef-app-error", "Counting the plan's changes failed: {error}" }
+        },
+        Some(Ok(counts)) => rsx! {
+            Calendar { counts: counts.clone(), picked: picked(), on_pick }
+        },
+    };
+    // the heading names the cell picked, if one is
+    let shown = picked();
+    let heading = match &shown {
+        Some(cell) => format!("Changes on {}", cell.label),
+        None => "Changes".to_string(),
+    };
     let read = activity.read();
     let body = match &*read {
         None => rsx! {
@@ -65,6 +107,16 @@ pub fn MainTimeline(
         Some(Err(error)) => rsx! {
             p { class: "reef-app-error", "Reading the plan's changes failed: {error}" }
         },
+        // a cell picked that holds no write says so, rather than that none is kept
+        Some(Ok(activity)) if activity.page.writes.is_empty() && shown.is_some() => {
+            let on = shown
+                .as_ref()
+                .map(|cell| cell.label.clone())
+                .unwrap_or_default();
+            rsx! {
+                p { class: "reef-app-muted reef-app-history-none", "No change to the plan on {on}." }
+            }
+        }
         Some(Ok(activity)) => {
             // the title of each node its writes name that the plan has now
             let titles = titles(view, &activity.page.writes);
@@ -97,7 +149,26 @@ pub fn MainTimeline(
     rsx! {
         div { class: "reef-app-activity-main",
             div { class: "reef-app-activity",
-                h2 { class: "reef-app-activity-title", "Changes" }
+                div { class: "reef-app-activity-head",
+                    h2 { class: "reef-app-activity-title", "Activity" }
+                    CalendarSwitch { by: by(), on_by }
+                }
+                {calendar}
+                div { class: "reef-app-activity-head",
+                    h2 { class: "reef-app-activity-title reef-app-changes-title", "{heading}" }
+                    if shown.is_some() {
+                        button {
+                            class: "reef-button reef-app-activity-all",
+                            r#type: "button",
+                            title: "Show every change to the plan again",
+                            onclick: move |_| {
+                                count.set(HISTORY_MAX);
+                                picked.set(None);
+                            },
+                            "All changes"
+                        }
+                    }
+                }
                 {body}
             }
         }

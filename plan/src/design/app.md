@@ -639,6 +639,42 @@ shows them as a timeline in the graph's place ([C141](../overview.md)).
 - **The server's clock.** Each read answers the server's time as it began, and relative times
   count on from it in the client, told again every 30 seconds, as the explorer's do.
 
+## A plan's activity calendar
+
+The timeline lists a plan's writes one by one, so how busy it has been from day to day, and when
+in the day its work happens, can't be seen at a glance. The timeline opens on a calendar of its
+node changes, a cell a day or a cell an hour, counted on the server in the viewer's time zone
+([C142](../../../overview.md)).
+
+### Design choices
+
+- **By day as GitHub draws it, by hour to see when.** By day a column is a week and a row a
+  weekday, Sunday first, over the last 53 weeks, the months named above. **Hours** draws a
+  column a day and a row an hour over the last 28 days. The browser keeps the choice, one for
+  every plan.
+- **Node changes are the count.** Each node a write changed counts one, so an import counts
+  every node it wrote, and a write of pages alone counts none, though it shows among its day's
+  writes below.
+- **Counted on the server, in the browser's zone.** `GET …/activity/counts` takes the zone by
+  its IANA name, which the browser's `Intl` names, and counts with jiff, the zone database built
+  into reef so a host without one knows every zone. Each cell names its day, hour and weekday
+  and carries its span in real time, so the calendar lays it out with no time zone sums of its
+  own. It reads the window's entries a page at a time, as a plan's done nodes are read, rather
+  than the browser paging through every write.
+- **A change of clocks bends an hour, not the grid.** Each cell starts where its day or hour
+  starts in the zone and ends where the next starts, so the hour a spring-forward skips spans
+  nothing, the hour a fall-back repeats spans both, and every day keeps 24 rows.
+- **Five shades, the brightest kept for outliers.** An empty cell is grey; the rest step from
+  blue to bright green at the quartiles of the window's cells with any, and at Q3 + 1.5×IQR, so
+  one import's day sits alone in the brightest shade rather than washing every other day out
+  to the palest. A count on a cut takes the lower step, and a window whose busy cells all hold
+  one count shades them in the middle. Each theme has its own five, lightness rising into the
+  dark theme and falling into the light one, each apart from the next and from the empty cell.
+- **Each cell says itself, and filters the timeline.** Hovering a cell says its count and its
+  day or hour exactly. Pressing it shows only the writes within its span, read on the server as
+  the timeline is, 200 at a time; pressing it again, or **All changes**, shows every write.
+  Switching Days or Hours lets go of the cell.
+
 ## The floating sidebar
 
 The sidebar is fixed to the canvas's right edge at its full height: only its width changes, and

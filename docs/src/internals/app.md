@@ -80,6 +80,18 @@ the pages and the JSON API alike.
   Titles come from the view's graph, so a node it no longer has is a plain `code`, not a button.
   A node's id calls `View::goto`, which only selects it while the board is hidden, and a page's
   path opens the sidebar's docs at it (`Panes::open_side`, then `set_side(Side::Docs)`).
+- **The timeline opens on a calendar** (C142, `calendar.rs`). `calls::activity_counts` asks
+  `Service::plan_activity_counts` for the default window by day or by hour in the browser's
+  zone, which `dom::time_zone` reads from `Intl.DateTimeFormat().resolvedOptions()` (UTC on the
+  server, which never draws it). The cells come with their day, hour, weekday and span, so
+  `place` lays them out with no time zone sums: by day a column is `(i + first weekday) / 7`,
+  by hour `i / 24`. `Steps::of` cuts the non-empty counts at their quartiles, linearly
+  interpolated, and at Q3 + 1.5×IQR, a count on a cut taking the lower step, and one count
+  throughout the middle step. A cell pressed sets `Picked`, its span, which `MainTimeline`'s
+  activity resource passes to `calls::plan_activity` as `from` and `to`, so
+  `Service::plan_activity_within` reads only those writes, paged as the whole timeline is.
+  Days or Hours sits in local storage under `reef-app-calendar`, read in an effect as the panes
+  are, and switching lets go of the cell picked.
 - **The sidebar floats on a plan's page** (C125, `canvas/float.rs`). `View::floating` holds
   the panel's place and size in the window's pixels, `None` while it is docked, and only a canvas
   with `Panes` floats it (`View::floats`), so a fence's view keeps its sidebar docked. *Detach*

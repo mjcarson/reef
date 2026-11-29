@@ -699,8 +699,11 @@ nodes:
       test: central/reef-app/check.py::c141_older_changes_page_back
   - id: C142
     title: C142 The activity calendar
+    status: done
     needs:
     - C141
+    docs:
+    - design/app.md#a-plans-activity-calendar
     description:
       why: The timeline lists writes one by one, so how busy a plan has been from day to day, and when in the day its work happens, can't be seen at a glance.
       what: The timeline opens on a calendar of the plan's activity, a cell a day over the last year, shaded from blue to bright green as more nodes change, with a toggle to show it by the hour.
@@ -708,27 +711,42 @@ nodes:
         **By day**, as GitHub's contribution graph: a column a week and a row a weekday over the
         last 53 weeks, the months named above. **By hour**, the Days | Hours toggle: a column a
         day and a row an hour of the day over the last 28 days, so when in the day work happens
-        shows. The browser keeps the toggle's choice.
+        shows. The browser keeps the toggle's choice, one for every plan.
 
         Activity is node changes: each node a write changed counts one, in the viewer's time zone.
         A day with none is an empty cell; the rest shade in five steps from blue to bright green,
-        cut at the quartiles of the window's cells with any, so one import's day doesn't wash out
-        the rest. A legend reads Less to More, and the shades are readable in the light and dark
-        themes.
+        cut at the quartiles of the window's cells with any and at Q3 + 1.5×IQR, so one import's
+        day takes the brightest alone and doesn't wash out the rest. A legend reads Less to More,
+        and each theme has its own five shades.
 
         Hovering a cell says its count and its day or hour exactly. Pressing one shows only that
-        day's or hour's writes in the timeline below, and pressing it again shows them all.
+        day's or hour's writes in the timeline below, read on the server within its span
+        (`Service::plan_activity_within`), and pressing it again, or All changes, shows them all.
 
-        The counts come from one route, `GET .../activity/counts`, by day or by hour over a window
-        in the viewer's time zone, which reads the window's entries a page at a time as
-        `Store::plan_done` does, rather than the browser paging through every write.
+        The counts come from one route, `GET .../activity/counts?by=&tz=&from=&to=`, by day or by
+        hour over a window of days in an IANA time zone, counted with jiff's built-in zone
+        database. It reads the window's entries a page at a time as `Store::plan_done` does,
+        rather than the browser paging through every write. Each cell carries its span, so an hour
+        a change of clocks skips spans nothing and one it repeats spans both.
     acceptance:
     - unit: Counting a window's writes by day or by hour in a time zone counts each node a write changed, and puts a write just after local midnight in the new day
+      status: met
+      test: central/reef-service/src/store/counts.rs::tests::counting_by_day_and_by_hour_in_a_time_zone_counts_node_changes
     - unit: A cell with no changes shades empty, and the rest in five steps from blue to bright green by the window's quartiles
+      status: met
+      test: central/reef-app/src/calendar.rs::tests::cells_shade_in_five_steps_by_the_windows_quartiles
     - integration: The counts route answers a plan's node changes for each day of a window, and for each hour
+      status: met
+      test: central/reef-service/tests/common/api_cases.rs::a_plans_activity_counts_are_served
     - feature: The timeline's calendar draws the last year a cell a day, shaded from blue to bright green, with each cell's count on hover
+      status: met
+      test: central/reef-app/check.py::c142_the_calendar_draws_the_last_year
     - feature: The Hours toggle redraws the calendar a cell an hour over the last 28 days, and is kept across a reload
+      status: met
+      test: central/reef-app/check.py::c142_the_hours_toggle_is_kept
     - feature: Pressing a cell shows only that day's or hour's writes in the timeline, and pressing it again shows them all
+      status: met
+      test: central/reef-app/check.py::c142_pressing_a_cell_filters_the_timeline
   - id: C143
     title: C143 A plan's activity from before C119
     needs:

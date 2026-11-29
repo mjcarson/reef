@@ -20,15 +20,23 @@
 //!   same key, one get over its nodes' and pages' partitions, a few entries at a time, so a write
 //!   says what it changed of each as `reef node log` does. A subject whose edit failed to keep is
 //!   named with none.
+//! - **A window reads only its own writes** (C142). The timeline's filter reads a page of the
+//!   writes within a window, starting past its end and stopping at its start, and a window's
+//!   counts read each entry in it, a page at a time as its done nodes are read, counting the
+//!   nodes each changed in the day or hour whose span holds it.
 
 use futures_util::{StreamExt, TryStreamExt, stream};
-use reef_api::{Activity, ActivityPage, Author, Edited, HistoryQuery, Logged, Updated, Wrote};
+use reef_api::{
+    Activity, ActivityCounts, ActivityPage, Author, CountsQuery, Edited, HistoryQuery, Logged,
+    Updated, Wrote,
+};
 use reef_model::{PlanName, Status};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use tracing::instrument;
 
 use super::Store;
+use super::counts::Window;
 use super::history::{self, BadCursor, Pending, is_cursor};
 use crate::backend::Backend;
 use crate::schema::ActivityRow;
@@ -222,6 +230,26 @@ impl<B: Backend> Store<B> {
         plan: &PlanName,
         query: &HistoryQuery,
     ) -> anyhow::Result<ActivityPage> {
+        // every write, from the newest
+        self.plan_activity_within(plan, query, 0..u64::MAX).await
+    }
+
+    /// Reads a page of a plan's writes within a window, newest first, each with what it changed
+    /// of each of its nodes and pages, and the cursor onto the older ones in the window when any
+    /// are kept (C142)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - Which page to read, and how many writes it may hold
+    /// * `window` - The window, in milliseconds since the epoch, its start in it and its end not
+    #[instrument(name = "Store::plan_activity_within", skip_all, err(Debug))]
+    pub async fn plan_activity_within(
+        &self,
+        plan: &PlanName,
+        query: &HistoryQuery,
+        window: Range<u64>,
+    ) -> anyhow::Result<ActivityPage> {
         // a cursor this store never handed out is refused, rather than read as a key
         let older = query.older.as_deref();
         if let Some(older) = older
@@ -229,9 +257,27 @@ impl<B: Backend> Store<B> {
         {
             return Err(BadCursor(older.to_string()).into());
         }
+        // an empty window holds no write
+        if window.is_empty() {
+            return Ok(ActivityPage::default());
+        }
+        // past the cursor, else past every write at or after a window's end, else the newest
+        let after = match older {
+            Some(older) => Some(older.to_string()),
+            None if window.end < u64::MAX => Some(window_cursor(window.end)),
+            None => None,
+        };
         // one entry past the page, which says whether any older one is kept
         let limit = query.page_size();
-        let mut entries = self.activity_page(plan, older, limit + 1).await?;
+        let mut entries = self
+            .activity_page(plan, after.as_deref(), limit + 1)
+            .await?;
+        // the first older than the window's start ends it, since every one after is older still
+        let within = entries
+            .iter()
+            .take_while(|(_, entry)| entry.at >= window.start)
+            .count();
+        entries.truncate(within);
         let more = entries.len() > limit;
         entries.truncate(limit);
         // the page's last key is the cursor onto the next, if there is a next
@@ -356,30 +402,10 @@ impl<B: Backend> Store<B> {
         plan: &PlanName,
         window: Range<u64>,
     ) -> anyhow::Result<Vec<String>> {
-        // an empty window holds nothing
-        if window.is_empty() {
-            return Ok(Vec::new());
-        }
-        // every node an entry in the window took to done, a page at a time from its end back
+        // every node an entry in the window took to done
         let mut went: HashSet<String> = HashSet::new();
-        let mut older = Some(window_cursor(window.end));
-        'pages: loop {
-            let page = self
-                .activity_page(plan, older.as_deref(), ACTIVITY_PAGE)
-                .await?;
-            let ended = page.len() < ACTIVITY_PAGE;
-            older = page.last().map(|(key, _)| key.clone());
-            for (_, entry) in page {
-                // the first older than its start ends it, since every one after is older still
-                if entry.at < window.start {
-                    break 'pages;
-                }
-                went.extend(entry.done);
-            }
-            if ended || older.is_none() {
-                break;
-            }
-        }
+        self.each_in_window(plan, window, |entry| went.extend(entry.done))
+            .await?;
         // nothing taken to done is nothing to read the plan for
         if went.is_empty() {
             return Ok(Vec::new());
@@ -393,6 +419,76 @@ impl<B: Backend> Store<B> {
             .map(|node| node.spec.id)
             .collect())
     }
+
+    /// Counts a plan's node changes by day or by hour over a window of days in a time zone: each
+    /// node a write changed counts one, in the cell whose span holds the write (C142)
+    ///
+    /// A query naming a zone reef doesn't know, a day that isn't one, or a window that runs
+    /// backwards or past its cap is refused with [`BadCounts`](super::BadCounts).
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - What to count by, in which zone, over which days
+    /// * `now` - The time now, in milliseconds since the epoch, whose day in the zone is today
+    #[instrument(name = "Store::plan_activity_counts", skip_all, err(Debug))]
+    pub async fn plan_activity_counts(
+        &self,
+        plan: &PlanName,
+        query: &CountsQuery,
+        now: u64,
+    ) -> anyhow::Result<ActivityCounts> {
+        // the window's cells, each with its span
+        let mut window = Window::new(query, now)?;
+        // each write in it counted in its cell, by the nodes it changed
+        let span = window.span();
+        self.each_in_window(plan, span, |entry| {
+            window.count(entry.at, entry.nodes.len() as u64)
+        })
+        .await?;
+        Ok(window.into_counts(now))
+    }
+
+    /// Hands each entry of a plan's activity in a window to a closure, newest first, reading a
+    /// page at a time from the window's end back and stopping at the first older than its start
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `window` - The window, in milliseconds since the epoch, its start in it and its end not
+    /// * `each` - What to do with each entry
+    #[instrument(name = "Store::each_in_window", skip_all, err(Debug))]
+    async fn each_in_window(
+        &self,
+        plan: &PlanName,
+        window: Range<u64>,
+        mut each: impl FnMut(Activity),
+    ) -> anyhow::Result<()> {
+        // an empty window holds nothing
+        if window.is_empty() {
+            return Ok(());
+        }
+        // from past every entry at or after its end, a page at a time
+        let mut older = Some(window_cursor(window.end));
+        loop {
+            let page = self
+                .activity_page(plan, older.as_deref(), ACTIVITY_PAGE)
+                .await?;
+            let ended = page.len() < ACTIVITY_PAGE;
+            older = page.last().map(|(key, _)| key.clone());
+            for (_, entry) in page {
+                // the first older than its start ends it, since every one after is older still
+                if entry.at < window.start {
+                    return Ok(());
+                }
+                each(entry);
+            }
+            // a page short of full was the last
+            if ended || older.is_none() {
+                return Ok(());
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -402,7 +498,10 @@ mod tests {
     use crate::schema::ActivityRow;
     use crate::store::history::{self, Pending, edit_key};
     use crate::store::{Proposal, Store};
-    use reef_api::{Activity, Author, Checked, Edited, HistoryQuery, NodePut, NodeWrite, Writer};
+    use reef_api::{
+        Activity, Author, Checked, CountBy, CountsQuery, Edited, HistoryQuery, NodePut, NodeWrite,
+        Writer,
+    };
     use reef_model::{Diagnostic, PlanName, Status};
     use std::path::Path;
 
@@ -663,6 +762,120 @@ mod tests {
             .await
             .expect_err("a collided edit row was read as the write's");
         assert!(format!("{error:#}").contains("collide"), "{error:#}");
+        Ok(())
+    }
+
+    /// Plants an entry in a plan's activity, made at a time, naming nodes and pages
+    ///
+    /// # Arguments
+    ///
+    /// * `store` - The store to plant it in
+    /// * `plan` - The plan whose activity holds it
+    /// * `at` - When its write was made, in milliseconds since the epoch
+    /// * `nodes` - The ids of the nodes it changed
+    /// * `pages` - The paths of the pages it changed
+    fn plant(
+        store: &Store<crate::memory::MemoryBackend>,
+        plan: &PlanName,
+        at: u64,
+        nodes: &[&str],
+        pages: &[&str],
+    ) -> anyhow::Result<()> {
+        let entry = Activity {
+            at,
+            nodes: nodes.iter().map(|id| id.to_string()).collect(),
+            pages: pages.iter().map(|path| path.to_string()).collect(),
+            ..Activity::default()
+        };
+        let row = ActivityRow {
+            project: plan.project.clone(),
+            plan: plan.plan.clone(),
+            key: edit_key(at, 0),
+            record: serde_json::to_string(&entry)?,
+        };
+        store.backend().plant_activity(plan, row);
+        Ok(())
+    }
+
+    /// A window's page holds only the writes within it, newest first, paged on within it, and
+    /// names no cursor once it reaches its start
+    #[tokio::test]
+    async fn a_window_reads_only_its_own_writes() -> anyhow::Result<()> {
+        // three writes, a second apart
+        let store = Store::memory();
+        let plan = PlanName::new("reef", "central")?;
+        for (at, id) in [(1_000, "C1"), (2_000, "C2"), (3_000, "C3")] {
+            plant(&store, &plan, at, &[id], &[])?;
+        }
+        let ats = |page: &reef_api::ActivityPage| -> Vec<u64> {
+            page.writes.iter().map(|wrote| wrote.at).collect()
+        };
+        // the whole of time holds all three, and a window around the second it alone
+        let all = store
+            .plan_activity_within(&plan, &HistoryQuery::default(), 0..u64::MAX)
+            .await?;
+        assert_eq!(ats(&all), [3_000, 2_000, 1_000]);
+        let second = store
+            .plan_activity_within(&plan, &HistoryQuery::default(), 1_500..2_500)
+            .await?;
+        assert_eq!((ats(&second), second.older), (vec![2_000], None));
+        // its end is not in it, and its start is
+        let ends = store
+            .plan_activity_within(&plan, &HistoryQuery::default(), 1_000..3_000)
+            .await?;
+        assert_eq!(ats(&ends), [2_000, 1_000]);
+        // a write a page, paged on within the window, the last naming no cursor
+        let one = HistoryQuery {
+            older: None,
+            limit: Some(1),
+        };
+        let first = store
+            .plan_activity_within(&plan, &one, 2_000..3_001)
+            .await?;
+        assert_eq!(ats(&first), [3_000]);
+        let older = first.older.expect("an older write in the window");
+        let next = store
+            .plan_activity_within(&plan, &HistoryQuery::older(older), 2_000..3_001)
+            .await?;
+        assert_eq!((ats(&next), next.older), (vec![2_000], None));
+        // and an empty window holds none
+        let empty = store
+            .plan_activity_within(&plan, &HistoryQuery::default(), 2_000..2_000)
+            .await?;
+        assert!(empty.writes.is_empty());
+        Ok(())
+    }
+
+    /// A window's counts count each node its writes changed in the day whose span holds each,
+    /// a page changed counting nothing, and a write outside it counting in none
+    #[tokio::test]
+    async fn a_windows_counts_count_its_writes_nodes() -> anyhow::Result<()> {
+        // 2026-06-01 and 2026-06-02 in UTC, from their midnights
+        let store = Store::memory();
+        let plan = PlanName::new("reef", "central")?;
+        let (first, second) = (1_780_272_000_000, 1_780_358_400_000);
+        plant(&store, &plan, first + 5, &["C1", "C2"], &["design/a.md"])?;
+        plant(&store, &plan, second - 1, &["C3"], &[])?;
+        plant(&store, &plan, second, &[], &["design/a.md"])?;
+        plant(&store, &plan, second + 60_000, &["C1", "C2", "C3"], &[])?;
+        plant(&store, &plan, first - 1, &["C9"], &[])?;
+        // two days of it
+        let query = CountsQuery {
+            by: Some(CountBy::Day),
+            tz: Some("UTC".to_string()),
+            from: Some("2026-06-01".to_string()),
+            to: Some("2026-06-02".to_string()),
+        };
+        let counts = store.plan_activity_counts(&plan, &query, second).await?;
+        let told: Vec<(&str, u64)> = counts
+            .cells
+            .iter()
+            .map(|cell| (cell.day.as_str(), cell.count))
+            .collect();
+        assert_eq!(told, [("2026-06-01", 3), ("2026-06-02", 3)]);
+        assert_eq!(counts.cells[0].start, first);
+        assert_eq!(counts.cells[1].start, second);
+        assert_eq!(counts.now, second);
         Ok(())
     }
 }

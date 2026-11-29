@@ -95,8 +95,8 @@ pub use decision::{
 };
 pub use error::{ApiError, ErrorCode};
 pub use history::{
-    Activity, ActivityPage, Edited, HISTORY_MAX, HistoryPage, HistoryQuery, Logged, LoopAct,
-    Touched, UserAct, Wrote,
+    Activity, ActivityCell, ActivityCounts, ActivityPage, CountBy, CountsQuery, Edited,
+    HISTORY_MAX, HistoryPage, HistoryQuery, Logged, LoopAct, Touched, UserAct, Wrote,
 };
 pub use loops::{EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Member, Pane};
 pub use node::{

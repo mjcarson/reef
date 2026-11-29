@@ -12,7 +12,7 @@ publish.workspace = true
 default = []
 # the wasm client: Dioxus's web renderer, and what only a browser can do for the canvas, and
 # never shoal or the service
-web = ["dioxus/web", "reef-draw/web", "dep:web-sys", "dep:wasm-bindgen"]
+web = ["dioxus/web", "reef-draw/web", "dep:web-sys", "dep:wasm-bindgen", "dep:js-sys"]
 # the server: Dioxus's axum server, the service and the JSON API's router over shoal's client half
 # (reef-model's YAML, for the editor's server functions)
 server = ["dioxus/server", "dep:reef-service", "dep:tokio", "dep:axum", "dep:anyhow", "dep:tracing", "reef-model/parse"]
@@ -37,6 +37,8 @@ web-sys = { version = "0.3", features = [
   "WheelEvent", "Window", "console",
 ], optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
+# the browser's time zone, which a plan's activity calendar counts in
+js-sys = { version = "0.3", optional = true }
 tokio = { workspace = true, features = ["net", "signal"], optional = true }
 axum = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }

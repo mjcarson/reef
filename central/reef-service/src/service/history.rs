@@ -11,12 +11,17 @@
 //! - **A plan's writes, each with what it changed** (C140). A plan's activity is read from a
 //!   listed plan the same way, a page of its writes at a time, each naming what it changed of
 //!   every node and page it wrote.
+//! - **A plan's writes in a window, and counted** (C142). The timeline's filter reads a page of
+//!   the writes within a window, and the calendar counts a plan's node changes by day or by hour
+//!   over a window of days in the viewer's time zone, today being the server's clock's day there.
 
-use reef_api::{ActivityPage, HistoryPage, HistoryQuery};
+use reef_api::{ActivityCounts, ActivityPage, CountsQuery, HistoryPage, HistoryQuery};
 use reef_model::{NodeName, PlanName};
+use std::ops::Range;
 use tracing::instrument;
 
 use super::Service;
+use super::sessions::now_ms;
 use crate::backend::Backend;
 use crate::store::{NotListed, NotRegistered};
 
@@ -54,6 +59,44 @@ impl<B: Backend> Service<B> {
         // refused if the project isn't registered, or its plan isn't listed
         self.listed(plan).await?;
         self.store.plan_activity(plan, query).await
+    }
+
+    /// Reads a page of a plan's writes within a window, newest first, each with what it changed
+    /// of each of its nodes and pages (C142)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - Which page to read
+    /// * `window` - The window, in milliseconds since the epoch, its start in it and its end not
+    #[instrument(name = "Service::plan_activity_within", skip_all, err(Debug))]
+    pub async fn plan_activity_within(
+        &self,
+        plan: &PlanName,
+        query: &HistoryQuery,
+        window: Range<u64>,
+    ) -> anyhow::Result<ActivityPage> {
+        // refused if the project isn't registered, or its plan isn't listed
+        self.listed(plan).await?;
+        self.store.plan_activity_within(plan, query, window).await
+    }
+
+    /// Counts a plan's node changes by day or by hour over a window of days in a time zone,
+    /// today being the day it is now there (C142)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - What to count by, in which zone, over which days
+    #[instrument(name = "Service::plan_activity_counts", skip_all, err(Debug))]
+    pub async fn plan_activity_counts(
+        &self,
+        plan: &PlanName,
+        query: &CountsQuery,
+    ) -> anyhow::Result<ActivityCounts> {
+        // refused if the project isn't registered, or its plan isn't listed
+        self.listed(plan).await?;
+        self.store.plan_activity_counts(plan, query, now_ms()).await
     }
 
     /// Reads a page of one of a plan's own pages' history, newest first, a page taken out since

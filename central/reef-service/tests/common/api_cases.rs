@@ -5,7 +5,7 @@
 //! the reef-model types they are built on, as the CLI will. Its plan is `reef/central`, of a
 //! project registered for a fresh git repo.
 
-use reef_api::{ActivityPage, Edited};
+use reef_api::{ActivityCounts, ActivityPage, CountBy, Edited};
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, Anchor, ApiError, CaptureShas, Captured, Change, Checked,
     Commented, EditLoop, ErrorCode, Fetched, FileDiff, FollowedThread, HistoryPage, Listing, Loop,
@@ -2367,6 +2367,120 @@ pub async fn a_plans_activity_is_served<B: Backend + 'static>(ax: Ax<B>) -> anyh
     // and so is a plan that isn't listed
     let unlisted = PlanName::new("reef", "missing")?;
     let (status, error): (_, ApiError) = ax.client.get(&paths::plan_activity(&unlisted)).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::NOT_FOUND, ErrorCode::NotListed)
+    );
+    Ok(())
+}
+
+/// A plan's activity counts are served a cell a day, or a cell an hour, in the time zone asked,
+/// each counting the node changes of the writes its span holds, and a zone, a window or a plan
+/// that can't be counted is refused
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+pub async fn a_plans_activity_counts_are_served<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    // a day and an hour, in milliseconds
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    const HOUR: u64 = 60 * 60 * 1000;
+    // a plan never written counts nothing over 53 weeks from a Sunday, in UTC
+    let counts = paths::plan_activity_counts(&ax.plan);
+    let (status, empty): (_, ActivityCounts) = ax.client.get(&counts).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((empty.by, empty.tz.as_str()), (CountBy::Day, "UTC"));
+    assert!(
+        (365..=371).contains(&empty.cells.len()),
+        "{}",
+        empty.cells.len()
+    );
+    assert_eq!(empty.cells[0].weekday, 0);
+    assert!(empty.cells.iter().all(|cell| cell.count == 0));
+    // C1 and C2 added in one write, then C1 edited twice: four node changes
+    let nodes = paths::nodes(&ax.plan);
+    let both = Puts::new(vec![
+        NodePut::new(work("C1", &[], 0), None),
+        NodePut::new(work("C2", &[], 1), None),
+    ]);
+    let (status, _): (_, Checked) = ax.client.post(&nodes, &both).await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut c1 = work("C1", &[], 0);
+    for read in [1, 2] {
+        c1.body = format!("# C1\n\nAs of {read}.\n");
+        let (status, _): (_, Checked) =
+            ax.client.post(&nodes, &one(c1.clone(), Some(read))).await?;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // when each write was made, and how many nodes it changed
+    let (_, activity): (_, ActivityPage) = ax.client.get(&paths::plan_activity(&ax.plan)).await?;
+    let writes: Vec<(u64, u64)> = activity
+        .writes
+        .iter()
+        .map(|wrote| (wrote.at, wrote.nodes.len() as u64))
+        .collect();
+    assert_eq!(writes.iter().map(|(_, n)| n).sum::<u64>(), 4);
+    // in UTC and in Kolkata, half an hour off any whole hour, by day and by hour
+    for (tz, offset) in [("UTC", 0), ("Asia/Kolkata", 5 * HOUR + 30 * 60 * 1000)] {
+        for (by, unit) in [(CountBy::Day, DAY), (CountBy::Hour, HOUR)] {
+            let path = format!("{counts}?by={}&tz={tz}", by.as_str());
+            let (status, answer): (_, ActivityCounts) = ax.client.get(&path).await?;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            assert_eq!((answer.by, answer.tz.as_str()), (by, tz), "{path}");
+            let cells = &answer.cells;
+            // each cell starts on the zone's own day or hour, where the one before it ends,
+            // the last on today's last
+            assert!(
+                cells.iter().all(|cell| (cell.start + offset) % unit == 0),
+                "{path}"
+            );
+            assert!(
+                cells.windows(2).all(|pair| pair[0].end == pair[1].start),
+                "{path}"
+            );
+            let last = cells.last().expect("a last cell");
+            assert_eq!(last.day, answer.to, "{path}");
+            let per_day = (DAY / unit) as usize;
+            let today = &cells[cells.len() - per_day];
+            assert!(today.start <= answer.now && answer.now < last.end, "{path}");
+            // each write counted in the cell its local day or hour is, and nowhere else
+            let first = (cells[0].start + offset) / unit;
+            let mut expected = vec![0; cells.len()];
+            for (at, count) in &writes {
+                let index = ((at + offset) / unit - first) as usize;
+                expected[index] += count;
+            }
+            let counted: Vec<u64> = cells.iter().map(|cell| cell.count).collect();
+            assert_eq!(counted, expected, "{path}");
+            // and a window of today alone, named by its day, holds today's cells
+            let today = format!("{path}&from={}&to={}", answer.to, answer.to);
+            let (status, alone): (_, ActivityCounts) = ax.client.get(&today).await?;
+            assert_eq!(status, StatusCode::OK, "{today}");
+            let tail = &cells[cells.len() - alone.cells.len()..];
+            assert_eq!(alone.cells, tail, "{today}");
+        }
+    }
+    // a zone reef doesn't know and a window past its cap are refused, saying why
+    for (query, says) in [
+        ("tz=Mars/Olympus", "no time zone"),
+        ("by=hour&from=2026-01-01&to=2026-12-31", "at most"),
+        ("from=2026-02-01&to=2026-01-01", "before its first"),
+    ] {
+        let path = format!("{counts}?{query}");
+        let (status, error): (_, ApiError) = ax.client.get(&path).await?;
+        assert_eq!(
+            (status, error.code),
+            (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            "{path}"
+        );
+        assert!(error.message.contains(says), "{}", error.message);
+    }
+    // and so is a plan that isn't listed
+    let unlisted = PlanName::new("reef", "missing")?;
+    let path = paths::plan_activity_counts(&unlisted);
+    let (status, error): (_, ApiError) = ax.client.get(&path).await?;
     assert_eq!(
         (status, error.code),
         (StatusCode::NOT_FOUND, ErrorCode::NotListed)

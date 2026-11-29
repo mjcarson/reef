@@ -339,6 +339,20 @@ mod web {
             .map_or(0.0, |p| p.now())
     }
 
+    /// The browser's time zone, by its IANA name such as `America/New_York`, or UTC if it names
+    /// none
+    pub fn time_zone() -> String {
+        // what the browser's own date formatting resolves its zone to
+        let format =
+            js_sys::Intl::DateTimeFormat::new(&js_sys::Array::new(), &js_sys::Object::new());
+        let options = format.resolved_options();
+        js_sys::Reflect::get(&options, &wasm_bindgen::JsValue::from_str("timeZone"))
+            .ok()
+            .and_then(|zone| zone.as_string())
+            .filter(|zone| !zone.is_empty())
+            .unwrap_or_else(|| "UTC".to_string())
+    }
+
     /// Warns in the console
     ///
     /// # Arguments
@@ -602,6 +616,11 @@ mod server {
     /// Nothing is timed on the server
     pub fn now() -> f64 {
         0.0
+    }
+
+    /// The server draws no calendar, so it counts in UTC
+    pub fn time_zone() -> String {
+        "UTC".to_string()
     }
 
     /// The server has no console to warn in

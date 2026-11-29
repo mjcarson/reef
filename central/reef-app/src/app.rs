@@ -20,11 +20,13 @@ use reef_api::{Branched, PlanInfo, Project};
 const THEME: &str = r#"
 :root { --fg: #333; --bg: #fff; --links: #2b79a2; --muted: #6b6b6b; --line: #ddd; --panel: #f6f6f6;
   --add-bg: #e6ffec; --add-fg: #1a7f37; --del-bg: #ffebe9; --del-fg: #cf222e; --hunk-bg: #ddf4ff;
-  --hl-comment: #575757; --hl-keyword: #9d00ec; --hl-string: #008200; --hl-number: #b21e00; --hl-title: #0030f2; --hl-variable: #d70025; }
+  --hl-comment: #575757; --hl-keyword: #9d00ec; --hl-string: #008200; --hl-number: #b21e00; --hl-title: #0030f2; --hl-variable: #d70025;
+  --reef-cal-empty: #ebedf0; --reef-cal-1: #9dc9f7; --reef-cal-2: #56b4e1; --reef-cal-3: #00a3b2; --reef-cal-4: #009866; --reef-cal-5: #008819; }
 @media (prefers-color-scheme: dark) {
   :root { --fg: #ddd; --bg: #1f1f23; --links: #6fb3d9; --muted: #9a9a9a; --line: #3a3a40; --panel: #26262b;
     --add-bg: #12301d; --add-fg: #56d364; --del-bg: #3a1618; --del-fg: #f85149; --hunk-bg: #172a3d;
-    --hl-comment: #969896; --hl-keyword: #b294bb; --hl-string: #b5bd68; --hl-number: #de935f; --hl-title: #81a2be; --hl-variable: #e58585; }
+    --hl-comment: #969896; --hl-keyword: #b294bb; --hl-string: #b5bd68; --hl-number: #de935f; --hl-title: #81a2be; --hl-variable: #e58585;
+    --reef-cal-empty: #2d2d33; --reef-cal-1: #2e5297; --reef-cal-2: #007eb0; --reef-cal-3: #00a7af; --reef-cal-4: #0fd18b; --reef-cal-5: #62f870; }
 }
 html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; color: var(--fg); background: var(--bg); }
 a { color: var(--links); }
@@ -385,6 +387,31 @@ button.reef-app-run-pick:hover { border-color: var(--links); }
 .reef-has-side .reef-app-activity-main { right: var(--reef-side-w); }
 .reef-app-activity { max-width: 750px; margin: 0 auto; padding: 1rem 1.25rem 2rem; box-sizing: border-box; line-height: 1.45; }
 .reef-app-activity-title { margin: 0 0 0.5rem; font-size: 1.25rem; }
+.reef-app-activity-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: baseline; }
+.reef-app-activity-head .reef-app-mode { margin-left: auto; }
+.reef-app-changes-title { margin-top: 1.25rem; }
+.reef-app-calendar { --reef-cal-w: 10px; --reef-cal-h: 10px; margin: 0 0 0.5rem; }
+.reef-app-calendar[data-by=hour] { --reef-cal-w: 18px; --reef-cal-h: 9px; }
+.reef-app-calendar-total { margin: 0 0 0.4rem; font-size: 0.85rem; }
+.reef-app-calendar-scroll { overflow-x: auto; padding: 2px 0 4px; }
+.reef-app-calendar-grid { display: grid; gap: 2px; width: max-content; font-size: 0.7rem; color: var(--muted); }
+.reef-app-calendar-col { white-space: nowrap; line-height: 1; padding-bottom: 3px; overflow: visible; }
+.reef-app-calendar-row { line-height: var(--reef-cal-h); padding-right: 4px; white-space: nowrap; font-size: 0.65rem; }
+.reef-app-calendar[data-by=hour] .reef-app-calendar-row { line-height: 1; align-self: start; }
+.reef-app-cell, .reef-app-cell-key { box-sizing: border-box; width: var(--reef-cal-w); height: var(--reef-cal-h); padding: 0; border: 0; border-radius: 2px; background: var(--reef-cal-empty); }
+.reef-app-cell { cursor: pointer; }
+.reef-app-cell:hover { outline: 1px solid var(--muted); outline-offset: 0; }
+.reef-app-cell[aria-pressed=true] { outline: 2px solid var(--fg); outline-offset: 1px; }
+.reef-app-cell:focus-visible { outline: 2px solid var(--links); outline-offset: 1px; }
+.reef-app-cell[data-step="1"], .reef-app-cell-key[data-step="1"] { background: var(--reef-cal-1); }
+.reef-app-cell[data-step="2"], .reef-app-cell-key[data-step="2"] { background: var(--reef-cal-2); }
+.reef-app-cell[data-step="3"], .reef-app-cell-key[data-step="3"] { background: var(--reef-cal-3); }
+.reef-app-cell[data-step="4"], .reef-app-cell-key[data-step="4"] { background: var(--reef-cal-4); }
+.reef-app-cell[data-step="5"], .reef-app-cell-key[data-step="5"] { background: var(--reef-cal-5); }
+.reef-app-calendar-legend { display: flex; gap: 2px; align-items: center; justify-content: flex-end; font-size: 0.72rem; }
+.reef-app-calendar-legend .reef-app-muted:first-child { margin-right: 4px; }
+.reef-app-calendar-legend .reef-app-muted:last-child { margin-left: 4px; }
+.reef-app-calendar[data-by=hour] .reef-app-cell-key { width: 10px; height: 10px; }
 .reef-app-writes { list-style: none; margin: 0; padding: 0; }
 .reef-app-write { padding: 0.5rem 0; border-bottom: 1px dashed var(--line); }
 .reef-app-write:last-child { border-bottom: none; }

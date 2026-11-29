@@ -29,6 +29,7 @@
 //! | `GET` | [`PAGE`] |
 //! | `GET ?older=&limit=` | [`PAGE_HISTORY`] |
 //! | `GET ?older=&limit=` | [`PLAN_ACTIVITY`] |
+//! | `GET ?by=&tz=&from=&to=` | [`PLAN_ACTIVITY_COUNTS`] |
 //! | `GET` | [`PLAN_ATTACHMENTS`] |
 //! | `GET` | [`NODE_ATTACHMENTS`] |
 //! | `GET`, `PUT`, `DELETE` | [`ATTACHMENT`] |
@@ -121,6 +122,9 @@ pub const PLAN_QUEUE_HISTORY: &str = "/api/v1/projects/{project}/plans/{plan}/qu
 /// A plan's activity: each write to its nodes or pages, with what it changed of each, newest
 /// first, a page at a time ([`history_page`], C140)
 pub const PLAN_ACTIVITY: &str = "/api/v1/projects/{project}/plans/{plan}/activity";
+
+/// A plan's activity counted by day or by hour over a window in a time zone (C142)
+pub const PLAN_ACTIVITY_COUNTS: &str = "/api/v1/projects/{project}/plans/{plan}/activity/counts";
 
 /// A plan's nodes: listed by `GET`, put and removed in batches by `POST`
 pub const NODES: &str = "/api/v1/projects/{project}/plans/{plan}/nodes";
@@ -532,6 +536,28 @@ pub fn plan_queue_history(plan: &PlanName) -> String {
 /// ```
 pub fn plan_activity(plan: &PlanName) -> String {
     format!("{}/activity", self::plan(plan))
+}
+
+/// The path of a plan's activity counts: its node changes by day or by hour (C142)
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(
+///     paths::plan_activity_counts(&plan),
+///     "/api/v1/projects/reef/plans/central/activity/counts"
+/// );
+/// ```
+pub fn plan_activity_counts(plan: &PlanName) -> String {
+    format!("{}/counts", plan_activity(plan))
 }
 
 /// The path of a plan's nodes

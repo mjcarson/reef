@@ -722,17 +722,29 @@ fn a_plans_activity_is_read_from_the_newest() -> anyhow::Result<()> {
         }
         let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
         // a read of 200 holds the newest 200, by the suite's user, with older ones kept
-        let first = plan_activity("activity".into(), "central".into(), HISTORY_MAX)
-            .await
-            .map_err(failed)?;
+        let first = plan_activity(
+            "activity".into(),
+            "central".into(),
+            HISTORY_MAX,
+            0,
+            u64::MAX,
+        )
+        .await
+        .map_err(failed)?;
         assert_eq!(first.page.writes.len(), HISTORY_MAX);
         assert!(first.page.older.is_some());
         assert!(first.now >= first.page.writes[0].at);
         assert_eq!(first.page.writes[0].author.user.as_deref(), Some(TESTER));
         // a read of more holds them all, the newest 200 as the first read had them
-        let all = plan_activity("activity".into(), "central".into(), 2 * HISTORY_MAX)
-            .await
-            .map_err(failed)?;
+        let all = plan_activity(
+            "activity".into(),
+            "central".into(),
+            2 * HISTORY_MAX,
+            0,
+            u64::MAX,
+        )
+        .await
+        .map_err(failed)?;
         assert_eq!(all.page.writes.len(), total);
         assert!(all.page.older.is_none());
         assert_eq!(all.page.writes[..HISTORY_MAX], first.page.writes[..]);

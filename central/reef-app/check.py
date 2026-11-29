@@ -2970,6 +2970,247 @@ def c141_older_changes_page_back(page):
            "oldest": oldest, "after an edit": (len(after), after[:2])})
 
 
+# the C142 checks' plan, made once
+CALENDAR = {}
+# the calendar as drawn: what each cell spans, its zone, its cells and the shades its legend shows
+CALENDAR_STATE = """() => {
+    const cal = document.querySelector('.reef-app-activity-main .reef-app-calendar');
+    if (!cal) return null;
+    const place = (el, prop) => Number(getComputedStyle(el)[prop].split(' ')[0]);
+    return {
+        by: cal.dataset.by,
+        tz: cal.dataset.tz,
+        browser: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        total: cal.querySelector('.reef-app-calendar-total')?.textContent.trim() ?? null,
+        months: [...cal.querySelectorAll('.reef-app-calendar-col')].map(l => l.textContent.trim()),
+        rows: [...cal.querySelectorAll('.reef-app-calendar-row')].map(l => l.textContent.trim()),
+        cells: [...cal.querySelectorAll('.reef-app-cell')].map(c => ({
+            day: c.dataset.day,
+            hour: c.dataset.hour === undefined ? null : Number(c.dataset.hour),
+            count: Number(c.dataset.count),
+            step: Number(c.dataset.step),
+            col: place(c, 'gridColumnStart'),
+            row: place(c, 'gridRowStart'),
+            title: c.title,
+            pressed: c.getAttribute('aria-pressed') === 'true',
+            colour: getComputedStyle(c).backgroundColor,
+        })),
+        shades: [...cal.querySelectorAll('.reef-app-cell-key')].map(k => getComputedStyle(k).backgroundColor),
+        pressed: document.querySelector('.reef-app-calendar-by [aria-pressed=true]')?.dataset.by ?? null,
+    };
+}"""
+# the browser's own day, and hour, of a time in milliseconds
+LOCAL_DAY = """(at) => {
+    const d = new Date(at);
+    const pad = (n) => String(n).padStart(2, '0');
+    return {day: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, hour: d.getHours()};
+}"""
+
+
+def calendar_plan():
+    """The C142 checks' plan, `calendar`, made once: K1 and K2 put, K1 set done, then a page put, from the CLI, so
+    today counts three node changes over four writes."""
+    if CALENDAR:
+        return
+    reef("plan", "new", "calendar")
+    put("calendar", node_yaml("K1", "K1 Count the days"))
+    put("calendar", node_yaml("K2", "K2 Count the hours"))
+    reef("status", "K1", "done", "--plan", "calendar")
+    source = WORK / "calendar-notes.md"
+    source.write_text("# Notes\n\nA page counts no node.\n")
+    reef("page", "put", "notes/calendar.md", str(source), "--plan", "calendar")
+    CALENDAR["made"] = True
+
+
+def calendar_state(page):
+    """The calendar as the plan's timeline draws it, or None while it isn't drawn."""
+    return page.evaluate(CALENDAR_STATE)
+
+
+def show_calendar_by(page, by):
+    """Switches the open timeline's calendar to a cell a day or an hour, and waits for it to draw so."""
+    page.click(f".reef-app-calendar-by [data-by={by}]")
+    page.wait_for_selector(f".reef-app-activity-main .reef-app-calendar[data-by={by}] .reef-app-cell", timeout=10000)
+
+
+def wait_heading(page, text, timeout=10000):
+    """Waits for the timeline's heading over its writes to read a text."""
+    try:
+        page.wait_for_function(
+            "(t) => document.querySelector('.reef-app-changes-title')?.textContent.trim() === t",
+            arg=text, timeout=timeout)
+    except Exception:
+        pass
+
+
+def changes_heading(page):
+    """What the timeline's heading over its writes reads."""
+    return page.evaluate("() => document.querySelector('.reef-app-changes-title')?.textContent.trim() ?? null")
+
+
+def c142_the_calendar_draws_the_last_year(page):
+    """C142: the timeline opens on a calendar of the last 53 weeks, a cell a day, today's shaded by its three node
+    changes and saying so on hover, the rest empty, counted in the browser's zone, its shades apart in both
+    themes."""
+    calendar_plan()
+    open_timeline(page, "calendar")
+    show_calendar_by(page, "day")
+    shown = calendar_state(page)
+    today = page.evaluate(LOCAL_DAY, int(time.time() * 1000))["day"]
+    cells = shown["cells"]
+    last = cells[-1] if cells else {}
+    rest = cells[:-1]
+    light = shown["shades"]
+    page.screenshot(path=str(SHOTS / "reef-app-calendar.png"))
+    page.emulate_media(color_scheme="dark")
+    page.wait_for_timeout(200)
+    dark = calendar_state(page)["shades"]
+    page.screenshot(path=str(SHOTS / "reef-app-calendar-dark.png"))
+    page.emulate_media(color_scheme="light")
+    cols = sorted({c["col"] for c in cells})
+    rows = sorted({c["row"] for c in cells})
+    # a browser fourteen hours ahead of UTC counts in its own zone, the writes on its own day
+    writes = timeline_writes(page)
+    ahead = signed(page.context.browser.new_context(viewport={"width": 1400, "height": 900},
+                                                    ignore_https_errors=True, timezone_id="Pacific/Kiritimati"))
+    far = ahead.new_page()
+    open_timeline(far, "calendar")
+    show_calendar_by(far, "day")
+    kiritimati = calendar_state(far)
+    their_days = sorted({far.evaluate(LOCAL_DAY, w["at"])["day"] for w in writes if w["nodes"]})
+    their_today = far.evaluate(LOCAL_DAY, int(time.time() * 1000))["day"]
+    ahead.close()
+    counted_there = sorted({c["day"] for c in kiritimati["cells"] if c["count"]})
+    check("C142 a browser in another zone counts in its own, its writes on its own day",
+          kiritimati["tz"] == "Pacific/Kiritimati" and counted_there == their_days
+          and kiritimati["cells"][-1]["day"] == their_today
+          and sum(c["count"] for c in kiritimati["cells"]) == 3,
+          {"tz": kiritimati["tz"], "counted": counted_there, "their days": their_days,
+           "last": kiritimati["cells"][-1]["day"], "their today": their_today})
+    check("C142 the timeline's calendar draws the last year a cell a day, in the browser's zone",
+          shown["by"] == "day" and shown["pressed"] == "day" and shown["tz"] == shown["browser"]
+          and 365 <= len(cells) <= 371 and len(cols) == 53 and len(rows) == 7
+          and cells[0]["row"] == rows[0] and last.get("day") == today
+          and len(shown["months"]) >= 11 and shown["rows"] == ["Mon", "Wed", "Fri"],
+          {"by": shown["by"], "tz": (shown["tz"], shown["browser"]), "cells": len(cells), "cols": len(cols),
+           "rows": len(rows), "last": last.get("day"), "today": today, "months": shown["months"],
+           "row labels": shown["rows"]})
+    check("C142 today's cell is shaded by its node changes and says them on hover, the rest empty",
+          last.get("count") == 3 and last.get("step", 0) >= 1
+          and (last.get("title") or "").startswith("3 node changes on ")
+          and today[:4] in (last.get("title") or "")
+          and all(c["count"] == 0 and c["step"] == 0 for c in rest)
+          and all(c["title"].startswith("No node changes on ") for c in rest)
+          and shown["total"] == "3 node changes in the last year"
+          and last.get("colour") != rest[0]["colour"],
+          {"today": {k: last.get(k) for k in ("count", "step", "title", "colour")},
+           "rest": sorted({(c["count"], c["step"]) for c in rest}), "total": shown["total"]})
+    check("C142 the empty cell and the five shades from blue to bright green differ in both themes",
+          len(light) == 6 and len(set(light)) == 6 and len(dark) == 6 and len(set(dark)) == 6 and light != dark,
+          {"light": light, "dark": dark})
+
+
+def c142_the_hours_toggle_is_kept(page):
+    """C142: Hours redraws the calendar a cell an hour over the last 28 days, each write's node changes in its
+    local hour, and the choice is kept across a reload."""
+    calendar_plan()
+    open_timeline(page, "calendar")
+    show_calendar_by(page, "hour")
+    shown = calendar_state(page)
+    writes = timeline_writes(page)
+    # each write's node changes, counted in the browser's own hour of it
+    expected = {}
+    for wrote in writes:
+        local = page.evaluate(LOCAL_DAY, wrote["at"])
+        key = (local["day"], local["hour"])
+        expected[key] = expected.get(key, 0) + len(wrote["nodes"])
+    expected = {key: n for key, n in expected.items() if n}
+    counted = {(c["day"], c["hour"]): c["count"] for c in shown["cells"] if c["count"]}
+    cols = {c["col"] for c in shown["cells"]}
+    rows = {c["row"] for c in shown["cells"]}
+    hover = next((c["title"] for c in shown["cells"] if c["count"]), "")
+    page.screenshot(path=str(SHOTS / "reef-app-calendar-hours.png"))
+    # a reload opens the timeline on its calendar by hour again
+    page.reload()
+    page.wait_for_selector(".reef-app-activity-main .reef-app-calendar[data-by=hour] .reef-app-cell", timeout=20000)
+    reloaded = calendar_state(page)
+    # and the next check starts by day
+    show_calendar_by(page, "day")
+    check("C142 Hours redraws the calendar a cell an hour over the last 28 days, each write in its hour",
+          shown["by"] == "hour" and shown["pressed"] == "hour" and len(shown["cells"]) == 28 * 24
+          and len(cols) == 28 and len(rows) == 24 and counted == expected and sum(counted.values()) == 3
+          and ":00–" in hover and shown["rows"] == ["00:00", "06:00", "12:00", "18:00"]
+          and shown["total"] == "3 node changes in the last 28 days",
+          {"by": shown["by"], "cells": len(shown["cells"]), "cols": len(cols), "rows": len(rows),
+           "counted": counted, "expected": expected, "hover": hover, "total": shown["total"]})
+    check("C142 the calendar's Hours is kept across a reload",
+          reloaded is not None and reloaded["by"] == "hour" and reloaded["pressed"] == "hour"
+          and len(reloaded["cells"]) == 28 * 24,
+          {"by": reloaded and reloaded["by"], "pressed": reloaded and reloaded["pressed"],
+           "cells": reloaded and len(reloaded["cells"])})
+
+
+def c142_pressing_a_cell_filters_the_timeline(page):
+    """C142: pressing a cell shows only that day's or hour's writes below, an empty day's none, and pressing it
+    again shows them all."""
+    calendar_plan()
+    open_timeline(page, "calendar")
+    show_calendar_by(page, "day")
+    wait_writes(page, 4)
+    every = timeline_writes(page)
+    today = page.evaluate(LOCAL_DAY, int(time.time() * 1000))["day"]
+    cells = calendar_state(page)["cells"]
+    yesterday = cells[-2]["day"]
+    label = cells[-1]["title"].split(" on ", 1)[1]
+    # today pressed shows its writes, the page's among them, under a heading naming the day
+    page.click(f".reef-app-calendar .reef-app-cell[data-day='{today}']")
+    wait_heading(page, f"Changes on {label}")
+    on_today = {"heading": changes_heading(page), "writes": len(timeline_writes(page)),
+                "pressed": [c["day"] for c in calendar_state(page)["cells"] if c["pressed"]],
+                "all": page.locator(".reef-app-activity-all").count()}
+    page.screenshot(path=str(SHOTS / "reef-app-calendar-picked.png"))
+    # an empty day pressed shows none, saying so
+    page.click(f".reef-app-calendar .reef-app-cell[data-day='{yesterday}']")
+    page.wait_for_selector(".reef-app-activity-main .reef-app-history-none", timeout=10000)
+    empty = {"heading": changes_heading(page), "writes": len(timeline_writes(page)),
+             "said": page.evaluate("() => document.querySelector('.reef-app-history-none')?.textContent.trim()")}
+    # and pressed again, every write
+    page.click(f".reef-app-calendar .reef-app-cell[data-day='{yesterday}']")
+    wait_heading(page, "Changes")
+    wait_writes(page, len(every))
+    again = {"heading": changes_heading(page), "writes": len(timeline_writes(page)),
+             "pressed": [c["day"] for c in calendar_state(page)["cells"] if c["pressed"]]}
+    # by hour, the newest write's hour shows only the writes in it
+    show_calendar_by(page, "hour")
+    newest = page.evaluate(LOCAL_DAY, every[0]["at"])
+    in_hour = [w for w in every if page.evaluate(LOCAL_DAY, w["at"]) == newest]
+    page.click(f".reef-app-calendar .reef-app-cell[data-day='{newest['day']}'][data-hour='{newest['hour']}']")
+    wait_heading(page, f"Changes on {label}, {newest['hour']:02}:00–{newest['hour'] + 1:02}:00")
+    wait_writes(page, len(in_hour))
+    hour = {"heading": changes_heading(page), "ats": [w["at"] for w in timeline_writes(page)]}
+    # and All changes lets go of it
+    page.click(".reef-app-activity-all")
+    wait_heading(page, "Changes")
+    wait_writes(page, len(every))
+    released = {"heading": changes_heading(page), "writes": len(timeline_writes(page))}
+    show_calendar_by(page, "day")
+    check("C142 pressing today's cell shows only its writes, under a heading naming the day",
+          on_today["heading"] == f"Changes on {label}" and on_today["writes"] == len(every) == 4
+          and on_today["pressed"] == [today] and on_today["all"] == 1,
+          on_today)
+    check("C142 pressing an empty day shows none of the plan's writes, saying so",
+          empty["writes"] == 0 and empty["heading"].startswith("Changes on ")
+          and (empty["said"] or "").startswith("No change to the plan on "),
+          empty)
+    check("C142 pressing the picked cell again shows every write",
+          again["heading"] == "Changes" and again["writes"] == len(every) and again["pressed"] == [],
+          again)
+    check("C142 pressing an hour shows only that hour's writes, and All changes every write",
+          hour["ats"] == [w["at"] for w in in_hour] and hour["heading"].startswith(f"Changes on {label}, ")
+          and released == {"heading": "Changes", "writes": len(every)},
+          {"hour": hour, "expected": [w["at"] for w in in_hour], "released": released})
+
+
 # the C125 checks' plan, made once, the floating panel, its head, and the key the browser keeps it under
 FLOATS_MADE = []
 FLOAT = ".reef-float"
@@ -5290,6 +5531,9 @@ def main():
                 c141_a_write_from_the_terminal_shows_live,
                 c141_a_node_id_selects_it_on_the_graph,
                 c141_older_changes_page_back,
+                c142_the_calendar_draws_the_last_year,
+                c142_the_hours_toggle_is_kept,
+                c142_pressing_a_cell_filters_the_timeline,
                 c125_detach_floats_where_it_was,
                 c125_the_panel_moves_and_resizes,
                 c125_dock_and_drop_dock,
