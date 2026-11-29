@@ -372,6 +372,8 @@ button.reef-app-run-pick:hover { border-color: var(--links); }
 .reef-run-bar { fill: var(--reef-progress); }
 .reef-run.failing .reef-run-bar { fill: var(--reef-blocked); }
 .reef-run.s-building .reef-run-bg { animation: reef-app-run-pulse 1.2s ease-in-out infinite alternate; }
+.reef-queued rect { fill: var(--reef-ready); stroke: var(--reef-box); stroke-width: 1.5px; }
+.reef-queued text { fill: #fff; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
 .reef-app-pane-link { font-size: 0.9rem; }
 .reef-app-panes .reef-app-mode-pick { font-size: 0.85rem; padding: 0.15rem 0.65rem; }
 .reef-app-mode-pick:disabled { cursor: default; opacity: 0.55; }

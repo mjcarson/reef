@@ -17,6 +17,9 @@
 //!   queued ahead of where it goes asks whether to queue them ahead of it too, naming each. Yes
 //!   queues them and the node in one edit, in plan order, and No queues the node alone. The
 //!   needs are found when the button is pressed, so drawing the sidebar never walks the plan.
+//! - **A queued node's box shows its place** (C138). The page shares each of the plan's queued
+//!   nodes' place, as the panel numbers it, as [`QueuePlaces`], a memo over the same reads the
+//!   panel draws, so the canvas's badges follow the queue with no stream of their own.
 
 use crate::calls;
 use crate::canvas::dom::{self, El};
@@ -26,7 +29,7 @@ use reef_api::{Listed, Place, Placed, QueueEdit, QueueListing, Queued};
 use reef_model::next::needs_lines;
 use reef_model::queue::{needs_to_queue, queued_as};
 use reef_model::{EntryState, Graph, NodeName, PlanName};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// How far a press must move before it is a drag rather than a click, in CSS pixels
@@ -148,6 +151,75 @@ impl Queue {
             listing.restart();
         });
     }
+}
+
+/// Each of the plan's queued nodes' place in its queue, from 1, by the node's id, which the
+/// canvas badges its box with (C138)
+#[derive(Clone, Copy, PartialEq)]
+pub struct QueuePlaces(pub ReadSignal<HashMap<String, usize>>);
+
+/// Each of a plan's queued nodes' place in a queue's listing, from 1, by the node's id
+///
+/// A place is the entry's number as the panel shows it, counted over the whole listing. A group
+/// queued whole is placed itself, not its members, and an entry of another plan is left out.
+///
+/// # Arguments
+///
+/// * `listing` - The queue as it was read
+/// * `plan` - The plan whose nodes to place
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{Listed, QueueListing};
+/// use reef_app::queue::places;
+/// use reef_model::{EntryState, PlanName, QueueEntry};
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// let listed = |id: &str| Listed {
+///     rank: id.to_string(),
+///     entry: QueueEntry { node: plan.node(id).unwrap(), title: String::new(), state: EntryState::Done },
+///     placed: None,
+/// };
+/// let listing = QueueListing { plans: vec![plan.clone()], entries: vec![listed("C2"), listed("C1")] };
+/// assert_eq!(places(&listing, &plan).get("C1"), Some(&2));
+/// ```
+pub fn places(listing: &QueueListing, plan: &PlanName) -> HashMap<String, usize> {
+    let mut places = HashMap::new();
+    // numbered as the panel numbers them, the plan's own entries alone kept
+    for (k, listed) in listing.entries.iter().enumerate() {
+        if listed.entry.node.plan == *plan {
+            // a node queued twice keeps its first place
+            places.entry(listed.entry.node.id.clone()).or_insert(k + 1);
+        }
+    }
+    places
+}
+
+/// A place in words, as its badge's tooltip names it: `1st`, `2nd`, `3rd`, `4th`, `11th`
+///
+/// # Arguments
+///
+/// * `n` - The place, from 1
+///
+/// # Examples
+///
+/// ```
+/// use reef_app::queue::ordinal;
+///
+/// assert_eq!(ordinal(2), "2nd");
+/// assert_eq!(ordinal(12), "12th");
+/// ```
+pub fn ordinal(n: usize) -> String {
+    // the teens take th, and otherwise the last digit picks the suffix
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 /// What a node's queue actions do: queue it first or last, or take it off if it is queued itself
@@ -434,7 +506,7 @@ pub fn queuing(graph: &Graph, i: usize, plan: &PlanName, at: Place) -> Option<Qu
 }
 
 /// Reads a plan's queue, again after each change to the plan or its queue, and shares it with
-/// the page below
+/// the page below, and each of its nodes' place with the canvas as [`QueuePlaces`]
 ///
 /// # Arguments
 ///
@@ -457,6 +529,15 @@ pub fn use_queue(project: ReadSignal<String>, plan: ReadSignal<String>) -> Queue
             asking.set(None);
         }
     });
+    // each of the plan's queued nodes' place, which changes only when one of them moves (C138)
+    let placed = use_memo(move || {
+        let name = PlanName::new(project(), plan()).ok();
+        match (&*listing.read(), name) {
+            (Some(Ok(listing)), Some(name)) => places(listing, &name),
+            _ => HashMap::new(),
+        }
+    });
+    use_context_provider(|| QueuePlaces(placed.into()));
     use_context_provider(|| Queue {
         project,
         listing,
@@ -747,10 +828,10 @@ fn details(node: &NodeName, state: &EntryState) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asking, Drag, Queuing, queuing, queuing_with_needs};
-    use reef_api::{Place, QueueEdit};
-    use reef_model::{Graph, Node, NodeName, PlanName, Status};
-    use std::collections::HashSet;
+    use super::{Asking, Drag, Queuing, ordinal, places, queuing, queuing_with_needs};
+    use reef_api::{Listed, Place, QueueEdit, QueueListing};
+    use reef_model::{EntryState, Graph, Node, NodeName, PlanName, QueueEntry, Status};
+    use std::collections::{HashMap, HashSet};
 
     /// A drag of an entry from one place to another
     ///
@@ -950,6 +1031,59 @@ mod tests {
         assert_eq!(
             asks("R7", Place::Bottom, &["QG"]),
             Queuing::Now(alone("R7", Place::Bottom))
+        );
+    }
+
+    /// Each of a plan's queued nodes is placed by its entry's number in the listing, a group
+    /// queued whole marking the group itself rather than its members, and another plan's
+    /// entries marking nothing
+    #[test]
+    fn a_queued_nodes_place_is_found_from_the_entries() {
+        let (plan, other) = (
+            PlanName::new("p", "a").unwrap(),
+            PlanName::new("p", "b").unwrap(),
+        );
+        // an entry of a plan, as the queue lists it
+        let listed = |plan: &PlanName, id: &str| Listed {
+            rank: id.to_string(),
+            entry: QueueEntry {
+                node: plan.node(id).unwrap(),
+                title: format!("{id} Some work"),
+                state: EntryState::Ready(vec![id.to_string()]),
+            },
+            placed: None,
+        };
+        // a node, a group queued whole, another plan's node, then a member queued on its own
+        let listing = QueueListing {
+            plans: vec![plan.clone(), other.clone()],
+            entries: vec![
+                listed(&plan, "A"),
+                listed(&plan, "G"),
+                listed(&other, "X"),
+                listed(&plan, "M1"),
+            ],
+        };
+        let expected: HashMap<String, usize> = [("A", 1), ("G", 2), ("M1", 4)]
+            .into_iter()
+            .map(|(id, place)| (id.to_string(), place))
+            .collect();
+        assert_eq!(places(&listing, &plan), expected);
+        // the other plan's page places its own entry alone, by the same numbers
+        let theirs = places(&listing, &other);
+        assert_eq!(theirs, HashMap::from([("X".to_string(), 3)]));
+        // nothing is placed from an empty queue
+        assert!(places(&QueueListing::default(), &plan).is_empty());
+        // and each place reads in words as its tooltip says it
+        let words: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 102, 111]
+            .into_iter()
+            .map(ordinal)
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd",
+                "101st", "102nd", "111th"
+            ]
         );
     }
 }

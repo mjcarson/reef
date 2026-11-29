@@ -148,6 +148,14 @@ the pages and the JSON API alike.
   65 seconds after each read lands. The Tests tab reads its run whole with `calls::test_run`,
   again only when that run's elapsed time, state or failures change, and the sessions panel
   lists the runs on no node.
+- **A queued node's badge is read from the page's queue** (C138, `queue.rs`). `use_queue`
+  shares `QueuePlaces`, a memo of each of the plan's queued nodes' place by its id, numbered as
+  the panel numbers its entries and a group queued whole by its own id, over the listing the
+  panel draws, so the badges follow its reads with no stream of their own. `Diagram` reads it
+  beside `BoxRuns` and draws a `QueuedBadge` centred on each queued box's top right corner,
+  inside the box's `g`, so a press lands on the box, and on an open group's frame outside its
+  head, so a press selects the group rather than collapsing it. reef-draw's sizes and markup
+  stay as they were, and a canvas outside a plan's page draws none.
 - **A node's ended runs and its tests' results are read again when a run on it ends** (C108).
   `TestRuns::ended_on` is the ids of the node's runs that ended, a memo key that changes only
   then, not on each report. The Timeline's `node_timeline` merges `Service::node_test_runs`'s

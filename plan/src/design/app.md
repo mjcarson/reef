@@ -249,6 +249,14 @@ The user orders a project's ready work, and the terminal sets that order first
   takes it off. A sidebar drawn outside a plan's page has no queue, and no buttons.
 - **Each entry says who placed it,** "queued by ada" or "moved by Claude, for ada", from the
   queue's history ([C50](../milestones/m10.md)), and nothing for an entry nobody known placed.
+- **Its place on the canvas** ([C138](../overview.md)). Each queued node's box carries a badge at its
+  top right, across from the done tick, with its place as the panel numbers it, and its tooltip
+  says it in words. A group queued whole carries it on its box collapsed, or on its frame's head
+  open, and a group queued as its members badges each. The canvas reads the places from the
+  queue the page already shares, as a memo by id, so the badges redraw on the panel's own
+  reads, with no stream of their own. A press on a badge lands on what it sits on, a frame's
+  selecting the group rather than collapsing it. Only the app draws it: a book has no queue, so
+  reef-view draws none.
 
 ## The node menu
 

@@ -4,7 +4,13 @@
 //! Each box, group and toggle says it is under the pointer through [`Hits`], since its handlers
 //! run before the SVG's own as the event bubbles. The SVG takes what they said, so it never
 //! looks the target up in the DOM, and nothing stops the event on its way.
+//!
+//! A queued node's box, or its open group's frame, carries a badge with its place in the plan's
+//! queue at its top right (C138), and a node's box a live test run's bar along its foot (C105).
+//! Both are the app's own, read from what the plan's page shares, so a canvas outside it and
+//! reef-view draw neither.
 
+use crate::queue::{QueuePlaces, ordinal};
 use crate::test_runs::{BoxRun, BoxRuns};
 use dioxus::prelude::*;
 use reef_draw::markup::{HEADER_H, LINE_H, PAD_X, PAD_Y, PILL_H, status_class};
@@ -22,6 +28,12 @@ const RUN_BAR_H: f64 = 3.0;
 
 /// How far above a box's bottom edge its test run's bar starts, inside its padding
 const RUN_BAR_FOOT: f64 = 5.0;
+
+/// How tall a queued node's badge is
+const QUEUED_H: f64 = 16.0;
+
+/// How wide each digit of a queued node's badge is
+const QUEUED_DIGIT_W: f64 = 6.5;
 
 /// The elements rsx can make, with an SVG `<title>`
 ///
@@ -155,14 +167,25 @@ pub fn Diagram(
     uid: String,
     hits: Hits,
 ) -> Element {
-    // the plan's live test runs by node, which only a plan's page has
+    // the plan's live test runs by node, and its queued nodes' places, which only a plan's
+    // page has
     let runs = try_use_context::<BoxRuns>();
+    let queued = try_use_context::<QueuePlaces>();
     let Some(Shown(d)) = shown.read().clone() else {
         return rsx! {};
     };
     let runs = runs
         .map(|BoxRuns(runs)| runs.read().clone())
         .unwrap_or_default();
+    let queued = queued
+        .map(|QueuePlaces(places)| places.read().clone())
+        .unwrap_or_default();
+    // an item's place in the queue, by its node's id
+    let place = |i: usize| -> Option<usize> {
+        queued
+            .get(&d.graph.node(d.scene.vis.items[i].node).id)
+            .copied()
+    };
     let sel = *sel.read();
     let lit = lit.read().clone().unwrap_or_default();
     let (vis, out) = (&d.scene.vis, &d.scene.out);
@@ -179,8 +202,11 @@ pub fn Diagram(
         .filter(|&i| vis.items[i].open)
         .collect();
     frames.sort_by_key(|&i| depth(i));
-    // each box, with the live run on its node, which a collapsed group's own bar leaves out
-    let boxes: Vec<(usize, Option<BoxRun>)> = (0..vis.items.len())
+    // each with its place in the queue, if the group itself is queued
+    let frames: Vec<(usize, Option<usize>)> = frames.into_iter().map(|i| (i, place(i))).collect();
+    // each box, with the live run on its node, which a collapsed group's own bar leaves out, and
+    // its place in the queue
+    let boxes: Vec<(usize, Option<BoxRun>, Option<usize>)> = (0..vis.items.len())
         .filter(|&i| !vis.items[i].open)
         .map(|i| {
             let item = &vis.items[i];
@@ -188,7 +214,7 @@ pub fn Diagram(
                 true => None,
                 false => runs.get(&d.graph.node(item.node).id).cloned(),
             };
-            (i, run)
+            (i, run, place(i))
         })
         .collect();
     // each arrow drawn, highlighted with the selection and lit with the hover
@@ -201,13 +227,19 @@ pub fn Diagram(
         })
         .collect();
     rsx! {
-        for i in frames {
-            Frame { d: Shown(d.clone()), i, lit: lit.contains(&i), hits }
+        for (i, queued) in frames {
+            Frame {
+                d: Shown(d.clone()),
+                i,
+                lit: lit.contains(&i),
+                hits,
+                queued,
+            }
         }
         for (k, hl, lit) in edges {
             Arrow { d: Shown(d.clone()), k, hl, lit, uid: uid.clone() }
         }
-        for (i, run) in boxes {
+        for (i, run, queued) in boxes {
             NodeBox {
                 d: Shown(d.clone()),
                 i,
@@ -215,12 +247,13 @@ pub fn Diagram(
                 lit: lit.contains(&i),
                 hits,
                 run,
+                queued,
             }
         }
     }
 }
 
-/// An open group's frame, header and count
+/// An open group's frame, header and count, and its place in the queue if it is queued whole
 ///
 /// # Arguments
 ///
@@ -228,8 +261,9 @@ pub fn Diagram(
 /// * `i` - The group's item
 /// * `lit` - Whether the pointer's hover lights it
 /// * `hits` - Where it says it was pressed
+/// * `queued` - Its place in the plan's queue, if the group itself is queued
 #[component]
-fn Frame(d: Shown, i: usize, lit: bool, hits: Hits) -> Element {
+fn Frame(d: Shown, i: usize, lit: bool, hits: Hits, queued: Option<usize>) -> Element {
     let (g, it, r) = (&d.0.graph, &d.0.scene.vis.items[i], d.0.scene.out.rects[i]);
     let n = g.node(it.node);
     let (done, total) = g.progress(it.node);
@@ -278,6 +312,41 @@ fn Frame(d: Shown, i: usize, lit: bool, hits: Hits) -> Element {
                 text_anchor: "end",
                 "{done}/{total}"
             }
+            // on the head's top right corner, outside the head, so a press selects the group
+            if let Some(place) = queued {
+                QueuedBadge { x: r.right(), y: r.y, place }
+            }
+        }
+    }
+}
+
+/// A queued node's place in the plan's queue, as a badge centred on a corner of its box (C138)
+///
+/// It is drawn inside its box, so a press on it lands on the box.
+///
+/// # Arguments
+///
+/// * `x` - The corner's x
+/// * `y` - The corner's y
+/// * `place` - Its place in the queue, from 1
+#[component]
+fn QueuedBadge(x: f64, y: f64, place: usize) -> Element {
+    // wide enough for its digits, and round for one
+    let digits = place.to_string().len() as f64;
+    let w = (8.0 + digits * QUEUED_DIGIT_W).max(QUEUED_H);
+    let (bx, by, ty) = (x - w / 2.0, y - QUEUED_H / 2.0, y + 3.5);
+    let title = format!("{} in the plan's queue", ordinal(place));
+    rsx! {
+        g { class: "reef-queued", "data-place": "{place}",
+            svgtitle { "{title}" }
+            rect {
+                x: "{bx:.1}",
+                y: "{by:.1}",
+                width: "{w:.1}",
+                height: "{QUEUED_H}",
+                rx: "8",
+            }
+            text { x: "{x:.1}", y: "{ty:.1}", text_anchor: "middle", "{place}" }
         }
     }
 }
@@ -355,8 +424,18 @@ struct Pill {
 /// * `lit` - Whether the pointer's hover lights it
 /// * `hits` - Where it says it was pressed or moved over
 /// * `run` - The live test run on its node, drawn as a thin bar along its foot, if there is one
+/// * `queued` - Its node's place in the plan's queue, drawn as a badge on its top right corner,
+///   if it is queued
 #[component]
-fn NodeBox(d: Shown, i: usize, sel: bool, lit: bool, hits: Hits, run: Option<BoxRun>) -> Element {
+fn NodeBox(
+    d: Shown,
+    i: usize,
+    sel: bool,
+    lit: bool,
+    hits: Hits,
+    run: Option<BoxRun>,
+    queued: Option<usize>,
+) -> Element {
     let (g, it, r, sz) = (
         &d.0.graph,
         &d.0.scene.vis.items[i],
@@ -517,6 +596,10 @@ fn NodeBox(d: Shown, i: usize, sel: bool, lit: bool, hits: Hits, run: Option<Box
                         rx: "1.5",
                     }
                 }
+            }
+            // last, so it draws over the box's edge
+            if let Some(place) = queued {
+                QueuedBadge { x: w, y: 0.0, place }
             }
         }
     }

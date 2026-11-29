@@ -1502,10 +1502,11 @@ def c100_the_node_menu(page):
     seen["G1 menu"] = (menu_on(page, head), "menu-queue-top" in acts(), "menu-status" in acts())
     page.keyboard.press("Escape")
     menu_gone(page)
-    # a press outside the menu, even on another box, closes it and selects nothing
+    # a press outside the menu, even on another box, closes it and selects nothing: on W2's left end, clear of the
+    # menu opened beside L1 above it, which a queued box's badge (C138) moves a few pixels
     menu_on(page, node("L1 After the work"))
-    w2 = node("W2 Build on it").bounding_box()
-    page.mouse.click(w2["x"] + w2["width"] / 2, w2["y"] + w2["height"] / 2)
+    w2 = node("W2 Build on it").locator(".reef-box").bounding_box()
+    page.mouse.click(w2["x"] + 12, w2["y"] + w2["height"] / 2)
     menu_gone(page)
     page.wait_for_timeout(300)
     seen["pressed outside"] = page.locator(".reef-side").count()
@@ -4099,6 +4100,124 @@ def c132_a_nodes_needs_are_queued_with_it(page):
           seen)
 
 
+# a plan of three loose nodes and a group of two, for C138 to queue and badge
+BADGES = [
+    node_yaml("B1", "B1 First loose"),
+    node_yaml("B2", "B2 Second loose"),
+    node_yaml("B3", "B3 Third loose"),
+    """id: BG
+title: "BG The pair"
+description:
+  why: "The pair is loose."
+  what: "The pair is gathered."
+nodes:
+  - id: BG1
+    title: "BG1 One of the pair"
+    description:
+      why: "It is missing."
+      what: "It is there."
+  - id: BG2
+    title: "BG2 The other of the pair"
+    description:
+      why: "It is missing."
+      what: "It is there."
+""",
+]
+
+
+def queued_badges(page):
+    """Each queued node's badge on the plan's canvas, by the title of the box or frame it is on: whether it is on a box
+    or a frame, its number and its tooltip."""
+    return page.evaluate(
+        "(svg) => Object.fromEntries([...document.querySelectorAll(svg + ' .reef-queued')].map(badge => {"
+        " const on = badge.parentElement, frame = on.classList.contains('reef-group');"
+        " const label = frame ? on.querySelector('.reef-group-title').textContent.replace('\u25be', '').trim()"
+        " : on.querySelector('.reef-label').textContent;"
+        " return [label, [frame ? 'frame' : 'box', badge.querySelector('text').textContent,"
+        " badge.querySelector('title').textContent]]; }))", PLAN_SVG)
+
+
+def badges_become(page, places):
+    """Waits up to 10 s for the plan's badges to be the places given, by their boxes' titles, returning whether they
+    were."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if {label: number for label, (_, number, _) in queued_badges(page).items()} == places:
+            return True
+        page.wait_for_timeout(100)
+    return False
+
+
+def c138_a_queued_nodes_box_shows_its_place(page):
+    """C138: each queued node's box shows a badge with its place in the plan's queue and no other box does; queuing,
+    moving or taking off a node, from the panel, the node menu or `reef queue`, moves its badge with no reload; and a
+    group queued whole shows its badge on its box collapsed and on its frame's head open."""
+    reef("plan", "new", "badges")
+    for yaml in BADGES:
+        put("badges", yaml)
+    full = lambda node: f"check/badges/{node}"
+    titles = {"B1": "B1 First loose", "B2": "B2 Second loose", "B3": "B3 Third loose", "BG": "BG The pair"}
+    # the badges expected, by node, as their boxes' titles and numbers
+    places = lambda **nodes: {titles[node]: str(place) for node, place in nodes.items()}
+    box = lambda title: page.locator(PLAN_SVG + " .reef-node", has_text=title)
+    seen, waits = {}, {}
+    try:
+        page.goto(URL + "/plans/check/badges")
+        wait_drawn(page)
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        seen["none queued"] = queued_badges(page)
+        # B1 then B2 queued from the terminal
+        reef("queue", "add", full("B1"))
+        reef("queue", "add", full("B2"))
+        waits["terminal add"] = badges_become(page, places(B1=1, B2=2))
+        seen["queued"] = queued_badges(page)
+        # the panel's first entry moved down a place by its key
+        page.wait_for_selector(".reef-app-queue-entry")
+        page.locator(".reef-app-queue-entry").first.focus()
+        page.keyboard.press("ArrowDown")
+        waits["panel move"] = badges_become(page, places(B2=1, B1=2))
+        # B3 queued first from its menu
+        menu_on(page, box("B3 Third loose"))
+        page.click(".reef-app-menu [data-act=menu-queue-top]")
+        menu_gone(page)
+        waits["menu first"] = badges_become(page, places(B3=1, B2=2, B1=3))
+        # B1 taken off from its menu, then B2 from the terminal
+        menu_on(page, box("B1 First loose"))
+        page.click(".reef-app-menu [data-act=menu-unqueue]")
+        menu_gone(page)
+        waits["menu off"] = badges_become(page, places(B3=1, B2=2))
+        reef("queue", "rm", full("B2"))
+        waits["terminal off"] = badges_become(page, places(B3=1))
+        # the group queued whole from the terminal is badged on its box while collapsed
+        reef("queue", "add", full("BG"))
+        waits["group collapsed"] = badges_become(page, places(B3=1, BG=2))
+        seen["group collapsed"] = queued_badges(page)
+        # and on its frame's head once open, and neither of its members is
+        page.click("button[data-act=expand]")
+        page.wait_for_timeout(300)
+        waits["group open"] = badges_become(page, places(B3=1, BG=2))
+        seen["group open"] = queued_badges(page)
+        page.screenshot(path=str(SHOTS / "reef-app-queue-badges.png"))
+        seen["kept"] = page.evaluate("() => window.__kept")
+        seen["waits"] = waits
+        check("C138 a queued node's box shows its place in the queue, and follows it from the panel, menu and terminal",
+              seen["none queued"] == {}
+              and seen["queued"] == {"B1 First loose": ["box", "1", "1st in the plan's queue"],
+                                     "B2 Second loose": ["box", "2", "2nd in the plan's queue"]}
+              and seen["group collapsed"].get("BG The pair") == ["box", "2", "2nd in the plan's queue"]
+              and seen["group open"].get("BG The pair") == ["frame", "2", "2nd in the plan's queue"]
+              and seen["kept"] == "same page" and all(waits.values()),
+              seen)
+    finally:
+        # its entries taken off again, so no later check sees them, past any not queued
+        def unqueue():
+            listed = reef("queue", "ls", "--all").split()
+            held = [full(node) for node in titles if full(node) in listed]
+            if held:
+                reef("queue", "rm", *held)
+        quietly(unqueue)
+
+
 def c87_http_lands_on_https(page):
     """C87: a server that names no certificate serves reef's own, made under its `certs`, over HTTPS and HTTP/2, and
     a page asked for over http:// lands there, its path kept."""
@@ -4968,6 +5087,7 @@ def main():
                 c108_the_timeline_and_criteria_show_finished_runs,
                 c131_a_group_is_queued_as_its_members,
                 c132_a_nodes_needs_are_queued_with_it,
+                c138_a_queued_nodes_box_shows_its_place,
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,

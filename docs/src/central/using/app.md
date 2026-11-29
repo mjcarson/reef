@@ -74,6 +74,12 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   its tabs, and **Copy id** copies its id. Escape, or a click anywhere outside it, closes the
   menu.
 
+  Each queued node's box carries a badge at its top right with its place in the plan's queue,
+  as the queue beside it numbers it; hover for it in words. A group queued whole carries it on
+  its box, or on its frame's head while it is open, and a group queued as its members badges
+  each of them. The badges move as the queue does, from the panel, a menu or `reef queue`,
+  with no reload.
+
   The button beside the panel's × detaches it, to float over the page where it was, and the
   graph takes the width it freed. Drag its head to move it, and an edge or a corner to resize
   it, no smaller than 240 by 160 pixels and inside the window. The same button docks it again,

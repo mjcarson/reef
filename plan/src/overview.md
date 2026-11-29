@@ -558,6 +558,7 @@ nodes:
       test: 'by hand: two ubuntu:26.04 LXD containers; reefadm --host deploy then upgrade of c1 to a later temp commit; c2''s curl-fetched reef updated itself on its next whoami (update.log), a copy with update = false, an unstamped build and c1''s previous release''s reef stayed put (sha256 unchanged), and a reef mcp running across a swap answered and spawned its updater from the stripped path under strace'
 - id: C138
   title: C138 A queued node's badge on the canvas
+  status: done
   needs:
   - C25
   - C55
@@ -568,21 +569,33 @@ nodes:
     what: Each queued node's box on the app's canvas carries a badge with its place in the queue, and the badges follow the queue as it changes.
     details: |
       The badge sits at the box's top right corner, across from the done tick, and shows the
-      entry's place in the project's queue (`1`, `2`, ...). Its tooltip says the same in words.
-      A group queued whole (C22) shows the badge on its box when collapsed, and on its frame's
-      head when open. A group queued as its members (C131) gives each member its own badge.
+      entry's place in the plan's queue as the panel beside the canvas numbers it (`1`, `2`, ...),
+      since the plan's page lists the plan's own queue (C96). Its tooltip says the same in words
+      ("2nd in the plan's queue"). A group queued whole (C22) shows the badge on its box when
+      collapsed, and on its frame's head when open. A group queued as its members (C131) gives
+      each member its own badge.
 
-      The canvas reads the queue from the context the plan's page already provides to the panel,
-      so the badges redraw on the same `queue-changed` the panel follows, with no stream of their
-      own. A press on the badge lands on its box, as any press on the box does.
+      `use_queue` shares `QueuePlaces`, a memo of each of the plan's queued nodes' place by id
+      over the listing the panel draws, beside the `Queue` it already provides, so the badges
+      redraw on the same `queue-changed` the panel follows, with no stream of their own. A press
+      on a box's badge lands on its box, as any press on the box does, and a press on a frame's
+      badge, drawn outside its head, selects the group rather than collapsing it.
 
       Only the app draws it. mdbook's static viewer has no queue, so reef-view draws no badge, and
       `tests/diagram.rs` compares the boxes leaving it out.
   acceptance:
   - unit: Each node's place in the queue is found from the queue's entries, a group queued whole marking the group itself
+    status: met
+    test: central/reef-app/src/queue.rs::tests::a_queued_nodes_place_is_found_from_the_entries
   - feature: A queued node's box shows a badge with its place in the queue, and a node not queued shows none
+    status: met
+    test: central/reef-app/check.py
   - feature: Queuing, moving or taking off a node, from the panel, the node menu or `reef queue`, moves its badge without a reload
+    status: met
+    test: central/reef-app/check.py
   - feature: A group queued whole shows its badge on its box when collapsed and on its frame's head when open
+    status: met
+    test: central/reef-app/check.py
 - id: C139
   title: C139 Done entries hidden from the queue, states as badges
   needs:
