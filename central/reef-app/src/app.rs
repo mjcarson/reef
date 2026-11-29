@@ -381,6 +381,23 @@ button.reef-app-run-pick:hover { border-color: var(--links); }
 .reef-app-side-panes .reef-app-mode-pick { font-size: 0.8rem; }
 .reef-app-docs-main { position: absolute; inset: 0; display: flex; background: var(--bg); color: var(--fg); }
 .reef-has-side .reef-app-docs-main { right: var(--reef-side-w); }
+.reef-app-activity-main { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); color: var(--fg); }
+.reef-has-side .reef-app-activity-main { right: var(--reef-side-w); }
+.reef-app-activity { max-width: 750px; margin: 0 auto; padding: 1rem 1.25rem 2rem; box-sizing: border-box; line-height: 1.45; }
+.reef-app-activity-title { margin: 0 0 0.5rem; font-size: 1.25rem; }
+.reef-app-writes { list-style: none; margin: 0; padding: 0; }
+.reef-app-write { padding: 0.5rem 0; border-bottom: 1px dashed var(--line); }
+.reef-app-write:last-child { border-bottom: none; }
+.reef-app-write-head { font-size: 0.78rem; color: var(--muted); }
+.reef-app-write-subjects { list-style: none; margin: 0.2rem 0 0; padding: 0; display: grid; gap: 0.15rem; }
+.reef-app-write-node, .reef-app-write-page { font-size: 0.9rem; overflow-wrap: anywhere; }
+button.reef-app-write-id, button.reef-app-write-path { padding: 0; border: none; background: none; color: var(--links); font: inherit; cursor: pointer; }
+button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decoration: underline; }
+.reef-app-write-id.gone, .reef-app-write-path.gone { color: var(--muted); }
+.reef-app-write-path, .reef-app-write-version { font-family: monospace; }
+.reef-app-write-version { font-size: 0.8rem; color: var(--muted); }
+.reef-app-write-title { color: var(--fg); }
+.reef-app-write-what { color: var(--muted); }
 .reef-side.reef-app-side-docs { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
 .reef-app-side-head { flex: none; display: flex; align-items: flex-start; gap: 0.5rem; }
 .reef-app-side-head .reef-close { position: static; float: none; margin-left: auto; }

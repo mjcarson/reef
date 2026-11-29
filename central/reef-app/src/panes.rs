@@ -1,10 +1,11 @@
 //! The plan page's panes, either of which shows the plan's docs (C124)
 //!
-//! The main area shows the plan's graph or its docs, and the sidebar a node's tabs or the docs,
-//! with or without a node selected. The browser keeps each pane's choice and the chapter it has
-//! open per plan, so a reload, or the plan opened again, shows them as they were. Both docs panes
-//! are drawn inside the plan's canvas, so the sidebar sits beside either main pane, and the
-//! graph's camera, open groups and selection stand while the docs show in its place.
+//! The main area shows the plan's graph, its docs or its timeline (C141), and the sidebar a
+//! node's tabs or the docs, with or without a node selected. The browser keeps each pane's
+//! choice and the chapter it has open per plan, so a reload, or the plan opened again, shows them
+//! as they were. Both docs panes, and the timeline, are drawn inside the plan's canvas, so the
+//! sidebar sits beside any main pane, and the graph's camera, open groups and selection stand
+//! while the docs or the timeline show in its place.
 
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ pub enum Main {
     Graph,
     /// The plan's docs
     Docs,
+    /// The plan's timeline: its writes, newest first (C141)
+    Timeline,
 }
 
 /// What the sidebar shows
@@ -91,6 +94,7 @@ impl Kept {
     /// assert_eq!(Kept::from_stored("not what was kept"), Kept::default());
     /// assert_eq!(Kept::from_stored(r#"{"main":"elsewhere"}"#).main, Main::Graph);
     /// assert_eq!(Kept::from_stored(r#"{"side":"docs"}"#).side, Side::Docs);
+    /// assert_eq!(Kept::from_stored(r#"{"main":"timeline"}"#).main, Main::Timeline);
     /// ```
     pub fn from_stored(stored: &str) -> Kept {
         serde_json::from_str(stored).unwrap_or_default()
@@ -174,7 +178,7 @@ impl Panes {
         self.kept.set(kept);
     }
 
-    /// Shows the graph or the docs in the main area
+    /// Shows the graph, the docs or the timeline in the main area
     ///
     /// # Arguments
     ///
@@ -245,8 +249,8 @@ pub fn use_panes(
     Panes { name, kept }
 }
 
-/// The plan bar's switches: the graph or the docs in the main area, and the docs in the sidebar
-/// or not
+/// The plan bar's switches: the graph, the docs or the timeline in the main area, and the docs in
+/// the sidebar or not
 ///
 /// # Arguments
 ///
@@ -276,6 +280,14 @@ pub fn PaneSwitch(panes: Panes) -> Element {
                 title: "Show the plan's docs in place of its graph",
                 onclick: move |_| panes.set_main(Main::Docs),
                 "Docs"
+            }
+            button {
+                class: "reef-app-mode-pick",
+                "data-pane": "timeline",
+                "aria-pressed": "{main == Main::Timeline}",
+                title: "Show the plan's changes, newest first, in place of its graph",
+                onclick: move |_| panes.set_main(Main::Timeline),
+                "Timeline"
             }
         }
         div { class: "reef-app-mode reef-app-panes",

@@ -5,8 +5,8 @@
 
 use dioxus::prelude::*;
 use reef_api::{
-    Branched, Commented, Decision, FileDiff, HISTORY_MAX, HistoryPage, Loop, Marked, Me,
-    PasswordChange, PasswordChanged, PlanInfo, PlanSummary, Preferences, Project, QueueEdit,
+    ActivityPage, Branched, Commented, Decision, FileDiff, HISTORY_MAX, HistoryPage, Loop, Marked,
+    Me, PasswordChange, PasswordChanged, PlanInfo, PlanSummary, Preferences, Project, QueueEdit,
     QueueListing, Queued, Review, ReviewState, Reviewed, Revision, Session, SessionAct,
     SessionActed, SetPreference, SignedOut, Target, TestResult, TestRun, Thread, ThreadState,
     TokenInfo, Transcript, User, UserRemoved,
@@ -630,6 +630,76 @@ async fn history_pages(node: &reef_model::NodeName, count: usize) -> anyhow::Res
             .node_history(node, &HistoryQuery::older(older))
             .await?;
         page.edits.extend(next.edits);
+        page.older = next.older;
+    }
+    Ok(page)
+}
+
+/// A plan's writes, newest first, each with what it changed of each node and page, and the
+/// server's clock as it read them (C141)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanActivity {
+    /// The writes read, newest first, and the cursor onto the older ones if any are kept
+    pub page: ActivityPage,
+    /// When the server began reading them, in milliseconds since the epoch, which the
+    /// timeline's relative times count from
+    pub now: u64,
+}
+
+/// A plan's timeline: its writes, newest first, each with when, who and what it changed of each
+/// node and page, as many pages as hold a number of writes, with the cursor onto the older ones
+/// if any are kept (C141)
+///
+/// Each read starts from the newest, so a read again after a write shows what was shown before
+/// and the write too, with nothing between them left out.
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `count` - How many writes to read, a page at the least and [`HISTORY_SHOWN_MAX`] at most
+#[get("/app/activity?project&plan&count")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::plan_activity", skip_all, err(Debug))
+)]
+pub async fn plan_activity(
+    project: String,
+    plan: String,
+    count: usize,
+) -> Result<PlanActivity, ServerFnError> {
+    // the clock as the read begins, so a write before it is in what is read
+    let now = now_ms();
+    // a name that breaks the naming rule is refused before the store is read
+    let plan = plan_name(project, plan)?;
+    let page = activity_pages(&plan, count).await.map_err(failed)?;
+    Ok(PlanActivity { page, now })
+}
+
+/// Reads a plan's activity from its newest write, a page at a time, until it holds a number of
+/// writes or none is left
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+/// * `count` - How many writes to read, a page at the least and [`HISTORY_SHOWN_MAX`] at most
+#[cfg(feature = "server")]
+#[tracing::instrument(name = "calls::activity_pages", skip_all, err(Debug))]
+async fn activity_pages(plan: &PlanName, count: usize) -> anyhow::Result<ActivityPage> {
+    let service = crate::server::service();
+    // a page at the least, and never more than the most the app reads
+    let count = count.clamp(HISTORY_MAX, HISTORY_SHOWN_MAX);
+    let mut page = service
+        .plan_activity(plan, &HistoryQuery::default())
+        .await?;
+    // then each older page in turn, until it holds as many as asked or none is left
+    while page.writes.len() < count
+        && let Some(older) = page.older.take()
+    {
+        let next = service
+            .plan_activity(plan, &HistoryQuery::older(older))
+            .await?;
+        page.writes.extend(next.writes);
         page.older = next.older;
     }
     Ok(page)

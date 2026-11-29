@@ -2757,6 +2757,219 @@ def c124_the_panes_are_kept_across_reloads(page):
           {"graphed": graphed, "left": left})
 
 
+# the C141 checks' plan, made once: two nodes put, one set done, then a page put, each a write of its own
+CHANGELOG = {}
+# each write the plan's timeline shows, newest first: when, relative and exact, who, its tag, and each node and page
+TIMELINE_WRITES = """() => [...document.querySelectorAll('.reef-app-activity-main .reef-app-write')].map(w => {
+    const text = (el) => el ? el.textContent.trim() : null;
+    const when = w.querySelector('.reef-app-write-when');
+    return {
+        at: Number(w.dataset.at),
+        when: text(when),
+        exact: when ? when.title : null,
+        who: text(w.querySelector('.reef-app-author')),
+        whole: !!w.querySelector('.reef-app-whole-plan'),
+        nodes: [...w.querySelectorAll('.reef-app-write-node')].map(n => ({
+            id: n.dataset.node,
+            opens: n.querySelector('.reef-app-write-id')?.tagName === 'BUTTON',
+            version: text(n.querySelector('.reef-app-write-version')),
+            title: text(n.querySelector('.reef-app-write-title')),
+            done: !!n.querySelector('.reef-badge.s-done'),
+            what: text(n.querySelector('.reef-app-write-what')),
+        })),
+        pages: [...w.querySelectorAll('.reef-app-write-page')].map(p => ({
+            path: p.dataset.page,
+            what: text(p.querySelector('.reef-app-write-what')),
+        })),
+    };
+})"""
+
+
+def changelog_plan():
+    """The C141 checks' plan, `changelog`, made once: L1 and L2 put, L1 set done, then a page put, from the CLI."""
+    if CHANGELOG:
+        return
+    reef("plan", "new", "changelog")
+    put("changelog", node_yaml("L1", "L1 The first change"))
+    put("changelog", node_yaml("L2", "L2 The second change"))
+    reef("status", "L1", "done", "--plan", "changelog")
+    source = WORK / "changelog-log.md"
+    source.write_text("# The log\n\nWhat changed, and when.\n")
+    reef("page", "put", "notes/log.md", str(source), "--plan", "changelog")
+    CHANGELOG["made"] = True
+
+
+def timeline_writes(page):
+    """Each write the plan's timeline shows, newest first."""
+    return page.evaluate(TIMELINE_WRITES)
+
+
+def wait_writes(page, count, timeout=10000):
+    """Waits for the plan's timeline to show a number of writes."""
+    try:
+        page.wait_for_function(
+            "(n) => document.querySelectorAll('.reef-app-activity-main .reef-app-write').length === n",
+            arg=count, timeout=timeout)
+    except Exception:
+        pass
+
+
+def open_timeline(page, plan):
+    """Opens a plan of the check's project and shows its timeline, whatever its main area was kept showing."""
+    page.goto(URL + f"/plans/check/{plan}")
+    # the page live: its graph drawn, or its timeline as the browser kept it
+    page.wait_for_selector(f".reef-app-activity-main .reef-app-write, {PLAN_SVG} .reef-node", timeout=20000)
+    page.click(".reef-app-bar [data-pane=timeline]")
+    page.wait_for_selector(".reef-app-activity-main .reef-app-write", timeout=10000)
+
+
+def c141_the_timeline_shows_the_plans_writes(page):
+    """C141: the plan bar's Timeline switch shows the plan's writes newest first, each with when, who and what it
+    changed of each node and page, a node taken to done badged, and is kept across a reload."""
+    changelog_plan()
+    page.goto(URL + "/plans/check/changelog")
+    wait_plan_drawn(page)
+    # Timeline shows the plan's four writes in the graph's place
+    page.click(".reef-app-bar [data-pane=timeline]")
+    wait_writes(page, 4)
+    shown = timeline_writes(page)
+    pressed = page.get_attribute(".reef-app-bar [data-pane=timeline]", "aria-pressed")
+    graph = page.locator(PLAN_SVG).count()
+    page.screenshot(path=str(SHOTS / "reef-app-plan-timeline.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(SHOTS / "reef-app-plan-timeline-dark.png"))
+    page.emulate_media(color_scheme="light")
+    # a reload opens the plan on its timeline again
+    page.reload()
+    wait_writes(page, 4)
+    reloaded = timeline_writes(page)
+    pressed_again = page.get_attribute(".reef-app-bar [data-pane=timeline]", "aria-pressed")
+    # newest first: the page put, L1 set done, then L2's and L1's additions, each by the check's user
+    told = [([(n["id"], n["what"], n["done"]) for n in w["nodes"]], [p["path"] for p in w["pages"]]) for w in shown]
+    first = shown[1]["nodes"][0] if len(shown) > 1 and shown[1]["nodes"] else {}
+    check("C141 the Timeline switch shows the plan's writes newest first, each with when, who and what it changed",
+          len(shown) == 4 and pressed == "true" and graph == 0
+          and told[0] == ([], ["notes/log.md"])
+          and told[1][0][0][0] == "L1" and told[1][0][0][1].endswith("→ done") and told[1][0][0][2]
+          and told[2] == ([("L2", "added", False)], []) and told[3] == ([("L1", "added", False)], [])
+          and first.get("title") == "L1 The first change" and first.get("opens") and first.get("version") == "v2"
+          and all(w["who"] == ADMIN and not w["whole"] for w in shown)
+          and all(w["when"] == "just now" or w["when"].endswith(" ago") for w in shown)
+          and all((w["exact"] or "").endswith(" UTC") for w in shown)
+          and all(a["at"] >= b["at"] for a, b in zip(shown, shown[1:])),
+          {"pressed": pressed, "graph": graph, "told": told, "first": first,
+           "when": [(w["when"], w["exact"], w["who"]) for w in shown]})
+    check("C141 the timeline is kept across a reload",
+          pressed_again == "true" and [w["at"] for w in reloaded] == [w["at"] for w in shown],
+          {"pressed": pressed_again, "ats": [w["at"] for w in reloaded]})
+
+
+def c141_a_write_from_the_terminal_shows_live(page):
+    """C141: a node changed from the terminal shows at the top of an open timeline, with no reload."""
+    changelog_plan()
+    open_timeline(page, "changelog")
+    before = timeline_writes(page)
+    page.evaluate("() => { window.__kept = 'same page'; }")
+    # L2 set in progress from the CLI lands on top, the writes before it still shown beneath
+    reef("status", "L2", "in-progress", "--plan", "changelog")
+    wait_writes(page, len(before) + 1)
+    after = timeline_writes(page)
+    top = after[0]["nodes"][0] if after and after[0]["nodes"] else {}
+    page.screenshot(path=str(SHOTS / "reef-app-plan-timeline-live.png"))
+    check("C141 a node changed from the terminal shows at the top of the open timeline without a reload",
+          len(after) == len(before) + 1 and top.get("id") == "L2" and "→ in-progress" in (top.get("what") or "")
+          and after[0]["who"] == ADMIN and [w["at"] for w in after[1:]] == [w["at"] for w in before]
+          and page.evaluate("() => window.__kept") == "same page",
+          {"before": len(before), "after": len(after), "top": top})
+
+
+def c141_a_node_id_selects_it_on_the_graph(page):
+    """C141: a node's id on the timeline selects it on the graph with its sidebar open, the timeline staying, and a
+    page's path opens it in the sidebar's docs beside the timeline."""
+    changelog_plan()
+    open_timeline(page, "changelog")
+    count = len(timeline_writes(page))
+    # L1's id, on the write that set it done, opens its tabs in the sidebar beside the timeline
+    page.locator(".reef-app-activity-main .reef-app-write-node[data-node=L1] button.reef-app-write-id").first.click()
+    try:
+        page.wait_for_function("() => document.querySelector('.reef-side .reef-id')?.textContent === 'L1'",
+                               timeout=5000)
+    except Exception:
+        pass
+    beside = {"node": page.evaluate("() => document.querySelector('.reef-side .reef-id')?.textContent ?? null"),
+              "writes": len(timeline_writes(page)),
+              "pressed": page.get_attribute(".reef-app-bar [data-pane=timeline]", "aria-pressed")}
+    page.screenshot(path=str(SHOTS / "reef-app-plan-timeline-node.png"))
+    # and the graph, brought back, shows it selected
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_plan_drawn(page)
+    page.wait_for_timeout(300)
+    graphed = plan_state(page)
+    # back on the timeline, a page's path opens it in the sidebar's docs, the timeline staying
+    page.click(".reef-app-bar [data-pane=timeline]")
+    page.wait_for_selector(".reef-app-activity-main .reef-app-write", timeout=10000)
+    page.locator(".reef-app-activity-main .reef-app-write-page[data-page='notes/log.md'] button.reef-app-write-path"
+                 ).first.click()
+    wait_pane_heading(page, "side", "The log")
+    docs = {"side": pane_heading(page, "side"), "writes": len(timeline_writes(page))}
+    # the sidebar closed, for the checks after
+    page.click(".reef-side .reef-close")
+    check("C141 a node's id on the timeline opens its sidebar, the timeline staying",
+          beside["node"] == "L1" and beside["writes"] == count and beside["pressed"] == "true", beside)
+    check("C141 the node a timeline's id opened is selected on the graph",
+          graphed["node"] == "L1" and "L1" in (graphed["selected"] or ""),
+          {"node": graphed["node"], "selected": graphed["selected"]})
+    check("C141 a page's path on the timeline opens it in the sidebar's docs beside it",
+          docs["side"] == "The log" and docs["writes"] == count, docs)
+
+
+def c141_older_changes_page_back(page):
+    """C141: the timeline shows the plan's newest 200 writes, and Older changes the 200 before them, with no gap or
+    repeat, a new write still landing on top."""
+    reef("plan", "new", "longlog")
+    put("longlog", node_yaml("W1", "W1 Written often"))
+    nodes = "/api/v1/projects/check/plans/longlog/nodes"
+    _, node = api("GET", f"{nodes}/W1")
+
+    def edit(n, read):
+        """Puts W1 with another body over the version read, through the JSON API."""
+        body = {"node": {"spec": node["spec"], "body": f"# W1\n\nEdit {n}.\n", "order": node["order"]},
+                "read": read}
+        status, answer = api("POST", nodes, {"puts": [body]})
+        if status != 200:
+            raise RuntimeError(f"edit {n} of W1: {status} {answer}")
+
+    def versions():
+        """The version each write the timeline shows left W1 at, newest first."""
+        return [w["nodes"][0]["version"] if w["nodes"] else None for w in timeline_writes(page)]
+
+    # 204 edits of its body, so its plan holds 205 writes
+    for n in range(204):
+        edit(n, node["version"] + n)
+    open_timeline(page, "longlog")
+    page.wait_for_selector(".reef-app-activity-older", timeout=10000)
+    page.evaluate("() => { window.__kept = 'same page'; }")
+    first = versions()
+    # the older five, on asking, W1's addition last and no more to ask for
+    page.click(".reef-app-activity-older")
+    wait_writes(page, 205)
+    older = versions()
+    more = page.locator(".reef-app-activity-older").count()
+    oldest = timeline_writes(page)[-1]["nodes"][0]["what"]
+    # a new edit lands on top, above the older ones still shown
+    edit(204, node["version"] + 204)
+    wait_writes(page, 206)
+    after = versions()
+    page.screenshot(path=str(SHOTS / "reef-app-plan-timeline-older.png"))
+    expected = [f"v{v}" for v in range(node["version"] + 204, node["version"] - 1, -1)]
+    check("C141 Older changes reads the 200 writes before, with no gap or repeat",
+          len(first) == 200 and older[:200] == first and older == expected and more == 0 and oldest == "added"
+          and after[0] == f"v{node['version'] + 205}" and after[1:] == older
+          and page.evaluate("() => window.__kept") == "same page",
+          {"first": (len(first), first[:2], first[-2:]), "on asking": (len(older), older[-2:]), "older button": more,
+           "oldest": oldest, "after an edit": (len(after), after[:2])})
+
+
 # the C125 checks' plan, made once, the floating panel, its head, and the key the browser keeps it under
 FLOATS_MADE = []
 FLOAT = ".reef-float"
@@ -5073,6 +5286,10 @@ def main():
                 c124_the_sidebar_shows_the_docs,
                 c124_a_node_link_opens_it_in_the_sidebar,
                 c124_the_panes_are_kept_across_reloads,
+                c141_the_timeline_shows_the_plans_writes,
+                c141_a_write_from_the_terminal_shows_live,
+                c141_a_node_id_selects_it_on_the_graph,
+                c141_older_changes_page_back,
                 c125_detach_floats_where_it_was,
                 c125_the_panel_moves_and_resizes,
                 c125_dock_and_drop_dock,

@@ -104,6 +104,16 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   names. On the docs' own page the browser's back button goes back, and a link naming a node
   opens the plan's page with that node shown. A page edited, or a fetch that moves the plan's
   branch, shows with no reload. **Graph** there goes back to the plan's graph.
+- **A plan's timeline**: **Timeline** in the plan's bar shows every write to the plan in the
+  graph's place, newest first, as `reef plan log` prints them. Each says when, with the exact
+  time on hover, who made it, and whether it wrote the whole plan at once, as an import does,
+  then each node it changed, with its id, the version it left, its title and what it changed,
+  a **done** badge where it took the node to done, and each page it edited. A node's id opens
+  it in the sidebar, selected on the graph for when you go back to it, and a page's path opens
+  it in the sidebar's docs, the timeline staying beside them. A node the plan no longer has is
+  named by its id alone. It shows the newest 200 writes, and **Older changes** shows 200 more.
+  A write from anywhere, the terminal, Claude or another tab, shows at the top with no reload,
+  and the browser keeps the plan on its timeline over a reload.
 - **The sessions panel**, from the bar, shows each session attached to central reef, live:
   - the headless sessions `reef loop run` started, whose loops it starts, pauses and stops and
     whose questions and plans it answers;

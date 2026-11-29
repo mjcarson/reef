@@ -705,6 +705,58 @@ fn a_nodes_timeline_is_served() -> anyhow::Result<()> {
     })
 }
 
+/// A plan's timeline is read from its newest write, as many pages as asked, so a read of more
+/// holds a read of fewer's writes first, with no gap or repeat between them (C141)
+#[test]
+fn a_plans_activity_is_read_from_the_newest() -> anyhow::Result<()> {
+    use reef_api::{Edited, HISTORY_MAX};
+    use reef_app::calls::plan_activity;
+    let fx = fx();
+    fx.runtime.block_on(async {
+        // A1 put, then its status set 204 times through the CLI, which makes 205 writes
+        let repo = fx.project("activity", &["central"]).await?;
+        let total = HISTORY_MAX + 5;
+        for n in 1..total {
+            let status = if n % 2 == 1 { "in-progress" } else { "todo" };
+            fx.reef(&repo, &["status", "A1", status]).await?;
+        }
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        // a read of 200 holds the newest 200, by the suite's user, with older ones kept
+        let first = plan_activity("activity".into(), "central".into(), HISTORY_MAX)
+            .await
+            .map_err(failed)?;
+        assert_eq!(first.page.writes.len(), HISTORY_MAX);
+        assert!(first.page.older.is_some());
+        assert!(first.now >= first.page.writes[0].at);
+        assert_eq!(first.page.writes[0].author.user.as_deref(), Some(TESTER));
+        // a read of more holds them all, the newest 200 as the first read had them
+        let all = plan_activity("activity".into(), "central".into(), 2 * HISTORY_MAX)
+            .await
+            .map_err(failed)?;
+        assert_eq!(all.page.writes.len(), total);
+        assert!(all.page.older.is_none());
+        assert_eq!(all.page.writes[..HISTORY_MAX], first.page.writes[..]);
+        assert!(
+            all.page
+                .writes
+                .windows(2)
+                .all(|pair| pair[0].at >= pair[1].at)
+        );
+        // each leaves A1 at the version before the one above it, so none is missed or repeated,
+        // and the oldest is its addition
+        let versions: Vec<Option<u64>> = all
+            .page
+            .writes
+            .iter()
+            .map(|wrote| wrote.nodes[0].version)
+            .collect();
+        let expected: Vec<Option<u64>> = (1..=total as u64).rev().map(Some).collect();
+        assert_eq!(versions, expected);
+        assert_eq!(all.page.writes[total - 1].nodes[0].edits, [Edited::Added]);
+        anyhow::Ok(())
+    })
+}
+
 /// Comments are kept and read through the app's server functions: a thread on the node and one
 /// on a line of its revision, a reply, and a mark over the version read, a stale one refused;
 /// then a review started, its comments read back pending and unmarkable, and submitted at once

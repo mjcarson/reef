@@ -19,6 +19,7 @@ pub use float::DockToggle;
 pub use menu::Menu;
 pub use toolbar::Chip;
 
+use crate::activity::MainTimeline;
 use crate::panes::{DocsSide, Main, MainDocs, Panes, Side};
 use crate::side::{DiffMode, Sidebar, Tab};
 use dioxus::prelude::*;
@@ -1027,8 +1028,8 @@ fn keyed(view: View, event: KeyboardEvent) {
     }
 }
 
-/// The stage: the diagram, or the plan's docs in its place, the sidebar, docked with its edge or
-/// floating, where a floating one docks, the legend and the scroll hint
+/// The stage: the diagram, or the plan's docs or timeline in its place, the sidebar, docked with
+/// its edge or floating, where a floating one docks, the legend and the scroll hint
 ///
 /// # Arguments
 ///
@@ -1039,9 +1040,12 @@ fn keyed(view: View, event: KeyboardEvent) {
 fn Stage(changes: ReadSignal<u64>, project: String, plan: String) -> Element {
     let view = use_context::<View>();
     let style = view.side_style();
-    // the diagram, or the docs in its place
+    // the diagram, or the docs or the timeline in its place
     let board = view.board_shown();
     let main = match (board, view.panes) {
+        (false, Some(panes)) if panes.main() == Main::Timeline => rsx! {
+            MainTimeline { panes, project: project.clone(), plan: plan.clone(), changes }
+        },
         (false, Some(panes)) => rsx! {
             MainDocs { panes, project: project.clone(), plan: plan.clone(), changes }
         },

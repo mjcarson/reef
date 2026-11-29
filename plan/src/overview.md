@@ -661,31 +661,42 @@ nodes:
       test: central/reef-service/tests/cli.rs::a_plans_log_pages_back
   - id: C141
     title: C141 A plan's timeline in the app
+    status: done
     needs:
     - C140
     - C124
     docs:
-    - design/app.md#the-timeline-tab
+    - design/app.md#a-plans-timeline
     description:
       why: The app has no view of a plan's changes together, so what moved in a plan today, and who moved it, means opening each node's History tab.
       what: The plan page's main area can show a timeline of the plan's writes beside Graph and Docs, newest first, each naming who changed which nodes and how, and it updates as the plan changes.
       details: |
         A third switch, Timeline, in the plan bar beside Graph and Docs (`Main::Timeline` in
-        `central/reef-app/src/panes.rs`), kept per plan as the other panes' choices are.
+        `central/reef-app/src/panes.rs`), kept per plan as the other panes' choices are, drawn by
+        `MainTimeline` (`central/reef-app/src/activity.rs`) over `calls::plan_activity`.
 
         A line per write: when, relative and exact on hover as the explorer's times are, who, an
-        import's tag, then each node it changed, its id, title and what changed, and each page it
-        edited. A node it took to done carries the done badge. A node's id selects it on the graph
-        with its sidebar open, as a `node:` link from the docs does, and a page opens in the docs.
+        import's tag, then each node it changed, its id, the version it left, its title and what
+        changed, and each page it edited. A node it took to done carries the done badge. A node's
+        id selects it on the graph with its sidebar open, as a `node:` link from the docs does, and
+        a page opens in the sidebar's docs, beside the timeline.
 
         200 at a time, "Older changes" reading 200 more, from the newest each time as History
         does, so a change while older ones are shown leaves no gap. Read again on each change to
         the plan.
     acceptance:
     - feature: The plan bar's Timeline switch shows the plan's writes newest first, each with when, who and what it changed of each node, and is kept across a reload
+      status: met
+      test: central/reef-app/check.py::c141_the_timeline_shows_the_plans_writes
     - feature: A node changed from the terminal shows at the top of an open timeline without a reload
+      status: met
+      test: central/reef-app/check.py::c141_a_write_from_the_terminal_shows_live
     - feature: A node's id on the timeline selects it on the graph with its sidebar open
+      status: met
+      test: central/reef-app/check.py::c141_a_node_id_selects_it_on_the_graph
     - feature: Older changes reads the 200 writes before, with no gap or repeat
+      status: met
+      test: central/reef-app/check.py::c141_older_changes_page_back
   - id: C142
     title: C142 The activity calendar
     needs:

@@ -69,6 +69,17 @@ the pages and the JSON API alike.
   a `.reef`. Keys pressed in the docs' text, or while the docs fill the main area, are the
   page's, but Escape. **Graph** on the docs' own route keeps the main area's choice as the graph
   before it goes.
+- **A plan's timeline is a third main pane** (C141, `activity.rs`). `Main::Timeline` is kept in
+  `Kept` as the others are, and `Stage` draws `MainTimeline` in the diagram's place for it, so
+  everything that waits for the board while the docs show waits for it here too.
+  `calls::plan_activity` reads C140's `Service::plan_activity` from the newest write, page after
+  page until it holds the count asked for, as `node_history` reads a node's, and answers the
+  server's clock as the read began beside them. `Writes` counts relative times on from that
+  clock with the explorer's `use_clock`. The resource reads the plan's change count, which
+  counts page edits too, so any write reads it again, and the last read stands meanwhile.
+  Titles come from the view's graph, so a node it no longer has is a plain `code`, not a button.
+  A node's id calls `View::goto`, which only selects it while the board is hidden, and a page's
+  path opens the sidebar's docs at it (`Panes::open_side`, then `set_side(Side::Docs)`).
 - **The sidebar floats on a plan's page** (C125, `canvas/float.rs`). `View::floating` holds
   the panel's place and size in the window's pixels, `None` while it is docked, and only a canvas
   with `Panes` floats it (`View::floats`), so a fence's view keeps its sidebar docked. *Detach*

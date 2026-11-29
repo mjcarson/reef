@@ -610,6 +610,35 @@ plan names its docs, and reads them as a book beside the graph or in its place
 - **Followed live.** A page edit, or a fetch of the plan's branch, reads the chapter bar and the
   open chapter again.
 
+## A plan's timeline
+
+The app shows one node's edits at a time, in its History tab, so what changed across a plan
+today, and who changed it, means opening node after node. A plan's writes are kept plan-wide and
+read a page at a time ([A plan's activity](store.md#a-plans-activity)), and the plan's page
+shows them as a timeline in the graph's place ([C141](../overview.md)).
+
+### Design choices
+
+- **A third choice for the main area.** **Timeline** sits in the plan's bar beside **Graph** and
+  **Docs**, and is kept per plan as they are. It takes the diagram's place as the docs do, so
+  the camera, open groups and selection stand while it shows.
+- **A write a line, newest first,** as `reef plan log` prints them ([C140](../overview.md)): when,
+  relative and exact on hover as the explorer's times are, who, a whole plan's write tagged, then
+  each node it changed, with its id, the version it left it at, its title and what it changed,
+  and each page it edited. A node it took to done carries the done badge.
+- **Titles are the plan's own now,** from the graph drawn, so a node removed or moved since is
+  named by its id alone, with nothing to open.
+- **Its links open beside it.** A node's id selects the node with its sidebar open, as a
+  `node:` link in the docs does, and **Show in diagram** there brings the graph back. A page's
+  path opens it in the sidebar's docs, so the timeline stays as it was. A page the write removed
+  has nothing to open.
+- **200 at a time,** "Older changes" reading 200 more, from the newest each time as History does,
+  so a write while older ones are shown leaves no gap among them.
+- **Read again on each change to the plan,** to its nodes or its pages, so a write from the
+  terminal shows at the top while the timeline is open.
+- **The server's clock.** Each read answers the server's time as it began, and relative times
+  count on from it in the client, told again every 30 seconds, as the explorer's do.
+
 ## The floating sidebar
 
 The sidebar is fixed to the canvas's right edge at its full height: only its width changes, and

@@ -112,7 +112,7 @@ pub fn Explorer() -> Element {
 /// # Arguments
 ///
 /// * `start` - The server's time as it read the page, in milliseconds since the epoch
-fn use_clock(start: u64) -> ReadSignal<u64> {
+pub(crate) fn use_clock(start: u64) -> ReadSignal<u64> {
     // the time now, and the timer that tells it again, kept outside any signal so the page's
     // end can read it after its signals are gone
     let now = use_signal(|| start);
