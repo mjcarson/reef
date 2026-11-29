@@ -74,6 +74,7 @@ suite!(
     a_moved_node_takes_everything_with_it,
     a_subtree_moves_whole_and_groups_with_their_members,
     test_run_routes_answer_with_their_status,
+    a_runs_eta_comes_from_its_commands_last_run,
     test_runs_are_told_on_the_change_stream,
     plan_summaries_count_nodes_and_name_their_activity,
     a_plans_state_is_testing_sessions_or_no_sessions,

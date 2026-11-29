@@ -12,9 +12,14 @@
 //!   until its `running N tests` line where they couldn't, as doc tests can't.
 //! - **A listing leaves out each failure's output,** which reading the run gives, so a project's
 //!   runs read light.
+//! - **A running run says when it should end** ([`Eta`]), from the last finished run of the same
+//!   command: each binary still to run at its time there, and the running one at that time less
+//!   its time so far, or at its rate so far where that says longer. A binary that run lacks, or
+//!   a command with none, is estimated from the run's rate, and the estimate is marked rough.
 
 use crate::user::Author;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// How long a run can go without a report before it reads as gone, in milliseconds
@@ -141,6 +146,52 @@ impl Binary {
             _ => 0,
         }
     }
+
+    /// How long it ran, in milliseconds, once it is done: none for one that died or never ran,
+    /// whose time isn't whole
+    pub fn ran_ms(&self) -> Option<u64> {
+        match (self.state, self.started_ms, self.ended_ms) {
+            (BinaryState::Done, Some(started), Some(ended)) => Some(ended.saturating_sub(started)),
+            _ => None,
+        }
+    }
+
+    /// The package and target that name it across runs of a command
+    fn key(&self) -> (&str, &str) {
+        (self.package.as_str(), self.target.as_str())
+    }
+}
+
+/// When a run should end, as estimated while its tests run
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Eta {
+    /// When it should end, in milliseconds since the run started by its client's clock
+    pub ends_ms: u64,
+    /// Whether it is only rough: the command has no finished run to go by, or a binary with
+    /// tests left had no time in it, so a rate stood in
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rough: bool,
+}
+
+/// How long a run's tests have taken, which estimates the tests it has no time for
+#[derive(Debug, Clone, Copy)]
+struct Rate {
+    /// How long its binaries have run, in milliseconds
+    ms: u64,
+    /// How many tests ended in that time, never none
+    tests: u64,
+}
+
+impl Rate {
+    /// How long some tests should take at this rate, in milliseconds
+    ///
+    /// # Arguments
+    ///
+    /// * `tests` - How many tests
+    fn take(self, tests: u64) -> u64 {
+        // a rate is only made from tests that ended, so it never divides by none
+        self.ms.saturating_mul(tests) / self.tests
+    }
 }
 
 /// A test that failed, and what it said
@@ -193,6 +244,9 @@ pub struct TestRun {
     /// Who started it: the user its client's token signs in
     #[serde(default, skip_serializing_if = "Author::is_unknown")]
     pub started_by: Author,
+    /// When it should end, while its tests run, as of its client's last report
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eta: Option<Eta>,
 }
 
 impl TestRun {
@@ -203,11 +257,139 @@ impl TestRun {
     ///
     /// * `now` - The time, in milliseconds since the epoch
     pub fn at(mut self, now: u64) -> TestRun {
-        // a run that ended said so, and one unheard from is gone
+        // a run that ended said so, and one unheard from is gone, with no end to expect
         if !self.state.ended() && now.saturating_sub(self.seen_at) > RUN_GONE_AFTER_MS {
             self.state = RunState::Gone;
+            self.eta = None;
         }
         self
+    }
+
+    /// When the run should end, while its tests run: each binary still to run at its time in
+    /// the command's last finished run, and the running one at that time less its time so far,
+    /// or at its own rate so far where that says longer
+    ///
+    /// A binary with tests left and no time in that run takes a rate, this run's so far else
+    /// that run's, and makes the estimate rough, as having no run to go by does. A run that is
+    /// building, or has ended, has none, nor does one with no rate yet where it needs one.
+    ///
+    /// # Arguments
+    ///
+    /// * `last` - The last finished run of the same command, if one is held
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::{Binary, BinaryState, Eta, RunState, TestRun};
+    ///
+    /// let unit = Binary {
+    ///     package: "reef".to_string(),
+    ///     target: "unittests src/lib.rs".to_string(),
+    ///     total: 4,
+    ///     guessed: false,
+    ///     passed: 1,
+    ///     failed: 0,
+    ///     ignored: 0,
+    ///     state: BinaryState::Running,
+    ///     started_ms: Some(0),
+    ///     ended_ms: None,
+    /// };
+    /// let run = TestRun {
+    ///     id: "r1".to_string(),
+    ///     project: "reef".to_string(),
+    ///     plan: None,
+    ///     node: None,
+    ///     host: "box".to_string(),
+    ///     cwd: "/src/reef".into(),
+    ///     command: vec!["cargo".to_string(), "test".to_string()],
+    ///     started_at: 0,
+    ///     seen_at: 0,
+    ///     elapsed_ms: 1_000,
+    ///     state: RunState::Running,
+    ///     binaries: vec![unit],
+    ///     failures: Vec::new(),
+    ///     started_by: Default::default(),
+    ///     eta: None,
+    /// };
+    /// // one test took a second, so the three left should take three more, roughly
+    /// assert_eq!(run.estimate(None), Some(Eta { ends_ms: 4_000, rough: true }));
+    /// ```
+    pub fn estimate(&self, last: Option<&TestRun>) -> Option<Eta> {
+        // only a run whose tests run has binaries timed as they go
+        if self.state != RunState::Running {
+            return None;
+        }
+        // each binary's whole time in the last run, by its package and target
+        let times: HashMap<(&str, &str), u64> = last
+            .into_iter()
+            .flat_map(|last| &last.binaries)
+            .filter_map(|binary| Some((binary.key(), binary.ran_ms()?)))
+            .collect();
+        // this run's rate so far, else the last run's, for binaries with no time of their own
+        let rate = self.rate().or_else(|| last.and_then(TestRun::rate));
+        // with no run to go by, the whole estimate is the rate's
+        let mut rough = last.is_none();
+        let mut left_ms = 0;
+        for binary in &self.binaries {
+            let last_ms = times.get(&binary.key()).copied();
+            let left = match binary.state {
+                // one still to run takes as long as it did, else as its tests do at the rate
+                BinaryState::Waiting => match last_ms {
+                    Some(ms) => ms,
+                    None if binary.total == 0 => 0,
+                    None => {
+                        rough = true;
+                        rate?.take(binary.total)
+                    }
+                },
+                // the running one takes its last time less its time so far, or as long as its
+                // own rate says where that is longer
+                BinaryState::Running => {
+                    let started = binary.started_ms.unwrap_or(self.elapsed_ms);
+                    let so_far = self.elapsed_ms.saturating_sub(started);
+                    let by_last = last_ms.map(|ms| ms.saturating_sub(so_far));
+                    let by_own = (binary.done() > 0)
+                        .then(|| so_far.saturating_mul(binary.left()) / binary.done());
+                    match (by_last, by_own) {
+                        (Some(by_last), Some(by_own)) => by_last.max(by_own),
+                        (Some(by_last), None) => by_last,
+                        (None, Some(by_own)) => {
+                            rough |= binary.left() > 0;
+                            by_own
+                        }
+                        (None, None) if binary.left() == 0 => 0,
+                        (None, None) => {
+                            rough = true;
+                            rate?.take(binary.left())
+                        }
+                    }
+                }
+                // one that ended, or won't run, takes no more
+                BinaryState::Done | BinaryState::NotRun => 0,
+            };
+            left_ms += left;
+        }
+        Some(Eta {
+            ends_ms: self.elapsed_ms + left_ms,
+            rough,
+        })
+    }
+
+    /// How long its tests have taken: the time each binary that started ran, the running one
+    /// until the last report, over the tests that ended, none before one ends
+    fn rate(&self) -> Option<Rate> {
+        // every binary that started has run, until it ended or until now
+        let ms = self
+            .binaries
+            .iter()
+            .filter_map(|binary| {
+                let started = binary.started_ms?;
+                let ended = binary.ended_ms.unwrap_or(self.elapsed_ms);
+                Some(ended.saturating_sub(started))
+            })
+            .sum();
+        let tests = self.done();
+        (tests > 0).then_some(Rate { ms, tests })
     }
 
     /// Whether its client is still running it
@@ -374,7 +556,7 @@ pub fn cut_output(output: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Binary, BinaryState, FailedTest, RunState, TestRun};
+    use super::{Binary, BinaryState, Eta, FailedTest, RunState, TestRun};
     use serde_json::json;
 
     /// A binary standing somewhere, with its counts
@@ -430,7 +612,116 @@ mod tests {
                 output: "panicked".to_string(),
             }],
             started_by: crate::user::Author::default(),
+            eta: None,
         }
+    }
+
+    /// A binary of a target standing somewhere, with its counts and times
+    ///
+    /// # Arguments
+    ///
+    /// * `target` - What cargo runs it as
+    /// * `state` - Where it stands
+    /// * `total` - How many tests it holds
+    /// * `counts` - How many passed, failed and were ignored
+    /// * `times` - When it started and ended, in milliseconds since the run started
+    fn timed(
+        target: &str,
+        state: BinaryState,
+        total: u64,
+        counts: [u64; 3],
+        times: (Option<u64>, Option<u64>),
+    ) -> Binary {
+        Binary {
+            target: target.to_string(),
+            started_ms: times.0,
+            ended_ms: times.1,
+            ..binary(state, total, counts)
+        }
+    }
+
+    /// A run of some binaries, standing somewhere, as long as it has gone
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - Where it stands
+    /// * `elapsed_ms` - How long it has gone
+    /// * `binaries` - Its binaries
+    fn timed_run(state: RunState, elapsed_ms: u64, binaries: Vec<Binary>) -> TestRun {
+        TestRun {
+            elapsed_ms,
+            binaries,
+            failures: Vec::new(),
+            ..run(0, state)
+        }
+    }
+
+    /// The command's last finished run: its unit tests took a second, its integration tests
+    /// five, and its doc tests a fifth of one
+    fn last() -> TestRun {
+        timed_run(
+            RunState::Passed,
+            7_000,
+            vec![
+                timed(
+                    "unittests src/lib.rs",
+                    BinaryState::Done,
+                    4,
+                    [4, 0, 0],
+                    (Some(100), Some(1_100)),
+                ),
+                timed(
+                    "tests/scan.rs",
+                    BinaryState::Done,
+                    4,
+                    [4, 0, 0],
+                    (Some(1_100), Some(6_100)),
+                ),
+                timed(
+                    "doc-tests",
+                    BinaryState::Done,
+                    2,
+                    [2, 0, 0],
+                    (Some(6_100), Some(6_300)),
+                ),
+            ],
+        )
+    }
+
+    /// The command's next run three seconds in: its unit tests done, its integration tests two
+    /// seconds into their run with some done, and its doc tests waiting
+    ///
+    /// # Arguments
+    ///
+    /// * `scan_done` - How many of the integration tests' four are done
+    fn now(scan_done: u64) -> TestRun {
+        timed_run(
+            RunState::Running,
+            3_000,
+            vec![
+                timed(
+                    "unittests src/lib.rs",
+                    BinaryState::Done,
+                    4,
+                    [4, 0, 0],
+                    (Some(100), Some(1_000)),
+                ),
+                timed(
+                    "tests/scan.rs",
+                    BinaryState::Running,
+                    4,
+                    [scan_done, 0, 0],
+                    (Some(1_000), None),
+                ),
+                timed(
+                    "doc-tests",
+                    BinaryState::Waiting,
+                    2,
+                    [0, 0, 0],
+                    (None, None),
+                ),
+            ],
+        )
     }
 
     /// A run counts its binaries' tests: done, left, and those cargo won't run
@@ -452,8 +743,18 @@ mod tests {
         let running = run(1_000, RunState::Running);
         assert_eq!(running.clone().at(61_000).state, RunState::Running);
         assert!(running.clone().at(61_000).live());
-        // a minute and a moment later, it is gone
-        assert_eq!(running.at(61_001).state, RunState::Gone);
+        // a minute and a moment later, it is gone, with no end to expect
+        let mut running = running;
+        running.eta = Some(Eta {
+            ends_ms: 9_000,
+            rough: false,
+        });
+        assert_eq!(
+            running.clone().at(61_000).eta.map(|eta| eta.ends_ms),
+            Some(9_000)
+        );
+        let gone = running.at(61_001);
+        assert_eq!((gone.state, gone.eta), (RunState::Gone, None));
         // and one that ended stays as it ended
         let failed = run(1_000, RunState::Failed);
         assert_eq!(failed.clone().at(99_000).state, RunState::Failed);
@@ -473,5 +774,127 @@ mod tests {
         assert_eq!(wire["state"], "failed");
         assert_eq!(wire["binaries"][2]["state"], "not-run");
         assert_eq!(serde_json::from_value::<TestRun>(wire).unwrap(), listed);
+    }
+
+    /// A run of a command run before is estimated from that run's binaries' times: the waiting
+    /// ones at their last times, and the running one at its last time less its time so far, or
+    /// at its own rate where that says longer
+    #[test]
+    fn a_run_is_estimated_from_its_commands_last_run() {
+        let last = last();
+        // the integration tests have three seconds left of their five, and the doc tests a
+        // fifth of one, which their three of four done at that rate don't outrun
+        let eta = now(3).estimate(Some(&last));
+        assert_eq!(
+            eta,
+            Some(Eta {
+                ends_ms: 3_000 + 3_000 + 200,
+                rough: false
+            })
+        );
+        // with one of four done in two seconds, their own rate says six more, which wins
+        let eta = now(1).estimate(Some(&last));
+        assert_eq!(
+            eta,
+            Some(Eta {
+                ends_ms: 3_000 + 6_000 + 200,
+                rough: false
+            })
+        );
+        // a binary past its last time takes what its own rate says it has left
+        let mut over = now(3);
+        over.elapsed_ms = 8_000;
+        let eta = over.estimate(Some(&last)).unwrap();
+        assert_eq!(eta.ends_ms, 8_000 + 7_000 / 3 + 200);
+        // a run that is building, or has ended, says none
+        let building = timed_run(RunState::Building, 3_000, now(3).binaries);
+        assert_eq!(building.estimate(Some(&last)), None);
+        assert_eq!(last.estimate(Some(&last)), None);
+    }
+
+    /// A command with no earlier run is estimated from its rate alone, the running binary at its
+    /// own and the rest at the run's, and marked rough; with no test ended there is none
+    #[test]
+    fn a_first_run_is_estimated_from_its_rate_and_marked_rough() {
+        // the integration tests' one in two seconds leaves six for their other three, and the
+        // run's five tests in 2.9 seconds of binaries leave about 1.2 for the doc tests' two
+        let eta = now(1).estimate(None);
+        assert_eq!(
+            eta,
+            Some(Eta {
+                ends_ms: 3_000 + 6_000 + (900 + 2_000) * 2 / 5,
+                rough: true
+            })
+        );
+        // even once nothing is left to run, it was never estimated from a run
+        let ended = timed_run(
+            RunState::Running,
+            3_000,
+            vec![timed(
+                "tests/scan.rs",
+                BinaryState::Done,
+                4,
+                [4, 0, 0],
+                (Some(0), Some(3_000)),
+            )],
+        );
+        assert_eq!(
+            ended.estimate(None),
+            Some(Eta {
+                ends_ms: 3_000,
+                rough: true
+            })
+        );
+        // the first binary just started, with no test ended, says nothing yet
+        let started = timed_run(
+            RunState::Running,
+            500,
+            vec![timed(
+                "tests/scan.rs",
+                BinaryState::Running,
+                4,
+                [0, 0, 0],
+                (Some(100), None),
+            )],
+        );
+        assert_eq!(started.estimate(None), None);
+    }
+
+    /// A binary new since the command's last run, and the running one where that run's ended
+    /// without a whole time, are estimated from a rate, which makes the estimate rough
+    #[test]
+    fn a_binary_new_since_the_last_run_is_estimated_from_its_rate() {
+        let last = last();
+        // a new integration test waits after the doc tests, with three tests
+        let mut grown = now(3);
+        grown.binaries.push(timed(
+            "tests/new.rs",
+            BinaryState::Waiting,
+            3,
+            [0, 0, 0],
+            (None, None),
+        ));
+        // this run's seven tests in 2.9 seconds of binaries give its three
+        let eta = grown.estimate(Some(&last));
+        assert_eq!(
+            eta,
+            Some(Eta {
+                ends_ms: 3_000 + 3_000 + 200 + 2_900 * 3 / 7,
+                rough: true
+            })
+        );
+        // with none of this run's tests ended, the last run's ten in 6.2 seconds stand in
+        let mut cold = grown.clone();
+        cold.binaries[0].passed = 0;
+        cold.binaries[1].passed = 0;
+        let eta = cold.estimate(Some(&last)).unwrap();
+        assert_eq!(eta.ends_ms, 3_000 + 3_000 + 200 + 6_200 * 3 / 10);
+        assert!(eta.rough);
+        // a binary that ran last time but died has no whole time, so its rate stands in
+        let mut died = last.clone();
+        died.binaries[1].state = BinaryState::NotRun;
+        let eta = now(3).estimate(Some(&died)).unwrap();
+        assert_eq!(eta.ends_ms, 3_000 + 2_000 / 3 + 200);
+        assert!(eta.rough);
     }
 }

@@ -119,7 +119,7 @@ pub use session::{
     Session, SessionAct, SessionActed, SessionState, Transcript,
 };
 pub use test_run::{
-    Binary, BinaryState, FailedTest, OpenRun, RunReport, RunState, TestRun, command_line,
+    Binary, BinaryState, Eta, FailedTest, OpenRun, RunReport, RunState, TestRun, command_line,
     cut_output,
 };
 pub use user::{

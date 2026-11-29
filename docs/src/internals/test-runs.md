@@ -28,6 +28,14 @@ reports to the routes in [the JSON API](api.md), `POST /api/v1/test-runs` to ope
 - **A project keeps its latest 32 runs,** letting go of the oldest that ended or went silent,
   and the last run of each command that ended passed or failed, for at most 64 commands, which a
   later run of that command is estimated from.
+- **A running run says when it should end,** as its `eta`: `ends_ms`, in milliseconds since it
+  started by its client's clock, and `rough`. The service works it out afresh on each open and
+  report. It counts each binary still to run at its time in its command's last finished run, by
+  its package and target. The running binary counts at that time less its time so far, or at its
+  own rate so far where that says longer. A binary that run lacks, or one that died in it, takes
+  this run's rate, the time its binaries have run over the tests that ended, else that run's
+  rate, and makes the estimate rough. So does a command with no finished run. A run that is
+  building, has ended or has gone says none, as does a first run before any of its tests ends.
 
 ## The client: `reef test`
 

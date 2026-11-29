@@ -9,6 +9,9 @@
 //! - **A project keeps its latest runs,** at most [`KEPT_RUNS`], letting go of the oldest that
 //!   ended or went silent first, and the last finished run of each command, at most
 //!   [`KEPT_COMMANDS`], which a later run of that command is estimated from.
+//! - **Each run kept is estimated afresh** ([`TestRun::estimate`]) from its command's last
+//!   finished run, so every open, report, read and listing says when it should end as of its
+//!   client's last report.
 //! - **A run that ended stays ended.** A report after its end keeps what it adds, but not a state
 //!   that says it runs again.
 
@@ -53,22 +56,26 @@ struct Held {
 }
 
 impl Held {
-    /// Keeps a run, as the last of its command too if it finished, then lets go of its project's
-    /// oldest runs and commands past what a project keeps
+    /// Keeps a run, estimated from its command's last finished run, and as the last of its
+    /// command too if it finished, then lets go of its project's oldest runs and commands past
+    /// what a project keeps, giving it back as it is kept
     ///
     /// # Arguments
     ///
     /// * `run` - The run as it now stands
-    fn keep(&mut self, run: TestRun) {
+    fn keep(&mut self, mut run: TestRun) -> TestRun {
+        // when it should end, from the command's last run before this one finished
+        let key = (run.project.clone(), run.command.clone());
+        run.eta = run.estimate(self.last.get(&key));
         // a finished run's binaries' times are whole, and estimate its command's next run
         if run.state.finished() {
-            let key = (run.project.clone(), run.command.clone());
             self.last.insert(key, run.clone());
             self.trim_last(&run.project);
         }
         let project = run.project.clone();
-        self.runs.insert(run.id.clone(), run);
+        self.runs.insert(run.id.clone(), run.clone());
         self.trim_runs(&project);
+        run
     }
 
     /// Lets go of a project's oldest runs that ended or went silent while it keeps more than
@@ -238,10 +245,11 @@ impl<B: Backend> Service<B> {
             binaries: open.binaries,
             failures: Vec::new(),
             started_by: author.clone(),
+            eta: None,
         };
         add_failures(&mut run.failures, open.failures);
-        // kept afresh, whatever was held under its id before
-        self.test_runs.with(|held| held.keep(run.clone()));
+        // kept afresh, whatever was held under its id before, and estimated
+        let run = self.test_runs.with(|held| held.keep(run));
         self.publish(Change::TestRunChanged {
             project: run.project.clone(),
             run: run.id.clone(),
@@ -272,8 +280,7 @@ impl<B: Backend> Service<B> {
             run.binaries = report.binaries;
             add_failures(&mut run.failures, report.failures);
             run.seen_at = now_ms();
-            held.keep(run.clone());
-            Ok::<_, NoTestRun>(run)
+            Ok::<_, NoTestRun>(held.keep(run))
         })?;
         self.publish(Change::TestRunChanged {
             project: run.project.clone(),
@@ -367,6 +374,7 @@ mod tests {
             binaries: Vec::new(),
             failures: Vec::new(),
             started_by: Author::default(),
+            eta: None,
         }
     }
 

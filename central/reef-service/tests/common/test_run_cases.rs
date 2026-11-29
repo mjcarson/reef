@@ -6,7 +6,7 @@
 
 use reef_api::test_run::OUTPUT_MAX;
 use reef_api::{
-    AddedPlan, ApiError, Binary, BinaryState, Change, Checked, ErrorCode, FailedTest, NewPlan,
+    AddedPlan, ApiError, Binary, BinaryState, Change, Checked, ErrorCode, Eta, FailedTest, NewPlan,
     NodePut, OpenRun, Puts, RunReport, RunState, TestRun, paths,
 };
 use reef_model::PlanName;
@@ -234,6 +234,65 @@ pub async fn test_run_routes_answer_with_their_status<B: Backend + 'static>(
         last.map(|run| (run.id, run.elapsed_ms)),
         Some(("r-1".to_string(), 2_000))
     );
+    Ok(())
+}
+
+/// A run says when it should end while its tests run: roughly from its rate on its command's
+/// first run, and from that run's binaries' times once it has finished, on its report, its read
+/// and its project's listing alike
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+pub async fn a_runs_eta_comes_from_its_commands_last_run<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    put_node(&ax, &ax.plan, "C1").await?;
+    // a run building says no end yet
+    let open = opened("r-1", Some("central"), Some("C1"));
+    let (status, run): (_, TestRun) = ax.client.post(paths::TEST_RUNS, &open).await?;
+    assert_eq!((status, run.eta), (StatusCode::OK, None));
+    // halfway through the command's first run, the integration tests' one in a tenth of a
+    // second leaves three tenths for their other three, roughly
+    let path = paths::test_run("r-1");
+    let (_, run): (_, TestRun) = ax.client.post(&path, &halfway()).await?;
+    let rough = Eta {
+        ends_ms: 1_300,
+        rough: true,
+    };
+    assert_eq!(run.eta, Some(rough));
+    // its end says none, and the integration tests took a second
+    let mut done = halfway();
+    done.elapsed_ms = 2_000;
+    done.state = RunState::Failed;
+    done.binaries[1] = binary(
+        "tests/scan.rs",
+        BinaryState::Done,
+        4,
+        [4, 0, 0],
+        (Some(900), Some(1_900)),
+    );
+    done.failures.clear();
+    let (_, ended): (_, TestRun) = ax.client.post(&path, &done).await?;
+    assert_eq!((ended.state, ended.eta), (RunState::Failed, None));
+    // the command's next run, halfway, has nine tenths of that second left, which its rate
+    // doesn't outrun
+    let open = opened("r-2", Some("central"), Some("C1"));
+    let (_, run): (_, TestRun) = ax.client.post(paths::TEST_RUNS, &open).await?;
+    assert_eq!(run.eta, None);
+    let path = paths::test_run("r-2");
+    let (_, run): (_, TestRun) = ax.client.post(&path, &halfway()).await?;
+    let timed = Eta {
+        ends_ms: 1_900,
+        rough: false,
+    };
+    assert_eq!(run.eta, Some(timed));
+    // read back, and listed, it says the same
+    let (status, read): (_, TestRun) = ax.client.get(&path).await?;
+    assert_eq!((status, read.eta), (StatusCode::OK, Some(timed)));
+    let (_, runs): (_, Vec<TestRun>) = ax.client.get(&paths::project_test_runs("reef")).await?;
+    let etas: Vec<_> = runs.iter().map(|run| (run.id.as_str(), run.eta)).collect();
+    assert_eq!(etas, [("r-2", Some(timed)), ("r-1", None)]);
     Ok(())
 }
 
