@@ -727,17 +727,23 @@ pub async fn first(
 /// What a loop waiting on an empty queue finds once something is ready for it
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
-    /// The queue's first ready node, held for the loop as the hold left it, which next_task
-    /// hands out as taken
+    /// The queue's first ready node, or a done node taken again for a round of its comments,
+    /// held for the loop as the hold left it, which next_task hands out as taken, or as its
+    /// round once it starts it again
     Held(Box<Loop>),
-    /// A round of a done node's comments, or the first of a group for a loop wider than one,
-    /// which next_task takes itself, since a round and a group's members are its to start
+    /// A round, or the first of a group, for a loop wider than one, which next_task takes
+    /// itself, since its last group's members are merged first and a group's are opened by it
     Ready(NodeName),
 }
 
 /// What a loop waiting on an empty queue would take now, as next_task chooses: the queue's first
-/// ready node no other loop holds, held for it at once so no turn starts to find it gone, or a
-/// round or a group left to next_task; or `None` while nothing is ready
+/// ready node, or a done node whose comments want an answer, that no other loop holds, held for
+/// it at once so no turn starts to find it gone and the kickoff names the session for it (C137);
+/// or a round or a group left to next_task, for a loop wider than one; or `None` while nothing is
+/// ready
+///
+/// A round held is told from a node by its status, done, and its end isn't acted on any more,
+/// since the hold of a node whose end the loop acted on leaves that round's end to act on.
 ///
 /// # Arguments
 ///
@@ -770,9 +776,16 @@ pub async fn waited(
         .filter(|other| other.project == feeding.project)
         .cloned()
         .collect();
+    // a wider loop's last group's members are merged before a round lets go of them, and its
+    // next group's are opened, both by next_task
+    let alone = feeding.width <= 1 && feeding.members.is_empty();
     let candidates = match choose(feeding, held, &waiting, &rounds, &next, &project) {
-        // a round, or a node it carries on with, is next_task's to take
-        Choice::Round { candidates } => return Ok(candidates.into_iter().next().map(Found::Ready)),
+        // a round, held alone for a loop one node wide, else next_task's to take, as a node it
+        // carries on with is
+        Choice::Round { candidates } if !alone => {
+            return Ok(candidates.into_iter().next().map(Found::Ready));
+        }
+        Choice::Round { candidates } => candidates,
         Choice::Again(node) => return Ok(Some(Found::Ready(node))),
         // a paused loop, or a group still worked, takes nothing yet
         Choice::Paused | Choice::Waiting(_) => return Ok(None),
@@ -1026,7 +1039,7 @@ pub async fn mark_planned(client: &Client, pane: &Pane) -> anyhow::Result<Option
 ///
 /// * `client` - The service's client
 /// * `feeding` - The loop
-async fn plans_of(client: &Client, feeding: &Loop) -> anyhow::Result<Vec<PlanName>> {
+pub(crate) async fn plans_of(client: &Client, feeding: &Loop) -> anyhow::Result<Vec<PlanName>> {
     match &feeding.plan {
         Some(plan) => Ok(vec![PlanName::new(
             feeding.project.as_str(),
@@ -1551,6 +1564,38 @@ impl Taking<'_> {
     }
 }
 
+/// The threads that want an answer of a node worked to its end before, and its revisions, or
+/// `None` for a node no round is worked for: one with no such thread, or no sealed revision
+///
+/// next_task takes a done node again for a round of them, and a node under way with them is
+/// handed out as its round.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `node` - The node
+pub async fn wanted(
+    client: &Client,
+    node: &NodeName,
+) -> anyhow::Result<Option<(Vec<u32>, Vec<Revision>)>> {
+    // the threads that want an answer of it
+    let threads = client.node_threads(node).await?;
+    let wanting: Vec<u32> = threads
+        .iter()
+        .filter(|thread| thread.wants_answer())
+        .map(|thread| thread.number)
+        .collect();
+    if wanting.is_empty() {
+        return Ok(None);
+    }
+    // a node with no sealed revision was never worked to its end, so it is no round
+    let revisions = client.revisions(node).await?;
+    if revisions.iter().all(|revision| revision.draft) {
+        return Ok(None);
+    }
+    Ok(Some((wanting, revisions)))
+}
+
 /// A round of a node's comments: the threads that want an answer of it, and how its fix goes
 /// into its commit
 pub struct Round {
@@ -1574,21 +1619,10 @@ impl Round {
         checkout: &Checkout,
         node: &NodeName,
     ) -> anyhow::Result<Option<Round>> {
-        // the threads that want an answer of it
-        let threads = client.node_threads(node).await?;
-        let wanting: Vec<u32> = threads
-            .iter()
-            .filter(|thread| thread.wants_answer())
-            .map(|thread| thread.number)
-            .collect();
-        if wanting.is_empty() {
+        // the threads that want an answer of it, if it was worked to its end before
+        let Some((wanting, revisions)) = wanted(client, node).await? else {
             return Ok(None);
-        }
-        // a node with no sealed revision was never worked to its end, so it is no round
-        let revisions = client.revisions(node).await?;
-        if revisions.iter().all(|revision| revision.draft) {
-            return Ok(None);
-        }
+        };
         let base = client
             .work_of(node)
             .await?

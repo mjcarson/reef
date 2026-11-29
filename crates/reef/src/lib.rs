@@ -49,6 +49,8 @@
 //! - **The loop** ([`loops`]): the terminal loop of the pane a session runs in, started,
 //!   paused, stopped and listed, handed a node by `reef take`, and handed to each session that
 //!   starts in its pane by the SessionStart hook.
+//! - **A session's name** ([`title`]): each session a loop feeds named for the node its loop
+//!   holds for it, at every session start and every prompt.
 //! - **next_task** ([`task`]): the next node taken for a pane's loop, the queue's first, started
 //!   in the session's checkout and handed back whole, or what everything waits on. A loop wider
 //!   than one node takes a group, each member worked by a session of its own. A done node whose
@@ -121,6 +123,7 @@ pub mod skill;
 pub mod start;
 pub mod task;
 pub mod test_run;
+pub mod title;
 pub mod update;
 pub mod wait;
 pub mod work;

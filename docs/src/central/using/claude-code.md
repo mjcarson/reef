@@ -48,6 +48,14 @@ tools and skill:
   up for approval, a write for the node outside plan mode is refused, Bash and edits included,
   and Claude is told to plan first. An approval that clears the context goes on to the work
   without planning again. A round of a done node's comments is planned the same way.
+- **Each session is named for its node.** The box's top rule, `/resume` and the terminal's title
+  show the title of the node the loop holds for the session, such as `C137 A loop's session named
+  for its node`, with `(comments)` after a round's, and the plan's name first where the loop takes
+  from several plans. reef names it at each prompt, so a name you give with `/rename` lasts
+  until your next one. reef holds the node, or a round, before it asks for it, so the session is
+  named as it asks; without a multiplexer, your `next` names it. A wide loop's own node and its
+  rounds are taken by next_task itself, so they are named at the next prompt you type, and each
+  member as its session starts. A session that isn't working a loop's node keeps its own name.
 - **Unless you prefer auto mode.** `reef preference set mode auto`, for everything or for a
   project or a plan ([Your preferences](preferences.md)), has each node you take worked in auto
   mode instead: the hooks put the session in auto mode as next_task hands it out, next_task asks

@@ -53,7 +53,8 @@ reef claude install                        # the MCP entry, the hooks and the sk
 - **One command sets a repo up for the loop.** `reef claude install` writes `.mcp.json`, running
   `reef mcp`, and `.claude/settings.json`, running `reef hook …` on SessionStart, Stop, SessionEnd,
   PostToolUse after reef's status tool, WorktreeCreate, WorktreeRemove, PreToolUse before a write,
-  ExitPlanMode or one of reef's tools, and PermissionRequest for next_task. Both are committed, so
+  ExitPlanMode or one of reef's tools, PermissionRequest for next_task, and UserPromptSubmit, which
+  names a loop's session for its node. Both are committed, so
   every worktree checks them out. `.claude/settings.local.json` enables the server, allows its tools
   and offers a clear at a plan's approval. It stays out of git, and WorktreeCreate copies it into
   each worktree it makes. git's post-commit and post-rewrite go where git runs hooks,

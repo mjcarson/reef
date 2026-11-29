@@ -18,8 +18,11 @@
 //! - **Where the loop must stand,** the order says ([`Clear`]): the node it holds and the one
 //!   whose end it acted on last, as they were when it was handed off, and whether a paused loop
 //!   is typed into, as the one-node loop `reef take` starts is paused.
-//! - **Or it waits for a node to be queued** ([`crate::wait`]), when nothing queued was ready,
-//!   then holds that node for the loop before it types anything.
+//! - **The next node held before it types** ([`crate::wait`]): once the session is idle it holds
+//!   the queue's next ready node for the loop, or waits for one to be queued when nothing queued
+//!   is ready, so the kickoff's prompt names the session for the node next_task hands out
+//!   ([`crate::title`]). A round is held as a node is, for a loop one node wide, and a wider
+//!   loop's round or group is left to next_task to take.
 //! - **Only into the session's own pane**, zellij's or tmux's, as X4 typed into it: zellij's
 //!   `write-chars` and `write 13`, tmux's `send-keys`. A session with no multiplexer has no pane
 //!   reef can reach, so its user types `/clear` and `next`.
@@ -97,8 +100,13 @@ pub struct Clear {
 }
 
 impl Clear {
-    /// The order Stop hands off once a node is done and another is next: the session cleared,
-    /// then asked for the next node, while the loop still holds the node done and acted on it
+    /// The order an older Stop handed off once a node was done and another was next: the
+    /// session cleared, then asked for the next node, while the loop still holds the node done
+    /// and acted on it
+    ///
+    /// Stop now hands off [`Clear::waiting`] for that too, which holds the next node before it
+    /// clears, so the kickoff names the session for it (C137). This is what `reef hook clear`
+    /// runs for an older Stop's `--after`.
     ///
     /// # Arguments
     ///
@@ -119,8 +127,9 @@ impl Clear {
         }
     }
 
-    /// The order for a loop with nothing queued ready to take: it waits for a node to be
-    /// queued, holds it, then clears the session if it worked a node already and asks for it
+    /// The order for a loop whose node is done, or that holds none: it holds the queue's next
+    /// ready node once the session is idle, or waits for one to be queued, then clears the
+    /// session if it worked a node already and asks for it
     ///
     /// # Arguments
     ///
@@ -225,6 +234,9 @@ impl Clear {
 /// so it waits for a node, and the session can be typed into: its pane is a multiplexer's, and
 /// its session and Claude Code process are known
 ///
+/// Either way it holds the next queued node before it types, so the kickoff's prompt names the
+/// session for the node next_task hands out.
+///
 /// # Arguments
 ///
 /// * `ending` - What came after the loop's node
@@ -242,10 +254,10 @@ pub fn order(
     let session = session.filter(|session| !session.trim().is_empty())?;
     let pid = pid?;
     match ending {
-        // another node next clears the session, then asks for it
-        Ending::Next { done, .. } => Some(Clear::after(pane, session, pid, done.clone())),
-        // nothing queued ready waits for a node to be queued
-        Ending::Finished(done) => Some(Clear::waiting(
+        // another node next is held first, then the session cleared and asked for it, so the
+        // kickoff's prompt names the session for the node next_task hands out (C137); nothing
+        // queued ready waits for a node to be queued the same way
+        Ending::Next { done, .. } | Ending::Finished(done) => Some(Clear::waiting(
             pane,
             session,
             pid,
@@ -1094,7 +1106,8 @@ mod tests {
         }
     }
 
-    /// Stop's order once a node of `reef/central` is done and another is next, in a zellij pane
+    /// An older Stop's order once a node of `reef/central` is done and another is next, in a
+    /// zellij pane
     ///
     /// # Arguments
     ///
@@ -1289,7 +1302,8 @@ mod tests {
     }
 
     /// The injector is handed a node's end only when another is next, in a zellij or tmux pane,
-    /// with the session and its Claude Code process named
+    /// with the session and its Claude Code process named, and holds the next node before it
+    /// clears, so the kickoff names the session for it
     #[test]
     fn only_a_next_node_in_a_typed_pane_is_cleared_after() {
         let done = named("C41");
@@ -1300,16 +1314,20 @@ mod tests {
         };
         let zellij: Pane = "zellij:work:3".parse().unwrap();
         let session = || Some("s1".to_string());
-        // a zellij or tmux pane, its session and its process named, is cleared after
+        // a zellij or tmux pane, its session and its process named, holds the next node, then
+        // is cleared after the node done
+        let after = order(&next, Some(&zellij), session(), Some(4242)).unwrap();
         assert_eq!(
-            order(&next, Some(&zellij), session(), Some(4242)),
-            Some(Clear::after(
+            after,
+            Clear::waiting(
                 zellij.clone(),
                 "s1".to_string(),
                 4242,
-                done.clone()
-            ))
+                Some(done.clone()),
+                Some(done.clone())
+            )
         );
+        assert!(after.waits && after.clears && !after.paused);
         let tmux: Pane = "tmux:/tmp/tmux-1000/default:%3".parse().unwrap();
         assert!(order(&next, Some(&tmux), session(), Some(4242)).is_some());
         // a Claude Code process with no multiplexer, or no pane, is the user's to clear

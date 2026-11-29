@@ -4607,7 +4607,10 @@ async fn a_loop_follows_its_pane_through_a_clear() -> anyhow::Result<()> {
         "claude:4242  running, feeding every plan of `cli`, on `cli/docs/A`, session s1, started \
          by tester\n"
     );
-    // a clear starts a new session in the pane, and the hook hands it the loop, printing nothing
+    // a clear starts a new session in the pane, and the hook hands it the loop, saying it holds
+    // A for the session, not begun yet, and naming the session for A, after its plan's name now
+    // that the loop takes from two plans
+    cx.reef(&repo, &["plan", "new", "other"]).await?;
     let client = cx.client()?;
     let cleared = r#"{"session_id":"s2","source":"clear","hook_event_name":"SessionStart"}"#;
     let mut printed = Vec::new();
@@ -4621,7 +4624,14 @@ async fn a_loop_follows_its_pane_through_a_clear() -> anyhow::Result<()> {
         &mut printed,
     )
     .await?;
-    assert!(printed.is_empty());
+    let printed: serde_json::Value = serde_json::from_slice(&printed)?;
+    let output = &printed["hookSpecificOutput"];
+    let context = output["additionalContext"].as_str().unwrap_or_default();
+    assert!(
+        context.starts_with("reef's loop in this pane holds `cli/docs/A` for this session, next."),
+        "{printed}"
+    );
+    assert_eq!(output["sessionTitle"], "docs: A Some work", "{printed}");
     let listed = cx.reef(&repo, &["loop", "ls"]).await?;
     assert_eq!(
         listed,

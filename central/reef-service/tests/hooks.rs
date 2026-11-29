@@ -415,13 +415,30 @@ impl Hx {
     /// * `pane` - The pane's key
     /// * `session` - The new session's id
     async fn cleared_in(&self, pane: &str, session: &str) -> anyhow::Result<String> {
-        // the input Claude Code hands it after a clear
+        self.session_started(pane, session, "clear").await
+    }
+
+    /// Calls Claude Code's SessionStart hook as it is called when a session starts in a pane,
+    /// returning what it printed
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - The pane's key
+    /// * `session` - The new session's id
+    /// * `source` - Why it started: `startup`, `resume`, `clear` or `compact`
+    async fn session_started(
+        &self,
+        pane: &str,
+        session: &str,
+        source: &str,
+    ) -> anyhow::Result<String> {
+        // the input Claude Code hands it
         let input = serde_json::json!({
             "session_id": session,
             "transcript_path": "/dev/null",
             "cwd": self.repo,
             "hook_event_name": "SessionStart",
-            "source": "clear",
+            "source": source,
         });
         let mut out = Vec::new();
         reef::loops::session_start(
@@ -435,6 +452,38 @@ impl Hx {
         )
         .await?;
         Ok(String::from_utf8(out)?)
+    }
+
+    /// Calls Claude Code's UserPromptSubmit hook as it is called when a prompt is sent in a pane,
+    /// returning the name it gave the session, if it gave one
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - The pane's key
+    /// * `title` - The name the session goes by already, if it has one
+    async fn prompted_in(&self, pane: &str, title: Option<&str>) -> anyhow::Result<Option<String>> {
+        // the input Claude Code 2.1.332 hands it
+        let input = serde_json::json!({
+            "session_id": "s1",
+            "transcript_path": "/dev/null",
+            "cwd": self.repo,
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "next",
+            "session_title": title,
+        });
+        let pane: reef_api::Pane = pane.parse()?;
+        let mut out = Vec::new();
+        reef::title::user_prompt_submit(&self.client()?, &input.to_string(), Some(&pane), &mut out)
+            .await?;
+        let said = String::from_utf8(out)?;
+        // nothing printed names nothing, and else one JSON object names it
+        if said.trim().is_empty() {
+            return Ok(None);
+        }
+        let value: serde_json::Value = serde_json::from_str(&said)?;
+        let output = &value["hookSpecificOutput"];
+        assert_eq!(output["hookEventName"], "UserPromptSubmit", "{said}");
+        Ok(output["sessionTitle"].as_str().map(str::to_string))
     }
 
     /// A node's revisions, each with its files fetched
@@ -1045,6 +1094,27 @@ fn told(said: &str) -> String {
         .to_string()
 }
 
+/// What a SessionStart hook added to the session's context and the name it gave the session,
+/// read out of the JSON it printed, each empty or `None` where it printed nothing
+///
+/// # Arguments
+///
+/// * `said` - What the hook printed
+fn started(said: &str) -> (String, Option<String>) {
+    // nothing printed adds nothing and names nothing
+    if said.trim().is_empty() {
+        return (String::new(), None);
+    }
+    // else one JSON object, whose parts Claude Code reads
+    let value: serde_json::Value = serde_json::from_str(said)
+        .unwrap_or_else(|error| panic!("the SessionStart hook printed no JSON ({error}): {said}"));
+    let output = &value["hookSpecificOutput"];
+    assert_eq!(output["hookEventName"], "SessionStart", "{said}");
+    let context = output["additionalContext"].as_str().unwrap_or_default();
+    let title = output["sessionTitle"].as_str().map(str::to_string);
+    (context.to_string(), title)
+}
+
 /// The Stop hook acts once on the end of each node a pane's loop holds, whatever
 /// `stop_hook_active` says: nothing mid-node, then the next node named once it is done, the
 /// loop's pause once a paused loop's node is done, and nothing else ready once the last is done,
@@ -1123,12 +1193,15 @@ async fn a_loop_in_zellij_clears_between_nodes() -> anyhow::Result<()> {
     hx.reef(&a, &["loop", "start", "--pane", pane]).await?;
     let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
     assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
-    // mid-node, nothing is cleared and a plan approval's clear is told nothing
+    // mid-node, nothing is cleared and a plan approval's clear is told nothing, but named for A
     let (said, spawned) = hx
         .stopped_by(&a, Some(pane), false, Some(4242), false)
         .await?;
     assert_eq!((said.as_str(), spawned.len()), ("", 0));
-    assert_eq!(hx.cleared_in(pane, "s2").await?, "");
+    assert_eq!(
+        started(&hx.cleared_in(pane, "s2").await?),
+        (String::new(), Some("A Some work".to_string()))
+    );
     // once A is done, the turn's end starts the injector once and says reef clears
     hx.reef(&a, &["status", "A", "done"]).await?;
     let (said, spawned) = hx
@@ -1142,40 +1215,43 @@ async fn a_loop_in_zellij_clears_between_nodes() -> anyhow::Result<()> {
         ),
         "{said}"
     );
+    // the injector holds the next node before it clears, so the kickoff names it
+    let a_done: reef_model::NodeName = "cli/docs/A".parse()?;
     assert_eq!(
         spawned,
-        vec![reef::clear::Clear::after(
+        vec![reef::clear::Clear::waiting(
             pane.parse()?,
             "s1".to_string(),
             4242,
-            "cli/docs/A".parse()?,
+            Some(a_done.clone()),
+            Some(a_done),
         )]
     );
     let (said, spawned) = hx
         .stopped_by(&a, Some(pane), true, Some(4242), false)
         .await?;
     assert_eq!((said.as_str(), spawned.len()), ("", 0));
-    // the clear's new session is told B is next, and how to take it
-    let context = hx.cleared_in(pane, "s3").await?;
-    let value: serde_json::Value = serde_json::from_str(&context)?;
-    assert_eq!(value["hookSpecificOutput"]["hookEventName"], "SessionStart");
-    let context = value["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap_or_default();
+    // a clear the injector didn't hold for holds B itself, says so and how to take it, and
+    // names the session for it
+    let (context, title) = started(&hx.cleared_in(pane, "s3").await?);
     assert!(
         context.starts_with(
-            "reef's loop in this pane is between nodes: `cli/docs/A` is done, and `cli/docs/B` \
-             is next."
+            "reef's loop in this pane is between nodes: `cli/docs/A` is done, and it holds \
+             `cli/docs/B` for this session, next."
         ),
         "{context}"
     );
     assert!(context.contains("`mcp__reef__next_task`"), "{context}");
+    assert_eq!(title.as_deref(), Some("B Some work"));
     let listed = hx.reef(&a, &["loop", "ls"]).await?;
     assert!(listed.contains("session s3"), "{listed}");
-    // B taken: its plan approval's clear is told nothing
+    // B taken as held: its plan approval's clear is told nothing, and named for B again
     let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
     assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
-    assert_eq!(hx.cleared_in(pane, "s4").await?, "");
+    assert_eq!(
+        started(&hx.cleared_in(pane, "s4").await?),
+        (String::new(), Some("B Some work".to_string()))
+    );
     // an injector that can't start leaves the clear to the user, saying why
     hx.reef(&a, &["status", "B", "done"]).await?;
     let (said, spawned) = hx
@@ -1310,11 +1386,12 @@ async fn a_start_between_nodes_moves_on() -> anyhow::Result<()> {
     );
     assert_eq!(
         spawned,
-        vec![reef::clear::Clear::after(
+        vec![reef::clear::Clear::waiting(
             pane.parse()?,
             "s2".to_string(),
             4242,
-            "cli/docs/A".parse()?,
+            Some("cli/docs/A".parse()?),
+            Some("cli/docs/A".parse()?),
         )]
     );
     // a start naming the pane, from wherever, types nothing and leaves the clear to the user
@@ -1417,14 +1494,19 @@ async fn a_start_kicks_off_the_queue() -> anyhow::Result<()> {
         took.starts_with("Took `cli/docs/B` for the loop in zellij"),
         "{took}"
     );
-    // a session with no multiplexer is told to say `next`, and nothing is started
+    // a session with no multiplexer has A held for it and is told to say `next`, and nothing is
+    // started, so the prompt that asks for A names the session for it
     hx.reef(&a, &["queue", "add", "A"]).await?;
     let (said, spawned) = hx.started_by(&a, "claude:5151", "s9", 5151).await?;
     assert!(
-        said.ends_with("\n`cli/docs/A` is first: say `next` to take it\n"),
+        said.ends_with("\n`cli/docs/A` is first, held for this session: say `next` to take it\n"),
         "{said}"
     );
     assert!(spawned.is_empty(), "{spawned:?}");
+    let named = hx.prompted_in("claude:5151", None).await?;
+    assert_eq!(named.as_deref(), Some("A Some work"));
+    let (took, _) = hx.taken_in(&a, "claude:5151").await?;
+    assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
     Ok(())
 }
 
@@ -1590,6 +1672,93 @@ async fn a_stop_on_an_empty_queue_waits() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A loop's session is named for the node its loop holds for it, never one another loop took
+/// first: a pane working no node is named nothing, whatever it goes by; each prompt names a
+/// session for its node unless it goes by that name already, a user's own name included; a loop
+/// between nodes leaves the name as it is; a start with no multiplexer holds its first node, so
+/// the prompt that asks for it names it; and a clear between nodes holds the next node no other
+/// loop holds and names the session for it, which next_task then hands out
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loops_session_is_named_for_the_node_it_holds() -> anyhow::Result<()> {
+    let hx = Hx::new("named", &["A", "B", "C"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    let pane = "zellij:work:3";
+    let bare = "claude:5151";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    let b = git::worktree(&hx.repo, &hx.ax.dir.join("cli-b"))?;
+    // a pane with no loop is named nothing, whatever it goes by, and starts with no name given
+    assert_eq!(hx.prompted_in(pane, None).await?, None);
+    assert_eq!(hx.prompted_in(pane, Some("my own name")).await?, None);
+    assert_eq!(
+        started(&hx.session_started(pane, "s0", "startup").await?),
+        (String::new(), None)
+    );
+    // A taken in zellij names its session at every prompt, a user's own name replaced, unless
+    // the session goes by A's already
+    hx.started_by(&a, pane, "s1", 4242).await?;
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
+    assert_eq!(
+        hx.prompted_in(pane, None).await?.as_deref(),
+        Some("A Some work")
+    );
+    assert_eq!(
+        hx.prompted_in(pane, Some("my own name")).await?.as_deref(),
+        Some("A Some work")
+    );
+    assert_eq!(hx.prompted_in(pane, Some("A Some work")).await?, None);
+    // A done and its end acted on: between nodes, the session keeps the name it has
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    let (_, spawned) = hx
+        .stopped_by(&a, Some(pane), false, Some(4242), false)
+        .await?;
+    assert_eq!(spawned.len(), 1);
+    assert_eq!(hx.prompted_in(pane, Some("A Some work")).await?, None);
+    // B, next in the queue, is held first by a bare Claude Code process's loop, whose start
+    // holds it so the prompt that asks for it names it, before next_task hands it out
+    let (said, spawned) = hx.started_by(&b, bare, "s9", 5151).await?;
+    assert!(
+        said.ends_with("\n`cli/docs/B` is first, held for this session: say `next` to take it\n"),
+        "{said}"
+    );
+    assert!(spawned.is_empty(), "{spawned:?}");
+    assert_eq!(
+        hx.prompted_in(bare, None).await?.as_deref(),
+        Some("B Some work")
+    );
+    let (took, _) = hx.taken_in(&b, bare).await?;
+    assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
+    // so A's clear holds C, the next node no other loop holds, and names the session for it,
+    // never for B
+    let (context, title) = started(&hx.cleared_in(pane, "s2").await?);
+    assert!(
+        context.starts_with(
+            "reef's loop in this pane is between nodes: `cli/docs/A` is done, and it holds \
+             `cli/docs/C` for this session, next."
+        ),
+        "{context}"
+    );
+    assert_eq!(title.as_deref(), Some("C Some work"));
+    assert_eq!(
+        hx.prompted_in(pane, None).await?.as_deref(),
+        Some("C Some work")
+    );
+    assert_eq!(
+        hx.prompted_in(bare, None).await?.as_deref(),
+        Some("B Some work")
+    );
+    // and next_task hands C out as taken, still named for it
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(took.starts_with("Took `cli/docs/C`"), "{took}");
+    assert_eq!(hx.prompted_in(pane, Some("C Some work")).await?, None);
+    // a session the user works outside the loop, in a pane of its own, keeps its own name
+    assert_eq!(
+        hx.prompted_in("zellij:work:9", Some("my own name")).await?,
+        None
+    );
+    Ok(())
+}
+
 /// Two ready nodes are worked at once, each in its own worktree, and the next group starts only
 /// once both are done: a loop two wide in zellij takes A with B beside it and opens B's pane;
 /// B's session gets its worktree from WorktreeCreate and takes B; A's end waits on B and clears
@@ -1643,6 +1812,22 @@ async fn a_group_is_worked_at_once_and_ends_once() -> anyhow::Result<()> {
         listed.contains("2 at once, with `cli/docs/B` in zellij:work:7"),
         "{listed}"
     );
+    // B's session starts named for its member, as each prompt there names it, and the loop's
+    // own session is named for A at its next prompt, next_task having taken A itself
+    let (context, title) = started(&hx.session_started(member, "w1", "startup").await?);
+    assert!(
+        context.starts_with("This session works `cli/docs/B`"),
+        "{context}"
+    );
+    assert_eq!(title.as_deref(), Some("B Some work"));
+    assert_eq!(
+        hx.prompted_in(member, None).await?.as_deref(),
+        Some("B Some work")
+    );
+    assert_eq!(
+        hx.prompted_in(lead, None).await?.as_deref(),
+        Some("A Some work")
+    );
     // and next_task there hands it B, started in its worktree, which a second call does again
     for _ in 0..2 {
         let (took, opened) = hx.taken_in(&b, member).await?;
@@ -1691,11 +1876,12 @@ async fn a_group_is_worked_at_once_and_ends_once() -> anyhow::Result<()> {
     );
     assert_eq!(
         spawned,
-        vec![reef::clear::Clear::after(
+        vec![reef::clear::Clear::waiting(
             lead.parse()?,
             "s1".to_string(),
             4242,
-            "cli/docs/A".parse()?,
+            Some("cli/docs/A".parse()?),
+            Some("cli/docs/A".parse()?),
         )]
     );
     // each captured only its own changes
@@ -1799,11 +1985,12 @@ async fn a_member_let_go_of_is_waited_on_no_more() -> anyhow::Result<()> {
     );
     assert_eq!(
         spawned,
-        vec![reef::clear::Clear::after(
+        vec![reef::clear::Clear::waiting(
             lead.parse()?,
             "s1".to_string(),
             4242,
-            "cli/docs/A".parse()?,
+            Some("cli/docs/A".parse()?),
+            Some("cli/docs/A".parse()?),
         )]
     );
     let listed = hx.reef(&a, &["loop", "ls"]).await?;
@@ -2751,20 +2938,26 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
         "{said}"
     );
     let clear = |session: &str, after: &str| -> anyhow::Result<reef::clear::Clear> {
-        Ok(reef::clear::Clear::after(
+        Ok(reef::clear::Clear::waiting(
             pane.parse()?,
             session.to_string(),
             4242,
-            after.parse()?,
+            Some(after.parse()?),
+            Some(after.parse()?),
         ))
     };
     assert_eq!(spawned, vec![clear("s1", "cli/docs/C")?]);
-    // the clear's session is told the round comes next, and takes C again before A
-    let context = hx.cleared_in(pane, "s2").await?;
+    // the clear holds C again for the session, for the round, says so and names it for the
+    // round, and next_task takes C again before A
+    let (context, title) = started(&hx.cleared_in(pane, "s2").await?);
     assert!(
-        context.contains("`cli/docs/C` is done, and its open comments come next"),
+        context.contains(
+            "`cli/docs/C` is done, and it holds it again for this session, for a round of its \
+             open comments, next."
+        ),
         "{context}"
     );
+    assert_eq!(title.as_deref(), Some("C Some work (comments)"));
     let (took, _) = hx.taken_in(&a, pane).await?;
     assert!(
         took.starts_with("`cli/docs/C` is done, but 1 of its comment threads wants an answer"),
@@ -2772,6 +2965,11 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
     );
     assert!(!took.contains("cli/docs/A"), "{took}");
     assert!(took.contains("as a commit of its own"), "{took}");
+    // which each prompt names the session for, marked as a round of its comments
+    assert_eq!(
+        hx.prompted_in(pane, None).await?.as_deref(),
+        Some("C Some work (comments)")
+    );
     // the round commits c.txt, naming the thread, which its post-commit resolves
     std::fs::write(a.join("c.txt"), "c\nC\n")?;
     hx.reef(&a, &["status", "C", "done"]).await?;
@@ -2795,8 +2993,13 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
         "{said}"
     );
     assert_eq!(spawned, vec![clear("s2", "cli/docs/C")?]);
-    let context = hx.cleared_in(pane, "s3").await?;
-    assert!(context.contains("`cli/docs/A` is next"), "{context}");
+    // the clear holds A for the session, and names it for A
+    let (context, title) = started(&hx.cleared_in(pane, "s3").await?);
+    assert!(
+        context.contains("`cli/docs/C` is done, and it holds `cli/docs/A` for this session"),
+        "{context}"
+    );
+    assert_eq!(title.as_deref(), Some("A Some work"));
     let (took, _) = hx.taken_in(&a, pane).await?;
     assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
     // mid-node, the user writes a review of A, which Claude can't see, pauses the loop, and

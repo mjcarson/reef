@@ -28,7 +28,8 @@ where they are today:
    node is done ([C61](../milestones/m8.md)). While Claude waits on the user, the hook lets it
    stop. After a paused node's end, `! reef start` moves on the same way
    ([C71](../milestones/m8.md)). With nothing queued, it waits for a node to be queued, typing nothing
-   ([C135](../milestones/m8.md)).
+   ([C135](../milestones/m8.md)). Each session is named for the node its loop holds for it
+   ([C137](../milestones/m8.md)).
 
 ### Design choices
 
@@ -53,6 +54,11 @@ where they are today:
     new session within 0.25 s, so the injector waits on the new session before the kickoff.
   - **It types only while the loop is between nodes:** running, holding the node whose end it
     acted on, its Claude Code process running the session it waits on. Otherwise it quits.
+  - **It holds the next node first** ([C137](../milestones/m8.md)). Every node's end hands the injector
+    the waiting order below, whose first look, once the session is idle, holds a queued node or
+    a round next before `/clear`. So the kickoff's prompt names the session for the node
+    next_task hands out. A wider loop's round or group is left to next_task, as the waiter
+    leaves them.
   - **In its own process group,** with nothing piped back to Claude Code, and what it did
     appended to `$XDG_STATE_HOME/reef/clear.log`.
   - **A start between nodes hands off as Stop does** ([C71](../milestones/m8.md)). Stop acts on a node's
@@ -74,8 +80,11 @@ where they are today:
     draft, or after ten minutes. The user's own `/clear` and `next`, or `! reef start`, then
     start the next node.
 - **Without a multiplexer, the user types `/clear` and `next`.** The Stop hook's message says
-  which node is next, and SessionStart(clear) names it to Claude, so one word after the clear
-  starts it. A clear mid-node, a plan approval's, is told nothing.
+  which node is next. SessionStart(clear) holds a queued node or a round next for the session,
+  as the waiter would, and names it to Claude, so one word after the clear starts it, and that
+  word's prompt names the session for it ([C137](../milestones/m8.md)). A wider loop's round or group is
+  named as next and left to next_task. A clear mid-node, a plan approval's, is told nothing, and
+  keeps its node's name.
 - **next_task starts the node,** before plan mode, since plan mode stops writes. It records the
   start in the session's checkout as `reef take --here` does, so the node's changes are captured
   as its own, and marks it in progress ([C40](../milestones/m8.md)). A call before the node is done hands
@@ -160,8 +169,9 @@ where they are today:
   is `reef take <ID> --here`, which the skill runs where next_task can't.
   - **A new loop's first node is asked for at once.** A start of a loop holding no node hands
     the injector a waiting order with no `/clear`, since the session worked no node: it waits out
-    the start's own turn, holds the queue's first ready node and types the kickoff. Elsewhere the
-    start says `next`.
+    the start's own turn, holds the queue's first ready node and types the kickoff. Elsewhere a
+    start typed in the session holds that node for it and says `next`, so that prompt names the
+    session for it ([C137](../milestones/m8.md)).
   - **A take** in a pane with no loop starts one holding the node alone, paused, so it stops
     once the node is done. A loop holding none, or between nodes, running or paused, holds it at
     once and asks for it, clearing first if it worked a node. A loop mid-node, or one whose last
@@ -171,15 +181,19 @@ where they are today:
 - **The queue alone** ([C135](../milestones/m8.md)). A loop takes only the user's queue's ready work, in
   its order, with rounds of a done node's comments before it, and never goes on to ready work no
   one queued. `reef next` still lists plan order after the queue.
-- **Then it waits, typing nothing** ([C135](../milestones/m8.md)). A node's end with nothing queued ready,
-  or a start with none, hands the injector a waiting order in zellij or tmux (`reef hook clear
-  --wait`). It runs outside Claude, in the injector's own process, so no turn starts, nothing in
-  Claude polls and no token is spent until a node is queued.
+- **Then it waits, typing nothing** ([C135](../milestones/m8.md)). A node's end, or a start holding no
+  node, hands the injector a waiting order in zellij or tmux (`reef hook clear --wait`). A node
+  queued ready already is held at its first look, and since C137 every node's end goes this way,
+  so the next node is held before anything is typed. With nothing queued ready it waits. It runs
+  outside Claude, in the injector's own process, so no turn starts, nothing in Claude polls and
+  no token is spent until a node is queued.
   - **Every ten seconds** it asks central reef what next_task would take, only while the session
     is idle with nothing typed, and every half second until it first sees the session idle.
-  - **It holds the node before it types**: a queued node, for a loop one node wide, so a node
-    another loop took first never starts a turn. A round, or a group for a wider loop, is left to
-    next_task, which starts those itself and asks for the last group's branches to be merged.
+  - **It holds the node before it types**: a queued node, or a round of a done node's comments,
+    for a loop one node wide, so a node another loop took first never starts a turn, and the
+    kickoff names the session for it ([C137](../milestones/m8.md)). A round or a group for a wider loop is
+    left to next_task, which starts those itself and asks for the last group's branches to be
+    merged.
   - **It steps aside for the user** once the session is busy after it was seen idle, or its
     transcript holds a prompt or a reply made since then, which catches a turn between two looks.
     A record is told by its timestamp, since Claude Code writes a turn's last records only once
@@ -190,6 +204,33 @@ where they are today:
     Claude Code process takes over its lock, `$XDG_STATE_HOME/reef/wait/<CLAUDE_PID>`. It has no
     time limit, and never outlives its Claude Code process.
   - **Without a multiplexer**, the node's end says to queue one, then say `next`.
+- **Each session named for its node** ([C137](../milestones/m8.md)). The box's top rule, the `/resume`
+  picker and the terminal's title say which node a session works.
+  - **Through hooks alone.** Claude Code 2.1.332 takes a session's name from a UserPromptSubmit
+    hook's `sessionTitle`, and from a SessionStart hook's only for a session started, resumed or
+    forked, never one a clear started, a plan approval's included. No other hook names it, and a
+    plan approval's prompt runs no UserPromptSubmit, so nothing can name a session after
+    next_task returns until the user types. `/rename` runs even mid-turn, but keys typed as a
+    plan's or a question's dialog opens would answer it, so reef types none. A name outlives a
+    clear.
+  - **The node its loop holds for it**, the loop's own or the member its pane joined, named at
+    every session start and every prompt, so a name given with `/rename` lasts until the next
+    prompt. Two loops never hold one node, so the name is never another loop's.
+  - **Held before it is asked for.** The injector and the waiter hold a queued node, or a round
+    of a done node's comments, before they type, a clear between nodes holds one itself, and a
+    start with no multiplexer holds its first, so the prompt that asks for it names it. A round
+    held is told by its node's status, done, and the hold of a node whose end the loop acted on
+    leaves the round's end to act on. A wider loop's round, or its own first node, is taken by
+    next_task itself, which merges the last group's members first and opens the next group's
+    panes, so it is named at the next prompt the user types. A member is named as its session
+    starts.
+  - **Its title as its plan has it**, with `(comments)` after a round's, and the plan's name
+    before it for a loop that takes from several plans, as `central: C137 …`.
+  - **A pane working no node is named nothing**, and a loop between nodes leaves its name as it
+    is, so a session worked outside a loop keeps its own.
+  - **It fails open.** `reef claude install` writes the UserPromptSubmit hook ending `|| true`,
+    since Claude Code takes its exiting 2, as an older `reef`'s does, as a refusal of every
+    prompt, and a service that doesn't answer names nothing.
 
 ### What X4 found
 
@@ -383,6 +424,43 @@ each writing a one-line file.
 - **An older `reef` exits 2 on a hook it doesn't know,** which Claude Code takes from
   PreToolUse as a refusal of every tool the hook matches, so the two new hooks' commands end
   `|| true`.
+
+### What C137 found
+
+Tried with Claude Code 2.1.332, running Sonnet 5.5 at low effort, against the service's in-memory
+twin. Each loop ran on a private tmux server with a scrubbed environment, in a scratch repo `reef
+claude install` set up, with N1 and N2 queued, N2's title 99 characters long. Loops ran in plain
+tmux, in zellij inside tmux, with neither, and two wide in tmux. A stand-in script approved each
+plan with its first option, typed `/clear` and `next` when told, and commented on N1 while N2
+was worked, for a round.
+
+- **A queued node was named at its kickoff, in tmux and zellij.** `! reef start` named the
+  session `N1 Write n1.txt` 3 s after its Enter, while N1 was still to do, and N1's end named it
+  for N2 before N2 was taken, with nothing typed. The box's top rule and the terminal's title,
+  `✳ N1 Write n1.txt` (in zellij `z1 | ✳ N1 Write n1.txt`), both followed. The 99-character title
+  showed whole in a 220-column rule and in `/resume`.
+- **Without a multiplexer, `next` named it.** The start said `` `b1/docs/N1` is first, held for
+  this session: say `next` to take it ``, and `next` named the session. After `/clear, then say
+  next`, the user's `/clear` held N2 but left N1's name: Claude Code 2.1.332 drops a SessionStart
+  hook's `sessionTitle` for a session a clear started, keeping it only for one started, resumed or
+  forked. `next`'s UserPromptSubmit named it N2 before next_task took it.
+- **A round kept the last node's name until rounds were held.** In the first run the round of
+  N1, taken by next_task itself, kept N2's name through its planning and its work. Its plan
+  approval's clear printed `N1 Write n1.txt (comments)`, which Claude Code dropped as a clear's,
+  and the approval's "Implement the following plan" ran no UserPromptSubmit. Once the waiter and
+  a clear between nodes held rounds too, the round was named `N1 Write n1.txt (comments)` at its
+  kickoff in tmux, while N1 was still done, and at the user's `next` with neither.
+- **A member was named as its session started.** In a loop two wide, N2's pane was named for N2
+  3 s after it opened. The lead's own node, taken by next_task with the group, got no name from
+  reef, and Claude Code titled it `write-n1-txt-file` itself after the approval. The lead's
+  next_task also showed a permission dialog, with no PermissionRequest decision after PreToolUse's
+  ask ([C154](../milestones/m8.md)).
+- **A session outside a loop kept its own name.** `/rename my own name` held across a prompt and
+  a `/clear`, and the loop's kickoff replaced it with N1's. `/resume` listed each session by its
+  name: `my own name`, then N1's and N2's.
+- **A name outlives a clear.** Each cleared session's transcript began with the last one's
+  `custom-title`, so between nodes a session shows its last node until the next is named.
+  Claude Code's own titles never replaced one reef gave.
 
 ## Groups of nodes at once
 

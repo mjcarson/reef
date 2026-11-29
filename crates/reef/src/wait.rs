@@ -5,18 +5,21 @@
 //! reef hook clear --pane KEY --session ID --pid PID [--holds NODE] [--acted NODE] [--clear] --wait
 //! ```
 //!
-//! - **Started where the injector is** ([`crate::clear::hand_off`]): by Stop, once a node's end
-//!   finds nothing queued ready, and by `! reef start`, for a new loop or one between nodes with
-//!   nothing queued, in a zellij or tmux pane. It is the injector itself, in waiting mode, so the
-//!   node it holds is typed into the session as Stop's next node is.
+//! - **Started where the injector is** ([`crate::clear::hand_off`]): by Stop, at every node's end
+//!   with another next or nothing queued ready, and by `! reef start`, for a new loop or one
+//!   between nodes, in a zellij or tmux pane. It is the injector itself, in waiting mode. A node
+//!   queued already is held at its first look, once the session is idle, so the kickoff's prompt
+//!   names the session for it (C137).
 //! - **No tokens while it waits.** It runs outside Claude, in a process of its own. Nothing is
 //!   typed and no turn starts until a node is held for the loop, and nothing in Claude polls.
 //! - **Every ten seconds** it asks central reef what next_task would take ([`task::waited`]),
 //!   only while the session is idle with nothing typed, and every half second until it first
 //!   sees the session idle, so a start's own turn is waited out at once.
 //! - **The node is held before anything is typed,** so a node another loop took first never
-//!   starts a turn that finds nothing. A round of a done node's comments, or a group for a loop
-//!   wider than one, is left for next_task to take, since it starts those itself.
+//!   starts a turn that finds nothing, and the kickoff names the session for it (C137). A round of
+//!   a done node's comments is held too, for a loop one node wide, and next_task starts it again.
+//!   A round or a group for a loop wider than one is left for next_task to take, since it merges
+//!   the last group's members first and opens the next group's panes.
 //! - **Never in the user's way.** It steps aside once a turn starts that it didn't type: a
 //!   prompt or a reply in the session's transcript since it was seen idle, which catches a turn
 //!   that came and went between two looks ([`turns_in`]). Claude Code writes other records there
@@ -52,9 +55,9 @@ const FINDING: Duration = Duration::from_secs(30);
 /// What came of a wait
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ready {
-    /// A queued node was held for the loop, which stands as the hold left it
+    /// A queued node, or a round, was held for the loop, which stands as the hold left it
     Held(Box<Loop>),
-    /// A node is ready that next_task takes itself: a round of its comments, or a group's first
+    /// A node is ready that next_task takes itself: a wider loop's round, or a group's first
     Ready(NodeName),
     /// It stepped aside or ended without typing, for this reason
     Quit(String),

@@ -29,7 +29,9 @@
 //! - **The session is the pane's.** A start in the session's own pane records the session that
 //!   ran it, `CLAUDE_CODE_SESSION_ID`, and the SessionStart hook hands the pane's loop to each
 //!   session that starts there, a clear's included, so the loop follows its pane. A clear
-//!   between nodes is told which node is next ([`between`]).
+//!   between nodes holds a queued node next for the session and is told which node is next
+//!   ([`between`]), and each session is named for the node its loop holds for it
+//!   ([`crate::title`]).
 //! - **Its checkout's plan, else every plan.** A loop takes the ready work of the plan `--plan`
 //!   names, else, among a project's several plans, the one its checkout picks, by its branch or
 //!   the node its worktree is on. Where nothing picks one it takes from every plan. A pane's loop
@@ -69,7 +71,8 @@ use crate::client::Client;
 use crate::follow;
 use crate::queue;
 use crate::skill;
-use crate::task::{self, Ending};
+use crate::task::{self, Ending, Found};
+use crate::title;
 use crate::worktree;
 
 /// The pane a loop command works on, and the session running there if it is this one
@@ -285,7 +288,8 @@ where
 
 /// Asks a loop holding no node for its first, as a start does: in a zellij or tmux pane whose
 /// session is known, the injector waits out the start's own turn, then holds the queue's first
-/// ready node and asks for it, or waits for one to be queued; elsewhere the user says `next`
+/// ready node and asks for it, or waits for one to be queued; elsewhere the queue's first ready
+/// node is held for the session at once, so its prompt names it, and the user says `next`
 ///
 /// # Arguments
 ///
@@ -314,10 +318,27 @@ where
     });
     let started = order.map(|order| spawn(&order));
     let typed = matches!(started, Some(Ok(())));
-    let coming = match &first {
-        Some((node, false)) => format!("`{node}` is first"),
-        Some((node, true)) => format!("`{node}`'s open comments come first"),
-        None => "nothing queued is ready to take yet".to_string(),
+    // where reef can't ask for it, in the session's own pane, a queued node or a round first is
+    // held for the session now, as the waiter would hold it, so the prompt that asks for it names
+    // the session for the node next_task hands out; a start naming a pane, or a runner's, holds
+    // nothing
+    let own = here.session.is_some() && !here.pane.runs();
+    let held = match (&first, typed) {
+        (Some(_), false) if own => match task::waited(client, feeding, &loops).await? {
+            Some(Found::Held(held)) => held.node,
+            Some(Found::Ready(_)) | None => None,
+        },
+        _ => None,
+    };
+    let round = first.as_ref().is_some_and(|(_, round)| *round);
+    let coming = match (&held, &first) {
+        (Some(node), _) if round => {
+            format!("`{node}`'s open comments come first, held for this session")
+        }
+        (Some(node), _) => format!("`{node}` is first, held for this session"),
+        (None, Some((node, false))) => format!("`{node}` is first"),
+        (None, Some((node, true))) => format!("`{node}`'s open comments come first"),
+        (None, None) => "nothing queued is ready to take yet".to_string(),
     };
     let how = match (first.is_some(), typed) {
         (true, true) => "reef asks for it once Claude is idle and the input box is empty",
@@ -1012,14 +1033,24 @@ pub async fn ls<W: Write>(
 }
 
 /// Hands the pane's loop to the session that just started there, as Claude Code's SessionStart
-/// hook, a clear's new session included, and names the next node to a clear's between nodes
+/// hook, a clear's new session included, names the next node to a clear's between nodes, and
+/// names the session for the node its loop holds for it
 ///
 /// What a SessionStart hook prints is added to the session's context. So it prints nothing,
 /// except after a clear while the loop is between nodes: its node done and its end acted on, and
-/// another next. Then it names that node and how to take it, so `next`, or the kickoff reef
-/// types, starts it. A plan approval's clear, mid-node, is told nothing. A pane with no loop is
-/// left as it is. Whenever the repo's skill isn't the one this `reef` writes, as after it updated
-/// itself, it says so too, and how to write it again.
+/// another next. Then it holds a queued node next, or a round of a done node's comments, for the
+/// session, as the waiter would, and names it and how to take it, so `next`, or the kickoff reef
+/// types, starts it. A wider loop's round or group is named as next, and left to next_task to
+/// take. A clear whose loop holds a node not begun yet, or a round, as the waiter holds one
+/// before it clears, is told the same. A plan
+/// approval's clear, mid-node, is told nothing. A pane with no loop is left as it is. Whenever
+/// the repo's skill isn't the one this `reef` writes, as after it updated itself, it says so
+/// too, and how to write it again.
+///
+/// The session is named for the node its loop holds for it, once any hold is made, unless it
+/// goes by that name already ([`title`]), though Claude Code 2.1.332 takes the name only for a
+/// session started, resumed or forked, and the next prompt names one a clear started. A failure
+/// to name it is said, and names nothing.
 ///
 /// # Arguments
 ///
@@ -1044,18 +1075,29 @@ pub async fn session_start<W: Write>(
     let handed = handed(client, input, pane, pid, inbox).await?;
     // and the skill, if this `reef` would write it otherwise
     let context: Vec<String> = handed.into_iter().chain(skill::stale(cwd)).collect();
-    if context.is_empty() {
+    // the session's name, read once the hand-off made any hold, a failure naming nothing since
+    // the session starts all the same
+    let named: title::Named = serde_json::from_str(input).unwrap_or_default();
+    let title = match title::renamed(client, &named, Some(pane)).await {
+        Ok(title) => title,
+        Err(error) => {
+            eprintln!("reef: naming the session for its node failed: {error:#}");
+            None
+        }
+    };
+    if context.is_empty() && title.is_none() {
         out.flush()?;
         return Ok(());
     }
-    // added to the session's context, as Claude Code reads a SessionStart's JSON
-    let said = serde_json::json!({
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": context.join("\n\n"),
-        }
-    });
-    writeln!(out, "{said}")?;
+    // added to the session's context, and its name, as Claude Code reads a SessionStart's JSON
+    let mut said = serde_json::json!({ "hookEventName": "SessionStart" });
+    if !context.is_empty() {
+        said["additionalContext"] = serde_json::json!(context.join("\n\n"));
+    }
+    if let Some(title) = title {
+        said["sessionTitle"] = serde_json::json!(title);
+    }
+    writeln!(out, "{}", serde_json::json!({ "hookSpecificOutput": said }))?;
     Ok(())
 }
 
@@ -1111,9 +1153,19 @@ async fn handed(
         return Ok(None);
     }
     let Some(done) = between(&feeding) else {
-        return Ok(None);
+        // a node held for the session but not begun, as the waiter holds one before it clears
+        return held_for(client, &feeding).await;
     };
+    // a queued node next, or a round, is held for the session now, as the waiter would hold it,
+    // so the name the session is given and the node next_task hands out are the same one
     let loops = client.loops().await?;
+    if let Some(Found::Held(held)) = task::waited(client, &feeding, &loops).await?
+        && let Some(next) = &held.node
+    {
+        let round = status_of(client, next).await? == Status::Done;
+        return Ok(Some(holds_next(Some(&done), next, round)));
+    }
+    // else a wider loop's round or group, or nothing, which next_task takes itself
     let Ending::Next { next, round, .. } =
         task::upcoming(client, &feeding, done.clone(), &loops).await?
     else {
@@ -1127,12 +1179,96 @@ async fn handed(
     };
     // added to the new session's context
     Ok(Some(format!(
-        "reef's loop in this pane is between nodes: `{done}` is done, and {coming}. When the user \
-         says next, or asks for the next node, take it with reef's next_task tool \
-         (`mcp__reef__next_task`, or `reef take` where reef's tools aren't served), then work \
-         it as its reply and the reef skill's loop say: planned in plan mode, unless the user's \
-         preferences ask for auto mode."
+        "reef's loop in this pane is between nodes: `{done}` is done, and {coming}. {TAKE_IT}"
     )))
+}
+
+/// What a clear's new session is told of taking the node its loop has next
+const TAKE_IT: &str = "When the user says next, or asks for the next node, take it with reef's \
+                       next_task tool (`mcp__reef__next_task`, or `reef take` where reef's tools \
+                       aren't served), then work it as its reply and the reef skill's loop say: \
+                       planned in plan mode, unless the user's preferences ask for auto mode.";
+
+/// What a clear's new session is told of the node its loop holds for it next
+///
+/// # Arguments
+///
+/// * `done` - The node whose end the loop acted on last, if any
+/// * `next` - The node it holds for the session
+/// * `round` - Whether it holds that node, done, for a round of its open comments
+///
+/// # Examples
+///
+/// ```
+/// use reef::loops::holds_next;
+///
+/// let done = "reef/central/C135".parse().unwrap();
+/// let next = "reef/central/C137".parse().unwrap();
+/// assert!(holds_next(Some(&done), &next, false).starts_with(
+///     "reef's loop in this pane is between nodes: `reef/central/C135` is done, and it holds \
+///      `reef/central/C137` for this session, next. When the user says next"
+/// ));
+/// assert!(holds_next(None, &next, false)
+///     .starts_with("reef's loop in this pane holds `reef/central/C137` for this session, next."));
+/// assert!(holds_next(Some(&done), &done, true).starts_with(
+///     "reef's loop in this pane is between nodes: `reef/central/C135` is done, and it holds it \
+///      again for this session, for a round of its open comments, next."
+/// ));
+/// ```
+pub fn holds_next(done: Option<&NodeName>, next: &NodeName, round: bool) -> String {
+    // what it holds: a node, a round of another's comments, or of the one just done
+    let holds = match (round, done == Some(next)) {
+        (false, _) => format!("`{next}` for this session"),
+        (true, false) => format!("`{next}` for this session, for a round of its open comments"),
+        (true, true) => "it again for this session, for a round of its open comments".to_string(),
+    };
+    // where the loop stands: past a node, or holding its first
+    let stands = match done {
+        Some(done) => format!(
+            "reef's loop in this pane is between nodes: `{done}` is done, and it holds {holds}, \
+             next"
+        ),
+        None => format!("reef's loop in this pane holds {holds}, next"),
+    };
+    // and how to take it
+    format!("{stands}. {TAKE_IT}")
+}
+
+/// Where a node stands, to do where its plan doesn't say
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `node` - The node
+async fn status_of(client: &Client, node: &NodeName) -> anyhow::Result<Status> {
+    // its status as its plan has it
+    let stored = client.node(&node.plan, &node.id).await?;
+    Ok(stored.spec.status.unwrap_or_default())
+}
+
+/// What to tell a clear's new session of a node its loop holds for it but hasn't handed out yet,
+/// as the waiter holds one before it clears the session, or nothing for a loop that doesn't
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `feeding` - The pane's loop, not between nodes
+async fn held_for(client: &Client, feeding: &Loop) -> anyhow::Result<Option<String>> {
+    // a node whose end the loop hasn't acted on
+    let Some(node) = &feeding.node else {
+        return Ok(None);
+    };
+    if feeding.acted.as_ref() == Some(node) {
+        return Ok(None);
+    }
+    // not begun yet, or done and held again for a round, since a plan approval's clear mid-node
+    // is told nothing
+    let round = match status_of(client, node).await? {
+        Status::Todo => false,
+        Status::Done => true,
+        _ => return Ok(None),
+    };
+    Ok(Some(holds_next(feeding.acted.as_ref(), node, round)))
 }
 
 /// What to tell a session that started in a pane working a group's member: which node it works,
@@ -1410,11 +1546,12 @@ mod tests {
             Ok(())
         })
         .unwrap();
+        // holding the next node before it clears, so the kickoff names the session for it
         assert_eq!(
             started,
             vec![
                 "hook clear --pane zellij:work:3 --session s1 --pid 4242 --holds reef/central/C61 \
-                 --acted reef/central/C61 --clear"
+                 --acted reef/central/C61 --clear --wait"
             ]
         );
         assert!(said.contains("reef clears the context"), "{said}");

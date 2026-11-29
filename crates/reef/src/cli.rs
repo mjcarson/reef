@@ -142,6 +142,7 @@ use crate::run as runner;
 use crate::skill;
 use crate::start;
 use crate::task;
+use crate::title;
 use crate::update;
 use crate::work;
 
@@ -1052,6 +1053,12 @@ pub enum HookCommand {
         #[arg(long, value_name = "KEY")]
         pane: Option<String>,
     },
+    /// UserPromptSubmit: name the session for the node this pane's loop holds for it
+    UserPromptSubmit {
+        /// The pane, else the one the session runs in
+        #[arg(long, value_name = "KEY")]
+        pane: Option<String>,
+    },
     /// SessionEnd: keep the plans and questions of the session that ended, a clear's included,
     /// with their nodes
     SessionEnd {
@@ -1785,6 +1792,14 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                 out,
             )
             .await
+        }
+        Command::Hook(HookCommand::UserPromptSubmit { pane }) => {
+            // the session's pane, if it can be found, then the event Claude Code handed the hook
+            let var = |name: &str| std::env::var(name).ok();
+            let here = loops::Here::find(pane.as_deref(), var).ok();
+            let input = stdin()?;
+            let pane = here.as_ref().map(|here| &here.pane);
+            title::user_prompt_submit(&client, &input, pane, out).await
         }
         Command::Hook(HookCommand::PostCommit) => hook::post_commit(&client, cwd, out).await,
         Command::Hook(HookCommand::PostRewrite { kind }) => {
@@ -4376,7 +4391,7 @@ mod tests {
             started_by: reef_api::Author::default(),
             changed_by: reef_api::Author::default(),
         };
-        // Stop's, a waiting one, a new loop's and a take's
+        // an older Stop's, a waiting one, a new loop's and a take's
         let orders = [
             clear::Clear::after(pane.clone(), "s1".to_string(), 4242, done.clone()),
             clear::Clear::waiting(
@@ -4489,6 +4504,24 @@ mod tests {
             hook.command,
             Command::Hook(HookCommand::SessionStart { pane: None })
         ));
+        // as UserPromptSubmit does, which takes nothing else on the command line
+        let prompted = Cli::try_parse_from(["reef", "hook", "user-prompt-submit"]).unwrap();
+        assert!(matches!(
+            prompted.command,
+            Command::Hook(HookCommand::UserPromptSubmit { pane: None })
+        ));
+        let line = [
+            "reef",
+            "hook",
+            "user-prompt-submit",
+            "--pane",
+            "zellij:work:3",
+        ];
+        assert!(matches!(
+            Cli::try_parse_from(line).unwrap().command,
+            Command::Hook(HookCommand::UserPromptSubmit { pane: Some(key) }) if key == "zellij:work:3"
+        ));
+        assert!(Cli::try_parse_from(["reef", "hook", "user-prompt-submit", "x"]).is_err());
         // the worktree hooks take their input on standard input alone
         for (event, parsed) in [
             ("worktree-create", HookCommand::WorktreeCreate),

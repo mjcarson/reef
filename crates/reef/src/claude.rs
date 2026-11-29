@@ -8,12 +8,13 @@
 //! - **Committed, so every worktree has them:** `.mcp.json` runs `reef mcp` as the server
 //!   `reef`, and `.claude/settings.json` runs `reef hook …` on SessionStart, Stop, SessionEnd,
 //!   PostToolUse after reef's status tool, WorktreeCreate, WorktreeRemove, PreToolUse before a
-//!   write, ExitPlanMode or one of reef's tools, and PermissionRequest for next_task, the last two
+//!   write, ExitPlanMode or one of reef's tools, and PermissionRequest for next_task, those two
 //!   so every node the loop takes is planned in plan mode (C134), or worked in auto mode where
-//!   its user prefers it (C136). Those two end `|| true`, since
-//!   Claude Code takes either exiting 2, as a `reef` too old to know them does, as a refusal. A
-//!   group's member is checked out from HEAD, so these reach its session once they are
-//!   committed, as the skill does.
+//!   its user prefers it (C136), and UserPromptSubmit, which names a loop's session for its node
+//!   (C137). Those three end `|| true`, since Claude Code takes any of them exiting 2, as a
+//!   `reef` too old to know them does, as a refusal, of a tool or of every prompt. A group's
+//!   member is checked out from HEAD, so these reach its session once they are committed, as
+//!   the skill does.
 //! - **Local, so trust stays the user's:** `.claude/settings.local.json` enables the server and
 //!   allows its tools, which skips both prompts once the folder is trusted, as X4 found, allows
 //!   `reef test`, so Claude's runs of the tests reach central reef with no prompt (C106), and
@@ -152,6 +153,12 @@ pub const HOOKS: &[ClaudeHook] = &[
         event: "PermissionRequest",
         matcher: Some("mcp__reef__next_task"),
         sub: "permission-request",
+        lenient: true,
+    },
+    ClaudeHook {
+        event: "UserPromptSubmit",
+        matcher: None,
+        sub: "user-prompt-submit",
         lenient: true,
     },
 ];
@@ -828,6 +835,13 @@ mod tests {
         assert_eq!(
             asked["hooks"][0]["command"],
             "reef hook permission-request || true"
+        );
+        // UserPromptSubmit on every prompt, never holding one back for want of a newer reef
+        let prompted = &settings["hooks"]["UserPromptSubmit"][0];
+        assert_eq!(prompted.get("matcher"), None);
+        assert_eq!(
+            prompted["hooks"][0]["command"],
+            "reef hook user-prompt-submit || true"
         );
         // every event has one of reef's, and a second merge changes nothing
         for hook in HOOKS {
