@@ -461,6 +461,18 @@ every node's history, since a history is a partition a subject and a plan's row 
   changed of each node and page, as `reef node log` says it, with no copy of the edits kept
   twice, and the entries kept before C140 read the same way. A node or page whose edit failed to
   keep, since it went in a later bundle, is still named, with nothing it changed.
+- **Writes from before C119 told from their histories** ([C143](../overview.md)). A write's edit rows
+  share its key across every subject it changed, so the edits under one key in a plan's node and
+  page histories make one entry, told as `keep_edits` tells one: its time and author, whether it
+  wrote the whole plan, its nodes and pages, and the nodes it took to done. A node's status after
+  each write is walked back from its status now through each status edit's `from`, so one added
+  done is told apart from one set done later. A move copies a node's history into the plan it
+  joins, so a write made while it sat in another plan is left out of this one's, and the move is
+  both plans'. Each entry is kept `if_absent` under its key, so a second run, or a write that
+  has an entry already, adds nothing, and a write landing meanwhile writes its own over it.
+  Only the histories of the nodes and pages the plan has now are read, so a node removed before
+  C119 is left out. reef-serve fills in every plan as it starts, beside serving, so a plan
+  written only before C119 answers its last write there, not its listing, once it has run.
 
 ## Attachments
 

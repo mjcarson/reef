@@ -1409,6 +1409,24 @@ impl Backend for MemoryBackend {
             .collect())
     }
 
+    /// Writes one activity row only if none is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The activity row to write
+    async fn insert_activity(&self, row: ActivityRow) -> anyhow::Result<Written> {
+        let mut tables = self.tables();
+        // the plan's own partition, as its keys hash
+        let key = (row.project.clone(), row.plan.clone());
+        let partition = tables.activity.entry(key).or_default();
+        // refused if a row is stored under its key, as `if_absent` is
+        if partition.contains_key(&row.key) {
+            return Ok(Written::Refused(Refusal::Exists));
+        }
+        partition.insert(row.key.clone(), row);
+        Ok(Written::Applied)
+    }
+
     /// Reads the attachment rows stored in a node's partition, in name order, or the one of a
     /// name
     ///

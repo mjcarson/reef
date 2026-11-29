@@ -14,6 +14,9 @@
 //! - **A plan's writes in a window, and counted** (C142). The timeline's filter reads a page of
 //!   the writes within a window, and the calendar counts a plan's node changes by day or by hour
 //!   over a window of days in the viewer's time zone, today being the server's clock's day there.
+//! - **Every plan's activity filled in from its histories** (C143). reef-serve fills in each
+//!   plan's writes from before C119 as it starts, one plan at a time, a plan whose fill-in fails
+//!   leaving the rest to go on.
 
 use reef_api::{ActivityCounts, ActivityPage, CountsQuery, HistoryPage, HistoryQuery};
 use reef_model::{NodeName, PlanName};
@@ -24,6 +27,30 @@ use super::Service;
 use super::sessions::now_ms;
 use crate::backend::Backend;
 use crate::store::{NotListed, NotRegistered};
+
+/// What filling in every plan's activity from its histories came to (C143)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filled {
+    /// Each plan that kept an entry, with how many it kept
+    pub kept: Vec<(PlanName, usize)>,
+    /// Each project whose plans couldn't be listed, or plan whose fill-in failed, with why
+    pub failed: Vec<(String, String)>,
+}
+
+impl Filled {
+    /// What it came to, a line a plan that kept an entry or failed, as a server says it
+    pub fn lines(&self) -> Vec<String> {
+        // each plan that kept any, then each failure
+        let kept = self.kept.iter().map(|(plan, kept)| {
+            format!("filled in {kept} of `{plan}`'s writes from before C119 from its histories")
+        });
+        let failed = self
+            .failed
+            .iter()
+            .map(|(what, why)| format!("`{what}`'s activity wasn't filled in: {why}"));
+        kept.chain(failed).collect()
+    }
+}
 
 impl<B: Backend> Service<B> {
     /// Reads a page of a node's history, newest first, a node removed since included
@@ -175,5 +202,46 @@ impl<B: Backend> Service<B> {
             return Err(NotRegistered(project.to_string()).into());
         }
         self.store.loop_history(project, query).await
+    }
+
+    /// Fills in every plan's activity from its nodes' and pages' histories, for its writes kept
+    /// before C119, one plan at a time (C143)
+    ///
+    /// A project whose plans can't be listed, or a plan whose fill-in fails, is told of in what
+    /// it answers, and the rest go on, so this never fails.
+    #[instrument(name = "Service::fill_activity", skip_all)]
+    pub async fn fill_activity(&self) -> Filled {
+        let mut filled = Filled::default();
+        // every registered project
+        let projects = match self.store.projects().await {
+            Ok(projects) => projects,
+            Err(error) => {
+                filled
+                    .failed
+                    .push(("every project".to_string(), format!("{error:#}")));
+                return filled;
+            }
+        };
+        for project in projects {
+            // each plan it lists
+            let plans = match self.store.plans(&project.name).await {
+                Ok(plans) => plans,
+                Err(error) => {
+                    filled.failed.push((project.name, format!("{error:#}")));
+                    continue;
+                }
+            };
+            for info in plans {
+                // each filled in, saying what it kept or why it failed
+                match self.store.fill_activity(&info.name).await {
+                    Ok(0) => {}
+                    Ok(kept) => filled.kept.push((info.name, kept)),
+                    Err(error) => filled
+                        .failed
+                        .push((info.name.to_string(), format!("{error:#}"))),
+                }
+            }
+        }
+        filled
     }
 }

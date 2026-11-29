@@ -6,13 +6,15 @@
 //! changed, newest first.
 
 use reef_api::{
-    Activity, Author, Edited, HISTORY_MAX, HistoryQuery, NodePut, NodeRemove, PageEdit, PageWrite,
-    Place, PlanWrite, Puts, QueueEdit, Touched, Updated, Writer, Wrote,
+    Activity, Author, Edited, HISTORY_MAX, HistoryQuery, Logged, NodePut, NodeRemove, PageEdit,
+    PageWrite, Place, PlanWrite, Puts, QueueEdit, Touched, Updated, Writer, Wrote,
 };
 use reef_api::{LoopEdit, LoopEdited, Pane};
 use reef_model::accept::{Criterion, Kind};
 use reef_model::{Diagnostic, Met, PlanName, Status};
-use reef_service::schema::{ActivityRow, LOOPS, LoopRow, PROJECTS, ProjectRow, USERS, UserRow};
+use reef_service::schema::{
+    ActivityRow, EditRow, LOOPS, LoopRow, PROJECTS, ProjectRow, USERS, UserRow,
+};
 use reef_service::store::MoveProposal;
 use reef_service::{
     Backend, BadCursor, Checked, Expect, NodeWrite, PageEdited, Proposal, Queued, Rewrite,
@@ -1393,5 +1395,297 @@ pub async fn a_write_of_two_nodes_is_one_entry<B: Reopen>(fx: Fx<B>) -> anyhow::
     assert_eq!(nodes.len(), 1);
     assert_eq!((nodes[0].0.as_str(), &nodes[0].2), ("C2", &vec![relisted]));
     assert!(nodes[0].1.is_some(), "{nodes:?}");
+    Ok(())
+}
+
+/// A key as the store makes one of a stamp, under the store's number 0
+///
+/// # Arguments
+///
+/// * `at` - The write's stamp
+fn key_at(at: u64) -> String {
+    format!("{:020}.{:016x}", u64::MAX - at, 0)
+}
+
+/// An edit row of a write kept in a subject's history, as one before C119 kept it, with no
+/// entry in its plan's activity
+///
+/// # Arguments
+///
+/// * `plan` - The plan the subject is one of
+/// * `subject` - The subject's partition, past its plan's name, such as `node/C1`
+/// * `at` - The write's stamp, whose key it is kept under
+/// * `author` - Who made the write
+/// * `whole_plan` - Whether it wrote the whole plan at once
+/// * `edits` - What it changed of the subject
+fn kept_before(
+    plan: &PlanName,
+    subject: &str,
+    at: u64,
+    author: &Author,
+    whole_plan: bool,
+    edits: Vec<Edited>,
+) -> anyhow::Result<EditRow> {
+    let logged = Logged {
+        at,
+        author: author.clone(),
+        version: Some(1),
+        whole_plan,
+        edits,
+    };
+    // `node/C1` is kept as `node/<plan>/C1`
+    let (kind, rest) = subject
+        .split_once('/')
+        .expect("a subject names its kind first");
+    Ok(EditRow {
+        project: plan.project.clone(),
+        subject: format!("{kind}/{}/{rest}", plan.plan),
+        key: key_at(at),
+        record: serde_json::to_string(&logged)?,
+    })
+}
+
+/// Writes the case's plan as it was before C119: C1 and C2 done, C5 and a page, none of whose
+/// writes kept an entry in its activity, with their histories kept, answering when its first
+/// write was made
+///
+/// Ada wrote the whole plan first, adding C1, C2 and the page. Bob set C1 done and edited C9,
+/// which the plan no longer has, then started C1. C5 was added to `side` and moved in.
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+async fn written_before_c119<B: Reopen>(fx: &Fx<B>) -> anyhow::Result<u64> {
+    let (ada, bob) = (by("ada", Writer::User), by("bob", Writer::User));
+    let plan = fx.plan.clone();
+    // the nodes and the page as they stand, each write keeping no history
+    fx.faults.fail_next_edit_write();
+    let nodes = vec![
+        at_status("C1", 0, Status::Done, None),
+        at_status("C2", 1, Status::Done, None),
+        NodePut::new(work("C5", 2), None),
+    ];
+    put_all(fx, &plan, nodes, &ada).await?;
+    fx.faults.fail_next_edit_write();
+    let page = PageEdit::Put {
+        page: PageWrite::new("design/a.md", "# A\n"),
+        read: None,
+    };
+    let edited = fx
+        .store
+        .edit_page_checked(&plan, page, &ada, no_problems)
+        .await?;
+    anyhow::ensure!(
+        matches!(edited, PageEdited::Applied { .. }),
+        "the page wasn't written: {edited:?}"
+    );
+    anyhow::ensure!(
+        fx.store
+            .backend()
+            .activity(&plan, None, 10)
+            .await?
+            .is_empty(),
+        "a write before C119 kept an entry"
+    );
+    // their histories, as the writes before C119 kept them, ten days ago
+    let first = now_ms() - 10 * DAY_MS;
+    let started = Edited::Started {
+        started_at: first + 2_000,
+        branch: None,
+        start: "ec6614e".to_string(),
+        again: false,
+    };
+    let done = Edited::Status {
+        from: None,
+        to: Some(Status::Done),
+    };
+    let relisted = Edited::Relisted {
+        from: "side".to_string(),
+        to: plan.plan.clone(),
+    };
+    let rows = vec![
+        kept_before(&plan, "node/C1", first, &ada, true, vec![Edited::Added])?,
+        kept_before(&plan, "node/C2", first, &ada, true, vec![Edited::Added])?,
+        kept_before(
+            &plan,
+            "page/design/a.md",
+            first,
+            &ada,
+            true,
+            vec![Edited::Added],
+        )?,
+        kept_before(&plan, "node/C1", first + 1_000, &bob, false, vec![done])?,
+        kept_before(
+            &plan,
+            "node/C9",
+            first + 1_000,
+            &bob,
+            false,
+            vec![Edited::Body],
+        )?,
+        kept_before(&plan, "node/C1", first + 2_000, &bob, false, vec![started])?,
+        kept_before(
+            &plan,
+            "node/C5",
+            first - 5_000,
+            &ada,
+            false,
+            vec![Edited::Added],
+        )?,
+        kept_before(&plan, "node/C5", first + 3_000, &ada, false, vec![relisted])?,
+    ];
+    fx.store.backend().write_edits(rows, Vec::new()).await?;
+    Ok(first)
+}
+
+/// When a write was made, by whom, whether it wrote the whole plan, the nodes it names, the ones
+/// it took to done and the pages it names
+type ReadBack<'a> = (
+    u64,
+    Option<String>,
+    bool,
+    Vec<&'a str>,
+    Vec<&'a str>,
+    Vec<&'a str>,
+);
+
+/// A write of a plan's activity as a case reads it: when, by whom, whether it wrote the whole
+/// plan, the nodes it names, the ones it took to done and the pages, checking it names what it
+/// changed of each
+///
+/// # Arguments
+///
+/// * `wrote` - The write
+fn read_back(wrote: &Wrote) -> ReadBack<'_> {
+    /// The names of the nodes or pages a write names, in its order
+    ///
+    /// # Arguments
+    ///
+    /// * `touched` - The nodes or pages
+    fn names(touched: &[Touched]) -> Vec<&str> {
+        touched
+            .iter()
+            .map(|touched| touched.name.as_str())
+            .collect()
+    }
+    // each node and page it names is joined with what it changed of it
+    for touched in wrote.nodes.iter().chain(&wrote.pages) {
+        assert!(!touched.edits.is_empty(), "{touched:?}");
+    }
+    (
+        wrote.at,
+        wrote.author.describe(),
+        wrote.whole_plan,
+        names(&wrote.nodes),
+        wrote.done.iter().map(String::as_str).collect(),
+        names(&wrote.pages),
+    )
+}
+
+/// A plan whose writes before C119 are in its histories answers them in its activity once it
+/// is filled in, one entry a write with its author, its nodes, its pages and the nodes it took
+/// to done, a node the plan no longer has, a start and a write made in another plan left out
+/// (C143)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_plans_writes_before_c119_are_told_from_their_histories<B: Reopen>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    let plan = fx.plan.clone();
+    let first = written_before_c119(&fx).await?;
+    // three writes are told: C5's move in, bob's setting C1 done and ada's whole plan
+    assert_eq!(fx.store.fill_activity(&plan).await?, 3);
+    let page = fx
+        .store
+        .plan_activity(&plan, &HistoryQuery::default())
+        .await?;
+    let writes: Vec<_> = page.writes.iter().map(read_back).collect();
+    let ada = Some("ada".to_string());
+    let bob = Some("bob".to_string());
+    assert_eq!(
+        writes,
+        [
+            (
+                first + 3_000,
+                ada.clone(),
+                false,
+                vec!["C5"],
+                vec![],
+                vec![]
+            ),
+            (first + 1_000, bob, false, vec!["C1"], vec!["C1"], vec![]),
+            (
+                first,
+                ada.clone(),
+                true,
+                vec!["C1", "C2"],
+                vec!["C2"],
+                vec!["design/a.md"]
+            ),
+        ]
+    );
+    assert_eq!(page.older, None);
+    // C5's move in is told as its history keeps it, and its write in `side` isn't central's
+    let relisted = Edited::Relisted {
+        from: "side".to_string(),
+        to: plan.plan.clone(),
+    };
+    assert_eq!(page.writes[0].nodes[0].edits, [relisted]);
+    // C1 went done in bob's write and C2 as ada added it, both done now
+    let done = fx.store.plan_done(&plan, 0..u64::MAX).await?;
+    assert_eq!(done, ["C1", "C2"]);
+    // and the plan's last update is C5's move in
+    let updated = fx.store.plan_updated(&plan).await?.expect("it was written");
+    assert_eq!(
+        (updated.at, updated.author.describe()),
+        (first + 3_000, ada)
+    );
+    Ok(())
+}
+
+/// Filling in a plan's activity again, or over a write that kept its own entry, adds no entry
+/// and leaves the entry kept as it was, a restart too (C143)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_second_fill_in_adds_no_entry<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let bob = by("bob", Writer::User);
+    let plan = fx.plan.clone();
+    written_before_c119(&fx).await?;
+    // bob edits C1 and adds C6 in one write, which keeps its own entry naming both, then removes
+    // C6, so C1's history alone would tell the first as C1's
+    let mut c1 = work("C1", 0);
+    c1.spec.status = Some(Status::Done);
+    c1.body = "# C1\n\nEdited.\n".to_string();
+    let both = vec![NodePut::new(c1, Some(1)), NodePut::new(work("C6", 3), None)];
+    put_all(&fx, &plan, both, &bob).await?;
+    let removal = Puts {
+        puts: Vec::new(),
+        removes: vec![NodeRemove::new("C6", 1)],
+    };
+    let removed = fx
+        .store
+        .batch_checked(&plan, removal, &bob, no_problems)
+        .await?;
+    assert!(matches!(removed, Checked::Applied { .. }), "{removed:?}");
+    let kept = fx.store.backend().activity(&plan, None, 10).await?;
+    assert_eq!(kept.len(), 2);
+    let entry: Activity = serde_json::from_str(&kept[1].record)?;
+    assert_eq!(entry.nodes, ["C1", "C6"]);
+    // the fill-in tells the three before C119, leaving bob's entries as they were kept
+    assert_eq!(fx.store.fill_activity(&plan).await?, 3);
+    let filled = fx.store.backend().activity(&plan, None, 10).await?;
+    assert_eq!(filled.len(), 5);
+    assert_eq!(filled[..2], kept[..]);
+    // a second adds none, and leaves every entry as it was
+    assert_eq!(fx.store.fill_activity(&plan).await?, 0);
+    assert_eq!(fx.store.backend().activity(&plan, None, 10).await?, filled);
+    // nor does one after a restart
+    let fx = fx.reopen().await?;
+    assert_eq!(fx.store.fill_activity(&plan).await?, 0);
+    assert_eq!(fx.store.backend().activity(&plan, None, 10).await?, filled);
     Ok(())
 }

@@ -112,6 +112,9 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   it in the sidebar, selected on the graph for when you go back to it, and a page's path opens
   it in the sidebar's docs, the timeline staying beside them. A node the plan no longer has is
   named by its id alone. It shows the newest 200 writes, and **Older changes** shows 200 more.
+  It reaches back to the plan's oldest kept edit: reef-serve tells the writes from before C119
+  from the nodes' and pages' histories as it starts, each naming only the nodes and pages the
+  plan still has.
   A write from anywhere, the terminal, Claude or another tab, shows at the top with no reload,
   and the browser keeps the plan on its timeline over a reload.
 - **A plan's activity calendar** sits atop its timeline: a cell a day over the last 53 weeks,

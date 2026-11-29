@@ -161,11 +161,12 @@ async fn run(conf: Option<PathBuf>) -> anyhow::Result<()> {
     eprintln!("reef-serve: {}", service.sign_in_note().await?);
     // the `reef` it hands its users, or why it hands them none
     eprintln!("reef-serve: {}", service.client_note());
-    // serve until told to stop, then wait for the requests still open, fetching every remote
-    // project on its interval meanwhile, and stopping any fetch still running once it ends
+    // serve until told to stop, then wait for the requests still open, filling in every plan's
+    // activity from its histories meanwhile, then fetching every remote project on its
+    // interval, and stopping any fill-in or fetch still running once it ends
     tokio::select! {
         served = api::serve(listeners, service.clone(), stopped()) => served?,
-        () = service.follow_remotes() => {}
+        () = fill_then_follow(&service) => {}
     }
     // the service is this task's alone once every request has let go of it
     match released(service).await {
@@ -175,6 +176,21 @@ async fn run(conf: Option<PathBuf>) -> anyhow::Result<()> {
         ),
     }
     Ok(())
+}
+
+/// Fills in every plan's activity from its histories, saying what it kept, then fetches every
+/// remote project on its interval, never returning (C143)
+///
+/// # Arguments
+///
+/// * `service` - The service being served
+#[instrument(name = "reef_serve::fill_then_follow", skip_all)]
+async fn fill_then_follow(service: &Service) {
+    // the writes kept before C119, each plan's told from its nodes' and pages' histories
+    for line in service.fill_activity().await.lines() {
+        eprintln!("reef-serve: {line}");
+    }
+    service.follow_remotes().await
 }
 
 /// Recovers a lost admin from the store itself: their new password set, made an admin, their

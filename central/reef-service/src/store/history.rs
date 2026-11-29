@@ -55,6 +55,9 @@ const KEY_ORDER: &[&str] = &[
     "acceptance",
 ];
 
+/// How many of a subject's edits a read of its whole history takes at a time
+const WHOLE_HISTORY_PAGE: usize = 500;
+
 /// Picks one part of a node's description: its why, its what or its details
 type Part = fn(&Description) -> &Option<String>;
 
@@ -121,6 +124,29 @@ pub(super) fn edit_key(stamp: u64, nonce: u64) -> String {
     format!("{:020}.{nonce:016x}", u64::MAX - stamp)
 }
 
+/// One edit row read from a subject's history, with its key: an error for a row of another
+/// subject stored there, as a hash collision would, or one that doesn't read
+///
+/// # Arguments
+///
+/// * `project` - The project the subject belongs to
+/// * `subject` - The subject's partition, which the row was read from
+/// * `row` - The row read
+fn kept_edit(project: &str, subject: &str, row: EditRow) -> anyhow::Result<(String, Logged)> {
+    // a row of another subject whose key hashed the same is a collision, not an edit
+    anyhow::ensure!(
+        row.project == project && row.subject == subject,
+        "edit row `{}` of `{}/{}` was stored where `{project}/{subject}`'s history is: their \
+         partition keys' hashes collide",
+        row.key,
+        row.project,
+        row.subject
+    );
+    let logged = serde_json::from_str(&row.record)
+        .map_err(|error| anyhow::anyhow!("edit `{}` of `{project}/{subject}`: {error}", row.key))?;
+    Ok((row.key, logged))
+}
+
 /// A cursor this store never handed out, which a history page can't be read past
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadCursor(pub String);
@@ -162,13 +188,13 @@ pub(super) fn is_cursor(text: &str) -> bool {
 /// # Arguments
 ///
 /// * `edits` - What the write changed of the node
-/// * `after` - The node as the write leaves it
-pub fn went_done(edits: &[Edited], after: &NodeWrite) -> bool {
+/// * `after` - The status the write leaves the node at, `None` for none or one not known
+pub fn went_done(edits: &[Edited], after: Option<Status>) -> bool {
     edits.iter().any(|edit| match edit {
         // its status set done from anything else, since an unchanged one is no edit
         Edited::Status { to, .. } => *to == Some(Status::Done),
         // or added done already
-        Edited::Added => after.spec.status == Some(Status::Done),
+        Edited::Added => after == Some(Status::Done),
         _ => false,
     })
 }
@@ -363,7 +389,7 @@ pub fn batch_edits(
         pending.push(Pending {
             subject: node_subject(&node),
             version: Some(*version),
-            went_done: went_done(&edits, &put.node),
+            went_done: went_done(&edits, put.node.spec.status),
             edits,
         });
     }
@@ -409,7 +435,7 @@ pub fn plan_edits(
         pending.push(Pending {
             subject: node_subject(&name),
             version: Some(*version),
-            went_done: went_done(&edits, node),
+            went_done: went_done(&edits, node.spec.status),
             edits,
         });
     }
@@ -700,22 +726,42 @@ impl<B: Backend> Store<B> {
         };
         let edits = rows
             .into_iter()
-            .map(|row| {
-                // a row of another subject whose key hashed the same is a collision, not an edit
-                anyhow::ensure!(
-                    row.project == project && row.subject == subject,
-                    "edit row `{}` of `{}/{}` was stored where `{project}/{subject}`'s history is: \
-                     their partition keys' hashes collide",
-                    row.key,
-                    row.project,
-                    row.subject
-                );
-                serde_json::from_str(&row.record).map_err(|error| {
-                    anyhow::anyhow!("edit `{}` of `{project}/{subject}`: {error}", row.key)
-                })
-            })
+            .map(|row| kept_edit(project, subject, row).map(|(_, logged)| logged))
             .collect::<anyhow::Result<Vec<Logged>>>()?;
         Ok(HistoryPage { edits, older })
+    }
+
+    /// Reads a subject's whole history, newest first, a page at a time, each edit with its key,
+    /// which the other subjects its write changed share (C143)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the subject belongs to
+    /// * `subject` - The subject's partition
+    #[instrument(name = "Store::whole_history", skip_all, err(Debug))]
+    pub(super) async fn whole_history(
+        &self,
+        project: &str,
+        subject: &str,
+    ) -> anyhow::Result<Vec<(String, Logged)>> {
+        let mut kept = Vec::new();
+        // from the newest, until a page comes back short
+        let mut older: Option<String> = None;
+        loop {
+            let rows = self
+                .backend
+                .edits(project, subject, older.as_deref(), WHOLE_HISTORY_PAGE)
+                .await?;
+            let ended = rows.len() < WHOLE_HISTORY_PAGE;
+            older = rows.last().map(|row| row.key.clone());
+            // each read as its history reads it, with its key
+            for row in rows {
+                kept.push(kept_edit(project, subject, row)?);
+            }
+            if ended || older.is_none() {
+                return Ok(kept);
+            }
+        }
     }
 
     /// Reads a page of a node's history, newest first, a node removed included

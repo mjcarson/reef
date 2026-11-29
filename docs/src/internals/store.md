@@ -99,7 +99,14 @@ is the twin's oracle.
   hour read the compatible way, and each ends where the next starts, so a skipped hour spans
   nothing and a repeated one both. `Store::plan_activity_within` reads a page of a window's
   writes, starting past its end unless a cursor names where, and naming no cursor once an entry
-  falls before its start.
+  falls before its start. `Store::fill_activity` (C143) tells the entries of a plan's writes
+  from before C119 from its nodes' and pages' histories (`whole_history`): the edit rows under
+  one key make one write's `Pending`s, which `activity_rows` tells as `keep_edits` would.
+  `node_writes` walks a node's history from the newest back, its status after each write its
+  status now, then each status edit's `from`, and leaves out what a move copied in from the
+  plan it sat in before. Each entry whose key the plan has none under is kept `if_absent`
+  (`Backend::insert_activity`). reef-serve runs `Service::fill_activity` over every plan as it
+  starts, then follows its remotes.
 - **The docs each plan names are a row each** (C122, `PlanDocsRow`), in its project's
   partition, as its branch is: a plan with no row names none. `Store::set_plan_docs` judges a
   change under the plan's write lock and writes it `if_absent` or over the version read, keeping

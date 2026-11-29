@@ -24,6 +24,16 @@
 //!   writes within a window, starting past its end and stopping at its start, and a window's
 //!   counts read each entry in it, a page at a time as its done nodes are read, counting the
 //!   nodes each changed in the day or hour whose span holds it.
+//! - **Writes from before C119 are told from their histories** (C143). A write's edit rows share
+//!   its key across every subject it changed, so the edits under one key in a plan's node and
+//!   page histories make its entry, told by `activity_rows` as `keep_edits` tells one. A node's
+//!   history is walked from the newest back, its status after each write known from its status
+//!   now and each status edit's `from`, so a node added done is told apart from one set done
+//!   later. A move copies a node's history into its new plan, so a write made while it sat in
+//!   another plan is left out, and a move is both plans'. Only the nodes and pages a plan has now
+//!   are read, so one removed before C119 is left out. Each entry is kept `if_absent` under its
+//!   key, and a key the plan has an entry under already is passed over, so a second fill-in, or
+//!   a write kept since C119, keeps none. reef-serve fills in every plan as it starts.
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 use reef_api::{
@@ -38,7 +48,7 @@ use tracing::instrument;
 use super::Store;
 use super::counts::Window;
 use super::history::{self, BadCursor, Pending, is_cursor};
-use crate::backend::Backend;
+use crate::backend::{Backend, Written};
 use crate::schema::ActivityRow;
 
 /// How many of a plan's entries a window's read takes at a time
@@ -46,6 +56,152 @@ const ACTIVITY_PAGE: usize = 500;
 
 /// How many of a page's entries are joined with their edits at once
 const JOINS_AT_ONCE: usize = 16;
+
+/// How many histories a fill-in reads at once, and how many entries it keeps at once
+const FILLS_AT_ONCE: usize = 16;
+
+/// One write as one of its subjects' histories tells it, the subject's part of the write its
+/// plan's entry is told from (C143)
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Told {
+    /// The write's key, which each of its edit rows shares
+    key: String,
+    /// The write's stamp
+    at: u64,
+    /// Who made the write
+    author: Author,
+    /// Whether it wrote the whole plan at once
+    whole_plan: bool,
+    /// The subject's part of it
+    part: Pending,
+}
+
+impl Told {
+    /// One write as a subject's history kept it
+    ///
+    /// # Arguments
+    ///
+    /// * `subject` - The subject's partition
+    /// * `key` - The write's key
+    /// * `logged` - What the subject's history kept of the write
+    /// * `went_done` - Whether the write took the subject, a node, to done
+    fn new(subject: &str, key: String, logged: Logged, went_done: bool) -> Told {
+        Told {
+            key,
+            at: logged.at,
+            author: logged.author,
+            whole_plan: logged.whole_plan,
+            part: Pending {
+                subject: subject.to_string(),
+                version: logged.version,
+                edits: logged.edits,
+                went_done,
+            },
+        }
+    }
+}
+
+/// The writes a node's history holds that its plan made, newest first, each with whether it
+/// took the node to done (C143)
+///
+/// The history is walked from the newest back. The node's status after each write is its status
+/// now, then each status edit's `from` before it, and not known before an add or a removal, so
+/// it was added done only where its status after the add is known to be done. A move copies a
+/// node's history to the plan it joins, so a write made while the node sat in another plan is
+/// left out, and a move is both its plans'.
+///
+/// # Arguments
+///
+/// * `plan` - The plan's name within its project
+/// * `subject` - The node's subject
+/// * `now` - The node's status now
+/// * `history` - The node's history, newest first, each edit with its key
+fn node_writes(
+    plan: &str,
+    subject: &str,
+    now: Option<Status>,
+    history: Vec<(String, Logged)>,
+) -> Vec<Told> {
+    // its status after the write at hand, and whether it sat in this plan then
+    let mut after = now;
+    let mut here = true;
+    let mut told = Vec::new();
+    for (key, logged) in history {
+        // a move it made, from one plan to another
+        let moved = logged.edits.iter().find_map(|edit| match edit {
+            Edited::Relisted { from, to } => Some((from.clone(), to.clone())),
+            _ => None,
+        });
+        // a move is both its plans', and any other write the plan's it sat in then
+        let ours = match &moved {
+            Some((from, to)) => from == plan || to == plan,
+            None => here,
+        };
+        let went_done = history::went_done(&logged.edits, after);
+        // its status before this write, from what this write changed of it
+        after = logged.edits.iter().fold(after, |status, edit| match edit {
+            Edited::Status { from, .. } => *from,
+            Edited::Added | Edited::Removed => None,
+            _ => status,
+        });
+        // before a move, it sat in the plan it left
+        if let Some((from, _)) = moved {
+            here = from == plan;
+        }
+        if ours {
+            told.push(Told::new(subject, key, logged, went_done));
+        }
+    }
+    told
+}
+
+/// The writes a page's history holds, newest first, each its plan's, none taking it to done
+/// (C143)
+///
+/// # Arguments
+///
+/// * `subject` - The page's subject
+/// * `history` - The page's history, newest first, each edit with its key
+fn page_writes(subject: &str, history: Vec<(String, Logged)>) -> Vec<Told> {
+    history
+        .into_iter()
+        .map(|(key, logged)| Told::new(subject, key, logged, false))
+        .collect()
+}
+
+/// A plan's activity rows told from the writes its subjects' histories hold, one a write, newest
+/// first, as `keep_edits` would have kept them (C143)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within its project
+/// * `told` - Each subject's part of each write, the subjects in the order an entry names them
+fn told_rows(project: &str, plan: &str, told: Vec<Told>) -> Vec<ActivityRow> {
+    // each write's parts by its key, which sorts the newest first
+    let mut writes: BTreeMap<String, (u64, Author, bool, Vec<Pending>)> = BTreeMap::new();
+    for Told {
+        key,
+        at,
+        author,
+        whole_plan,
+        part,
+    } in told
+    {
+        let (_, _, _, parts) = writes
+            .entry(key)
+            .or_insert_with(|| (at, author, whole_plan, Vec::new()));
+        parts.push(part);
+    }
+    // each one's row in this plan, as a write's own is told
+    writes
+        .into_iter()
+        .flat_map(|(key, (at, author, whole_plan, parts))| {
+            activity_rows(project, &key, at, &author, whole_plan, &parts)
+        })
+        .filter(|row| row.plan == plan)
+        .collect()
+}
 
 /// What a subject of a write is of its plan: one of its nodes, or one of its pages
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -449,6 +605,86 @@ impl<B: Backend> Store<B> {
         Ok(window.into_counts(now))
     }
 
+    /// Fills in a plan's activity from its nodes' and pages' histories: an entry for each write
+    /// they hold that has none, such as one made before C119, answering how many it kept (C143)
+    ///
+    /// Only the nodes and pages the plan has now are read, so a write of only ones removed since
+    /// keeps no entry, and one of others names only those it has. Each entry is kept `if_absent`
+    /// under its write's key, so a write that has one already, or a second fill-in, keeps none.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    #[instrument(name = "Store::fill_activity", skip_all, err(Debug))]
+    pub async fn fill_activity(&self, plan: &PlanName) -> anyhow::Result<usize> {
+        // its nodes now in its order, each with its status now, then its pages by path
+        let listing = self.list(plan).await?;
+        let pages = self.pages(plan).await?;
+        let mut subjects: Vec<(String, Option<Option<Status>>)> = Vec::new();
+        for node in &listing.nodes {
+            let subject = history::node_subject(&plan.node(&node.spec.id)?);
+            subjects.push((subject, Some(node.spec.status)));
+        }
+        for page in &pages.pages {
+            subjects.push((history::page_subject(plan, &page.path), None));
+        }
+        // the writes of this plan each one's history holds, a few histories at a time
+        let told: Vec<Vec<Told>> = stream::iter(subjects)
+            .map(|(subject, now)| async move {
+                let kept = self.whole_history(&plan.project, &subject).await?;
+                Ok::<_, anyhow::Error>(match now {
+                    Some(now) => node_writes(&plan.plan, &subject, now, kept),
+                    None => page_writes(&subject, kept),
+                })
+            })
+            .buffered(FILLS_AT_ONCE)
+            .try_collect()
+            .await?;
+        // each write's entry, passing over the writes the plan has an entry for already
+        let rows = told_rows(
+            &plan.project,
+            &plan.plan,
+            told.into_iter().flatten().collect(),
+        );
+        let present = self.activity_keys(plan).await?;
+        let missing: Vec<ActivityRow> = rows
+            .into_iter()
+            .filter(|row| !present.contains(&row.key))
+            .collect();
+        // each kept only where none is stored, a few at a time, since a write landing meanwhile
+        // writes its own over whatever is
+        stream::iter(missing)
+            .map(|row| self.backend.insert_activity(row))
+            .buffer_unordered(FILLS_AT_ONCE)
+            .try_fold(0, |kept, written| async move {
+                Ok(kept + usize::from(written == Written::Applied))
+            })
+            .await
+    }
+
+    /// The keys of every entry a plan's activity holds, read a page at a time (C143)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    #[instrument(name = "Store::activity_keys", skip_all, err(Debug))]
+    async fn activity_keys(&self, plan: &PlanName) -> anyhow::Result<HashSet<String>> {
+        let mut keys = HashSet::new();
+        // from the newest, until a page comes back short
+        let mut older: Option<String> = None;
+        loop {
+            let page = self
+                .activity_page(plan, older.as_deref(), ACTIVITY_PAGE)
+                .await?;
+            let ended = page.len() < ACTIVITY_PAGE;
+            older = page.last().map(|(key, _)| key.clone());
+            keys.extend(page.into_iter().map(|(key, _)| key));
+            if ended || older.is_none() {
+                return Ok(keys);
+            }
+        }
+    }
+
     /// Hands each entry of a plan's activity in a window to a closure, newest first, reading a
     /// page at a time from the window's end back and stopping at the first older than its start
     ///
@@ -493,7 +729,9 @@ impl<B: Backend> Store<B> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Touched, activity_rows, touched, window_cursor};
+    use super::{
+        Told, Touched, activity_rows, node_writes, page_writes, told_rows, touched, window_cursor,
+    };
     use crate::backend::Backend;
     use crate::schema::ActivityRow;
     use crate::store::history::{self, Pending, edit_key};
@@ -614,6 +852,194 @@ mod tests {
         // and a write of none of a plan's keeps none
         let queued = activity_rows("reef", "k", 7, &ada, false, &pending[5..]);
         assert!(queued.is_empty());
+    }
+
+    /// A write as a subject's history kept it, by ada, at a time
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - The write's key
+    /// * `at` - Its stamp
+    /// * `edits` - What it changed of the subject
+    fn kept(key: &str, at: u64, edits: Vec<Edited>) -> (String, reef_api::Logged) {
+        let logged = reef_api::Logged {
+            at,
+            author: user("ada"),
+            version: Some(at),
+            whole_plan: false,
+            edits,
+        };
+        (key.to_string(), logged)
+    }
+
+    /// The keys of the writes told, each with whether it took its node to done
+    ///
+    /// # Arguments
+    ///
+    /// * `told` - The writes told
+    fn keys_done(told: &[Told]) -> Vec<(&str, bool)> {
+        told.iter()
+            .map(|told| (told.key.as_str(), told.part.went_done))
+            .collect()
+    }
+
+    /// A node's history tells the writes its plan made, a move being both plans' and the writes
+    /// made while it sat in the other neither of this plan's, and which took it to done
+    #[test]
+    fn a_nodes_history_tells_its_plans_writes() {
+        // C1 was added to central, started, set in progress, moved to side and edited there,
+        // then moved back and set done
+        let relisted = |from: &str, to: &str| Edited::Relisted {
+            from: from.to_string(),
+            to: to.to_string(),
+        };
+        let started = Edited::Started {
+            started_at: 2,
+            branch: None,
+            start: "ec6614e".to_string(),
+            again: false,
+        };
+        let status = |from: Option<Status>, to: Option<Status>| Edited::Status { from, to };
+        let history = vec![
+            kept(
+                "k7",
+                7,
+                vec![status(Some(Status::InProgress), Some(Status::Done))],
+            ),
+            kept("k6", 6, vec![relisted("side", "central")]),
+            kept("k5", 5, vec![Edited::Body]),
+            kept("k4", 4, vec![relisted("central", "side")]),
+            kept("k3", 3, vec![status(None, Some(Status::InProgress))]),
+            kept("k2", 2, vec![started]),
+            kept("k1", 1, vec![Edited::Added]),
+        ];
+        // central's writes are all but side's edit, and only the last took it to done
+        let told = node_writes(
+            "central",
+            "node/central/C1",
+            Some(Status::Done),
+            history.clone(),
+        );
+        assert_eq!(
+            keys_done(&told),
+            [
+                ("k7", true),
+                ("k6", false),
+                ("k4", false),
+                ("k3", false),
+                ("k2", false),
+                ("k1", false)
+            ]
+        );
+        assert!(
+            told.iter()
+                .all(|told| told.part.subject == "node/central/C1")
+        );
+        assert_eq!(told[0].part.version, Some(7));
+        // and side's history of it, while it sat there, names its move in and its edit alone
+        let side = node_writes(
+            "side",
+            "node/side/C1",
+            Some(Status::InProgress),
+            history[2..].to_vec(),
+        );
+        assert_eq!(keys_done(&side), [("k5", false), ("k4", false)]);
+    }
+
+    /// A node added done went done as it was added, one added and set done later went done when
+    /// it was set so, and one removed and added again is told the same way each time
+    #[test]
+    fn a_node_added_done_went_done_as_added() {
+        // added done, its body edited since
+        let history = vec![
+            kept("k2", 2, vec![Edited::Body]),
+            kept("k1", 1, vec![Edited::Added]),
+        ];
+        let told = node_writes("central", "node/central/C1", Some(Status::Done), history);
+        assert_eq!(keys_done(&told), [("k2", false), ("k1", true)]);
+        // added, set done, removed, then added again done
+        let history = vec![
+            kept("k4", 4, vec![Edited::Added]),
+            kept("k3", 3, vec![Edited::Removed]),
+            kept(
+                "k2",
+                2,
+                vec![Edited::Status {
+                    from: None,
+                    to: Some(Status::Done),
+                }],
+            ),
+            kept("k1", 1, vec![Edited::Added]),
+        ];
+        let told = node_writes("central", "node/central/C1", Some(Status::Done), history);
+        assert_eq!(
+            keys_done(&told),
+            [("k4", true), ("k3", false), ("k2", true), ("k1", false)]
+        );
+        // and one not done now wasn't added done
+        let history = vec![kept("k1", 1, vec![Edited::Added])];
+        let told = node_writes("central", "node/central/C1", Some(Status::Todo), history);
+        assert_eq!(keys_done(&told), [("k1", false)]);
+    }
+
+    /// The writes told from a plan's histories make one entry a write, newest first, naming its
+    /// nodes and pages in the order told, and a start makes none
+    #[test]
+    fn told_writes_make_one_entry_a_write() {
+        // C1 and C2 added in one write, C1 since set done, a page edited, C2 started
+        let key = |at: u64| edit_key(at, 0);
+        let started = Edited::Started {
+            started_at: 4,
+            branch: None,
+            start: "ec6614e".to_string(),
+            again: false,
+        };
+        let done = Edited::Status {
+            from: None,
+            to: Some(Status::Done),
+        };
+        let c1 = vec![
+            kept(&key(2), 2, vec![done]),
+            kept(&key(1), 1, vec![Edited::Added]),
+        ];
+        let c2 = vec![
+            kept(&key(4), 4, vec![started]),
+            kept(&key(1), 1, vec![Edited::Added]),
+        ];
+        let page = vec![
+            kept(&key(3), 3, vec![Edited::Text]),
+            kept(&key(1), 1, vec![Edited::Added]),
+        ];
+        let mut told = node_writes("central", "node/central/C1", Some(Status::Done), c1);
+        told.extend(node_writes("central", "node/central/C2", None, c2));
+        told.extend(page_writes("page/central/design/a.md", page));
+        let rows = told_rows("reef", "central", told);
+        // one row a write but the start, newest first, each under its key
+        let keys: Vec<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(keys, [key(3), key(2), key(1)]);
+        let entries: Vec<Activity> = rows
+            .iter()
+            .map(|row| serde_json::from_str(&row.record).expect("it reads back"))
+            .collect();
+        // the page's edit names it alone, and C1's going done names it done
+        assert_eq!(entries[0].pages, ["design/a.md"]);
+        assert!(entries[0].nodes.is_empty());
+        assert_eq!(
+            (entries[1].nodes.clone(), entries[1].done.clone()),
+            (vec!["C1".to_string()], vec!["C1".to_string()])
+        );
+        // and the write that added both names both and the page, in the order told
+        assert_eq!(
+            entries[2],
+            Activity {
+                at: 1,
+                author: user("ada"),
+                whole_plan: false,
+                nodes: vec!["C1".to_string(), "C2".to_string()],
+                done: Vec::new(),
+                pages: vec!["design/a.md".to_string()],
+            }
+        );
     }
 
     /// A window's cursor sorts after every key stamped at or after its end, and before every

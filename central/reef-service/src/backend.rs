@@ -740,6 +740,17 @@ pub trait Backend: Send + Sync {
         limit: usize,
     ) -> impl Future<Output = anyhow::Result<Vec<ActivityRow>>> + Send;
 
+    /// Writes one activity row only if none is stored under its key, for an entry told from a
+    /// write's history after the write (C143)
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The activity row to write
+    fn insert_activity(
+        &self,
+        row: ActivityRow,
+    ) -> impl Future<Output = anyhow::Result<Written>> + Send;
+
     /// Reads the attachment rows stored in a node's partition, in name order, or the one of a
     /// name
     ///

@@ -112,6 +112,7 @@ mod throttle;
 mod users;
 mod work;
 
+pub use history::Filled;
 pub use sessions::{KEPT_ENTRIES, NoSession, ORDERS_WAIT_MAX};
 pub use test_runs::{KEPT_COMMANDS, KEPT_RUNS, NoTestRun};
 pub use throttle::TooManyTries;

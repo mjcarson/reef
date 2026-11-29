@@ -869,6 +869,15 @@ impl<B: Backend> Backend for Faulty<B> {
         self.inner.activity(plan, older, limit).await
     }
 
+    /// Writes one activity row only if none is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The activity row to write
+    async fn insert_activity(&self, row: ActivityRow) -> anyhow::Result<Written> {
+        self.inner.insert_activity(row).await
+    }
+
     /// Reads a node's attachment rows, or one of them
     ///
     /// # Arguments

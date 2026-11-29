@@ -1293,6 +1293,17 @@ impl Backend for ShoalBackend {
         self.read::<_, ActivityRow>(get).await
     }
 
+    /// Writes one activity row only if none is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The activity row to write
+    #[instrument(name = "ShoalBackend::insert_activity", skip_all, err(Debug))]
+    async fn insert_activity(&self, row: ActivityRow) -> anyhow::Result<Written> {
+        // `if_absent` refuses it where a row is stored
+        written(self.client.send_one(row.if_absent()).await)
+    }
+
     /// Reads the attachment rows stored in a node's partition, in name order, or the one of a
     /// name
     ///

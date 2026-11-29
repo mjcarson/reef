@@ -749,6 +749,7 @@ nodes:
       test: central/reef-app/check.py::c142_pressing_a_cell_filters_the_timeline
   - id: C143
     title: C143 A plan's activity from before C119
+    status: done
     needs:
     - C119
     helps:
@@ -768,7 +769,11 @@ nodes:
         pages the plan has now, so a node removed before C119 is left out.
     acceptance:
     - integration: A plan whose writes before C119 are in its histories answers them in its activity, one entry per write with its author, nodes, pages and the nodes it took to done
+      status: met
+      test: central/reef-service/tests/common/history_cases.rs::a_plans_writes_before_c119_are_told_from_their_histories
     - integration: Running it again, or over writes that have entries already, adds no entry
+      status: met
+      test: central/reef-service/tests/common/history_cases.rs::a_second_fill_in_adds_no_entry
 - id: C144
   title: C144 A queue entry's click shows its node
   needs:

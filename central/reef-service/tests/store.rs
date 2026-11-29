@@ -145,4 +145,6 @@ suite!(
     a_plan_never_written_answers_its_listing,
     a_plans_activity_pages_newest_first,
     a_write_of_two_nodes_is_one_entry,
+    a_plans_writes_before_c119_are_told_from_their_histories,
+    a_second_fill_in_adds_no_entry,
 );
