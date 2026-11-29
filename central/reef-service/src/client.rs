@@ -17,20 +17,22 @@ use tracing::instrument;
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::conf::Conf;
 use crate::schema::{
-    ActivityRow, ActivityRowGet, AttachmentRow, AttachmentRowDelete, AttachmentRowFilter,
-    AttachmentRowGet, Attachments, CommentRow, CommentRowDelete, CommentRowFilter, CommentRowGet,
-    DecisionRow, DecisionRowDelete, DecisionRowFilter, DecisionRowGet, EditRow, EditRowGet, LOOPS,
-    LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, NodeKey, NodeRow, NodeRowDelete,
-    NodeRowFilter, NodeRowGet, PROJECTS, PageKey, PageRow, PageRowDelete, PageRowFilter,
-    PageRowGet, PlanBranchRow, PlanBranchRowFilter, PlanBranchRowGet, PlanDocsRow,
-    PlanDocsRowFilter, PlanDocsRowGet, PlanRow, PlanRowFilter, PlanRowGet, PlanRowUpdate,
-    ProjectRow, ProjectRowGet, QueueRow, QueueRowDelete, QueueRowFilter, QueueRowGet, REMOTES,
-    ReefClient, ReefQueryKinds, RemoteRow, RemoteRowFilter, RemoteRowGet, RevisionFileRow,
-    RevisionFileRowDelete, RevisionFileRowGet, RevisionRow, RevisionRowDelete, RevisionRowFilter,
-    RevisionRowGet, TOKENS, TestCommandRow, TestCommandRowDelete, TestCommandRowGet, TestResultRow,
-    TestResultRowDelete, TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TokenRow,
-    TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow, UserRowDelete, UserRowFilter,
-    UserRowGet, WorkRow, WorkRowDelete, WorkRowFilter, WorkRowGet, test_leaf_range,
+    ActivityRow, ActivityRowDelete, ActivityRowGet, AttachmentRow, AttachmentRowDelete,
+    AttachmentRowFilter, AttachmentRowGet, Attachments, CommentRow, CommentRowDelete,
+    CommentRowFilter, CommentRowGet, DecisionRow, DecisionRowDelete, DecisionRowFilter,
+    DecisionRowGet, EditRow, EditRowDelete, EditRowGet, LOOPS, LoopRow, LoopRowDelete,
+    LoopRowFilter, LoopRowGet, NodeKey, NodeRow, NodeRowDelete, NodeRowFilter, NodeRowGet,
+    PROJECTS, PageKey, PageRow, PageRowDelete, PageRowFilter, PageRowGet, PlanBranchRow,
+    PlanBranchRowDelete, PlanBranchRowFilter, PlanBranchRowGet, PlanDocsRow, PlanDocsRowDelete,
+    PlanDocsRowFilter, PlanDocsRowGet, PlanRow, PlanRowDelete, PlanRowFilter, PlanRowGet,
+    PlanRowUpdate, ProjectRow, ProjectRowDelete, ProjectRowGet, QueueRow, QueueRowDelete,
+    QueueRowFilter, QueueRowGet, REMOTES, ReefClient, ReefQueryKinds, RemoteRow, RemoteRowDelete,
+    RemoteRowFilter, RemoteRowGet, RevisionFileRow, RevisionFileRowDelete, RevisionFileRowGet,
+    RevisionRow, RevisionRowDelete, RevisionRowFilter, RevisionRowGet, TOKENS, TestCommandRow,
+    TestCommandRowDelete, TestCommandRowGet, TestResultRow, TestResultRowDelete, TestResultRowGet,
+    TestRunRow, TestRunRowDelete, TestRunRowGet, TokenRow, TokenRowDelete, TokenRowFilter,
+    TokenRowGet, USERS, UserRow, UserRowDelete, UserRowFilter, UserRowGet, WorkRow, WorkRowDelete,
+    WorkRowFilter, WorkRowGet, test_leaf_range,
 };
 
 #[cfg(feature = "embedded")]
@@ -1087,6 +1089,31 @@ impl Backend for ShoalBackend {
                 }
                 RowKey::TestResult { project, node, key } => {
                     bundle.add_mut(TestResultRowDelete::new(project, node, key));
+                }
+                RowKey::Edit {
+                    project,
+                    subject,
+                    key,
+                } => {
+                    bundle.add_mut(EditRowDelete::new(project, subject, key));
+                }
+                RowKey::Activity { project, plan, key } => {
+                    bundle.add_mut(ActivityRowDelete::new(project, plan, key));
+                }
+                RowKey::PlanBranch { project, plan } => {
+                    bundle.add_mut(PlanBranchRowDelete::new(project, plan));
+                }
+                RowKey::PlanDocs { project, plan } => {
+                    bundle.add_mut(PlanDocsRowDelete::new(project, plan));
+                }
+                RowKey::Plan { project, name } => {
+                    bundle.add_mut(PlanRowDelete::new(project, name));
+                }
+                RowKey::Remote { project } => {
+                    bundle.add_mut(RemoteRowDelete::new(REMOTES.to_string(), project));
+                }
+                RowKey::Project { name } => {
+                    bundle.add_mut(ProjectRowDelete::new(PROJECTS.to_string(), name));
                 }
             }
         }

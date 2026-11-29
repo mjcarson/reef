@@ -18,6 +18,10 @@ use std::time::Duration;
 
 use super::{DESIGN, Reopen, Sx, an_admin, doc, git, group, member, test_run_cases, work};
 
+// a removal's case over the service, run by the same suite (C79)
+#[allow(unused_imports)]
+pub use super::remove_cases::a_removal_killed_partway_is_finished_again;
+
 /// A problem at a node's name, as check gives a stored node's
 ///
 /// # Arguments

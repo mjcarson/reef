@@ -347,7 +347,7 @@ impl<B: Backend> Store<B> {
     /// * `older` - The key to read the entries after, or `None` for the newest
     /// * `limit` - The most entries to read
     #[instrument(name = "Store::activity_page", skip_all, err(Debug))]
-    async fn activity_page(
+    pub(super) async fn activity_page(
         &self,
         plan: &PlanName,
         older: Option<&str>,
@@ -651,6 +651,12 @@ impl<B: Backend> Store<B> {
             .into_iter()
             .filter(|row| !present.contains(&row.key))
             .collect();
+        // under the plan's read lock, and only while it is listed, so a plan its project's removal
+        // took gets no entry back
+        let _read = self.reading(plan).await;
+        if self.backend.plan(plan).await?.is_none() {
+            return Ok(0);
+        }
         // each kept only where none is stored, a few at a time, since a write landing meanwhile
         // writes its own over whatever is
         stream::iter(missing)

@@ -9,6 +9,7 @@
 //! |---|---|---|
 //! | `GET /api/v1/projects` | `projects` | every [`Project`] |
 //! | `POST /api/v1/projects` | `add_project`, `add_remote_project` | [`AddedProject`]: 201, or 409 if taken, or 502 if its remote can't be fetched |
+//! | `DELETE /api/v1/projects/{project}` | `remove_project` | [`ProjectRemoved`]: 200, 404 if no project has the name, and 401 or 403 unless an admin asks |
 //! | `GET /api/v1/find-project?dir=&remote=` | `find_project` | the [`Project`], or 404 |
 //! | `POST …/projects/{project}/fetch` | `fetch` | [`Fetched`]: 200, 422 if it is a local project, or 502 if its remote can't be fetched |
 //! | `GET …/projects/{project}/plans` | `plans` | every [`PlanInfo`] |
@@ -134,7 +135,7 @@ use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
     ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
     MoveNodes, Moved, OpenRun, PasswordChange, PasswordChanged, PlanDocs, PlanSummary, Preferences,
-    RunReport, SetPreference, TestRun, TokenInfo, UserRemoved,
+    ProjectRemoved, RunReport, SetPreference, TestRun, TokenInfo, UserRemoved,
 };
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Change, Checked,
@@ -229,6 +230,7 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .and_then(|header| HeaderValue::from_str(&header).ok());
     let router = Router::new()
         .route(paths::PROJECTS, get(projects::<S>).post(add_project::<S>))
+        .route(paths::PROJECT, axum::routing::delete(remove_project::<S>))
         .route(paths::FIND_PROJECT, get(find_project::<S>))
         .route(paths::PROJECT_FETCH, axum::routing::post(fetch::<S>))
         .route(paths::PLANS, get(plans::<S>).post(add_plan::<S>))
@@ -1210,6 +1212,31 @@ async fn find_project<S: Serves>(
             ),
         )),
     }
+}
+
+/// Removes a project with its plans and everything else it keeps, and a remote project's clone:
+/// 200, 404 if no project has the name, and 401 or 403 unless an admin asks
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The project's name
+#[instrument(name = "api::remove_project", skip_all, err(Debug))]
+async fn remove_project<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+) -> Result<(StatusCode, Json<ProjectRemoved>), Failure> {
+    let removed = serves
+        .service()
+        .remove_project(caller.asker(), &segments.project)
+        .await?;
+    let status = match removed {
+        ProjectRemoved::Removed(_) => StatusCode::OK,
+        ProjectRemoved::NoSuchProject => StatusCode::NOT_FOUND,
+    };
+    Ok((status, Json(removed)))
 }
 
 /// Fetches a remote project's branch: 200 whether it moved or not, 422 for a local project
@@ -3283,6 +3310,14 @@ mod tests {
         // each plan's
         assert!(one.follows(&fetched));
         assert!(!query(Some("shoal"), Some("central")).follows(&fetched));
+        // a project's removal reaches everyone following it or a plan of it, and nobody else
+        let removed = Change::ProjectRemoved {
+            project: "reef".to_string(),
+        };
+        assert!(all.follows(&removed));
+        assert!(query(Some("reef"), None).follows(&removed));
+        assert!(one.follows(&removed));
+        assert!(!query(Some("shoal"), Some("central")).follows(&removed));
         // and a gap reaches everyone
         assert!(one.follows(&gap));
     }

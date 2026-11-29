@@ -62,6 +62,9 @@ pub struct Faults {
     /// Fail the next delete of a moved node's rows, before deleting any, as a move killed after
     /// its nodes joined the other plan would be
     fail_row_deletes: AtomicBool,
+    /// Let this many deletes of rows through, then fail the next before deleting any, as a
+    /// removal killed partway would be (C79)
+    row_deletes_left: Mutex<Option<usize>>,
     /// Fail the next write of edit rows, before writing any, as a history that couldn't keep
     fail_edit_write: AtomicBool,
     /// Fail the next write of an attachment row, before writing it, its object already written
@@ -117,6 +120,15 @@ impl Faults {
     /// Fails the next delete of a moved node's rows, before deleting any
     pub fn fail_next_row_delete(&self) {
         self.fail_row_deletes.store(true, Ordering::SeqCst);
+    }
+
+    /// Lets a number of deletes of rows through, then fails the next before deleting any
+    ///
+    /// # Arguments
+    ///
+    /// * `deletes` - How many deletes to let through
+    pub fn fail_row_deletes_after(&self, deletes: usize) {
+        *self.row_deletes_left.lock().unwrap() = Some(deletes);
     }
 
     /// Refuses the next write of a work row as moved, as a write from another process between
@@ -749,6 +761,18 @@ impl<B: Backend> Backend for Faulty<B> {
         // a move killed once its nodes joined the other plan deletes nothing
         if self.faults.fail_row_deletes.swap(false, Ordering::SeqCst) {
             anyhow::bail!("deleting a moved node's rows failed, as a fault asked");
+        }
+        // nor does a removal killed after the deletes let through
+        {
+            let mut left = self.faults.row_deletes_left.lock().unwrap();
+            match *left {
+                Some(0) => {
+                    *left = None;
+                    anyhow::bail!("deleting rows failed partway, as a fault asked");
+                }
+                Some(deletes) => *left = Some(deletes - 1),
+                None => {}
+            }
         }
         self.inner.delete_rows(rows).await
     }

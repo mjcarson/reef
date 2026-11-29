@@ -25,11 +25,11 @@ use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Checked, Commented,
     Decision, DecisionsRecorded, EditLoop, ErrorCode, Fetched, FileDiff, IssuedToken, Listing,
     Loop, LoopEdited, Me, NewPlan, NewProject, NewReply, NewUser, Ordered, PageEdit, PageEdited,
-    PageListing, PasswordChange, PasswordChanged, PlanBranch, PlanInfo, PlanWrite, Project, Puts,
-    QueueEdit, QueueListing, Queued, RecordDecisions, Report, ResolveThread, Resolved, Revision,
-    Rewrite, Session, SessionAct, SessionActed, SignIn, SignedOut, StartWork, Started, StoredNode,
-    StoredPage, Thread, TokenInfo, Transcript, User, UserAdded, UserRemoved, WRITER_HEADER,
-    WorkRecord, Writer, paths,
+    PageListing, PasswordChange, PasswordChanged, PlanBranch, PlanInfo, PlanWrite, Project,
+    ProjectRemoved, Puts, QueueEdit, QueueListing, Queued, RecordDecisions, Report, ResolveThread,
+    Resolved, Revision, Rewrite, Session, SessionAct, SessionActed, SignIn, SignedOut, StartWork,
+    Started, StoredNode, StoredPage, Thread, TokenInfo, Transcript, User, UserAdded, UserRemoved,
+    WRITER_HEADER, WorkRecord, Writer, paths,
 };
 use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached};
 use reef_api::{
@@ -341,6 +341,17 @@ impl Client {
         let new = NewProject::remote(name, url, branch.map(str::to_string));
         let request = self.http.post(self.url(paths::PROJECTS)).json(&new);
         self.send(request, paths::PROJECTS).await
+    }
+
+    /// Removes a project with its plans and everything else it keeps, and a remote project's
+    /// clone, which only an admin may (C79)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    pub async fn remove_project(&self, project: &str) -> anyhow::Result<ProjectRemoved> {
+        let path = paths::project(project);
+        self.send(self.http.delete(self.url(&path)), &path).await
     }
 
     /// Fetches a remote project's branch, so the service reads its docs at its tip

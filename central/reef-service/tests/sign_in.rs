@@ -66,4 +66,5 @@ suite!(
     the_served_client_is_its_build_its_bytes_and_a_header,
     the_client_routes_answer_without_a_token,
     with_no_client_the_route_says_not_found,
+    only_an_admin_removes_a_project,
 );

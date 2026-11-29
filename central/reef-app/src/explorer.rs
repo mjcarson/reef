@@ -13,7 +13,7 @@
 //! read the page and ticking on in the client, with the exact time on hover.
 
 use dioxus::prelude::*;
-use reef_api::{Author, PlanState, PlanSummary, Project};
+use reef_api::{Author, PlanState, PlanSummary, Project, ProjectRemoved};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -89,6 +89,7 @@ pub fn Explorer() -> Element {
                                 read_at: explored.now,
                                 now,
                                 changes,
+                                admin: explored.admin,
                             }
                         }
                     }
@@ -166,6 +167,7 @@ fn tick(mut now: Signal<u64>, start: u64, began: f64, timer: Rc<Cell<Option<i32>
 /// * `read_at` - When the page's read began, on the server's clock
 /// * `now` - The time, which relative times count back from
 /// * `changes` - The changes the page's stream counted, every project's and each one's
+/// * `admin` - Whether the browser's user is an admin, who may remove the project (C79)
 #[component]
 fn ProjectCard(
     project: Project,
@@ -173,6 +175,7 @@ fn ProjectCard(
     read_at: u64,
     now: ReadSignal<u64>,
     changes: ExplorerChanges,
+    admin: bool,
 ) -> Element {
     // how many of its own changes mean reading its plans again, which moves with nothing else
     let name = project.name.clone();
@@ -211,11 +214,47 @@ fn ProjectCard(
         .registered
         .as_ref()
         .and_then(|registered| registered.author.describe());
+    // an admin's removal of it, asked to be confirmed first, and why one didn't go, if it didn't
+    let mut confirming = use_signal(|| false);
+    let mut refused = use_signal(|| None::<String>);
+    let going = counted(plans.len(), "plan", "plans");
+    let remove = {
+        let name = project.name.clone();
+        move |_| {
+            let name = name.clone();
+            confirming.set(false);
+            spawn(async move {
+                // the card goes once the stream says the project went, so only a miss is said
+                let said = match calls::remove_project(name.clone()).await {
+                    Ok(ProjectRemoved::Removed(_)) => None,
+                    Ok(ProjectRemoved::NoSuchProject) => {
+                        Some(format!("{name} was removed already."))
+                    }
+                    Err(error) => Some(format!("Removing {name} failed: {error}")),
+                };
+                refused.set(said);
+            });
+        }
+    };
     rsx! {
         li { class: "reef-app-project", "data-project": "{project.name}",
             div { class: "reef-app-project-head",
                 h2 { "{project.name}" }
                 span { class: "reef-app-plan-count", "{count}" }
+                if admin {
+                    div { class: "reef-app-account-acts reef-app-project-acts",
+                        if confirming() {
+                            span { "Remove {project.name}, its {going} and all their history, for good? " }
+                            button { class: "reef-button", "data-act": "confirm-remove", onclick: remove, "Yes, remove" }
+                            button { class: "reef-button", "data-act": "keep", onclick: move |_| confirming.set(false), "Keep" }
+                        } else {
+                            button { class: "reef-button", "data-act": "remove-project", onclick: move |_| confirming.set(true), "Remove" }
+                        }
+                    }
+                }
+            }
+            if let Some(said) = refused() {
+                p { class: "reef-app-error reef-app-project-said", "{said}" }
             }
             p { class: "reef-app-repo", "{repo}" }
             if let Some(who) = registered {

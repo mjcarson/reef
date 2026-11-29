@@ -152,8 +152,9 @@ impl Cx {
         let line = ["reef", "--conf", conf, "--credentials", credentials]
             .into_iter()
             .chain(args.iter().copied());
-        let cli = reef::Cli::from_args(line)?;
-        // run it, keeping what it printed
+        let mut cli = reef::Cli::from_args(line)?;
+        // with nobody at a terminal to confirm anything, run it, keeping what it printed
+        cli.interactive = Some(false);
         let mut out = Vec::new();
         reef::run(cli, cwd, &mut out).await?;
         Ok(String::from_utf8(out)?)
@@ -176,8 +177,10 @@ impl Cx {
         let line = ["reef", "--conf", conf, "--credentials", credentials]
             .into_iter()
             .chain(args.iter().copied());
-        let cli = reef::Cli::from_args(line)?;
-        // run it, keeping what it printed and how it failed
+        let mut cli = reef::Cli::from_args(line)?;
+        // with nobody at a terminal to confirm anything, run it, keeping what it printed and how
+        // it failed
+        cli.interactive = Some(false);
         let mut out = Vec::new();
         let error = reef::run(cli, cwd, &mut out)
             .await
@@ -3381,6 +3384,44 @@ async fn cli_project(cx: &Cx, ids: &[&str]) -> anyhow::Result<PathBuf> {
         cx.reef(&repo, &["node", "put", &file]).await?;
     }
     Ok(repo)
+}
+
+/// `reef project rm` removes a project only once it is confirmed: with no terminal to type its
+/// name on, it says what would go and to pass `--yes`, and with `--yes` it removes it and says
+/// what went; a name no project has is said so (C79)
+#[tokio::test]
+async fn the_cli_removes_a_project() -> anyhow::Result<()> {
+    let cx = Cx::new("project-rm").await?;
+    // a project of its own, with a plan
+    let repo = cx.repo("doomed")?;
+    let dir = repo.to_str().expect("the repo is a utf-8 path");
+    cx.reef(&repo, &["project", "add", "doomed", "--repo", dir])
+        .await?;
+    cx.reef(&repo, &["plan", "new", "main", "--project", "doomed"])
+        .await?;
+    // with nobody at a terminal and no --yes, nothing goes, and it says what would
+    let (_, error) = cx.failing(&repo, &["project", "rm", "doomed"]).await?;
+    assert!(
+        error.contains("removing `doomed` deletes plan `main`"),
+        "{error}"
+    );
+    assert!(error.contains("pass --yes"), "{error}");
+    let listed = cx.reef(&repo, &["project", "ls"]).await?;
+    assert!(names(&listed).contains(&"doomed"), "{listed}");
+    // a name no project has is said so
+    let (_, error) = cx
+        .failing(&repo, &["project", "rm", "nope", "--yes"])
+        .await?;
+    assert!(error.contains("no project is named `nope`"), "{error}");
+    // with --yes it goes, saying what went, and is listed no more
+    let out = cx
+        .reef(&repo, &["project", "rm", "doomed", "--yes"])
+        .await?;
+    assert!(out.starts_with("removed `doomed` from "), "{out}");
+    assert!(out.contains(": 1 plan (main) and 0 nodes"), "{out}");
+    let listed = cx.reef(&repo, &["project", "ls"]).await?;
+    assert!(!names(&listed).contains(&"doomed"), "{listed}");
+    Ok(())
 }
 
 /// A user's clone of a remote project's repo finds the project by its remote, apart from the

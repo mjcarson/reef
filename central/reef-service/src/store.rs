@@ -64,6 +64,7 @@ mod history;
 mod loops;
 mod moving;
 mod remotes;
+mod removing;
 mod revision;
 mod test_run;
 mod users;
@@ -577,7 +578,8 @@ impl<B: Backend> Store<B> {
     /// Lists a plan in its project, with an empty revision to put nodes into
     ///
     /// Returns whether it was added; a plan already listed is left as it is. Its project must
-    /// be registered.
+    /// be registered, which is judged under the registrations' lock, so a removal of the project
+    /// never leaves the plan behind.
     ///
     /// # Arguments
     ///
@@ -585,7 +587,8 @@ impl<B: Backend> Store<B> {
     /// * `author` - Who lists it, which its history keeps once it is
     #[instrument(name = "Store::add_plan", skip_all, err(Debug))]
     pub async fn add_plan(&self, plan: &PlanName, author: &Author) -> anyhow::Result<bool> {
-        // a plan belongs to a project that is registered
+        // a plan belongs to a project that is registered, which no removal takes away meanwhile
+        let _registering = self.projects.lock().await;
         let projects = self.projects().await?;
         if !projects.iter().any(|project| project.name == plan.project) {
             return Err(NotRegistered(plan.project.clone()).into());

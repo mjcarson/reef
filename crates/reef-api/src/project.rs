@@ -168,6 +168,81 @@ pub enum AddedProject {
     },
 }
 
+/// What a project's removal took with it (C79)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedProject {
+    /// The project's name
+    pub project: String,
+    /// The names of the plans it had, which went with it
+    pub plans: Vec<String>,
+    /// How many nodes its plans had
+    pub nodes: usize,
+    /// The URL a remote project was registered by, or `None` for one registered by a directory
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// The clone of a remote project's that was deleted, as the service's host sees it, or
+    /// `None` where it had none or none was deleted
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone: Option<PathBuf>,
+}
+
+impl RemovedProject {
+    /// What went, as a reader is told: its plans and nodes, and its clone if one went
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::RemovedProject;
+    ///
+    /// let removed = RemovedProject {
+    ///     project: "shop".to_string(),
+    ///     plans: vec!["app".to_string(), "docs".to_string()],
+    ///     nodes: 1,
+    ///     remote: Some("https://example.com/shop.git".to_string()),
+    ///     clone: Some("/srv/reef/clones/shop.1.git".into()),
+    /// };
+    /// assert_eq!(removed.describe(), "2 plans (app, docs), 1 node, and its clone");
+    /// ```
+    pub fn describe(&self) -> String {
+        // its plans by name and its nodes, then its clone
+        let (plans, nodes) = plans_and_nodes(&self.plans, self.nodes);
+        match &self.clone {
+            Some(_) => format!("{plans}, {nodes}, and its clone"),
+            None => format!("{plans} and {nodes}"),
+        }
+    }
+}
+
+/// A removed project's plans, by name, and how many nodes they had, each as a reader is told
+///
+/// # Arguments
+///
+/// * `plans` - The names of the plans it had
+/// * `nodes` - How many nodes they had
+pub(crate) fn plans_and_nodes(plans: &[String], nodes: usize) -> (String, String) {
+    // none, one by name, or how many with their names
+    let plans = match plans {
+        [] => "no plans".to_string(),
+        [plan] => format!("1 plan ({plan})"),
+        plans => format!("{} plans ({})", plans.len(), plans.join(", ")),
+    };
+    let nodes = match nodes {
+        1 => "1 node".to_string(),
+        count => format!("{count} nodes"),
+    };
+    (plans, nodes)
+}
+
+/// What came of removing a project
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectRemoved {
+    /// It was removed, with everything it kept
+    Removed(RemovedProject),
+    /// No project has that name
+    NoSuchProject,
+}
+
 /// One of a project's plans, as its listing names it
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanInfo {

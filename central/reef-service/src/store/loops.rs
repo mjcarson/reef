@@ -50,7 +50,7 @@ use serde::{Deserialize, Serialize};
 use tracing::instrument;
 
 use super::{Store, work::now_ms};
-use crate::backend::{Backend, Expect, Written};
+use crate::backend::{Backend, Expect, Refusal, Written};
 use crate::schema::{LOOPS, LoopRow};
 
 /// What a loop row keeps as JSON: everything of a loop but its pane and version
@@ -136,6 +136,29 @@ impl<B: Backend> Store<B> {
         // the one partition, each row checked against its full key
         let rows = self.backend.loops(None).await?;
         rows.into_iter().map(read_loop).collect()
+    }
+
+    /// Deletes a loop of a project being removed, the loops' lock held, a loop gone already
+    /// deleting nothing (C79)
+    ///
+    /// # Arguments
+    ///
+    /// * `held` - The loop, as read under the lock
+    #[instrument(name = "Store::drop_loop_held", skip_all, err(Debug))]
+    pub(super) async fn drop_loop_held(&self, held: &Loop) -> anyhow::Result<()> {
+        // over the version read, as a stop deletes one
+        let row = loop_row(held)?;
+        match self.backend.delete_loop(&row).await? {
+            Written::Applied | Written::Refused(Refusal::Missing) => Ok(()),
+            // under the lock, only a writer in another process could have moved it
+            Written::Refused(refusal) => anyhow::bail!(
+                "the loop in {} wasn't removed with project `{}`, since another writer wrote it \
+                 meanwhile: {}",
+                held.pane,
+                held.project,
+                refusal.describe()
+            ),
+        }
     }
 
     /// Gets the loop a pane keeps, if it keeps one

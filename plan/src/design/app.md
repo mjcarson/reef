@@ -560,6 +560,10 @@ at a glance ([C119](../milestones/m15.md), [C120](../milestones/m15.md), [C121](
   the page.
 - **Times are relative, exact on hover.** They count on from the server's clock as it read the
   page, so the server's render and the browser's agree, and tick every 30 seconds.
+- **An admin removes a project from its card** ([C79](../milestones/m10.md)). **Remove** asks
+  **Yes, remove** or **Keep** first, as a user's removal on the account page does, and the card
+  goes when `project-removed` reads every project again. Nobody else sees it, and a project
+  removed between the page's listing and its plans' read is left out rather than failing it.
 
 ## A plan's docs
 

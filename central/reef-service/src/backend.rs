@@ -37,7 +37,7 @@ pub enum Expect {
 }
 
 /// The full key of a row to delete: one of a node's own, which a node moved to another plan
-/// leaves behind, or one a store lets go of past what it keeps
+/// leaves behind, one a store lets go of past what it keeps, or any of a removed project's (C79)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowKey {
     /// A node's work record
@@ -118,6 +118,55 @@ pub enum RowKey {
         node: String,
         /// The result's sort key
         key: String,
+    },
+    /// One edit kept in a subject's history
+    Edit {
+        /// The project
+        project: String,
+        /// What was edited, such as `node/<plan>/<id>` or `queue`
+        subject: String,
+        /// The edit's sort key
+        key: String,
+    },
+    /// One entry of a plan's activity
+    Activity {
+        /// The project
+        project: String,
+        /// The plan's name within its project
+        plan: String,
+        /// The entry's sort key
+        key: String,
+    },
+    /// The branch a plan follows
+    PlanBranch {
+        /// The project
+        project: String,
+        /// The plan's name within its project
+        plan: String,
+    },
+    /// The docs a plan names
+    PlanDocs {
+        /// The project
+        project: String,
+        /// The plan's name within its project
+        plan: String,
+    },
+    /// A plan's listing, the row that names its revisions
+    Plan {
+        /// The project
+        project: String,
+        /// The plan's name within its project
+        name: String,
+    },
+    /// The git remote a project was registered by, in the one partition every remote shares
+    Remote {
+        /// The project's name
+        project: String,
+    },
+    /// A project's listing, in the one partition every project shares
+    Project {
+        /// The project's name
+        name: String,
     },
 }
 

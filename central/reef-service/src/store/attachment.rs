@@ -90,6 +90,24 @@ impl std::error::Error for NoAttachment {}
 /// The prefix every attachment's object path starts with
 const OBJECT_PREFIX: &str = "attachment/";
 
+/// The path of the object an attachment row names, for a removal of its project (C79)
+///
+/// # Arguments
+///
+/// * `row` - The attachment's row
+pub(super) fn object_of(row: &AttachmentRow) -> anyhow::Result<String> {
+    // the record names it beside everything else of the attachment's
+    let kept: Kept = serde_json::from_str(&row.record).map_err(|error| {
+        anyhow::anyhow!(
+            "attachment `{}` of `{}` in `{}` doesn't read as one: {error}",
+            row.name,
+            row.node,
+            row.project
+        )
+    })?;
+    Ok(kept.object)
+}
+
 impl<B: Backend> Store<B> {
     /// Lists one node's attachments, by name
     ///

@@ -7,9 +7,9 @@ use dioxus::prelude::*;
 use reef_api::{
     ActivityCounts, ActivityPage, Branched, Commented, CountBy, Decision, FileDiff, HISTORY_MAX,
     HistoryPage, Loop, Marked, Me, PasswordChange, PasswordChanged, PlanInfo, PlanSummary,
-    Preferences, Project, QueueEdit, QueueListing, Queued, Review, ReviewState, Reviewed, Revision,
-    Session, SessionAct, SessionActed, SetPreference, SignedOut, Target, TestResult, TestRun,
-    Thread, ThreadState, TokenInfo, Transcript, User, UserRemoved,
+    Preferences, Project, ProjectRemoved, QueueEdit, QueueListing, Queued, Review, ReviewState,
+    Reviewed, Revision, Session, SessionAct, SessionActed, SetPreference, SignedOut, Target,
+    TestResult, TestRun, Thread, ThreadState, TokenInfo, Transcript, User, UserRemoved,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -114,7 +114,12 @@ pub async fn account() -> Result<Account, ServerFnError> {
     let preferences = service.preferences(caller.asker()).await.map_err(failed)?;
     let mut places = Vec::new();
     for project in service.projects().await.map_err(failed)? {
-        let plans = service.plans(&project.name).await.map_err(failed)?;
+        // one removed since the listing is left out, rather than failing the page
+        let plans = match service.plans(&project.name).await {
+            Ok(plans) => plans,
+            Err(error) if error.is::<reef_service::NotRegistered>() => continue,
+            Err(error) => return Err(failed(error)),
+        };
         places.push(Places {
             project: project.name,
             plans: plans.into_iter().map(|plan| plan.name.plan).collect(),
@@ -217,6 +222,24 @@ pub async fn remove_user(name: String) -> Result<UserRemoved, ServerFnError> {
         .map_err(failed)
 }
 
+/// Removes a project with its plans and everything else it keeps, and a remote project's clone,
+/// which only an admin may (C79)
+///
+/// # Arguments
+///
+/// * `name` - The project's name
+#[post("/app/projects/remove")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::remove_project", skip_all, err(Debug))
+)]
+pub async fn remove_project(name: String) -> Result<ProjectRemoved, ServerFnError> {
+    crate::server::service()
+        .remove_project(caller().asker(), &name)
+        .await
+        .map_err(failed)
+}
+
 /// Whether a call failed because the server asks this browser to sign in, and it isn't
 ///
 /// # Arguments
@@ -241,6 +264,9 @@ pub struct ProjectSummaries {
 pub struct Explored {
     /// Every registered project, by name, each with its plans summed up
     pub projects: Vec<ProjectSummaries>,
+    /// Whether the caller is an admin, who may remove a project (C79)
+    #[serde(default)]
+    pub admin: bool,
     /// When the server began reading them, in milliseconds since the epoch, which the page's
     /// relative times count from, so the server's render and the browser's agree, and which
     /// tells this read from a newer one
@@ -272,14 +298,19 @@ pub async fn explorer() -> Result<Explored, ServerFnError> {
     let projects = service.projects().await.map_err(failed)?;
     let mut explored = Vec::with_capacity(projects.len());
     for project in projects {
-        let plans = service
-            .plan_summaries(&project.name)
-            .await
-            .map_err(failed)?;
+        // one removed since the listing is left out, rather than failing the page
+        let plans = match service.plan_summaries(&project.name).await {
+            Ok(plans) => plans,
+            Err(error) if error.is::<reef_service::NotRegistered>() => continue,
+            Err(error) => return Err(failed(error)),
+        };
         explored.push(ProjectSummaries { project, plans });
     }
+    // and whether the caller may remove one, as the guard found them
+    let admin = caller().user.is_some_and(|user| user.admin);
     Ok(Explored {
         projects: explored,
+        admin,
         now,
     })
 }

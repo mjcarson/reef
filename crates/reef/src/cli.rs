@@ -109,12 +109,12 @@ use clap::{Args, Parser, Subcommand};
 use reef_api::work::on_worktree;
 use reef_api::{
     AddedProject, Attach, BranchFetched, Branched, DocsNamed, Fetched, Pane, PlanInfo, PlanSummary,
-    Project, SessionState, WorkRecord, Writer,
+    Project, ProjectRemoved, SessionState, WorkRecord, Writer,
 };
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use crate::attachment;
@@ -160,6 +160,13 @@ pub struct Cli {
     /// What to do
     #[command(subcommand)]
     pub command: Command,
+    /// Whether a person at a terminal can be asked to confirm, else whether standard input and
+    /// standard error are both a terminal
+    ///
+    /// No argument sets it. A caller that runs `reef` in its own process, such as a test, sets
+    /// it so a confirmation is never waited on.
+    #[arg(skip)]
+    pub interactive: Option<bool>,
 }
 
 impl Cli {
@@ -692,6 +699,15 @@ pub enum ProjectCommand {
     },
     /// List every registered project and its repo
     Ls,
+    /// Remove a project, which only an admin may: its plans, nodes, pages, queue, work,
+    /// comments and history, and a remote project's clone, for good
+    Rm {
+        /// The project's name, which is never taken from the working directory
+        name: String,
+        /// Remove it without typing its name to confirm, as a script with no terminal must
+        #[arg(long)]
+        yes: bool,
+    },
     /// Show the project the working directory belongs to
     Show {
         /// The project to show instead
@@ -1458,6 +1474,10 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         };
         return crate::test_run::run(tests, out, &mut std::io::stderr()).await;
     }
+    // whether a person can be asked to confirm, as the caller says, else as the terminal does
+    let interactive = cli
+        .interactive
+        .unwrap_or_else(|| std::io::stdin().is_terminal() && std::io::stderr().is_terminal());
     // the config named, read from the working directory, else the one the service reads
     let named = cli.conf.map(|path| cwd.join(path));
     let mut conf = Conf::load(named.as_deref())?;
@@ -1490,6 +1510,9 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             project_fetch(&client, cwd, &pick, out).await
         }
         Command::Project(ProjectCommand::Ls) => project_ls(&client, out).await,
+        Command::Project(ProjectCommand::Rm { name, yes }) => {
+            project_rm(&client, &name, yes, interactive, out).await
+        }
         Command::Project(ProjectCommand::Show { pick }) => {
             project_show(&client, cwd, &pick, out).await
         }
@@ -2268,6 +2291,123 @@ async fn project_ls<W: Write>(client: &Client, out: &mut W) -> anyhow::Result<()
         .iter()
         .map(|project| (project.name.clone(), project_line(project)));
     columns(out, rows)
+}
+
+/// Removes a project, which only an admin may, once its name is typed on the terminal or
+/// `--yes` is passed, and says what went
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `name` - The project's name
+/// * `yes` - Whether to remove it without asking
+/// * `interactive` - Whether a person at a terminal can be asked to confirm
+/// * `out` - Where to say what went
+async fn project_rm<W: Write>(
+    client: &Client,
+    name: &str,
+    yes: bool,
+    interactive: bool,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // what would go, said before anything does
+    let Some(project) = client
+        .projects()
+        .await?
+        .into_iter()
+        .find(|project| project.name == name)
+    else {
+        anyhow::bail!("no project is named `{name}` at {}", client.base());
+    };
+    let plans: Vec<String> = client
+        .plans(name)
+        .await?
+        .into_iter()
+        .map(|plan| plan.name.plan)
+        .collect();
+    let going = removal_warning(&project, &plans);
+    // confirmed by its name typed, by --yes, or not at all
+    match (yes, interactive) {
+        (true, _) => {}
+        (false, true) => {
+            let typed = confirm_name(&going, name).await?;
+            if typed != name {
+                anyhow::bail!("`{typed}` isn't `{name}`, so nothing was removed");
+            }
+        }
+        (false, false) => anyhow::bail!(
+            "{going}, so it is removed only once its name is typed on a terminal: pass --yes to \
+             remove it with no terminal"
+        ),
+    }
+    match client.remove_project(name).await? {
+        ProjectRemoved::Removed(removed) => {
+            writeln!(
+                out,
+                "removed `{name}` from {}: {}",
+                client.base(),
+                removed.describe()
+            )?;
+            Ok(())
+        }
+        ProjectRemoved::NoSuchProject => {
+            anyhow::bail!("no project is named `{name}` at {}", client.base())
+        }
+    }
+}
+
+/// What removing a project takes with it, as its confirmation says
+///
+/// # Arguments
+///
+/// * `project` - The project
+/// * `plans` - The names of its plans
+fn removal_warning(project: &Project, plans: &[String]) -> String {
+    // its plans by name, then everything of theirs, then a remote's clone
+    let plans = match plans {
+        [] => "no plans".to_string(),
+        [plan] => format!("plan `{plan}`"),
+        plans => format!(
+            "{} plans ({})",
+            plans.len(),
+            plans
+                .iter()
+                .map(|plan| format!("`{plan}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let clone = match &project.remote {
+        Some(remote) => format!(", and the service's clone of {}", remote.url),
+        None => String::new(),
+    };
+    format!(
+        "removing `{}` deletes {plans} with every node, page, queue entry, work record, comment \
+         and edit of theirs{clone}, for good",
+        project.name
+    )
+}
+
+/// Asks the person at the terminal to type a project's name to remove it, answering what they
+/// typed, its line ending left off
+///
+/// # Arguments
+///
+/// * `going` - What removing it takes with it
+/// * `name` - The project's name
+async fn confirm_name(going: &str, name: &str) -> anyhow::Result<String> {
+    // asked on standard error, so standard output says only what was done
+    let ask = format!("{going}.\nType `{name}` to remove it: ");
+    let typed = tokio::task::spawn_blocking(move || {
+        let mut stderr = std::io::stderr();
+        stderr.write_all(ask.as_bytes())?;
+        stderr.flush()?;
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        Ok::<_, std::io::Error>(line)
+    })
+    .await??;
+    Ok(typed.trim_end_matches(['\r', '\n']).to_string())
 }
 
 /// Shows the project the working directory belongs to, or the one named

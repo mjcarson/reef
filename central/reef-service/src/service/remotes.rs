@@ -403,7 +403,7 @@ impl<B: Backend> Service<B> {
     /// # Arguments
     ///
     /// * `project` - The project's name
-    fn fetch_lock(&self, project: &str) -> Arc<tokio::sync::Mutex<()>> {
+    pub(super) fn fetch_lock(&self, project: &str) -> Arc<tokio::sync::Mutex<()>> {
         // the map is only held to find or add the lock, never across a wait
         self.fetches
             .lock()

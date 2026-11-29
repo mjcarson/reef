@@ -345,6 +345,48 @@ pub async fn tip(clone: &Path, branch: &str) -> anyhow::Result<String> {
     Ok(said.trim().to_string())
 }
 
+/// Deletes a removed project's clone, refusing any directory that isn't a clone the clones'
+/// directory holds, and answers whether one was there to delete (C79)
+///
+/// A clone is made as `<clones>/<name>.<ms>.git`, the clones' directory as its canonical path,
+/// so a project's row naming anything else, such as a local repo, is never deleted.
+///
+/// # Arguments
+///
+/// * `clone` - The clone's directory, as its project's row names it
+/// * `clones` - The directory the service makes clones in
+#[instrument(name = "remote::remove_clone", skip_all, err(Debug))]
+pub async fn remove_clone(clone: &Path, clones: &Path) -> anyhow::Result<bool> {
+    // the clones' directory as a clone was made under it, and the clone as one of its own
+    let clones = match tokio::fs::canonicalize(clones).await {
+        Ok(clones) => clones,
+        Err(error) => anyhow::bail!(
+            "the clones' directory {} can't be read, so {} wasn't removed: {error}",
+            clones.display(),
+            clone.display()
+        ),
+    };
+    let named = clone
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| name.ends_with(".git") && !name.starts_with('.'));
+    anyhow::ensure!(
+        clone.is_absolute() && clone.parent() == Some(clones.as_path()) && named,
+        "{} isn't a clone in {}, so it wasn't removed",
+        clone.display(),
+        clones.display()
+    );
+    // a clone gone already, as a removal killed after deleting it leaves it, deletes nothing
+    match tokio::fs::remove_dir_all(clone).await {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(anyhow::anyhow!(
+            "the clone {} couldn't be removed: {error}",
+            clone.display()
+        )),
+    }
+}
+
 /// Runs git with none of the variables that would point it at another repo, and no prompt
 ///
 /// It is stopped after [`GIT_TIMEOUT`], and killed if its caller stops waiting.
@@ -493,5 +535,37 @@ mod tests {
             None
         );
         assert_eq!(symref(""), None);
+    }
+
+    /// Only a clone the clones' directory holds is removed: never a directory beside it, above
+    /// it or anywhere else
+    #[tokio::test]
+    async fn only_a_clone_in_the_clones_directory_is_removed() -> anyhow::Result<()> {
+        // a clones' directory of this run's own, with a clone in it and a repo beside it
+        let root = std::env::temp_dir().join(format!("reef-remove-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let root = std::fs::canonicalize(&root)?;
+        let clones = root.join("clones");
+        let clone = clones.join("shop.17.git");
+        let repo = root.join("shop");
+        std::fs::create_dir_all(clone.join("objects"))?;
+        std::fs::create_dir_all(&repo)?;
+        // a local repo, the clones' directory itself and a path that climbs out are refused
+        assert!(super::remove_clone(&repo, &clones).await.is_err());
+        assert!(super::remove_clone(&clones, &clones).await.is_err());
+        let climbs = clones.join("..").join("shop");
+        assert!(super::remove_clone(&climbs, &clones).await.is_err());
+        let relative = std::path::Path::new("clones/shop.17.git");
+        assert!(super::remove_clone(relative, &clones).await.is_err());
+        assert!(repo.is_dir() && clones.is_dir());
+        // the clone goes, and removing it again finds none
+        assert!(super::remove_clone(&clone, &clones).await?);
+        assert!(!clone.exists());
+        assert!(!super::remove_clone(&clone, &clones).await?);
+        // and nothing beside it went with it
+        assert!(repo.is_dir() && clones.is_dir());
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
     }
 }

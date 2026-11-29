@@ -67,6 +67,19 @@ struct Held {
 }
 
 impl Held {
+    /// Lets go of every run of a project's, and its commands' last runs, as it is removed, so a
+    /// project registered later under the name reads its own back from the store (C79)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    fn drop_project(&mut self, project: &str) {
+        // its runs, its commands' last runs, and that they were read back
+        self.runs.retain(|_, run| run.project != project);
+        self.last.retain(|(of, _), _| of != project);
+        self.loaded.remove(project);
+    }
+
     /// Keeps a run, estimated from its command's last finished run, and as the last of its
     /// command too if it finished, then lets go of its project's oldest runs and commands past
     /// what a project keeps, giving it back as it is kept with the commands let go of
@@ -175,6 +188,16 @@ pub struct TestRuns {
 }
 
 impl TestRuns {
+    /// Lets go of every run of a project's and its commands' last runs, as it is removed, so a
+    /// later report of one is refused rather than kept (C79)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    pub(super) fn drop_project(&self, project: &str) {
+        self.with(|held| held.drop_project(project));
+    }
+
     /// Runs a closure on the runs held, under their lock
     ///
     /// # Arguments

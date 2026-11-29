@@ -41,7 +41,9 @@ URL](../central/projects/register.md#by-its-git-url).
   project's URL and `ext::` would run a command. Git never prompts, and stops after 5 minutes.
 - **A path on the service's host is an admin's to name,** with sign-in required, and
   `[remotes] hosts`, if set, names the only hosts a remote may be cloned from.
-- **Known limits:** a clone is never removed, since a project can't be; moving `[remotes] clones`
-  leaves the paths projects keep behind; a doc kept in LFS reads as its pointer; and with sign-in
+- **A removed project's clone goes with it** ([Removing a project](store.md#removing-a-project)),
+  and only if it is a directory `[remotes] clones` holds, named as a clone is, so a local
+  project's repo is never deleted.
+- **Known limits:** moving `[remotes] clones` leaves the paths projects keep behind; a doc kept in LFS reads as its pointer; and with sign-in
   off, anyone who can reach the loopback port can have the service clone any repo its account
   can read, or read any directory with `--repo`.

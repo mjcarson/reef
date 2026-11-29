@@ -35,6 +35,12 @@ pub use super::test_run_cases::*;
 // the plan summaries' cases, run by the same suite, which the other suites don't use either
 #[allow(unused_imports)]
 pub use super::summary_cases::*;
+// the removals' cases over the API, run by the same suite (C79)
+#[allow(unused_imports)]
+pub use super::remove_cases::{
+    a_removed_project_takes_every_row_with_it,
+    a_removed_remote_project_is_listed_no_more_and_its_clone_is_gone,
+};
 
 /// A piece of work that says why it is needed and what it does, needing what it names
 ///

@@ -137,9 +137,9 @@ const SESSION_KINDS: &[&str] = &["session-changed", "loop-changed", "missed"];
 /// The changes that mean reading a project's test runs again: a run opened or reported, or a gap
 const TEST_RUN_KINDS: &[&str] = &["test-run-changed", "missed"];
 
-/// The changes that mean reading every project again: one registered, or a gap, which may have
-/// dropped any project's changes
-const EXPLORER_KINDS: &[&str] = &["project-added", "missed"];
+/// The changes that mean reading every project again: one registered or removed, or a gap, which
+/// may have dropped any project's changes
+const EXPLORER_KINDS: &[&str] = &["project-added", "project-removed", "missed"];
 
 /// The changes that mean reading one project's plans summed up again: a plan listed or moved, a
 /// fetch, a node or page written, a start, or a loop, session or test run that changed

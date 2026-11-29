@@ -1200,6 +1200,31 @@ impl Backend for MemoryBackend {
                 RowKey::TestResult { project, node, key } => {
                     remove_from(&mut tables.test_results, &(project, node), &key);
                 }
+                RowKey::Edit {
+                    project,
+                    subject,
+                    key,
+                } => {
+                    remove_from(&mut tables.edits, &(project, subject), &key);
+                }
+                RowKey::Activity { project, plan, key } => {
+                    remove_from(&mut tables.activity, &(project, plan), &key);
+                }
+                RowKey::PlanBranch { project, plan } => {
+                    remove_from(&mut tables.plan_branches, &project, &plan);
+                }
+                RowKey::PlanDocs { project, plan } => {
+                    remove_from(&mut tables.plan_docs, &project, &plan);
+                }
+                RowKey::Plan { project, name } => {
+                    remove_from(&mut tables.plans, &project, &name);
+                }
+                RowKey::Remote { project } => {
+                    remove_from(&mut tables.remotes, &REMOTES.to_string(), &project);
+                }
+                RowKey::Project { name } => {
+                    remove_from(&mut tables.projects, &PROJECTS.to_string(), &name);
+                }
             }
         }
         Ok(())

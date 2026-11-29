@@ -508,3 +508,38 @@ no row of a plan's should carry, read by name and listed by node.
 - **Joined the schema last.** The table and the bucket were appended after every other field, so
   no table's fingerprint moved and an existing data directory opens: C133's binary read back a
   copy of one the release before it wrote, and attached a cast there.
+
+## Removing a project
+
+A project registered by mistake stayed listed, and a remote project's clone stayed on the
+service's disk for good ([C79](../milestones/m10.md)). An admin now removes one with everything it keeps.
+
+### Design choices
+
+- **Found from its name alone.** Shoal can't scan a table, so every row is reached through a
+  partition that its name, or its plans', nodes' or pages' names, key. Its plans are its own
+  partition's rows, which nothing else removes, so they are every plan it had. A plan's nodes
+  are the ids its revisions list and those its activity, comments, work records, queue and loops
+  name, so a node taken out of its plan that kept its work, attachments or history is found too.
+  Its pages are its revisions' and those its activity names.
+- **What names a row goes after it, the project's row last.** A node's and a page's own rows go
+  first, an attachment's object before its row, then the rows their names were found in, then
+  its loops, every user's overrides for it, its plans' rows, a remote's clone and row, and its
+  own row last of all. A removal killed partway leaves it listed, and running it again finds
+  what is left, so a project registered later under the name never meets a row a removal left.
+- **Under every lock its writes take,** in the order they take them: the registrations', the
+  project's queue, work, comment and decision locks, each plan's write lock by name, then the
+  loops' and the users'. A plan is listed under the registrations' lock too, and a plan's
+  activity fill-in and a test run's rows are kept only while their plan or project is listed,
+  under a lock the removal holds, so nothing is written back into it.
+- **Only its own rows, and only a clone the service made.** A row read from a partition whose
+  key collided with another's is left alone, and a clone is deleted only if it lies in
+  `[remotes] clones`, named as one is, so a local project's repo is never touched.
+- **An admin's, logged where admins read.** It is judged before anything is said of whether the
+  project exists. Its own history goes with it, so the removal is kept in the users' log, under
+  the empty project, which `reef user log` and the account page read, and `project-removed`
+  reaches everyone following it or a plan of it.
+- **Confirmed by its name.** `reef project rm` asks for the name to be typed on a terminal and
+  needs `--yes` without one, and the explorer's card asks **Yes, remove** or **Keep**.
+- **What it leaves.** The history of a node or page added and taken out before C119, which
+  nothing else names, can't be found, so it stays.

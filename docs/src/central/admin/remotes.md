@@ -8,8 +8,10 @@
 - **`[remotes] fetch_every`** sets how often every remote project is fetched: `30s`, `5m`, `1h`,
   or `0s` for only when asked. Each fetch is shallow and of one branch, and git gives up after
   5 minutes.
-- **Clones are never removed,** since a project can't be yet (C79). They sit in
-  `[remotes] clones`, named by project and the moment each was made.
+- **A clone goes with its project.** Clones sit in `[remotes] clones`, named by project and the
+  moment each was made, and removing a project deletes its clone
+  ([Removing a project](../projects/register.md#removing-a-project)). Nothing else in that
+  directory is ever touched.
 - **Never move `[remotes] clones`.** Each project keeps its clone's path, so a moved directory
   strands them.
 - **Private remotes** are reached through the `reef` account's ssh keys or git credential

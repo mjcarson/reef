@@ -467,6 +467,22 @@ pub enum Edited {
         /// The plan it joined
         to: String,
     },
+    /// A project was removed, with its plans and everything else it kept, which the admins' log
+    /// keeps, since the project's own history went with it (C79)
+    ProjectRemoved {
+        /// The project's name
+        project: String,
+        /// The names of the plans it had
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        plans: Vec<String>,
+        /// How many nodes went with them
+        #[serde(default)]
+        nodes: usize,
+        /// The URL a remote project was registered by, or `None` for one registered by a
+        /// directory
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remote: Option<String>,
+    },
     /// A kind of edit a newer reef kept, which this one can't read
     #[serde(other)]
     Other,
@@ -596,6 +612,21 @@ impl Edited {
             }
             Edited::Detached { name } => format!("removed attachment {name}"),
             Edited::Relisted { from, to } => format!("moved from plan `{from}` to `{to}`"),
+            Edited::ProjectRemoved {
+                project,
+                plans,
+                nodes,
+                remote,
+            } => {
+                // its plans and nodes, and the URL it was registered by, if it was
+                let (plans, nodes) = crate::project::plans_and_nodes(plans, *nodes);
+                match remote {
+                    Some(url) => format!(
+                        "removed project `{project}`, registered by {url}, with {plans} and {nodes}"
+                    ),
+                    None => format!("removed project `{project}` with {plans} and {nodes}"),
+                }
+            }
             Edited::Other => "an edit this reef can't read".to_string(),
         }
     }
@@ -1124,6 +1155,40 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(unknown.describe(), "an act on bob this reef can't read");
+        // a remote project's removal, and a local one's, which names no URL
+        let removed = Edited::ProjectRemoved {
+            project: "shop".to_string(),
+            plans: vec!["app".to_string(), "docs".to_string()],
+            nodes: 14,
+            remote: Some("https://example.com/shop.git".to_string()),
+        };
+        let value = serde_json::to_value(&removed).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "edit": "project-removed",
+                "project": "shop",
+                "plans": ["app", "docs"],
+                "nodes": 14,
+                "remote": "https://example.com/shop.git",
+            })
+        );
+        assert_eq!(serde_json::from_value::<Edited>(value).unwrap(), removed);
+        assert_eq!(
+            removed.describe(),
+            "removed project `shop`, registered by https://example.com/shop.git, with 2 plans \
+             (app, docs) and 14 nodes"
+        );
+        let local = Edited::ProjectRemoved {
+            project: "notes".to_string(),
+            plans: vec!["main".to_string()],
+            nodes: 1,
+            remote: None,
+        };
+        assert_eq!(
+            local.describe(),
+            "removed project `notes` with 1 plan (main) and 1 node"
+        );
     }
 
     /// Each act is told plainly, naming its pane or its user

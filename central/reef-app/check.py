@@ -5631,6 +5631,69 @@ def c89_every_act_names_its_author(browser):
         stop(server)
 
 
+def c79_an_admin_removes_a_project_from_its_card(page):
+    """C79: an admin removes a project from its card on the front page once they confirm it, Keep leaving it be, and
+    the card goes as the stream says the project went; a user who isn't an admin sees no Remove."""
+    # a project of its own, with a plan, registered from the terminal
+    repo = WORK / "doomed"
+    if repo.exists():
+        shutil.rmtree(repo)
+    repo.mkdir(parents=True)
+    run("git", "-C", repo, "-c", "init.defaultBranch=main", "init", "-q")
+    run("git", "-C", repo, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+        "commit", "-q", "--allow-empty", "-m", "start")
+    reef("project", "add", "doomed", "--repo", str(repo))
+    reef("plan", "new", "main", "--project", "doomed")
+    card = ".reef-app-project[data-project='doomed']"
+    page.goto(URL + "/")
+    page.wait_for_selector(card)
+    # once the page's script runs, Remove asks to be confirmed; before it, a click does nothing
+    asked = None
+    for _ in range(40):
+        page.click(f"{card} button[data-act=remove-project]")
+        if page.query_selector(f"{card} button[data-act=confirm-remove]"):
+            asked = page.inner_text(f"{card} .reef-app-project-acts")
+            break
+        time.sleep(0.25)
+    # Keep leaves it, Remove asks again, and Yes takes the card away
+    page.click(f"{card} button[data-act=keep]")
+    kept = (page.query_selector(card) is not None
+            and page.query_selector(f"{card} button[data-act=remove-project]") is not None)
+    page.click(f"{card} button[data-act=remove-project]")
+    page.wait_for_selector(f"{card} button[data-act=confirm-remove]")
+    page.screenshot(path=str(SHOTS / "reef-app-remove-project.png"))
+    page.click(f"{card} button[data-act=confirm-remove]")
+    gone = True
+    try:
+        page.wait_for_selector(card, state="detached", timeout=10000)
+    except Exception:
+        gone = False
+    listed = [line.split()[0] for line in reef("project", "ls").splitlines() if line.strip()]
+    others = page.query_selector(".reef-app-project[data-project='check']") is not None
+    check("C79 an admin's Remove asks first, Keep leaves the project, and Yes removes it and takes its card away",
+          asked is not None and "Remove doomed, its 1 plan and all their history" in asked and kept and gone
+          and "doomed" not in listed and "check" in listed and others,
+          {"asked": asked, "kept": kept, "gone": gone, "listed": listed, "others": others})
+    # a user who isn't an admin, signed in in a browser of their own, sees the cards with no Remove
+    password = WORK / "viewer-password"
+    password.write_text(PASSWORD + "\n")
+    reef("user", "add", "viewer", "--password-file", str(password))
+    viewing = WORK / "viewer-credentials.toml"
+    run(REEF / "target/debug/reef", "--conf", WORK / "reef.toml", "--credentials", viewing,
+        "login", "--user", "viewer", "--password-file", str(password), cwd=WORK / "repo")
+    viewer_token = tomllib.loads(viewing.read_text())["servers"][URL]["token"]
+    context = page.context.browser.new_context(ignore_https_errors=True)
+    context.add_cookies([{"name": "reef_sign_in", "value": viewer_token, "url": URL}])
+    tab = context.new_page()
+    try:
+        tab.goto(URL + "/")
+        tab.wait_for_selector(".reef-app-project[data-project='check']")
+        removes = len(tab.query_selector_all("button[data-act=remove-project]"))
+    finally:
+        context.close()
+    check("C79 a user who isn't an admin sees no Remove on any card", removes == 0, {"removes": removes})
+
+
 def main():
     setup()
     server = start()
@@ -5717,6 +5780,7 @@ def main():
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,
+                c79_an_admin_removes_a_project_from_its_card,
             ]
             for step in checks:
                 # every check, or those `--only` names

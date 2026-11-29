@@ -21,6 +21,7 @@ pub mod loop_cases;
 pub mod move_cases;
 pub mod page_cases;
 pub mod queue_cases;
+pub mod remove_cases;
 pub mod service_cases;
 pub mod sign_in_cases;
 pub mod summary_cases;

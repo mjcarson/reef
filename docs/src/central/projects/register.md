@@ -52,3 +52,26 @@ that follows another branch reads a worktree with that branch checked out, or el
 last commit. Only
 an admin may do this. A checkout on another host can't find a project
 registered this way, since that project has no URL to match.
+
+## Removing a project
+
+An admin removes a project with everything it keeps:
+
+```sh
+reef project rm shop               # asks for `shop` to be typed on the terminal first
+reef project rm shop --yes         # with no terminal to type it on, as a script does
+```
+
+- **Everything of it goes:** its plans with their nodes and pages, its queue, every work
+  record, captured revision, comment, decision, attachment and test run, every history, the
+  loops taking its nodes and every user's overrides for it or its plans. It can't be undone, so
+  nothing goes until its name is typed or `--yes` is passed.
+- **A remote project's clone goes too.** The repo a local project was registered by is never
+  touched, and nor is the remote a clone was fetched from.
+- **The app's front page** shows an admin **Remove** on each project's card, which asks
+  **Yes, remove** or **Keep** first.
+- **The admins' log keeps it.** `reef user log` says who removed it, and which plans went.
+- **Its name is free again.** A project registered under it starts with none of the old one's
+  plans ([Known limits](../limits.md)).
+- **A removal cut off partway** leaves the project listed, with what it hadn't reached yet:
+  remove it again to finish.

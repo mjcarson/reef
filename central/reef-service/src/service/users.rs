@@ -366,7 +366,7 @@ fn judge_add(users: &[StoredUser], asker: Asker<'_>, admin: bool) -> anyhow::Res
 /// * `users` - Every user, as they stand
 /// * `asker` - Who asks
 /// * `doing` - What they ask to do, for the refusal
-fn is_admin(users: &[StoredUser], asker: Asker<'_>, doing: &str) -> anyhow::Result<()> {
+pub(super) fn is_admin(users: &[StoredUser], asker: Asker<'_>, doing: &str) -> anyhow::Result<()> {
     // nobody signed in must sign in first
     let Some(user) = asker.user else {
         return Err(NotSignedIn(format!("sign in as an admin of reef to {doing}")).into());

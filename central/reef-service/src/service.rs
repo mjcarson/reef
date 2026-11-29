@@ -105,6 +105,7 @@ mod loops;
 mod moving;
 mod preferences;
 mod remotes;
+mod removing;
 mod sessions;
 mod summary;
 mod test_runs;

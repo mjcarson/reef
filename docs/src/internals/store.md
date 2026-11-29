@@ -127,3 +127,34 @@ is the twin's oracle.
   pane keeps one loop. Every change reads them all under one lock and writes the one row, a
   start `if_absent` and anything else by version, so two loops taking one node at once are
   taken one at a time. A stop deletes the row by version.
+
+## Removing a project
+
+`Store::remove_project` (C79) deletes everything a project keeps, found from its name alone,
+since shoal can't scan a table. It runs under the registrations' lock, the project's queue,
+work, comment and decision locks, each plan's write lock by name, then the loops' and the users',
+the order the other writes take them in, so no write lands while the project goes.
+`Store::add_plan` holds the registrations' lock too, so a plan can't be listed in a project
+meanwhile.
+
+- **The rows are found by name.** Its plans are its partition's `PlanRow`s. A plan's nodes are
+  the ids of every revision its row names, and those its comments, every entry of its activity,
+  the project's work records, queue and loops name, so a node taken out of its plan that kept
+  its work, attachments or history is found too. Its pages are those of every revision of pages
+  and those its activity names. Each subject's history is then read whole.
+- **What names a row goes after it.** Each node's attachments' objects, then their rows, its
+  revisions' files, its revisions, decisions, test runs, results and history, every page's,
+  plan's and the project's history; then the rows its names were found in: activity, comments,
+  work records, commands' runs, branches, docs, the queue's rows and every revision's nodes and
+  pages; then its loops and every user's overrides for it or its plans; then its plans' rows,
+  a remote project's clone (`remote::remove_clone`, which deletes only a clone in
+  `[remotes] clones`), its remote's row, and its own row last. A removal killed partway leaves
+  it listed, and removing it again finds what is left.
+- **Only its own rows go.** A row read from a partition whose key hashed the same as another's
+  is left where it is.
+- **What else might write into it waits or finds it gone.** `fill_activity` keeps its entries
+  under the plan's read lock and only while it is listed, and a test run's rows are kept under a
+  lock the removal holds, only while its plan or project is. `Service::remove_project` holds the
+  project's fetch lock, drops its test runs and sessions from memory, keeps a
+  `project-removed` entry in the admins' log (`users`, under the empty project) and publishes
+  `Change::ProjectRemoved`.

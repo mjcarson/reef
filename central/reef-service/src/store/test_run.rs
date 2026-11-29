@@ -14,7 +14,7 @@ use reef_api::{TestResult, TestRun};
 use reef_model::NodeName;
 use tracing::instrument;
 
-use super::{Store, bundles};
+use super::{NotRegistered, Store, bundles};
 use crate::backend::{Backend, RowKey};
 use crate::schema::{TestCommandRow, TestResultRow, TestRunRow, test_result_key};
 
@@ -59,6 +59,9 @@ impl<B: Backend> Store<B> {
     /// * `run` - The run, which a listing's summary of is kept
     #[instrument(name = "Store::keep_node_run", skip_all, err(Debug))]
     pub async fn keep_node_run(&self, node: &NodeName, run: &TestRun) -> anyhow::Result<()> {
+        // only while its plan is listed, under a lock a removal of its project holds
+        let _read = self.reading(&node.plan).await;
+        self.plan_row(&node.plan).await?;
         // its summary under its own id, in its node's partition
         let key = node_key(node);
         let row = TestRunRow {
@@ -109,6 +112,12 @@ impl<B: Backend> Store<B> {
     /// * `run` - The run, which a listing's summary of is kept
     #[instrument(name = "Store::keep_command_run", skip_all, err(Debug))]
     pub async fn keep_command_run(&self, run: &TestRun) -> anyhow::Result<()> {
+        // only while its project is registered, under a lock a removal of it holds
+        let lock = self.work_lock(&run.project);
+        let _work = lock.lock().await;
+        if self.project(&run.project).await?.is_none() {
+            return Err(NotRegistered(run.project.clone()).into());
+        }
         // under its command, in its project's partition
         let row = TestCommandRow {
             project: run.project.clone(),
@@ -170,6 +179,9 @@ impl<B: Backend> Store<B> {
         node: &NodeName,
         results: Vec<TestResult>,
     ) -> anyhow::Result<()> {
+        // only while its plan is listed, under a lock a removal of its project holds
+        let _read = self.reading(&node.plan).await;
+        self.plan_row(&node.plan).await?;
         // a row each, a test told twice kept by its later result
         let key = node_key(node);
         let mut rows: Vec<TestResultRow> = Vec::with_capacity(results.len());

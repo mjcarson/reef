@@ -9,6 +9,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
 |---|---|
 | `GET /api/v1/projects` | every `Project`, each with its `registered`: when, and by whom, where its history says |
 | `POST /api/v1/projects` `NewProject` | `AddedProject`: 201, 409 if the name or repo is taken, or 502 if its `remote` can't be fetched |
+| `DELETE /api/v1/projects/{project}` | `ProjectRemoved`: 200 with its plans, how many nodes they had, its URL and the clone deleted, 404 if no project has the name, 401 or 403 unless an admin asks (C79) |
 | `GET /api/v1/find-project?dir=&remote=` | the `Project` a directory belongs to, or one of its checkout's remotes was registered by, or 404 |
 | `POST /api/v1/projects/{project}/fetch` | `Fetched`: 200 whether its branches moved or not, each other branch a plan follows saying what came of its own fetch, 422 for a local project, or 502 if its registered branch can't be fetched |
 | `GET /api/v1/projects/{project}/branches` | the branches its repo has: a remote's as `git ls-remote --heads` lists them now, a local repo's as it keeps them |
@@ -103,14 +104,14 @@ that `Service::shared` opens. Every route is one service call, and every body an
   policy that runs nothing. A payload names each attachment it draws under
   `…/plans/{plan}/attachments/`, so a sidebar's image or player loads it from there.
 - **The change stream** sends each change as an event named by its kind (`project-added`,
-  `project-fetched`, `plan-added`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
+  `project-removed`, `project-fetched`, `plan-added`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
   `queue-changed`, `work-recorded`, `attachments-changed`, `test-run-changed`), its data the change as JSON. It is live only: a client reads
   what it needs, then follows. One that falls behind by more than 256 changes is sent `missed`,
   with how many, and should read again. `plan` narrows it within a `project`, and a project's
   own changes reach it only if they concern that plan: a `project-fetched` names the branch that
   moved and the plans that follow it, and reaches only those, and a `queue-changed` names the
   plan whose queue it edited. One from an older service names no
-  plans, and reaches every plan.
+  plans, and reaches every plan, as a `project-removed` does.
 - **One layer signs callers in.** `api::serve` wraps the router in `auth::guard`, as reef-app
   wraps its whole router. It reads a token from `Authorization: Bearer`, else the `reef_sign_in`
   cookie, and hands each route its `Caller`. Everything but signing in, saying who is calling,

@@ -15,7 +15,10 @@ What central reef can't do yet, and the plan's node for each where there is one.
   (C52).
 - **No push webhook.** A pushed doc is seen at the next fetch, or after `reef project fetch`
   (C78).
-- **Projects can't be removed** (C79), nor can a remote project's clone be cleaned up.
+- **A removal finds what names its rows.** Removing a project deletes everything found from its
+  name, and the history of a node or page that was added and taken out before C119 is found by
+  nothing, so it stays. A project registered later under the same name, with a plan of the same
+  name, shows it for a node of the same id.
 - **Plans can't be removed or renamed.** Empty one with `reef node rm` instead.
 - **A plan follows one branch.** A plan can't link docs on two branches at once: list a plan
   for each line of work instead.

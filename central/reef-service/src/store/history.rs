@@ -26,7 +26,7 @@
 
 use reef_api::{
     Author, Edited, HistoryPage, HistoryQuery, Logged, LoopAct, NodePut, NodeRemove, NodeWrite,
-    PageEdit, PageWrite, Pane, Registered, UserAct,
+    PageEdit, PageWrite, Pane, Registered, RemovedProject, UserAct,
 };
 use reef_model::accept::Criterion;
 use reef_model::{Description, NodeName, NodeSpec, PlanName, Status};
@@ -652,6 +652,31 @@ impl<B: Backend> Store<B> {
             edits: vec![Edited::User {
                 name: name.to_string(),
                 act,
+            }],
+            went_done: false,
+        };
+        self.keep_edits(SERVER_PROJECT, author, false, vec![pending])
+            .await;
+    }
+
+    /// Keeps a project's removal in the log of acts on users, which admins read, since the
+    /// project's own history went with it (C79)
+    ///
+    /// # Arguments
+    ///
+    /// * `author` - Who removed it
+    /// * `removed` - What went with it
+    #[instrument(name = "Store::keep_project_removed", skip_all)]
+    pub(crate) async fn keep_project_removed(&self, author: &Author, removed: &RemovedProject) {
+        // one entry in the users' subject, beside the acts on users, under no project's partition
+        let pending = Pending {
+            subject: USERS_SUBJECT.to_string(),
+            version: None,
+            edits: vec![Edited::ProjectRemoved {
+                project: removed.project.clone(),
+                plans: removed.plans.clone(),
+                nodes: removed.nodes,
+                remote: removed.remote.clone(),
             }],
             went_done: false,
         };

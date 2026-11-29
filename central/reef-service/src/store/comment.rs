@@ -949,6 +949,25 @@ impl<B: Backend> Store<B> {
             .collect())
     }
 
+    /// Lists each comment of a plan by its row's sort key, with the id of the node its thread is
+    /// on, each checked against its full key, for a removal of the plan's project (C79)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    pub(super) async fn comment_keys(
+        &self,
+        plan: &PlanName,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        // every row of the plan's one partition, keyed as it is stored
+        Ok(self
+            .comment_rows(plan)
+            .await?
+            .into_iter()
+            .map(|(number, _, kept)| (sort_key(number), kept.node))
+            .collect())
+    }
+
     /// Reads every comment row of a plan, in number order, each checked against its full key
     ///
     /// # Arguments

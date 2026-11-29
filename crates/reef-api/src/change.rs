@@ -52,6 +52,13 @@ pub enum Change {
         /// The project, its repo located
         project: Project,
     },
+    /// A project was removed, with every plan and everything else it kept (C79)
+    ///
+    /// Every follower of the project or of one of its plans hears of it.
+    ProjectRemoved {
+        /// The project's name
+        project: String,
+    },
     /// A remote project was fetched and a branch of it moved, so the plans that follow that
     /// branch read their docs at a new commit
     ///
@@ -235,6 +242,7 @@ impl Change {
     pub fn kind(&self) -> &'static str {
         match self {
             Change::ProjectAdded { .. } => "project-added",
+            Change::ProjectRemoved { .. } => "project-removed",
             Change::ProjectFetched { .. } => "project-fetched",
             Change::PlanAdded { .. } => "plan-added",
             Change::PlanBranched { .. } => "plan-branched",
@@ -269,6 +277,7 @@ impl Change {
             | Change::PagesPut { plan, .. }
             | Change::PlanWritten { plan, .. } => Some(plan.project.as_str()),
             Change::QueueChanged { project, .. }
+            | Change::ProjectRemoved { project }
             | Change::ProjectFetched { project, .. }
             | Change::LoopChanged { project, .. }
             | Change::SessionChanged { project, .. }
@@ -309,6 +318,7 @@ impl Change {
             | Change::DecisionsRecorded { node }
             | Change::AttachmentsChanged { node, .. } => Some(&node.plan),
             Change::ProjectAdded { .. }
+            | Change::ProjectRemoved { .. }
             | Change::ProjectFetched { .. }
             | Change::LoopChanged { .. }
             | Change::SessionChanged { .. }
@@ -348,6 +358,8 @@ impl Change {
                 .is_none_or(|plans| plans.iter().any(|name| name == plan)),
             // a run on no node is every plan's to show
             Change::TestRunChanged { plan: None, .. } => true,
+            // and a removed project took every plan of its with it
+            Change::ProjectRemoved { .. } => true,
             // no other project's change concerns a plan
             _ => false,
         }
@@ -416,6 +428,9 @@ mod tests {
                     repo: "/src/reef".into(),
                     remote: None,
                 },
+            },
+            Change::ProjectRemoved {
+                project: "reef".to_string(),
             },
             Change::ProjectFetched {
                 project: "reef".to_string(),

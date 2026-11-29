@@ -23,7 +23,7 @@
 //! - **Every row checked against its full key on read**, so a hash collision is caught rather
 //!   than served as another user's or another token's.
 
-use reef_api::{Author, Preference, Preferences, SetPreference, TokenKind, User};
+use reef_api::{Author, Preference, Preferences, Scope, SetPreference, TokenKind, User};
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 
@@ -433,6 +433,59 @@ impl<B: Backend> Store<B> {
                 anyhow::bail!("`{}` wasn't set for user `{name}`: {refusal:?}", set.key)
             }
         }
+    }
+
+    /// Drops every user's overrides for a project or one of its plans, the users' lock held, as
+    /// the project is removed, answering how many users' rows were rewritten (C79)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    #[instrument(name = "Store::drop_overrides_held", skip_all, err(Debug))]
+    pub(super) async fn drop_overrides_held(&self, project: &str) -> anyhow::Result<usize> {
+        let mut rewritten = 0;
+        for stored in self.users().await? {
+            // the user's own preferences and other projects' overrides stay
+            let names = |scope: &Scope| match scope {
+                Scope::Own => false,
+                Scope::Project { project: named } | Scope::Plan { project: named, .. } => {
+                    named == project
+                }
+            };
+            if !stored.preferences.set.iter().any(|kept| names(&kept.scope)) {
+                continue;
+            }
+            let preferences: Vec<Preference> = stored
+                .preferences
+                .set
+                .iter()
+                .filter(|kept| !names(&kept.scope))
+                .cloned()
+                .collect();
+            // everything else of the row stays as it was
+            let name = stored.user.name.clone();
+            let kept = KeptUser {
+                password: stored.password.clone(),
+                admin: stored.user.admin,
+                created_at: stored.user.created_at,
+                added_by: stored.user.added_by.clone(),
+                preferences,
+            };
+            let row = user_row(&name, &kept, stored.version + 1)?;
+            match self
+                .backend
+                .write_user(row, Expect::Version(stored.version))
+                .await?
+            {
+                Written::Applied => rewritten += 1,
+                // a user is rewritten or removed only under the lock, so this is another
+                // process's write
+                Written::Refused(refusal) => anyhow::bail!(
+                    "user `{name}`'s overrides for `{project}` weren't dropped: {refusal:?}"
+                ),
+            }
+        }
+        Ok(rewritten)
     }
 
     /// Lists every token, or one user's, in hash order

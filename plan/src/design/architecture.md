@@ -498,7 +498,8 @@ each node starts.
 - **Your own, overridden for a project or a plan.** The most specific wins: the node's plan's
   override, else its project's, else the user's own, else the default, and clearing one falls
   back to the next one out. An override needs its project registered, or its plan listed.
-  Nothing removes a project or a plan yet: [C79](../milestones/m10.md) drops their overrides once it does.
+  Removing a project ([C79](../milestones/m10.md)) drops every user's overrides for it and its plans, under
+  the same lock, and keeps their own.
 - **Nobody else's.** `GET` and `PUT /api/v1/preferences` read and set the caller's own, named by
   their token alone, so one user's preferences never change how reef works for another.
   `reef preference ls`, `set` and `clear` speak them, a bare `--project` or `--plan` picking

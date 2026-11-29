@@ -144,6 +144,31 @@ pub struct Sessions {
 }
 
 impl Sessions {
+    /// Lets go of every session of a project's, as it is removed, waking each runner's wait for
+    /// an order so it finds its session gone, and answers how many went (C79)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    pub(super) fn drop_project(&self, project: &str) -> usize {
+        self.with(|sessions| {
+            // each of the project's taken out, its waits woken
+            let ids: Vec<String> = sessions
+                .iter()
+                .filter(|(_, kept)| kept.session.project == project)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                if let Some(kept) = sessions.remove(id) {
+                    // the wait under way, and one about to begin, which the permit lets through
+                    kept.notify.notify_waiters();
+                    kept.notify.notify_one();
+                }
+            }
+            ids.len()
+        })
+    }
+
     /// Runs a closure on the sessions kept, under their lock
     ///
     /// # Arguments

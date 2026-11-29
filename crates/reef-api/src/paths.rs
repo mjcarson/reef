@@ -8,6 +8,7 @@
 //! | Route | Template |
 //! |---|---|
 //! | `GET`, `POST` | [`PROJECTS`] |
+//! | `DELETE` | [`PROJECT`] |
 //! | `GET ?dir=&remote=` | [`FIND_PROJECT`] |
 //! | `POST` | [`PROJECT_FETCH`] |
 //! | `GET`, `POST` | [`PLANS`] |
@@ -73,6 +74,9 @@ pub const PREFIX: &str = "/api/v1";
 
 /// Every project: listed by `GET`, registered by `POST`
 pub const PROJECTS: &str = "/api/v1/projects";
+
+/// One project, removed by `DELETE`, by an admin, with everything it keeps (C79)
+pub const PROJECT: &str = "/api/v1/projects/{project}";
 
 /// The project a directory belongs to, named by the `dir` query, or that one of its checkout's
 /// remotes, each a `remote` query, was registered by
@@ -400,6 +404,15 @@ pub fn find_project(dir: &str, remotes: &[String]) -> String {
         path.push_str(&encode(remote));
     }
     path
+}
+
+/// The path of one project, which an admin removes
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn project(project: &str) -> String {
+    format!("{PROJECTS}/{}", encode(project))
 }
 
 /// The path of a remote project's fetch
@@ -1146,6 +1159,10 @@ mod tests {
         assert_eq!(
             super::fetch("reef"),
             super::PROJECT_FETCH.replace("{project}", "reef")
+        );
+        assert_eq!(
+            super::project("reef"),
+            super::PROJECT.replace("{project}", "reef")
         );
         let node = plan.node("C30").unwrap();
         let work = super::NODE_WORK
