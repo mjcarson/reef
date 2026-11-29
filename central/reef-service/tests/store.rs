@@ -123,6 +123,7 @@ suite!(
     a_loop_holds_its_group_as_one,
     a_pane_joins_a_member,
     a_loop_lets_go_of_a_member,
+    a_loop_marks_the_plans_put_up_for_approval,
     decisions_are_kept_by_call,
     users_and_tokens_are_kept_by_key,
     users_are_removed_with_their_tokens,

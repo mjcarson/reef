@@ -1180,6 +1180,7 @@ async fn member_started(client: &Client, pane: &Pane) -> anyhow::Result<Option<S
 ///     session: Some("s2".to_string()),
 ///     node: node.clone(),
 ///     acted: node.clone(),
+///     planned: None,
 ///     state: LoopState::Running,
 ///     version: 5,
 ///     started_at: 1,
@@ -1444,6 +1445,7 @@ mod tests {
             session: Some("s1".to_string()),
             node: Some("reef/central/C39".parse().unwrap()),
             acted: Some("reef/central/C37".parse().unwrap()),
+            planned: None,
             state: LoopState::Paused,
             version: 3,
             started_at: 1,
@@ -1463,6 +1465,7 @@ mod tests {
             session: None,
             node: None,
             acted: None,
+            planned: None,
             state: LoopState::Running,
             ..paused
         };

@@ -298,6 +298,12 @@ pub struct Loop {
     /// acted on as well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acted: Option<NodeName>,
+    /// The nodes of its group whose plans were put up for the user's approval, or `None` from
+    /// a service that keeps no such marks, which holds no work back for want of one
+    ///
+    /// Every hold empties it, a round's included, so each node and each round is planned again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<Vec<NodeName>>,
     /// Whether it takes the next node once this one is done
     pub state: LoopState,
     /// Bumped by every write of it
@@ -352,6 +358,51 @@ impl Loop {
         self.members.iter().find(|member| member.node == *node)
     }
 
+    /// Whether a node it holds still waits for a plan to be put up for the user's approval:
+    /// never, from a service that keeps no such marks
+    ///
+    /// # Arguments
+    ///
+    /// * `node` - The node's full name
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::loops::{Loop, LoopState, Pane};
+    ///
+    /// let node: reef_model::NodeName = "reef/central/C134".parse().unwrap();
+    /// let feeding = Loop {
+    ///     pane: Pane::Claude { pid: 7 },
+    ///     project: "reef".to_string(),
+    ///     plan: None,
+    ///     session: None,
+    ///     node: Some(node.clone()),
+    ///     acted: None,
+    ///     planned: Some(Vec::new()),
+    ///     state: LoopState::Running,
+    ///     version: 2,
+    ///     started_at: 1,
+    ///     width: 1,
+    ///     opens: true,
+    ///     pid: None,
+    ///     members: Vec::new(),
+    ///     started_by: reef_api::Author::default(),
+    ///     changed_by: reef_api::Author::default(),
+    /// };
+    /// assert!(feeding.unplanned(&node));
+    /// // marked, or from a service that keeps no marks, it waits for nothing
+    /// let marked = Loop { planned: Some(vec![node.clone()]), ..feeding.clone() };
+    /// assert!(!marked.unplanned(&node));
+    /// let older = Loop { planned: None, ..feeding };
+    /// assert!(!older.unplanned(&node));
+    /// ```
+    pub fn unplanned(&self, node: &NodeName) -> bool {
+        // a service that keeps no marks holds nothing back
+        self.planned
+            .as_ref()
+            .is_some_and(|planned| !planned.contains(node))
+    }
+
     /// The member whose session runs in a pane, if one of this loop's does
     ///
     /// # Arguments
@@ -397,6 +448,7 @@ impl Loop {
     ///     session: Some("before".to_string()),
     ///     node: Some("reef/central/C39".parse().unwrap()),
     ///     acted: None,
+    ///     planned: None,
     ///     state: LoopState::Running,
     ///     version: 3,
     ///     started_at: 1,
@@ -525,6 +577,12 @@ pub enum LoopEdit {
         /// The node
         node: NodeName,
     },
+    /// Record that the plan for a node it holds, its own or a member's, was put up for the
+    /// user's approval
+    Planned {
+        /// The node
+        node: NodeName,
+    },
 }
 
 /// A change to the loop of a pane
@@ -607,6 +665,11 @@ pub enum LoopEdited {
         /// The node
         node: NodeName,
     },
+    /// The loop holds no such node, its own or a member's, so no plan was marked for it
+    NotHeld {
+        /// The node
+        node: NodeName,
+    },
     /// The group held is wider than the loop, so nothing was taken
     TooWide {
         /// How many nodes the hold named
@@ -655,6 +718,7 @@ mod tests {
             session: Some(format!("session-{pid}")),
             node: node.map(|id| format!("reef/central/{id}").parse().unwrap()),
             acted: None,
+            planned: None,
             state: LoopState::Running,
             version: 1,
             started_at: 1,
@@ -807,6 +871,7 @@ mod tests {
         // a paused loop on C39 that acted on C37's end, fed by the session before the clear
         let cleared = Loop {
             acted: Some("reef/central/C37".parse().unwrap()),
+            planned: None,
             state: LoopState::Paused,
             ..looped(1, Some("C39"))
         };

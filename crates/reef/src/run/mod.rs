@@ -895,6 +895,7 @@ mod tests {
             plan: None,
             session: None,
             acted: if acted { node.clone() } else { None },
+            planned: None,
             node,
             state,
             version: 1,

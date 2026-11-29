@@ -5,6 +5,8 @@
 //! reef hook post-commit          # git: draft the node this worktree is on, unless mid-rebase
 //! reef hook post-rewrite <KIND>  # git: draft it once a rebase ends; an amend is post-commit's
 //! reef hook post-tool-use        # Claude Code, after reef's status tool: draft a node marked done
+//! reef hook pre-tool-use         # Claude Code, before a tool: hold a node's writes until it is planned
+//! reef hook permission-request   # Claude Code, asked for next_task: allow it, in plan mode
 //! reef hook stop [--pane KEY]    # Claude Code: seal the node done here, and end the loop's node
 //! reef hook clear ...            # Stop's, in the background: clear the session, ask for the next
 //! reef hook worktree-create      # Claude Code, for `claude -w <id>`: the node's worktree, started
@@ -22,6 +24,14 @@
 //! - **So does marking a node done.** Claude marks a node done before it commits, so PostToolUse
 //!   on reef's status tool drafts the node it marked done, uncommitted work and all, when the
 //!   worktree is on it.
+//! - **Every node is planned in plan mode** (C134). PreToolUse on next_task asks for it while it
+//!   would hand out a node whose plan wasn't put up for approval yet, and PermissionRequest
+//!   allows it with a `setMode` update, so the session is in plan mode once the node is taken,
+//!   whatever Claude chooses ([`task::to_plan`]). ExitPlanMode in plan mode marks the plan on the
+//!   loop ([`task::mark_planned`]), and until then PreToolUse refuses the node's writes outside
+//!   plan mode ([`task::unplanned`]): Bash, file edits, and reef's tools that write. A session
+//!   whose mode Claude Code doesn't name, a service that doesn't answer, or one that keeps no
+//!   plan marks holds nothing back.
 //! - **Stop seals.** Only Stop sees everything after the mark, such as the plan's export and its
 //!   commit, so once the node the worktree is on is done, Stop seals its draft, or takes its
 //!   first revision if it has none. A round of fixes after that leaves a draft of its own, which
@@ -79,6 +89,243 @@ struct ToolUsed {
     /// What it was called with
     #[serde(default)]
     tool_input: serde_json::Value,
+}
+
+/// What Claude Code hands PreToolUse and PermissionRequest: the tool asked for, in which mode,
+/// and where
+#[derive(Debug, Deserialize)]
+struct ToolAsked {
+    /// The session's working directory
+    #[serde(default)]
+    cwd: Option<PathBuf>,
+    /// The tool, such as `Write` or `mcp__reef__next_task`
+    tool_name: String,
+    /// The session's permission mode, such as `plan` or `auto`, if Claude Code named it
+    #[serde(default)]
+    permission_mode: Option<String>,
+}
+
+/// What a tool asked for is to reef's hooks that hold a node's writes until it is planned
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// ExitPlanMode, which puts a plan up for the user's approval
+    Plan,
+    /// reef's next_task, which may hand out a node to plan
+    Take,
+    /// A tool that writes: a command, a file's edit, or one of reef's tools that writes
+    Write,
+    /// Anything else, which is never held back
+    Other,
+}
+
+/// The tools Claude Code runs that write, which a node's plan comes before
+const WRITERS: &[&str] = &["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"];
+
+/// Sorts a tool for the hooks that hold a node's writes until it is planned
+///
+/// reef's tools are known by name under whatever name their server was given, as PostToolUse
+/// knows its status tool, and its tools marked `readOnlyHint` are never held back.
+///
+/// # Arguments
+///
+/// * `tool` - The tool's name, as Claude Code hands it
+///
+/// # Examples
+///
+/// ```
+/// use reef::hook::{Asked, asked};
+///
+/// assert_eq!(asked("ExitPlanMode"), Asked::Plan);
+/// assert_eq!(asked("mcp__reef__next_task"), Asked::Take);
+/// assert_eq!(asked("Bash"), Asked::Write);
+/// assert_eq!(asked("mcp__reef__status"), Asked::Write);
+/// assert_eq!(asked("mcp__reef__get"), Asked::Other);
+/// assert_eq!(asked("Read"), Asked::Other);
+/// ```
+pub fn asked(tool: &str) -> Asked {
+    // Claude Code's own tools first
+    if tool == "ExitPlanMode" {
+        return Asked::Plan;
+    }
+    if WRITERS.contains(&tool) {
+        return Asked::Write;
+    }
+    // then an MCP server's tool, by the name after its server's
+    let Some((_, name)) = tool
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__"))
+    else {
+        return Asked::Other;
+    };
+    if name == "next_task" {
+        return Asked::Take;
+    }
+    // one of reef's tools that doesn't only read
+    let reefs = crate::mcp::tool_names().iter().any(|known| known == name);
+    let reads = crate::mcp::read_only_tools()
+        .iter()
+        .any(|known| known == name);
+    match reefs && !reads {
+        true => Asked::Write,
+        false => Asked::Other,
+    }
+}
+
+/// What PreToolUse prints to refuse a write for a node whose plan wasn't put up for approval
+///
+/// # Arguments
+///
+/// * `node` - The node the session works
+fn held_back(node: &NodeName) -> serde_json::Value {
+    let reason = format!(
+        "reef's loop holds `{node}` for this session, and its plan hasn't been put up for the \
+         user's approval yet, so nothing is written for it before then. Enter plan mode with \
+         EnterPlanMode, plan `{node}`, and exit plan mode with ExitPlanMode for the user's \
+         approval, then carry on."
+    );
+    serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    })
+}
+
+/// What PreToolUse prints to have next_task asked for, so PermissionRequest can allow it in
+/// plan mode
+///
+/// # Arguments
+///
+/// * `node` - The node next_task would hand out
+fn asked_for(node: &NodeName) -> serde_json::Value {
+    serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": format!(
+                "reef puts this session in plan mode to plan `{node}`"
+            ),
+        }
+    })
+}
+
+/// What PermissionRequest prints to allow next_task and put the session in plan mode
+fn allowed_planning() -> serde_json::Value {
+    serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+                "behavior": "allow",
+                "updatedPermissions": [
+                    { "type": "setMode", "mode": "plan", "destination": "session" }
+                ],
+            },
+        }
+    })
+}
+
+/// Claude Code's PreToolUse: marks a plan put up for approval in plan mode on the loop, has
+/// next_task asked for while it would hand out a node to plan, and refuses a write for the node
+/// the session works while its plan isn't up yet, outside plan mode; anything else, it lets by
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, unless the input names the session's
+/// * `input` - The event Claude Code handed the hook, as JSON
+/// * `pane` - The pane the session runs in, if it could be found
+/// * `out` - Where the hook's answer goes, which Claude Code reads as JSON
+pub async fn pre_tool_use<W: Write>(
+    client: &Client,
+    cwd: &Path,
+    input: &str,
+    pane: Option<&Pane>,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the tool asked for, and the session's mode
+    let asked_now: ToolAsked = serde_json::from_str(input)
+        .map_err(|error| anyhow::anyhow!("PreToolUse's input doesn't read as one: {error}"))?;
+    // a session in no pane has no loop to hold work for
+    let Some(pane) = pane else {
+        return Ok(());
+    };
+    let planning = asked_now.permission_mode.as_deref() == Some("plan");
+    // a mode Claude Code didn't name is never taken for plan mode or another
+    let known = asked_now.permission_mode.is_some();
+    let dir = asked_now.cwd.as_deref().unwrap_or(cwd);
+    match asked(&asked_now.tool_name) {
+        // a plan put up in plan mode is marked on the loop, so the node's writes may follow it
+        Asked::Plan if planning => {
+            task::mark_planned(client, pane).await?;
+        }
+        // next_task is asked for while it would hand out a node to plan outside plan mode
+        Asked::Take if known && !planning => {
+            if let Some(node) = lenient(task::to_plan(client, dir, pane).await) {
+                writeln!(out, "{}", asked_for(&node))?;
+            }
+        }
+        // and a write waits for the plan of the node the session works
+        Asked::Write if known && !planning => {
+            if let Some(node) = lenient(task::unplanned(client, pane).await) {
+                writeln!(out, "{}", held_back(&node))?;
+            }
+        }
+        // anything else, or any tool in plan mode, which holds writes back itself
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Claude Code's PermissionRequest: allows next_task, putting the session in plan mode, while it
+/// would hand out a node to plan; anything else is left to the dialog
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, unless the input names the session's
+/// * `input` - The event Claude Code handed the hook, as JSON
+/// * `pane` - The pane the session runs in, if it could be found
+/// * `out` - Where the hook's answer goes, which Claude Code reads as JSON
+pub async fn permission_request<W: Write>(
+    client: &Client,
+    cwd: &Path,
+    input: &str,
+    pane: Option<&Pane>,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the tool asked for, which must be next_task, in a pane
+    let asked_now: ToolAsked = serde_json::from_str(input).map_err(|error| {
+        anyhow::anyhow!("PermissionRequest's input doesn't read as one: {error}")
+    })?;
+    let Some(pane) = pane else {
+        return Ok(());
+    };
+    if asked(&asked_now.tool_name) != Asked::Take {
+        return Ok(());
+    }
+    // allowed, in plan mode, only while it would hand out a node to plan
+    let dir = asked_now.cwd.as_deref().unwrap_or(cwd);
+    if lenient(task::to_plan(client, dir, pane).await).is_some() {
+        writeln!(out, "{}", allowed_planning())?;
+    }
+    Ok(())
+}
+
+/// A node to plan, or none where the service couldn't say, which holds nothing back: said on
+/// standard error, which Claude Code keeps in the session's transcript
+///
+/// # Arguments
+///
+/// * `found` - What asking the service came to
+fn lenient(found: anyhow::Result<Option<NodeName>>) -> Option<NodeName> {
+    match found {
+        Ok(node) => node,
+        Err(error) => {
+            eprintln!("reef: holding nothing back, since the service couldn't say: {error:#}");
+            None
+        }
+    }
 }
 
 /// What reef's status tool is called with

@@ -598,6 +598,54 @@ impl Hx {
         Ok((String::from_utf8(out)?, String::from_utf8(said)?))
     }
 
+    /// Calls Claude Code's PreToolUse hook as it is called before a tool runs in a pane,
+    /// returning what it printed
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - The session's working directory
+    /// * `pane` - The pane's key
+    /// * `tool` - The tool asked for, as Claude Code names it
+    /// * `mode` - The session's permission mode, if Claude Code names one
+    async fn tool_asked(
+        &self,
+        cwd: &Path,
+        pane: &str,
+        tool: &str,
+        mode: Option<&str>,
+    ) -> anyhow::Result<String> {
+        // the input Claude Code hands it
+        let input = tool_input(cwd, "PreToolUse", tool, mode);
+        let pane: reef_api::Pane = pane.parse()?;
+        let mut out = Vec::new();
+        reef::hook::pre_tool_use(&self.client()?, cwd, &input, Some(&pane), &mut out).await?;
+        Ok(String::from_utf8(out)?)
+    }
+
+    /// Calls Claude Code's PermissionRequest hook as it is called when a tool would ask in a
+    /// pane, returning what it printed
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - The session's working directory
+    /// * `pane` - The pane's key
+    /// * `tool` - The tool asked for, as Claude Code names it
+    /// * `mode` - The session's permission mode
+    async fn permission_asked(
+        &self,
+        cwd: &Path,
+        pane: &str,
+        tool: &str,
+        mode: &str,
+    ) -> anyhow::Result<String> {
+        // the input Claude Code hands it
+        let input = tool_input(cwd, "PermissionRequest", tool, Some(mode));
+        let pane: reef_api::Pane = pane.parse()?;
+        let mut out = Vec::new();
+        reef::hook::permission_request(&self.client()?, cwd, &input, Some(&pane), &mut out).await?;
+        Ok(String::from_utf8(out)?)
+    }
+
     /// Calls Claude Code's WorktreeRemove hook as it is called for a worktree it is done with,
     /// returning what it printed
     ///
@@ -3187,5 +3235,261 @@ async fn a_commit_is_captured_in_the_plan_its_branch_follows() -> anyhow::Result
     let revisions = hx.client()?.revisions(&node).await?;
     assert_eq!(revisions.len(), 1);
     assert_eq!(revisions[0].files.len(), 1, "{:?}", revisions[0].files);
+    Ok(())
+}
+
+/// What Claude Code hands PreToolUse and PermissionRequest for a tool, as Claude Code 2.1.332
+/// hands it
+///
+/// # Arguments
+///
+/// * `cwd` - The session's working directory
+/// * `event` - The hook's event
+/// * `tool` - The tool asked for
+/// * `mode` - The session's permission mode, if Claude Code names one
+fn tool_input(cwd: &Path, event: &str, tool: &str, mode: Option<&str>) -> String {
+    let mut input = serde_json::json!({
+        "session_id": "s1",
+        "transcript_path": "/dev/null",
+        "cwd": cwd,
+        "hook_event_name": event,
+        "tool_name": tool,
+        "tool_input": {},
+        "tool_use_id": "toolu_1",
+    });
+    // a mode only where Claude Code named one
+    if let Some(mode) = mode {
+        input["permission_mode"] = mode.into();
+    }
+    input.to_string()
+}
+
+/// The decision PreToolUse printed and its reason, or `None` where it printed nothing
+///
+/// # Arguments
+///
+/// * `said` - What it printed
+fn decided(said: &str) -> Option<(String, String)> {
+    // nothing printed lets the tool by
+    if said.trim().is_empty() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(said)
+        .unwrap_or_else(|error| panic!("PreToolUse printed no JSON ({error}): {said}"));
+    let output = &value["hookSpecificOutput"];
+    assert_eq!(output["hookEventName"], "PreToolUse", "{said}");
+    let decision = output["permissionDecision"].as_str().unwrap_or_default();
+    let reason = output["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default();
+    Some((decision.to_string(), reason.to_string()))
+}
+
+/// Whether PreToolUse refused a write for a node, naming it
+///
+/// # Arguments
+///
+/// * `said` - What it printed
+/// * `node` - The node's full name
+fn refused_for(said: &str, node: &str) -> bool {
+    decided(said).is_some_and(|(decision, reason)| {
+        decision == "deny" && reason.contains(&format!("holds `{node}`"))
+    })
+}
+
+/// Whether PreToolUse asked for next_task, to put the session in plan mode for a node
+///
+/// # Arguments
+///
+/// * `said` - What it printed
+/// * `node` - The node's full name
+fn asked_to_plan(said: &str, node: &str) -> bool {
+    decided(said).is_some_and(|(decision, reason)| {
+        decision == "ask" && reason.contains(&format!("to plan `{node}`"))
+    })
+}
+
+/// A loop's node's writes wait for its plan: next_task is asked for, then allowed in plan mode,
+/// while it would hand out a node with no plan put up for approval; once it is handed out, its
+/// writes are refused outside plan mode, by Bash, an edit or one of reef's tools that writes,
+/// until ExitPlanMode in plan mode marks its plan, after which nothing is asked again, as after
+/// an approval's clear. Reads, plan mode, a mode not named, a pane with no loop and a loop
+/// between nodes hold nothing back; a round is planned again, and a node held but not handed out
+/// yet holds nothing back until next_task hands it out
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unplanned_node_holds_writes_back() -> anyhow::Result<()> {
+    let hx = Hx::new("plans", &["A", "B"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    let pane = "claude:4242";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    hx.reef(&a, &["loop", "start", "--pane", pane]).await?;
+    // before A is taken, next_task is asked for, to plan A, and allowed in plan mode
+    let take = "mcp__reef__next_task";
+    let said = hx.tool_asked(&a, pane, take, Some("auto")).await?;
+    assert!(asked_to_plan(&said, "cli/docs/A"), "{said}");
+    let allowed = hx.permission_asked(&a, pane, take, "auto").await?;
+    let allowed: serde_json::Value = serde_json::from_str(&allowed)?;
+    assert_eq!(
+        allowed,
+        serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PermissionRequest",
+                "decision": {
+                    "behavior": "allow",
+                    "updatedPermissions": [
+                        { "type": "setMode", "mode": "plan", "destination": "session" }
+                    ],
+                },
+            }
+        })
+    );
+    // but nothing is held back while the loop holds nothing
+    assert_eq!(hx.tool_asked(&a, pane, "Write", Some("auto")).await?, "");
+    // once next_task hands A out, A's writes are refused outside plan mode, whatever writes
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(
+        took.starts_with(
+            "Took `cli/docs/A` for the loop in Claude Code process 4242. Plan it now in plan mode"
+        ),
+        "{took}"
+    );
+    for (tool, mode) in [
+        ("Write", "auto"),
+        ("Edit", "acceptEdits"),
+        ("Bash", "default"),
+        ("NotebookEdit", "bypassPermissions"),
+        ("mcp__reef__status", "auto"),
+        ("mcp__reef__put", "auto"),
+    ] {
+        let said = hx.tool_asked(&a, pane, tool, Some(mode)).await?;
+        assert!(refused_for(&said, "cli/docs/A"), "{tool} in {mode}: {said}");
+    }
+    // reads, plan mode, a mode not named and a pane with no loop hold nothing back
+    for (tool, mode, on) in [
+        ("Read", Some("auto"), pane),
+        ("mcp__reef__get", Some("auto"), pane),
+        ("mcp__reef__comments", Some("auto"), pane),
+        ("Write", Some("plan"), pane),
+        ("Bash", None, pane),
+        ("Write", Some("auto"), "claude:5151"),
+        (take, Some("auto"), "claude:5151"),
+    ] {
+        let said = hx.tool_asked(&a, on, tool, mode).await?;
+        assert_eq!(said, "", "{tool} in {mode:?} in {on}");
+    }
+    // next_task called again before A is planned is still asked for, and allowed in plan mode
+    let said = hx.tool_asked(&a, pane, take, Some("auto")).await?;
+    assert!(asked_to_plan(&said, "cli/docs/A"), "{said}");
+    assert_ne!(hx.permission_asked(&a, pane, take, "default").await?, "");
+    // ExitPlanMode outside plan mode marks nothing
+    assert_eq!(
+        hx.tool_asked(&a, pane, "ExitPlanMode", Some("auto"))
+            .await?,
+        ""
+    );
+    let said = hx.tool_asked(&a, pane, "Write", Some("auto")).await?;
+    assert!(refused_for(&said, "cli/docs/A"), "{said}");
+    // in plan mode it marks A's plan, after which A's writes go through, and next_task isn't
+    // asked for again, as after an approval's clear
+    assert_eq!(
+        hx.tool_asked(&a, pane, "ExitPlanMode", Some("plan"))
+            .await?,
+        ""
+    );
+    for tool in ["Write", "Bash", "mcp__reef__status", take] {
+        assert_eq!(
+            hx.tool_asked(&a, pane, tool, Some("auto")).await?,
+            "",
+            "{tool}"
+        );
+    }
+    assert_eq!(hx.permission_asked(&a, pane, take, "auto").await?, "");
+    // A done and its end acted on, next_task is asked for, to plan B, the queue's next
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    told(&hx.stopped_in(&a, Some(pane), false).await?);
+    let said = hx.tool_asked(&a, pane, take, Some("auto")).await?;
+    assert!(asked_to_plan(&said, "cli/docs/B"), "{said}");
+    // a comment on A brings A back as a round, which is planned again
+    commented(&hx, "A", reef_api::Target::Node, "Why a.txt?").await?;
+    let said = hx.tool_asked(&a, pane, take, Some("auto")).await?;
+    assert!(asked_to_plan(&said, "cli/docs/A"), "{said}");
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(
+        took.starts_with("`cli/docs/A` is done, but 1 of its comment threads wants"),
+        "{took}"
+    );
+    let said = hx.tool_asked(&a, pane, "Edit", Some("auto")).await?;
+    assert!(refused_for(&said, "cli/docs/A"), "{said}");
+    assert_eq!(
+        hx.tool_asked(&a, pane, "ExitPlanMode", Some("plan"))
+            .await?,
+        ""
+    );
+    assert_eq!(hx.tool_asked(&a, pane, "Edit", Some("auto")).await?, "");
+    // the round done, a take holds B at once, as the waiter does: B isn't handed out yet, so
+    // nothing is held back, but next_task is asked for, to plan it
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    told(&hx.stopped_in(&a, Some(pane), false).await?);
+    hx.taken_by(&a, pane, "s2", 4242, "B").await?;
+    assert_eq!(hx.tool_asked(&a, pane, "Write", Some("auto")).await?, "");
+    let said = hx.tool_asked(&a, pane, take, Some("auto")).await?;
+    assert!(asked_to_plan(&said, "cli/docs/B"), "{said}");
+    // handed out, it is held back until its own plan goes up
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
+    let said = hx.tool_asked(&a, pane, "Write", Some("auto")).await?;
+    assert!(refused_for(&said, "cli/docs/B"), "{said}");
+    // and once its end is acted on, the loop between nodes holds nothing back, planned or not
+    hx.reef(&a, &["status", "B", "done"]).await?;
+    told(&hx.stopped_in(&a, Some(pane), false).await?);
+    assert_eq!(hx.tool_asked(&a, pane, "Write", Some("auto")).await?, "");
+    Ok(())
+}
+
+/// A group's member is planned on its own: its session is put in plan mode as next_task hands it
+/// out, its writes wait for its own plan, and its plan, marked from its pane, leaves the loop's
+/// own node waiting for its own
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_members_plan_is_its_own() -> anyhow::Result<()> {
+    let hx = Hx::new("member-plans", &["A", "B"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    // a loop two wide in a zellij pane takes A, and B beside it
+    let lead = "zellij:work:3";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    hx.started_wide(&a, lead, 2, false).await?;
+    let (took, _) = hx.taken_in(&a, lead).await?;
+    assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
+    // B's session gets its worktree, and next_task there is asked for, to plan B
+    let member = "zellij:work:7";
+    hx.worktree_made(&a, "B", Some(member)).await?;
+    let b = hx.repo.join(".claude/worktrees/B").canonicalize()?;
+    let take = "mcp__reef__next_task";
+    let said = hx.tool_asked(&b, member, take, Some("auto")).await?;
+    assert!(asked_to_plan(&said, "cli/docs/B"), "{said}");
+    assert_ne!(hx.permission_asked(&b, member, take, "auto").await?, "");
+    // handed out, B's writes wait for B's plan, and A's for A's
+    let (took, _) = hx.taken_in(&b, member).await?;
+    assert!(took.starts_with("`cli/docs/B` is this session's"), "{took}");
+    let said = hx.tool_asked(&b, member, "Write", Some("auto")).await?;
+    assert!(refused_for(&said, "cli/docs/B"), "{said}");
+    let said = hx.tool_asked(&a, lead, "Write", Some("auto")).await?;
+    assert!(refused_for(&said, "cli/docs/A"), "{said}");
+    // B's plan put up in its own pane is marked for B alone
+    assert_eq!(
+        hx.tool_asked(&b, member, "ExitPlanMode", Some("plan"))
+            .await?,
+        ""
+    );
+    assert_eq!(hx.tool_asked(&b, member, "Write", Some("auto")).await?, "");
+    assert_eq!(hx.tool_asked(&b, member, take, Some("auto")).await?, "");
+    let said = hx.tool_asked(&a, lead, "Write", Some("auto")).await?;
+    assert!(refused_for(&said, "cli/docs/A"), "{said}");
+    // and A's, in the loop's own pane, is A's
+    assert_eq!(
+        hx.tool_asked(&a, lead, "ExitPlanMode", Some("plan"))
+            .await?,
+        ""
+    );
+    assert_eq!(hx.tool_asked(&a, lead, "Write", Some("auto")).await?, "");
     Ok(())
 }

@@ -756,6 +756,137 @@ nodes:
   - feature: Clicking a queue entry selects its node on the canvas, opening the collapsed group that hides it and panning to it, and the sidebar shows its tabs
   - feature: Enter on a focused entry selects its node too, and a press on its grip, a drag of it, or its × selects nothing
   - feature: With the docs in the main area a click only selects the node, leaving the docs there, and with the docs in the sidebar the node's tabs take their place
+- id: M17
+  title: M17 Nodes by kind
+  docs:
+  - design/architecture.md#a-nodes-kind
+  description:
+    why: A node's kind lives only in its id prefix and its why's wording, so features, issues and optimizations can't be told apart on the canvas, picked out, or listed as shoal's docs list them.
+    what: Every node can carry a kind, numbered and named where it is a feature, issue, optimization, spike, question or milestone. The kind is drawn as a scoped badge, filtered from the toolbar, and listed in the plan's registers.
+  nodes:
+  - id: C145
+    title: C145 A node's kind
+    docs:
+    - design/architecture.md#a-nodes-kind
+    description:
+      why: A node's kind is told only by its id prefix and the wording of its why, so nothing can draw, filter or list nodes by kind, and a number like shoal's "Item 346" is just text in a title.
+      what: A node's `kind` names it a feature, issue, optimization, spike, question or milestone, each with a number and a name, or a refactor, docs, chore or generic node. Check refuses a kind it can't read and a number used twice.
+      details: |
+        `NodeKind` in reef-model, whose YAML forms, defaults and checks are as the design
+        section says. Text lists print the tag. The skill's reference (both skills' assets, then
+        `reef skill`), `docs/src/book/nodes.md` and `docs/src/central/projects/nodes.md`
+        describe it. The SKILL.md title rule changes: a numbered node's title is its name alone.
+    acceptance:
+    - unit: '`kind: feature` takes its number from the id''s digits and its name from the title, with a leading id dropped, and `kind: { issue: 346, name: … }` gives both.'
+    - unit: A kind reads back as written, in its short form when its number and name are the defaults, and a node with none writes no `kind`.
+    - unit: An unknown kind, a numbered kind with no number to take, and two nodes of one kind with the same number are each a problem `check` lists.
+    - integration: A node put with a kind through the CLI and MCP is got back with it, its history names the key in place, and export writes it to the node's frontmatter.
+    - feature: The skill's reference, the book's nodes page and the central nodes page say what each kind is for and how its number and name are written.
+  - id: C146
+    title: C146 A kind's badge
+    needs:
+    - C145
+    docs:
+    - design/app.md#kinds-on-the-canvas
+    description:
+      why: Nothing on a box or in the sidebar says what kind of work a node is, so a feature and a bug fix look alike, and the number rides in the title as text.
+      what: A node shows its kind as a badge like GitLab's scoped labels, its kind filled in its colour beside its number. It is drawn on its box, on a group's frame and in the sidebar's head, in the app and in a book.
+      details: |
+        - Drawn in `markup::diagram` and `markup::sidebar` (`crates/reef-draw/src/markup.rs`),
+          and mirrored in the app's `NodeBox`, `Frame` (`canvas/diagram.rs`) and `side/mod.rs`.
+        - `reef.js` is rebuilt by `cargo xtask wasm`, with new code appended at the end of the
+          file, so the old code's panic lines don't shift.
+        - It leaves the box's top right free for C138's badge.
+    acceptance:
+    - unit: The markup's box, frame and sidebar draw a numbered kind in two halves, an unnumbered kind as its name alone, and a generic node with no badge, the box sized to hold it.
+    - integration: The app's canvas draws the same badges as `markup::diagram` (`central/reef-app/tests/diagram.rs`).
+    - feature: Each kind's badge is readable in the light and dark themes, on the canvas and in the sidebar, in the app and in a book.
+  - id: C147
+    title: C147 Kind chips mute the rest
+    needs:
+    - C145
+    helps:
+    - C146
+    docs:
+    - design/app.md#kinds-on-the-canvas
+    description:
+      why: The toolbar's chips only hide kinds of acceptance criteria, so finding a plan's issues or optimizations means reading every box.
+      what: The toolbar holds one chip per kind the plan has, in the app and in a book. Switching one off mutes that kind's nodes on the canvas so the rest stand out.
+      details: |
+        - It replaces `AccFilter` (`central/reef-app/src/canvas/toolbar.rs`) and
+          `accept::toolbar` in reef-view.
+        - It adds a `reef_draw` kind filter modelled on `accept::Filter`.
+        - The criteria filter stays reachable from the sidebar's Acceptance chips.
+    acceptance:
+    - unit: The kind filter toggles, is stored as the shown kinds and reads back, and a stored kind the plan lacks is ignored.
+    - feature: Switching a kind's chip off mutes its nodes and the arrows between them, with no new layout, and switching it on brings them back.
+    - feature: The chips' state is kept across a reload, and every view on a book's page follows it.
+    - feature: The criteria chips leave the toolbar, and the sidebar's Acceptance chips still hide and show each kind of criteria.
+  - id: C148
+    title: C148 A plan's registers
+    needs:
+    - C145
+    docs:
+    - design/architecture.md#a-nodes-kind
+    description:
+      why: A plan's finished features, fixed issues and taken optimizations are kept only as nodes on the canvas. No page lists them, as shoal's delivered-features, resolved-issues and optimizations pages do.
+      what: A ```` ```reef ```` fence naming a kind draws a register of the plan's nodes of that kind, done and open. A plan's docs end with a generated chapter per kind, in the app and in its export.
+      details: |
+        - The fence is rendered by reef-render, for mdbook-reef and the service's chapters
+          alike.
+        - `register` with view keys (`root`, `focus`…) is a problem.
+        - The registers follow the plan live.
+    acceptance:
+    - unit: A register fence draws its kind's nodes in number order under its done and open headings, each name a node link and each text the node's `what` or `why`.
+    - integration: A plan's book ends with a Registers part holding a chapter for each kind its nodes have, and a plan page at the same path replaces it.
+    - integration: '`reef export plan` writes the registers as pages its SUMMARY lists, and mdbook-reef draws the fence in a static book.'
+    - feature: The app's Docs pane shows a plan's registers, and a node set done moves to its register's done list without a reload.
+  - id: C149
+    title: C149 reef/central given kinds
+    needs:
+    - C145
+    helps:
+    - C146
+    - C147
+    - C148
+    docs:
+    - design/architecture.md#a-nodes-kind
+    description:
+      why: With no kinds on its existing nodes, reef's own plan shows no badges and its registers stay empty, though 116 of its nodes are features, 12 fixes and 6 spikes.
+      what: Every node in reef/central carries its kind, numbered from its id. A numbered node's title is its name alone.
+      details: |
+        The classification, from the 2026-11-28 survey:
+
+        - issues: C58, C62, C63, C66, C67, C68, C74, C80, C82, C85, C114, C129;
+        - spikes: X1–X6;
+        - optimization: C64;
+        - milestones: M1–M17;
+        - refactor: C1, C3, C55, C65, C70;
+        - docs: C81, C83;
+        - chore: C29, C44, C59, C86, C127, C143;
+        - generic: the root `central`;
+        - every other node, C145–C150 among them: feature.
+
+        Unnumbered kinds keep the id prefix in their titles. A node a session holds is tagged
+        once that session ends. It is done by puts, so each node's history shows the change.
+    acceptance:
+    - integration: '`reef check` passes with every node but the root given a kind, and no two nodes of a kind share a number.'
+    - feature: '`reef export plan --replace` writes each node''s kind to `plan/`, and the plan''s canvas and registers show them.'
+  - id: C150
+    title: C150 Kinds read from numbered titles
+    optional: true
+    needs:
+    - C145
+    docs:
+    - design/architecture.md#a-nodes-kind
+    description:
+      why: 'A plan taken from shoal''s books carries its numbers only in its titles ("Item 346: …", "O171 …", "F125 …"), so it would be given kinds node by node.'
+      what: '`reef node kinds` proposes a kind for each node whose id or title follows shoal''s numbering (Item/I, F, O, X, Q, M), and `--apply` puts them.'
+      details: |
+        The parsing follows `label_key` in `crates/mdbook-reef/src/import.rs:436`.
+    acceptance:
+    - unit: '"Item 346: paced reads…", "O171 A node''s syncs…", "F125. Archive reads in runs" and an id like X17 each give their kind, number and name, and a title with no such prefix gives none.'
+    - integration: '`reef node kinds` lists what it would set and changes nothing, and `--apply` puts those kinds, each node''s version moving once.'
 ---
 # Centralized reef
 

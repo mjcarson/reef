@@ -9,6 +9,11 @@
 //! - **A node's end is acted on once.** Recording the node whose end a loop acted on, when it
 //!   acted on that node's end already, is [`LoopEdited::ActedAlready`], judged under the lock,
 //!   so two Stops never both act on one node.
+//! - **A plan put up for approval is marked on the loop** ([`LoopEdit::Planned`]), for a node it
+//!   holds, its own or a member's, so the hooks that hold a node's writes back until then let
+//!   them through. Every hold empties the marks, a round's included, and a member let go of
+//!   loses its own. A node it doesn't hold is [`LoopEdited::NotHeld`], and a mark kept already
+//!   changes nothing.
 //! - **A session takes its pane's loop over.** A clear starts a new session in the same pane,
 //!   and handing it the loop keeps everything else the loop holds ([`Loop::handed_to`]).
 //! - **A group is held as one.** A hold names the loop's own node and the group's members, no
@@ -60,6 +65,10 @@ struct Kept {
     /// The node whose end it acted on last
     #[serde(default, skip_serializing_if = "Option::is_none")]
     acted: Option<NodeName>,
+    /// The nodes of its group whose plans were put up for approval, none in a row kept before
+    /// they were marked
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    planned: Vec<NodeName>,
     /// Whether it takes the next node once this one is done
     state: LoopState,
     /// When it was started, in milliseconds since the epoch
@@ -226,6 +235,7 @@ impl<B: Backend> Store<B> {
                     session,
                     node: None,
                     acted: None,
+                    planned: Some(Vec::new()),
                     state: LoopState::Running,
                     version: 1,
                     started_at: now_ms(),
@@ -346,9 +356,10 @@ impl<B: Backend> Store<B> {
         author: &Author,
     ) -> anyhow::Result<LoopEdited> {
         let read = current.version;
-        // a node's end acted on is the loop's own doing, so it leaves who changed it last
+        // a node's end acted on, or its plan marked, is the loop's own doing, so it leaves who
+        // changed it last
         let changed_by = match edit {
-            LoopEdit::Acted { .. } => current.changed_by.clone(),
+            LoopEdit::Acted { .. } | LoopEdit::Planned { .. } => current.changed_by.clone(),
             _ => author.clone(),
         };
         let changed = match edit {
@@ -379,7 +390,7 @@ impl<B: Backend> Store<B> {
             LoopEdit::Release { node } if current.member(&node).is_none() => {
                 return Ok(LoopEdited::NotMember { node });
             }
-            // else every member but that one, so its group waits on it no more
+            // else every member but that one, so its group waits on it no more, and its mark
             LoopEdit::Release { node } => {
                 let members = current
                     .members
@@ -387,7 +398,15 @@ impl<B: Backend> Store<B> {
                     .filter(|member| member.node != node)
                     .cloned()
                     .collect();
-                Loop { members, ..current }
+                let planned = current
+                    .planned
+                    .clone()
+                    .map(|planned| planned.into_iter().filter(|kept| *kept != node).collect());
+                Loop {
+                    members,
+                    planned,
+                    ..current
+                }
             }
             // handed to the session now in its pane, keeping everything else
             LoopEdit::Session { session, pid } => {
@@ -439,17 +458,20 @@ impl<B: Backend> Store<B> {
                 // a node whose end it acted on, taken again for a round of its comments, has
                 // that round's end to act on as well
                 let acted = current.acted.clone().filter(|acted| *acted != node);
+                // and every node it takes, a round's included, is planned afresh
                 Loop {
                     node: Some(node),
                     members,
                     acted,
+                    planned: Some(Vec::new()),
                     ..current
                 }
             }
-            // or it lets go of everything it holds
+            // or it lets go of everything it holds, and every mark with it
             LoopEdit::Hold { node: None, .. } => Loop {
                 node: None,
                 members: Vec::new(),
+                planned: Some(Vec::new()),
                 ..current
             },
             // a node's end it acted on already is never acted on again, judged under the lock
@@ -464,6 +486,23 @@ impl<B: Backend> Store<B> {
                 acted: Some(node),
                 ..current
             },
+            // a plan is marked only for a node the loop holds
+            LoopEdit::Planned { node } if !current.holds(&node) => {
+                return Ok(LoopEdited::NotHeld { node });
+            }
+            // a mark kept already changes nothing
+            LoopEdit::Planned { node } if !current.unplanned(&node) => {
+                return Ok(LoopEdited::Edited { r#loop: current });
+            }
+            // else it is kept beside any other its group has
+            LoopEdit::Planned { node } => {
+                let mut planned = current.planned.clone().unwrap_or_default();
+                planned.push(node);
+                Loop {
+                    planned: Some(planned),
+                    ..current
+                }
+            }
         };
         // written over the version read, saying who changed it
         let changed = Loop {
@@ -508,6 +547,7 @@ fn loop_row(kept: &Loop) -> anyhow::Result<LoopRow> {
         session: kept.session.clone(),
         node: kept.node.clone(),
         acted: kept.acted.clone(),
+        planned: kept.planned.clone().unwrap_or_default(),
         state: kept.state,
         started_at: kept.started_at,
         width: kept.width,
@@ -552,6 +592,7 @@ fn read_loop(row: LoopRow) -> anyhow::Result<Loop> {
         session: kept.session,
         node: kept.node,
         acted: kept.acted,
+        planned: Some(kept.planned),
         state: kept.state,
         version: row.version,
         started_at: kept.started_at,
@@ -567,7 +608,8 @@ fn read_loop(row: LoopRow) -> anyhow::Result<Loop> {
 /// What an edit of a pane's loop did, as its project's loops' history keeps it, and the
 /// project it was done in, or `None` for one that changed nothing worth keeping
 ///
-/// A node's end acted on keeps none, since the next take says it, and nor does a hand-off to
+/// A node's end acted on keeps none, since the next take says it, nor does a plan marked, which
+/// the node's decisions keep, and nor does a hand-off to
 /// the session the loop had already, which every resume and clear sends, nor a join from the
 /// pane that joined already. Every outcome that wrote nothing keeps none.
 ///
@@ -635,7 +677,7 @@ fn loop_act(
             }
             LoopAct::LetGo { held }
         }
-        // a node's end acted on, and every outcome that wrote nothing
+        // a node's end acted on, a plan marked, and every outcome that wrote nothing
         _ => return None,
     };
     // the project of the loop it was done to: a join's is the loop it joined
@@ -691,6 +733,7 @@ mod tests {
             session: Some("s1".to_string()),
             node: Some("reef/central/C39".parse()?),
             acted: Some("reef/central/C37".parse()?),
+            planned: Some(Vec::new()),
             state: LoopState::Paused,
             version: 4,
             started_at: 9,
@@ -742,6 +785,7 @@ mod tests {
             session: None,
             node: None,
             acted: None,
+            planned: Vec::new(),
             state: LoopState::Running,
             started_at: 1,
             width: 1,

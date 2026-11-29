@@ -19,6 +19,11 @@
 //! - **Started before plan mode.** The node taken is started in this checkout as `reef take
 //!   --here` starts it: pinned, recorded and marked in progress, since plan mode holds writes
 //!   back. One that can't be started is let go of again.
+//! - **Planned in plan mode, whatever Claude chooses** (C134). reef's PreToolUse hook asks for
+//!   next_task while it would hand out a node whose plan wasn't put up for approval yet
+//!   ([`to_plan`]), and its PermissionRequest hook allows it, putting the session in plan mode.
+//!   Until that plan goes up, ExitPlanMode marking it on the loop ([`mark_planned`]), the
+//!   PreToolUse hook refuses the node's writes outside plan mode ([`unplanned`]).
 //! - **Handed back whole:** the node as `reef node get --md` prints it, then the queue's entries
 //!   passed over and why. With nothing to take, next's report says what everything waits on.
 //! - **With the steps that finish it,** for the plan to end with ([`finish_steps`]): its
@@ -132,6 +137,7 @@ pub enum Choice {
 ///     session: None,
 ///     node: Some("reef/central/C40".parse().unwrap()),
 ///     acted: None,
+///     planned: None,
 ///     state: LoopState::Running,
 ///     version: 2,
 ///     started_at: 1,
@@ -398,6 +404,7 @@ pub enum GroupEnd {
 ///     session: None,
 ///     node: Some(node),
 ///     acted: None,
+///     planned: None,
 ///     state: LoopState::Running,
 ///     version: 2,
 ///     started_at: 1,
@@ -792,6 +799,179 @@ pub async fn waited(
     Ok(None)
 }
 
+/// The loop a session's pane works for and the node of its group the session works: the loop's
+/// own node in the loop's own pane, else the member the pane joined; or `None` for a pane that
+/// works no node
+///
+/// # Arguments
+///
+/// * `loops` - Every loop the service keeps
+/// * `pane` - The session's pane
+///
+/// # Examples
+///
+/// ```
+/// use reef::task::working;
+/// use reef_api::{Loop, LoopState, Member, Pane};
+///
+/// let own: reef_model::NodeName = "reef/central/C134".parse().unwrap();
+/// let member: reef_model::NodeName = "reef/central/C136".parse().unwrap();
+/// let feeding = Loop {
+///     pane: Pane::Claude { pid: 7 },
+///     project: "reef".to_string(),
+///     plan: None,
+///     session: None,
+///     node: Some(own.clone()),
+///     acted: None,
+///     planned: Some(Vec::new()),
+///     state: LoopState::Running,
+///     version: 3,
+///     started_at: 1,
+///     width: 2,
+///     opens: true,
+///     pid: None,
+///     members: vec![Member { node: member.clone(), pane: Some(Pane::Claude { pid: 8 }) }],
+///     started_by: reef_api::Author::default(),
+///     changed_by: reef_api::Author::default(),
+/// };
+/// let loops = [feeding];
+/// assert_eq!(working(&loops, &Pane::Claude { pid: 7 }).map(|(_, node)| node), Some(&own));
+/// assert_eq!(working(&loops, &Pane::Claude { pid: 8 }).map(|(_, node)| node), Some(&member));
+/// assert!(working(&loops, &Pane::Claude { pid: 9 }).is_none());
+/// ```
+pub fn working<'a>(loops: &'a [Loop], pane: &Pane) -> Option<(&'a Loop, &'a NodeName)> {
+    // the pane's own loop works its own node, or none while it holds none
+    if let Some(feeding) = loops.iter().find(|feeding| feeding.pane == *pane) {
+        return feeding.node.as_ref().map(|node| (feeding, node));
+    }
+    // a pane with no loop of its own works the member it joined
+    member_of(loops, pane).map(|(by, member)| (by, &member.node))
+}
+
+/// The node next_task would hand a pane's session now that still waits for its plan, if it
+/// would hand one out: the node its loop is on unless its plan is marked, else the round or the
+/// queued node it would take, else a member's pane's member unless its plan is marked
+///
+/// Read only, so a hook can ask it before next_task runs. Nothing waits for a plan from a
+/// service that keeps no plan marks, nor while next_task would take nothing, wait on its group,
+/// or ask for its last group's branches to be merged.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The session's working directory, which picks the project
+/// * `pane` - The session's pane
+pub async fn to_plan(client: &Client, cwd: &Path, pane: &Pane) -> anyhow::Result<Option<NodeName>> {
+    // the project the session's directory picks, and the loops that feed it
+    let project = cli::picked(client, cwd, &Pick::default()).await?;
+    let loops = client.project_loops(&project.name).await?;
+    let Some(feeding) = loops.iter().find(|feeding| feeding.pane == *pane) else {
+        // a pane with no loop of its own plans the member it joined, unless it is planned or done
+        let Some((by, member)) = member_of(&loops, pane) else {
+            return Ok(None);
+        };
+        if !by.unplanned(&member.node)
+            || status_of(client, &member.node).await? == Some(Status::Done)
+        {
+            return Ok(None);
+        }
+        return Ok(Some(member.node.clone()));
+    };
+    // a service that keeps no plan marks holds nothing back
+    if feeding.planned.is_none() {
+        return Ok(None);
+    }
+    // where its group stands, and what it would take, as next_task chooses
+    let statuses = statuses(client, feeding.group()).await?;
+    let held = feeding
+        .node
+        .as_ref()
+        .and_then(|node| stood(&statuses, node));
+    let waiting: Vec<NodeName> = feeding
+        .members
+        .iter()
+        .map(|member| member.node.clone())
+        .filter(|node| unfinished(stood(&statuses, node)))
+        .collect();
+    let next = next_for(client, feeding).await?;
+    let rounds = rounds_for(client, feeding).await?;
+    let first = match choose(feeding, held, &waiting, &rounds, &next, &loops) {
+        // the node it is on, unless its plan went up already, as before an approval's clear
+        Choice::Again(node) => return Ok(feeding.unplanned(&node).then_some(node)),
+        // nothing is taken while its group is worked, or while it is paused
+        Choice::Waiting(_) | Choice::Paused => return Ok(None),
+        // a round, else the queue's first ready node, each held afresh and so unplanned
+        Choice::Round { candidates } | Choice::Take { candidates, .. } => {
+            candidates.into_iter().next()
+        }
+    };
+    let Some(first) = first else {
+        return Ok(None);
+    };
+    // the last group's members are merged before anything is taken
+    let Ok(checkout) = Checkout::open(cwd) else {
+        return Ok(None);
+    };
+    if !unmerged(client, &checkout, feeding).await?.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(first))
+}
+
+/// The node a pane's session works whose writes wait for its plan: one handed out, so in
+/// progress, its end not acted on, and its plan not put up for approval yet; or `None` when
+/// nothing waits
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `pane` - The session's pane
+pub async fn unplanned(client: &Client, pane: &Pane) -> anyhow::Result<Option<NodeName>> {
+    // the node the session works, if its pane works one
+    let loops = client.loops().await?;
+    let Some((by, node)) = working(&loops, pane) else {
+        return Ok(None);
+    };
+    // a node whose end was acted on is behind the loop, and one marked was planned
+    if by.acted.as_ref() == Some(node) || !by.unplanned(node) {
+        return Ok(None);
+    }
+    // only a node handed out, and so begun, waits: one held but not taken yet doesn't
+    let stored = client.node(&node.plan, &node.id).await?;
+    let begun = stored.spec.status.unwrap_or_default() == Status::InProgress;
+    Ok(begun.then(|| node.clone()))
+}
+
+/// Marks the plan for the node a pane's session works as put up for the user's approval,
+/// returning the node, or `None` where the pane works none, the loop moved on meanwhile, or the
+/// service keeps no plan marks
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `pane` - The session's pane
+pub async fn mark_planned(client: &Client, pane: &Pane) -> anyhow::Result<Option<NodeName>> {
+    // the node the session works, marked on the loop that holds it, a member's included
+    let loops = client.loops().await?;
+    let Some((by, node)) = working(&loops, pane) else {
+        return Ok(None);
+    };
+    // a service that keeps no marks would refuse the edit
+    if by.planned.is_none() {
+        return Ok(None);
+    }
+    let planned = LoopEdit::Planned { node: node.clone() };
+    match edited(client, &by.pane, planned).await? {
+        LoopEdited::Edited { .. } => Ok(Some(node.clone())),
+        // let go of, or stopped, meanwhile
+        LoopEdited::NotHeld { .. } | LoopEdited::NoLoop { .. } => Ok(None),
+        other => anyhow::bail!(
+            "the service answered {other:?} marking `{node}`'s plan for the loop in {}",
+            by.pane
+        ),
+    }
+}
+
 /// The plans a loop takes work from: its one plan, or every plan of its project
 ///
 /// # Arguments
@@ -984,10 +1164,11 @@ where
             match status {
                 Status::Todo => writeln!(
                     out,
-                    "Took `{node}` for the loop in {}. Plan it now: enter plan mode, read its \
-                     docs and needs, ask what you need to, and exit plan mode for approval. End \
-                     your plan with the steps that finish it, below, since approving it may \
-                     clear this context.\n",
+                    "Took `{node}` for the loop in {}. Plan it now in plan mode, entering it \
+                     with EnterPlanMode unless this session is in it already: read its docs and \
+                     needs, ask what you need to, and exit plan mode for approval. End your plan \
+                     with the steps that finish it, below, since approving it may clear this \
+                     context.\n",
                     pane.describe()
                 )?,
                 _ => writeln!(
@@ -1200,10 +1381,10 @@ impl Taking<'_> {
         };
         writeln!(
             out,
-            "Took `{node}` for the loop in {}{beside}. Plan it now: enter plan mode, read its \
-             docs and needs, ask what you need to, and exit plan mode for approval. End your \
-             plan with the steps that finish it, below, since approving it may clear this \
-             context.\n",
+            "Took `{node}` for the loop in {}{beside}. Plan it now in plan mode, entering it with \
+             EnterPlanMode unless this session is in it already: read its docs and needs, ask \
+             what you need to, and exit plan mode for approval. End your plan with the steps that \
+             finish it, below, since approving it may clear this context.\n",
             self.pane.describe()
         )?;
         hand_out(self.client, node, self.next, elsewhere, &started, None, out).await?;
@@ -1269,10 +1450,10 @@ impl Taking<'_> {
                 out,
                 "`{node}` is done, but {} of its comment threads {} an answer, so the loop in {} \
                  took it again before any new node, for a round of them, started again here. Plan \
-                 the round now as you would a node: enter plan mode, read its threads and the \
-                 code they are on, ask what you need to, and exit plan mode for approval. Put the \
-                 steps that finish it, below, in your plan, since approving it may clear this \
-                 context.\n",
+                 the round now as you would a node, in plan mode, entering it with EnterPlanMode \
+                 unless this session is in it already: read its threads and the code they are on, \
+                 ask what you need to, and exit plan mode for approval. Put the steps that finish \
+                 it, below, in your plan, since approving it may clear this context.\n",
                 round.wanting.len(),
                 if round.wanting.len() == 1 {
                     "wants"
@@ -1816,10 +1997,11 @@ async fn member_task<W: Write>(
     writeln!(
         out,
         "`{node}` is this session's, a member of the loop in {}'s group, started in {} on `{}`. \
-         Work it there and nothing else. Plan it now: enter plan mode, read its docs and needs, \
-         ask what you need to, and exit plan mode for approval. End your plan with the steps \
-         that finish it, below, since approving it may clear this context. Commit its work on \
-         that branch: the loop merges it once the group is done.\n",
+         Work it there and nothing else. Plan it now in plan mode, entering it with EnterPlanMode \
+         unless this session is in it already: read its docs and needs, ask what you need to, \
+         and exit plan mode for approval. End your plan with the steps that finish it, below, \
+         since approving it may clear this context. Commit its work on that branch: the loop \
+         merges it once the group is done.\n",
         by.pane.describe(),
         record.start.worktree.display(),
         record.start.branch.as_deref().unwrap_or("its own branch")
@@ -2168,6 +2350,7 @@ mod tests {
             session: None,
             node: node.map(named),
             acted: None,
+            planned: None,
             state: LoopState::Running,
             version: 1,
             started_at: 1,
@@ -2297,6 +2480,7 @@ mod tests {
         // once acted on, every later turn's end is no node's, however often it comes
         let acted = Loop {
             acted: Some(named("C40")),
+            planned: None,
             ..on.clone()
         };
         for _ in 0..3 {
@@ -2305,6 +2489,7 @@ mod tests {
         // the end acted on last being an earlier node's leaves C40's to act on
         let earlier = Loop {
             acted: Some(named("C39")),
+            planned: None,
             ..on
         };
         assert_eq!(judged(&earlier, "C40", &done), GroupEnd::Done(named("C40")));
@@ -2539,6 +2724,7 @@ mod tests {
         // and once acted on, no pane's end is the group's again
         let acted = Loop {
             acted: Some(named("C40")),
+            planned: None,
             ..wide
         };
         for mine in ["C40", "C41"] {
@@ -2719,6 +2905,7 @@ mod tests {
         let done = [("C40", Status::Done)];
         let acted = Loop {
             acted: Some(named("C40")),
+            planned: None,
             ..on.clone()
         };
         assert_eq!(judged(&acted, "C40", &done), GroupEnd::NotYet);

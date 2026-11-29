@@ -982,6 +982,20 @@ pub enum HookCommand {
     /// PostToolUse, after reef's status tool: draft the node it marked done, if this worktree
     /// is on it
     PostToolUse,
+    /// PreToolUse: mark a plan put up for approval on this pane's loop, ask for next_task while
+    /// it would hand out a node to plan, and refuse a write for a node whose plan isn't up yet
+    PreToolUse {
+        /// The pane, else the one the session runs in
+        #[arg(long, value_name = "KEY")]
+        pane: Option<String>,
+    },
+    /// PermissionRequest, for next_task: allow it, in plan mode, while it would hand out a node
+    /// to plan
+    PermissionRequest {
+        /// The pane, else the one the session runs in
+        #[arg(long, value_name = "KEY")]
+        pane: Option<String>,
+    },
     /// Stop: seal the node this worktree is on once it is done, its draft or its first revision,
     /// keep the session's plans and questions with their nodes, then act once on the end of the
     /// node this pane's loop holds, clearing the session in a zellij or tmux pane when another
@@ -1734,6 +1748,26 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         Command::Hook(HookCommand::PostToolUse) => {
             let input = stdin()?;
             hook::post_tool_use(&client, cwd, &input, out).await
+        }
+        Command::Hook(HookCommand::PreToolUse { pane }) => {
+            // the pane named, else the session's, and none holds nothing back
+            let var = |name: &str| std::env::var(name).ok();
+            let pane = match pane {
+                Some(key) => Some(key.parse::<reef_api::Pane>()?),
+                None => reef_api::Pane::from_env(var),
+            };
+            let input = stdin()?;
+            hook::pre_tool_use(&client, cwd, &input, pane.as_ref(), out).await
+        }
+        Command::Hook(HookCommand::PermissionRequest { pane }) => {
+            // the pane named, else the session's, and none leaves the dialog as it is
+            let var = |name: &str| std::env::var(name).ok();
+            let pane = match pane {
+                Some(key) => Some(key.parse::<reef_api::Pane>()?),
+                None => reef_api::Pane::from_env(var),
+            };
+            let input = stdin()?;
+            hook::permission_request(&client, cwd, &input, pane.as_ref(), out).await
         }
         Command::Hook(HookCommand::SessionEnd { pane }) => {
             // the pane named, else the session's, which says where its answers were given
@@ -4228,6 +4262,7 @@ mod tests {
             session: Some("s1".to_string()),
             node: Some("reef/central/C70".parse().unwrap()),
             acted: None,
+            planned: None,
             state: reef_api::LoopState::Paused,
             version: 3,
             started_at: 1,
@@ -4397,6 +4432,19 @@ mod tests {
             Command::Hook(HookCommand::Stop { pane: Some(key) }) if key == "claude:7"
         ));
         assert!(Cli::try_parse_from(["reef", "hook", "stop", "x"]).is_err());
+        // PreToolUse and PermissionRequest take the pane whose loop holds work back, or none
+        let pre = Cli::try_parse_from(["reef", "hook", "pre-tool-use"]).unwrap();
+        assert!(matches!(
+            pre.command,
+            Command::Hook(HookCommand::PreToolUse { pane: None })
+        ));
+        let line = ["reef", "hook", "permission-request", "--pane", "claude:7"];
+        let asked = Cli::try_parse_from(line).unwrap();
+        assert!(matches!(
+            asked.command,
+            Command::Hook(HookCommand::PermissionRequest { pane: Some(key) }) if key == "claude:7"
+        ));
+        assert!(Cli::try_parse_from(["reef", "hook", "pre-tool-use", "x"]).is_err());
     }
 
     /// A resolve takes its thread's number, and the node and revision that answered it or none

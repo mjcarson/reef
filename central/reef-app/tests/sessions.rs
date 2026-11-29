@@ -37,6 +37,7 @@ fn feeding() -> Loop {
         plan: None,
         session: Some("s1".to_string()),
         acted: None,
+        planned: None,
         node: Some("reef/central/C84".parse().expect("a node's name")),
         state: LoopState::Running,
         version: 1,

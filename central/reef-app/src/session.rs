@@ -1148,6 +1148,7 @@ mod tests {
             plan: None,
             session: None,
             acted: None,
+            planned: None,
             node: Some(format!("reef/central/{node}").parse().unwrap()),
             state: LoopState::Running,
             version: 1,

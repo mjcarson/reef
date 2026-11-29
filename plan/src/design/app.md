@@ -665,3 +665,35 @@ asciinema casts to show it ([C133](../milestones/m15.md)), kept as the store's
   `reef accept --attach`, which attaches and names the evidence in the criterion's put; the MCP
   `accept` takes `attach`, and `attach` attaches one for a node's text, each a path from the
   repo's root.
+
+## Kinds on the canvas
+
+A box says a node's status, readiness and progress, but not whether it is a feature, an issue
+or a spike, and the toolbar's chips hide only kinds of acceptance criteria. A node's kind
+([A node's kind](architecture.md#a-nodes-kind)) is drawn as a badge, and the toolbar's chips
+mute nodes by it ([M17](../overview.md)).
+
+### Design choices
+
+- **A scoped badge, as GitLab's labels are.** A numbered kind is two halves: the kind's name
+  filled in its colour, beside its number on the colour's tint, the whole framed in the colour
+  (`Feature │ 138`). An unnumbered kind is the one part, filled. A generic node draws none.
+- **Drawn first.** On a box it is first in the pill row, which `sizes()` counts, so a box is
+  laid out to hold it, and the box's top right stays free for a queued node's badge
+  ([C138](../overview.md)). A group's frame draws it in its label, before the title, and the sidebar
+  in `.reef-badges`, before the id. `markup::diagram` and `markup::sidebar` draw it for a book,
+  and the app's `NodeBox`, `Frame` and sidebar mirror them.
+- **A colour per kind.** Each kind takes `--reef-kind-<kind>` from reef.css, with its text's
+  colour, set for the light and the dark theme alike, so every badge is readable on either.
+  Its classes take the prefix `kind-`, since `.k-*` is a criterion's.
+- **Kind chips in the toolbar.** The toolbar holds one chip per kind the plan's nodes have, in
+  its colour, plus generic if any node is untyped. A chip switched off adds `reef-mute-<kind>`
+  to the canvas's root, and CSS fades each `.reef-node.kind-<kind>`, as `.reef-node.ghost` is
+  faded, and each arrow whose two ends are muted, which carries its ends' kinds as classes. So
+  muting needs no new layout, and a muted node can still be clicked, opened and searched.
+- **Kept and followed.** The kinds shown are kept in localStorage under `reef:kinds`, and a
+  stored kind the plan lacks is ignored. Every view on a book's page follows a change, as
+  `ACC_EVENT` makes them follow the criteria filter now.
+- **The criteria chips leave the toolbar.** `AccFilter` and reef-view's `accept::toolbar` go.
+  The criteria filter, still kept under `reef:acceptance`, stays in the sidebar's Acceptance
+  chips, which toggle it already.

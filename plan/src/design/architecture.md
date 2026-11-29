@@ -126,6 +126,56 @@ and answers a round trip on a plain JSON route and through a server function.
   A bare id still resolves within its own plan, so stored specs read like frontmatter. `needs`
   across plans are not supported at first.
 
+## A node's kind
+
+A node's kind, whether it is a feature, a fix, an optimization or a spike, is told only by its
+id's prefix and the wording of its why, so nothing can draw it, filter by it or list by it, and a
+number like shoal's "Item 346" is just text in a title. shoal's book keeps its work as numbered
+registers instead: F1–F169 delivered features, Items 1–455 known and resolved issues, O1–O197
+optimizations, X spikes, Q questions and M milestones, each page kept for good. A node carries
+its kind, and a plan's book lists its nodes by kind ([M17](../overview.md)). How the kind is drawn
+and filtered is in [Kinds on the canvas](app.md#kinds-on-the-canvas).
+
+### Design choices
+
+- **`NodeKind`, in reef-model.** Six kinds are numbered, each holding a number and a name:
+  `Feature`, `Issue`, `Optimization`, `Spike`, `Question` and `Milestone`. Four are not:
+  `Refactor`, `Docs`, `Chore` and `Generic`. `Generic` is a node's kind when it names none.
+  `reef_model::Kind` already names a criterion's kind, so this one is `NodeKind`.
+- **A short form and a long one.** `kind: feature` takes its number from the id's digits (C138
+  is Feature 138, X4 Spike 4, M16 Milestone 16), so nothing is renumbered, and its name from the
+  title, with a leading id dropped. `kind: { issue: 346, name: Paced reads go out together }`
+  gives both. A kind is written back in the short form when its number and name are those
+  defaults, and a node with none writes no `kind`.
+- **The name is the title.** A numbered node's title is its name alone, since the badge carries
+  the number, and with `title` left out the title is the name its kind gives. Text lists (`next`,
+  `queue ls`, search) print the tag before it: `Feature 138 A queued node's badge on the
+  canvas`. An unnumbered kind's node keeps its title as it is.
+- **Checked as any key is.** An unknown kind, a numbered kind with no number to take (an id
+  with no digits, and none written), and two nodes of one kind sharing a number are each a
+  problem. Any kind may go on a group, a milestone's most often.
+- **Kept in the spec's JSON.** `NodeSpec` is stored as JSON in `NodeRow.spec`, so `kind` needs
+  no column, and `NodeRow` and `SCHEMA_ID` are unchanged. `KEY_ORDER` in `store/history.rs`
+  names `kind`, so a node's history shows a change to it in place.
+- **An older reef drops it.** A binary from before it reads a node without `kind` and puts it
+  back without it, so reef's own install is a reinstall and a restart before any node is given
+  one (`docs/src/internals/own-plan.md`).
+- **A register fence.** A ```` ```reef ```` fence with `register = "<kind>"` draws a table of
+  the plan's nodes of that kind, split into done and open: Features Delivered and Planned,
+  Issues Resolved and Open, Optimizations Taken and Open, Spikes Reported and Open, Questions
+  Decided and Open, Milestones Delivered and Ahead. A numbered kind's rows are in number order,
+  an unnumbered kind's in the plan's, under Done and Open. Each row gives the number, the name
+  as a `node:` link, a status badge, and the node's `what` if it is done or its `why` if it is
+  open. `register` with a view's keys (`root`, `focus`…) is a problem.
+- **The plan's book ends with its registers.** A plan's docs end with a generated Registers
+  part, one chapter per kind its nodes have, at `registers/<kind>.md`, and a plan page at that
+  path replaces its chapter. The app's Docs pane shows them, following the plan live, and
+  `reef export` writes them as pages its SUMMARY lists, which mdbook-reef draws in a static
+  book. A generic node is in none.
+- **The node stays the record.** A register only lists. A node's body and its doc page stay its
+  long-term record, as a shoal feature's or resolved issue's page is, and a done node is never
+  removed.
+
 ## One service, two front doors
 
 The app, the CLI, the MCP server and the hooks all change the same plans. If each touched shoal,

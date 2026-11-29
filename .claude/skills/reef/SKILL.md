@@ -90,9 +90,12 @@ The full key reference is in [reference.md](reference.md). Read it before writin
      - **Answer a thread that needs no change** with `mcp__reef__resolve`, saying how, or ask
        its writer with `mcp__reef__reply`, which leaves it waiting on them. Both write as
        Claude, so a thread whose last word is yours never calls for another round.
-  2. **Plan it in plan mode:** read its docs and needs, then enter plan mode (EnterPlanMode).
-     End the plan with the steps next_task gives for finishing it, the commit among them:
-     approving the plan may clear the context, leaving the plan alone.
+  2. **Plan it in plan mode:** read its docs and needs in plan mode. reef's hooks put the
+     session in plan mode as next_task hands a node out; if it isn't, enter it (EnterPlanMode).
+     Until its plan goes up for approval, reef refuses the node's writes outside plan mode, Bash
+     and edits included, saying so. End the plan with the steps next_task gives for finishing
+     it, the commit among them: approving the plan may clear the context, leaving the plan
+     alone.
   3. **Ask what the plan needs answered** (AskUserQuestion), and exit plan mode (ExitPlanMode) for
      the user's approval.
   4. **Implement it, and finish it** as section 5 says: its status, its criteria, the commit.

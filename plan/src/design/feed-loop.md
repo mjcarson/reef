@@ -17,7 +17,8 @@ where they are today:
    and returns its why, what, acceptance, docs, needs and open comment threads, with the steps
    that finish it. A done node whose comments want an answer comes first, taken again for a
    round of them ([C43](code-and-comments.md#comments-in-the-loop)).
-2. **Claude enters plan mode** itself, with its EnterPlanMode tool, and plans the node.
+2. **The session is in plan mode** as next_task hands the node out, since reef's hooks put it
+   there, whatever Claude would choose ([C134](../milestones/m8.md)), and Claude plans the node.
 3. **The user answers Claude's questions** (AskUserQuestion) and **approves the plan**
    (ExitPlanMode), in the terminal.
 4. **Claude implements the node**, sets its status and criteria, and commits. A hook captures
@@ -80,6 +81,31 @@ where they are today:
   as its own, and marks it in progress ([C40](../milestones/m8.md)). A call before the node is done hands
   out the same node, and a pane with no loop is refused, since starting a loop is the user's to
   do.
+- **Plan mode for every node** ([C134](../milestones/m8.md)). Asking Claude to plan isn't enough: Sonnet
+  at low effort skipped plan mode on trivial nodes ([C45](#what-c45-found),
+  [C46](#what-c46-and-c47-found)). So reef's hooks put the session in plan mode, and hold the
+  node's writes back until its plan goes up for approval. `reef claude install` writes both.
+  - **The mode is set as next_task is called.** A PermissionRequest hook that allows a call may
+    set the session's mode, the one hook output that can. So PreToolUse on next_task answers
+    `ask` while the call would hand out a node with no plan put up yet, and outside plan mode.
+    PermissionRequest then allows it with `setMode: plan`. next_task runs, and the next step
+    begins in plan mode, its full reminder and all. This works in zellij, tmux and neither, and
+    a `! reef start` or `! reef take` gets it through next_task too.
+  - **The plan put up is marked on the loop.** PreToolUse on ExitPlanMode, in plan mode, marks
+    the plan for the session's node: the loop's own node, or the member its pane joined. A
+    rejected plan stays in plan mode, which holds writes back itself. An approval, with or
+    without a clear, leaves plan mode, and the mark lets the work through, so an approval's clear
+    is never put in plan mode again. Every hold empties the marks, a round's included, so each
+    node and each round is planned afresh. A member let go of loses its mark.
+  - **A node's writes wait for its plan.** Until the mark, outside plan mode, PreToolUse refuses
+    Bash, Edit, Write, MultiEdit, NotebookEdit and reef's tools that write, for a node the loop
+    handed out and hasn't ended. Its reason tells Claude to enter plan mode, plan the node and
+    exit plan mode for approval. A node held but not handed out yet, as the waiter holds one,
+    holds nothing back, nor do reads, next_task, or a loop between nodes.
+  - **It fails open.** A mode Claude Code doesn't name, a service that doesn't answer, or one
+    too old to keep marks, whose loops carry none, holds nothing back. Both hooks' commands end
+    `|| true`, since Claude Code takes a PreToolUse or PermissionRequest that exits 2, as an
+    older `reef` does on a subcommand it doesn't know, as a refusal.
 - **The hook acts once per finished node.** It records the node whose end it acted on, and never
   acts on it again. `stop_hook_active` stays true across a whole chain, so it can't be the
   guard.
@@ -99,7 +125,8 @@ where they are today:
   - **Run in the session's own pane.** `reef start`, typed as `! reef start`, finds its pane
     and its session from Claude Code's variables, or `--pane` names one.
   - **A loop keeps** its project, the one plan it narrows to if any, its session, the node it
-    holds and the node whose end it acted on. `reef loop pause` lets it finish its node, `reef
+    holds, the node whose end it acted on, and the nodes of its group whose plans were put up
+    for approval ([C134](../milestones/m8.md)). `reef loop pause` lets it finish its node, `reef
     start` sets it running again, moving on when it is between nodes, `reef stop` ends it and
     lets go of its node, and `reef loop ls` lists the project's.
   - **Kept by central reef**, all loops in one partition, so whether another loop holds a node
@@ -324,6 +351,36 @@ script approved each plan with its clear, and made the user's moves.
   turn of the user's. Claude Code rewrites the file to keep its metadata at its end, so a tail
   read by offset misread it, and it writes a turn's last records only once its Stop hooks have
   run, after the session reads as idle. A turn is told by its records' timestamps instead.
+
+### What C134 found
+
+Tried with Claude Code 2.1.332, running Sonnet 5.5 at low effort, against the service's in-memory
+twin. Each loop ran on a private tmux server with a scrubbed environment, in a scratch repo
+`reef claude install` set up: one in plain tmux, one in zellij inside tmux, and one with neither.
+A stand-in script typed `! reef start`, approved each plan with *Yes, clear context and use auto
+mode*, and, with neither, typed `/clear` and `next` when told. Each loop worked two trivial nodes,
+each writing a one-line file.
+
+- **A hook can set the mode.** A first probe, two shell hooks on a stub MCP tool allowed by an
+  allow rule, showed it in auto mode and in default mode. PreToolUse's `ask` reached the
+  PermissionRequest hook, which allowed the call with no dialog. The tool's result was followed
+  by plan mode's full reminder, and Claude wrote its plan and called ExitPlanMode.
+- **Every node was planned in plan mode, in all three.** In tmux, in zellij and with neither,
+  each next_task was asked for, allowed by PermissionRequest, and followed by plan mode's full
+  reminder, with nothing typed after `! reef start` in tmux and zellij. Claude never called
+  EnterPlanMode itself. The status line read plan mode 2.8 s to 3.6 s after `! reef start`'s
+  Enter, the start's own turn and the waiter's kickoff included, and within 1 s of the user's
+  `next` with neither. Each node's plan came up for approval 6 s to 9 s after that.
+- **An approval's clear went straight to the work.** Each implementing session wrote, accepted,
+  marked its node done and committed, with nothing refused, and the next node's next_task, after
+  the injector's clear, was put in plan mode again. A last `next` with nothing queued left the
+  session in auto mode.
+- **The gate holds when the mode isn't set.** In a repo with no PermissionRequest hook, told to
+  write the node's file without planning, Claude's Write was refused with the gate's reason. It
+  then entered plan mode itself, planned, and wrote the file once the plan was approved.
+- **An older `reef` exits 2 on a hook it doesn't know,** which Claude Code takes from
+  PreToolUse as a refusal of every tool the hook matches, so the two new hooks' commands end
+  `|| true`.
 
 ## Groups of nodes at once
 

@@ -2494,6 +2494,7 @@ async fn edit_loop<S: Serves>(
         | LoopEdited::NotInLoop { .. }
         | LoopEdited::NotInPlan { .. }
         | LoopEdited::NotMember { .. }
+        | LoopEdited::NotHeld { .. }
         | LoopEdited::TooWide { .. } => StatusCode::UNPROCESSABLE_ENTITY,
     };
     Ok((status, Json(edited)))

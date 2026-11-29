@@ -638,3 +638,106 @@ pub async fn a_loop_lets_go_of_a_member<B: Reopen>(fx: Fx<B>) -> anyhow::Result<
     assert_eq!(fx.store.loop_in(&lead).await?, Some(released));
     Ok(())
 }
+
+/// A mark of the plan for a node of the case's plan
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+/// * `id` - The node's id
+fn planned<B>(fx: &Fx<B>, id: &str) -> LoopEdit {
+    LoopEdit::Planned {
+        node: node_of(fx, id),
+    }
+}
+
+/// How many acts the case's project's loops' history keeps
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+async fn logged<B: Backend>(fx: &Fx<B>) -> anyhow::Result<usize> {
+    // every page's worth the default query reads, which a case never outgrows
+    let query = reef_api::HistoryQuery::default();
+    Ok(fx
+        .store
+        .loop_history(&fx.plan.project, &query)
+        .await?
+        .edits
+        .len())
+}
+
+/// A loop marks the plans put up for approval of the nodes it holds: its own node's and a
+/// member's, once each, never one it doesn't hold, none kept in its history or as its latest
+/// change; a member let go of loses its mark, every hold empties them, a round's of its own done
+/// node included, and the marks read back once the store is reopened
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_loop_marks_the_plans_put_up_for_approval<B: Reopen>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    // a loop two wide holding C39, with C40 beside it, none of them planned yet
+    let here = pane(1);
+    edited(&fx, &here, wide(&fx, 2)).await?;
+    let held = edited(&fx, &here, group(&fx, &["C39", "C40"])).await?;
+    assert_eq!(held.planned, Some(Vec::new()));
+    let before = logged(&fx).await?;
+    assert!(held.unplanned(&node_of(&fx, "C39")));
+    // its own node's plan is marked, then its member's beside it
+    let own = edited(&fx, &here, planned(&fx, "C39")).await?;
+    assert_eq!(own.planned, Some(vec![node_of(&fx, "C39")]));
+    assert_eq!(own.version, held.version + 1);
+    assert!(!own.unplanned(&node_of(&fx, "C39")));
+    assert!(own.unplanned(&node_of(&fx, "C40")));
+    let both = edited(&fx, &here, planned(&fx, "C40")).await?;
+    assert_eq!(
+        both.planned,
+        Some(vec![node_of(&fx, "C39"), node_of(&fx, "C40")])
+    );
+    // a mark kept already writes nothing
+    let again = edited(&fx, &here, planned(&fx, "C39")).await?;
+    assert_eq!(again, both);
+    assert_eq!(fx.store.loop_in(&here).await?, Some(both.clone()));
+    // a node it doesn't hold is marked for nobody, and nor is a pane with no loop
+    assert_eq!(
+        fx.store
+            .edit_loop(&here, planned(&fx, "C41"), &reef_api::NOBODY)
+            .await?,
+        LoopEdited::NotHeld {
+            node: node_of(&fx, "C41")
+        }
+    );
+    assert_eq!(
+        fx.store
+            .edit_loop(&pane(2), planned(&fx, "C39"), &reef_api::NOBODY)
+            .await?,
+        LoopEdited::NoLoop { pane: pane(2) }
+    );
+    // marks are the loop's own doing: they keep no history, and leave who changed it last
+    assert_eq!(logged(&fx).await?, before);
+    assert_eq!(both.changed_by, held.changed_by);
+    // they read back once the store is reopened
+    let fx = fx.reopen().await?;
+    assert_eq!(fx.store.loop_in(&here).await?, Some(both));
+    // a member let go of loses its mark
+    let release = LoopEdit::Release {
+        node: node_of(&fx, "C40"),
+    };
+    let released = edited(&fx, &here, release).await?;
+    assert_eq!(released.planned, Some(vec![node_of(&fx, "C39")]));
+    // and a hold of the same node again, as a round of its comments takes it, empties them
+    let round = edited(&fx, &here, group(&fx, &["C39"])).await?;
+    assert_eq!(round.planned, Some(Vec::new()));
+    assert!(round.unplanned(&node_of(&fx, "C39")));
+    // as does letting go of everything
+    edited(&fx, &here, planned(&fx, "C39")).await?;
+    let none = LoopEdit::Hold {
+        node: None,
+        members: Vec::new(),
+    };
+    let let_go = edited(&fx, &here, none).await?;
+    assert_eq!(let_go.planned, Some(Vec::new()));
+    Ok(())
+}

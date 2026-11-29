@@ -7,9 +7,12 @@
 //!
 //! - **Committed, so every worktree has them:** `.mcp.json` runs `reef mcp` as the server
 //!   `reef`, and `.claude/settings.json` runs `reef hook …` on SessionStart, Stop, SessionEnd,
-//!   PostToolUse after reef's status tool, WorktreeCreate and WorktreeRemove. A group's member is
-//!   checked out from HEAD, so these reach its session once they are committed, as the skill
-//!   does.
+//!   PostToolUse after reef's status tool, WorktreeCreate, WorktreeRemove, PreToolUse before a
+//!   write, ExitPlanMode or one of reef's tools, and PermissionRequest for next_task, the last two
+//!   so every node the loop takes is planned in plan mode (C134). Those two end `|| true`, since
+//!   Claude Code takes either exiting 2, as a `reef` too old to know them does, as a refusal. A
+//!   group's member is checked out from HEAD, so these reach its session once they are
+//!   committed, as the skill does.
 //! - **Local, so trust stays the user's:** `.claude/settings.local.json` enables the server and
 //!   allows its tools, which skips both prompts once the folder is trusted, as X4 found, and
 //!   offers to clear the planning's context when a plan is approved. It goes in the repo's
@@ -69,6 +72,10 @@ pub struct ClaudeHook {
     pub matcher: Option<&'static str>,
     /// reef's hook command it runs, after `reef hook`
     pub sub: &'static str,
+    /// Whether its command ends `|| true`, so a `reef` too old to know it never refuses a tool:
+    /// Claude Code takes a PreToolUse or a PermissionRequest that exits 2, as clap does on a
+    /// subcommand it doesn't know, as a refusal
+    pub lenient: bool,
 }
 
 impl ClaudeHook {
@@ -80,9 +87,15 @@ impl ClaudeHook {
     /// use reef::claude::HOOKS;
     ///
     /// assert_eq!(HOOKS[1].command(), "reef hook stop");
+    /// let pre = HOOKS.iter().find(|hook| hook.event == "PreToolUse").unwrap();
+    /// assert_eq!(pre.command(), "reef hook pre-tool-use || true");
     /// ```
     pub fn command(&self) -> String {
-        format!("reef hook {}", self.sub)
+        // one that could refuse a tool never does for want of a newer reef
+        match self.lenient {
+            true => format!("reef hook {} || true", self.sub),
+            false => format!("reef hook {}", self.sub),
+        }
     }
 }
 
@@ -92,31 +105,49 @@ pub const HOOKS: &[ClaudeHook] = &[
         event: "SessionStart",
         matcher: None,
         sub: "session-start",
+        lenient: false,
     },
     ClaudeHook {
         event: "Stop",
         matcher: None,
         sub: "stop",
+        lenient: false,
     },
     ClaudeHook {
         event: "SessionEnd",
         matcher: None,
         sub: "session-end",
+        lenient: false,
     },
     ClaudeHook {
         event: "PostToolUse",
         matcher: Some("mcp__reef__status"),
         sub: "post-tool-use",
+        lenient: false,
     },
     ClaudeHook {
         event: "WorktreeCreate",
         matcher: None,
         sub: "worktree-create",
+        lenient: false,
     },
     ClaudeHook {
         event: "WorktreeRemove",
         matcher: None,
         sub: "worktree-remove",
+        lenient: false,
+    },
+    ClaudeHook {
+        event: "PreToolUse",
+        matcher: Some("Bash|Edit|Write|MultiEdit|NotebookEdit|ExitPlanMode|mcp__reef__.*"),
+        sub: "pre-tool-use",
+        lenient: true,
+    },
+    ClaudeHook {
+        event: "PermissionRequest",
+        matcher: Some("mcp__reef__next_task"),
+        sub: "permission-request",
+        lenient: true,
     },
 ];
 
@@ -718,6 +749,7 @@ mod tests {
     fn reefs_commands_are_found_however_reef_is_named() {
         // bare, by path, configured and with variables set
         assert!(is_reefs("reef hook post-tool-use", "post-tool-use"));
+        assert!(is_reefs("reef hook pre-tool-use || true", "pre-tool-use"));
         assert!(is_reefs("/usr/local/bin/reef hook stop", "stop"));
         assert!(is_reefs("reef --conf /tmp/r.toml hook stop", "stop"));
         assert!(is_reefs("A=1 B=2 reef hook stop --pane tmux:/s:%1", "stop"));
@@ -774,6 +806,20 @@ mod tests {
         // PostToolUse matched on reef's status tool alone
         let used = &settings["hooks"]["PostToolUse"][0];
         assert_eq!(used["matcher"], "mcp__reef__status");
+        // PreToolUse on every tool that writes, ExitPlanMode and reef's tools, and
+        // PermissionRequest on next_task alone
+        let pre = &settings["hooks"]["PreToolUse"][0];
+        assert_eq!(
+            pre["matcher"],
+            "Bash|Edit|Write|MultiEdit|NotebookEdit|ExitPlanMode|mcp__reef__.*"
+        );
+        assert_eq!(pre["hooks"][0]["command"], "reef hook pre-tool-use || true");
+        let asked = &settings["hooks"]["PermissionRequest"][0];
+        assert_eq!(asked["matcher"], "mcp__reef__next_task");
+        assert_eq!(
+            asked["hooks"][0]["command"],
+            "reef hook permission-request || true"
+        );
         // every event has one of reef's, and a second merge changes nothing
         for hook in HOOKS {
             assert!(settings["hooks"][hook.event].is_array(), "{}", hook.event);

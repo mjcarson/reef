@@ -44,7 +44,8 @@ impl<B: Backend> Service<B> {
 
     /// Changes a pane's loop: starts, pauses or stops it, hands it to a session, has it take or
     /// let go of a node or a group, or one member of its group, joins the pane to another loop's
-    /// member, or records the node whose end it acted on
+    /// member, or records the node whose end it acted on, or that a node's plan was put up for
+    /// approval
     ///
     /// # Arguments
     ///
@@ -108,6 +109,7 @@ impl<B: Backend> Service<B> {
             | LoopEdited::NotInPlan { .. }
             | LoopEdited::ActedAlready { .. }
             | LoopEdited::NotMember { .. }
+            | LoopEdited::NotHeld { .. }
             | LoopEdited::TooWide { .. } => {}
         }
         Ok(edited)

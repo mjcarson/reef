@@ -362,6 +362,7 @@ mod tests {
             session: Some("s1".to_string()),
             node: Some(named(node)),
             acted: Some(named(node)),
+            planned: None,
             state: LoopState::Running,
             version: 4,
             started_at: 1,

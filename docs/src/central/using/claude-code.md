@@ -42,6 +42,12 @@ tools and skill:
   session you are working in is never cleared: `! reef start` waits again. It ends once the loop
   is paused or stopped, the session is detached, or Claude Code exits. Without a multiplexer,
   the node's end says to queue one, and your `next` takes it.
+- **Every node the loop takes is planned in plan mode,** whatever Claude would choose. As
+  next_task hands a node out, reef's hooks put the session in plan mode, with nothing typed, so
+  Claude plans it and asks you to approve the plan before anything is written. Until the plan is
+  up for approval, a write for the node outside plan mode is refused, Bash and edits included,
+  and Claude is told to plan first. An approval that clears the context goes on to the work
+  without planning again. A round of a done node's comments is planned the same way.
 - **`! reef take <node>` works one node next.** In a pane with no loop it starts one holding that
   node alone, which stops once the node is done; `! reef start` then goes on to the queue.
   Between nodes it takes the node at once, and mid-node it puts the node at the top of the

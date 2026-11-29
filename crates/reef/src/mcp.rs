@@ -707,6 +707,31 @@ pub fn tool_names() -> Vec<String> {
         .collect()
 }
 
+/// The name of every tool the server marks `readOnlyHint`, which plan mode runs without asking
+/// and reef's hooks never hold back
+///
+/// # Examples
+///
+/// ```
+/// let reads = reef::mcp::read_only_tools();
+/// assert!(reads.iter().any(|name| name == "get"));
+/// assert!(!reads.iter().any(|name| name == "put"));
+/// ```
+pub fn read_only_tools() -> Vec<String> {
+    // the router's tools whose annotations say they only read
+    Tools::tool_router()
+        .list_all()
+        .into_iter()
+        .filter(|tool| {
+            tool.annotations
+                .as_ref()
+                .and_then(|annotations| annotations.read_only_hint)
+                == Some(true)
+        })
+        .map(|tool| tool.name.into_owned())
+        .collect()
+}
+
 /// Serves the tools over a reader and a writer until the client goes away
 ///
 /// # Arguments
@@ -747,6 +772,7 @@ mod tests {
             session: None,
             node: None,
             acted: None,
+            planned: None,
             state: LoopState::Running,
             version: 1,
             started_at: 1,

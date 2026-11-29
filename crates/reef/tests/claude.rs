@@ -175,7 +175,7 @@ async fn two_runs_leave_one_entry_and_one_of_each_hook() -> anyhow::Result<()> {
     for line in [
         "wrote .mcp.json: the reef MCP server, `reef mcp`",
         "wrote .claude/settings.json: reef's hooks on SessionStart, Stop, SessionEnd, PostToolUse, \
-         WorktreeCreate and WorktreeRemove",
+         WorktreeCreate, WorktreeRemove, PreToolUse and PermissionRequest",
         "wrote .claude/settings.local.json: reef's server enabled, its tools allowed",
         "wrote .git/hooks/post-commit: git's post-commit running `reef hook post-commit`",
         "wrote .git/hooks/post-rewrite: git's post-rewrite running `reef hook post-rewrite`",
