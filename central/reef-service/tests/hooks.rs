@@ -2700,7 +2700,11 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
         "{took}"
     );
     assert!(
-        took.contains(&reef::task::finish_steps(&"cli/docs/C".parse()?, &[])),
+        took.contains(&reef::task::finish_steps(
+            &"cli/docs/C".parse()?,
+            &[],
+            reef_api::WorkMode::Plan
+        )),
         "{took}"
     );
     // the user comments on C while it is planned, so C handed out again mid-node has Claude
@@ -2714,7 +2718,8 @@ async fn three_queued_nodes_run_end_to_end() -> anyhow::Result<()> {
     assert!(
         again.contains(&reef::task::finish_steps(
             &"cli/docs/C".parse()?,
-            &[general]
+            &[general],
+            reef_api::WorkMode::Plan
         )),
         "{again}"
     );
@@ -3443,6 +3448,127 @@ async fn an_unplanned_node_holds_writes_back() -> anyhow::Result<()> {
     hx.reef(&a, &["status", "B", "done"]).await?;
     told(&hx.stopped_in(&a, Some(pane), false).await?);
     assert_eq!(hx.tool_asked(&a, pane, "Write", Some("auto")).await?, "");
+    Ok(())
+}
+
+/// Whether PreToolUse asked for next_task, to put the session in auto mode for a node
+///
+/// # Arguments
+///
+/// * `said` - What it printed
+/// * `node` - The node's full name
+fn asked_to_work_in_auto(said: &str, node: &str) -> bool {
+    decided(said).is_some_and(|(decision, reason)| {
+        decision == "ask" && reason.contains(&format!("in auto mode to work `{node}`"))
+    })
+}
+
+/// What PermissionRequest prints to allow next_task, putting the session in a mode
+///
+/// # Arguments
+///
+/// * `mode` - The mode, as Claude Code names it
+fn allowed_in(mode: &str) -> serde_json::Value {
+    serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+                "behavior": "allow",
+                "updatedPermissions": [
+                    { "type": "setMode", "mode": mode, "destination": "session" }
+                ],
+            },
+        }
+    })
+}
+
+/// A node whose user prefers auto mode is worked in it: next_task is asked for outside auto mode
+/// and allowed in it, its reply and steps ask for no plan, and none of its writes wait for one.
+/// A preference changed while it is worked leaves it in auto mode, and the next node is planned
+/// in plan mode, as C134 makes sure of
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_auto_node_is_worked_in_auto_mode() -> anyhow::Result<()> {
+    let hx = Hx::new("auto", &["A", "B"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    let pane = "claude:4343";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    hx.reef(&a, &["loop", "start", "--pane", pane]).await?;
+    // the case's user prefers auto mode for the plan the checkout picks
+    let set = hx
+        .reef(&a, &["preference", "set", "mode", "auto", "--plan"])
+        .await?;
+    assert_eq!(set.trim(), "`mode` is `auto` for cli/docs");
+    // so next_task is asked for outside auto mode, to work A in it, and allowed in auto mode
+    let take = "mcp__reef__next_task";
+    for mode in ["default", "plan", "acceptEdits"] {
+        let said = hx.tool_asked(&a, pane, take, Some(mode)).await?;
+        assert!(asked_to_work_in_auto(&said, "cli/docs/A"), "{mode}: {said}");
+    }
+    let allowed = hx.permission_asked(&a, pane, take, "default").await?;
+    let allowed: serde_json::Value = serde_json::from_str(&allowed)?;
+    assert_eq!(allowed, allowed_in("auto"));
+    // and isn't asked for in auto mode, which the session is in already
+    assert_eq!(hx.tool_asked(&a, pane, take, Some("auto")).await?, "");
+    // next_task hands A out to be worked in auto mode, with no plan to follow
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(
+        took.starts_with(
+            "Took `cli/docs/A` for the loop in Claude Code process 4343. Work it now in auto mode"
+        ),
+        "{took}"
+    );
+    assert!(!took.contains("Plan it now"), "{took}");
+    assert!(
+        took.contains(&reef::task::finish_steps(
+            &"cli/docs/A".parse()?,
+            &[],
+            reef_api::WorkMode::Auto
+        )),
+        "{took}"
+    );
+    // none of its writes wait for a plan, whatever the session's mode
+    for (tool, mode) in [
+        ("Write", "auto"),
+        ("Edit", "acceptEdits"),
+        ("Bash", "default"),
+        ("mcp__reef__status", "auto"),
+    ] {
+        assert_eq!(
+            hx.tool_asked(&a, pane, tool, Some(mode)).await?,
+            "",
+            "{tool} in {mode}"
+        );
+    }
+    // the preference cleared while A is worked, A stays in auto mode
+    let cleared = hx
+        .reef(&a, &["preference", "clear", "mode", "--plan"])
+        .await?;
+    assert!(
+        cleared.contains("`mode` is `plan`, its default"),
+        "{cleared}"
+    );
+    let said = hx.tool_asked(&a, pane, take, Some("default")).await?;
+    assert!(asked_to_work_in_auto(&said, "cli/docs/A"), "{said}");
+    let (again, _) = hx.taken_in(&a, pane).await?;
+    assert!(
+        again.starts_with("`cli/docs/A` is still this loop's"),
+        "{again}"
+    );
+    assert_eq!(hx.tool_asked(&a, pane, "Write", Some("auto")).await?, "");
+    // and B, next, is planned in plan mode, as every node is by default
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    told(&hx.stopped_in(&a, Some(pane), false).await?);
+    let said = hx.tool_asked(&a, pane, take, Some("auto")).await?;
+    assert!(asked_to_plan(&said, "cli/docs/B"), "{said}");
+    let allowed = hx.permission_asked(&a, pane, take, "auto").await?;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&allowed)?,
+        allowed_in("plan")
+    );
+    let (took, _) = hx.taken_in(&a, pane).await?;
+    assert!(took.contains("Plan it now in plan mode"), "{took}");
+    let said = hx.tool_asked(&a, pane, "Write", Some("auto")).await?;
+    assert!(refused_for(&said, "cli/docs/B"), "{said}");
     Ok(())
 }
 

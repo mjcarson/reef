@@ -1070,6 +1070,7 @@ mod tests {
             node: Some(named(node)),
             acted: Some(named(node)),
             planned: None,
+            auto: Vec::new(),
             state: LoopState::Running,
             version: 4,
             started_at: 1,

@@ -73,6 +73,8 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST /api/v1/users` `NewUser` | `UserAdded`: 201, 409 if the name is taken, 401 or 403 unless an admin asks, or the first user is added from the service's own host |
 | `DELETE /api/v1/users/{name}` | `UserRemoved`: 200 with how many tokens were revoked, 404 if no user has the name, 409 if they are the last admin, 401 or 403 unless an admin asks |
 | `PUT /api/v1/users/{name}/password` `PasswordChange` | `PasswordChanged`: 200, the caller's own with its `current`, or another's by an admin, which revokes their tokens; 403 if `current` doesn't match, 404 if no user has the name, 429 if too many failed lately |
+| `GET /api/v1/preferences` | the caller's own `Preferences`: every one they set, their own and each override for a project or a plan; 401 unless signed in |
+| `PUT /api/v1/preferences` `SetPreference` | the caller's `Preferences` once one is set, or cleared with no `value`; 400 for a key reef doesn't know or a value it doesn't take, 404 if the project isn't registered or the plan isn't listed, 401 unless signed in. Nobody names another user, so nobody sets another's |
 | `GET /api/v1/client` | the `Build` of the `reef` the service hands its users, to anyone, or 404 if it hands them none |
 | `GET /api/v1/client/reef` | that `reef`'s bytes, to anyone, as `application/octet-stream` with `content-disposition: attachment; filename="reef"`, or 404 |
 | `GET /sign-in?next=` | the browser's sign-in page, plain HTML that runs no script |

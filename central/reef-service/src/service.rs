@@ -50,6 +50,8 @@
 //!   is added from the service's own host, and the rest by an admin. Users change their passwords,
 //!   list and revoke their tokens, and an admin removes users; repeated failed sign-ins are
 //!   slowed ([`throttle`]).
+//! - **Each user keeps preferences** ([`preferences`]), their own and overrides for a project or
+//!   a plan, which only they read and set, such as the mode the nodes they take are worked in.
 //! - **A project registers by its git URL too** ([`remotes`]): the service clones one branch of
 //!   it, and fetches it when asked and on the interval reef's config sets.
 //! - **It hands its users `reef`** ([`served`](crate::served)): the stamped client its release
@@ -101,6 +103,7 @@ mod docs;
 mod history;
 mod loops;
 mod moving;
+mod preferences;
 mod remotes;
 mod sessions;
 mod summary;

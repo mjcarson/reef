@@ -10,6 +10,10 @@
 //! - **A fresh session a node.** Once the Stop hook has acted on a node's end, which it does
 //!   before the turn's `result`, the runner ends the session and starts the next node in a new
 //!   one, with the terminal loop's kickoff. Nothing is typed, and nothing is cleared.
+//! - **In the mode its user prefers** (C136). A run that names no `--permission-mode` starts a
+//!   session for a node worked in auto mode in auto mode, and any other as Claude Code starts
+//!   one, which reef's hooks put in plan mode as next_task hands the node out. A run that names
+//!   one starts every session in it.
 //! - **It follows its loop** ([`decide`]), at each turn's end and whenever central reef wakes it.
 //! - **Every prompt waits for the app.** A question, a plan, or a tool plan mode or the
 //!   permission mode asks about is reported as waiting, and answered when the app's answer
@@ -24,7 +28,7 @@ pub mod transcript;
 use reef_api::session::KEPT_ENTRIES;
 use reef_api::{
     Attach, EditLoop, Entry, EntryKind, Loop, LoopEdit, LoopState, Order, Ordered, Pane, Prompt,
-    Report, Session, SessionState,
+    Report, Session, SessionState, WorkMode,
 };
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -36,7 +40,7 @@ use crate::clear::KICKOFF;
 use crate::cli::{self, PlanPick};
 use crate::client::Client;
 use crate::loops::between;
-use crate::task::{Ending, upcoming};
+use crate::task::{self, Ending, upcoming};
 use drive::{Claude, Line, Spawn};
 use transcript::Read;
 
@@ -415,6 +419,9 @@ struct Runner<'a, W: Write> {
     proc: Proc,
     /// Each prompt waiting for an answer, with the tool's input as Claude asked it
     raised: Vec<(Prompt, Value)>,
+    /// Whether the run named the mode each session starts in, rather than leave it to the
+    /// user's preferences
+    named_mode: bool,
 }
 
 impl<W: Write> Runner<'_, W> {
@@ -516,7 +523,17 @@ impl<W: Write> Runner<'_, W> {
     }
 
     /// Starts a session, and asks it for the loop's next node
+    ///
+    /// A run that names no mode starts the session in auto mode where the node coming is worked
+    /// in it, as its user prefers, and otherwise as Claude Code starts one, which reef's hooks
+    /// put in plan mode as next_task hands the node out.
     async fn start_session(&mut self) -> anyhow::Result<()> {
+        // the mode the node coming is worked in, unless the run named one
+        if !self.named_mode {
+            let coming = task::to_work(self.client, &self.spawn.cwd, &self.spawn.pane).await;
+            let auto = matches!(coming, Ok(Some((_, WorkMode::Auto))));
+            self.spawn.mode = auto.then(|| WorkMode::Auto.claude().to_string());
+        }
         // the terminal loop's kickoff, in a session of its own
         let mut claude = Claude::spawn(&self.spawn)?;
         claude.send(&transcript::user(KICKOFF)).await?;
@@ -773,6 +790,7 @@ pub async fn run_until<W: Write>(
         claude: None,
         proc: Proc::None,
         raised: Vec::new(),
+        named_mode: runs.mode.is_some(),
     };
     runner.attach().await?;
     writeln!(
@@ -896,6 +914,7 @@ mod tests {
             session: None,
             acted: if acted { node.clone() } else { None },
             planned: None,
+            auto: Vec::new(),
             node,
             state,
             version: 1,

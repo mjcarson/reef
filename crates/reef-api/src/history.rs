@@ -20,6 +20,7 @@ use reef_model::{Met, NodeName, Status};
 use serde::{Deserialize, Serialize};
 
 use crate::loops::Pane;
+use crate::preference::Scope;
 use crate::queue::Place;
 use crate::user::{Author, TokenKind};
 
@@ -618,6 +619,16 @@ pub enum UserAct {
         #[serde(default)]
         revoked: usize,
     },
+    /// The user set one of their preferences, or cleared it
+    Preferred {
+        /// The key
+        key: String,
+        /// The value it was set to, or `None` where it was cleared
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+        /// Where it was set
+        scope: Scope,
+    },
     /// An act a newer reef kept, which this one can't read
     #[serde(other)]
     Other,
@@ -640,6 +651,13 @@ impl UserAct {
     ///     UserAct::Password { own: false, revoked: 2 }.describe("bob"),
     ///     "set bob's password, revoking 2 tokens"
     /// );
+    /// let central = reef_api::Scope::plan(&"reef/central".parse().unwrap());
+    /// let auto = UserAct::Preferred {
+    ///     key: "mode".to_string(),
+    ///     value: Some("auto".to_string()),
+    ///     scope: central,
+    /// };
+    /// assert_eq!(auto.describe("ada"), "ada set `mode` to `auto` for reef/central");
     /// ```
     pub fn describe(&self, name: &str) -> String {
         // how many tokens went with it, if any did
@@ -675,6 +693,17 @@ impl UserAct {
                 revoked,
             } => {
                 format!("recovered {name} as an admin{}", revoking(*revoked))
+            }
+            UserAct::Preferred { key, value, scope } => {
+                // their own, or an override for a project or a plan
+                let place = match scope {
+                    Scope::Own => String::new(),
+                    scope => format!(" for {scope}"),
+                };
+                match value {
+                    Some(value) => format!("{name} set `{key}` to `{value}`{place}"),
+                    None => format!("{name} cleared `{key}`{place}"),
+                }
             }
             UserAct::Other => format!("an act on {name} this reef can't read"),
         }

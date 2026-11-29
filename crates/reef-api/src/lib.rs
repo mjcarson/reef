@@ -36,6 +36,8 @@
 //!   reports it: each binary's counts and times, and each failed test with its output.
 //! - **Users** ([`user`]): reef's users, the tokens they sign in with, and the requests that add
 //!   and remove them, sign them in and out, change their passwords and list their tokens.
+//! - **Preferences** ([`preference`]): what a user prefers reef to do for them, such as the mode
+//!   a node is worked in, for everything they work or overridden for a project or a plan.
 //! - **History** ([`history`]): who made each edit of a node, a page or a queue, what it changed
 //!   and when.
 //! - **Changes** ([`change`]): what the change stream tells of each write.
@@ -63,6 +65,7 @@ pub mod node;
 pub mod outline;
 pub mod page;
 pub mod paths;
+pub mod preference;
 pub mod project;
 #[cfg(feature = "prompt")]
 pub mod prompt;
@@ -101,6 +104,7 @@ pub use page::{
     PLAN_PAGES_MAX_BYTES, PageEdit, PageEdited, PageListing, PageWrite, StoredPage, WRITE_BODY_MAX,
     check_page_path,
 };
+pub use preference::{Preference, Preferences, Scope, SetPreference, WorkMode};
 pub use project::{
     AddedPlan, AddedProject, BranchFetched, Branched, DocsNamed, Fetched, LiveRun, LiveSession,
     NewPlan, NewProject, NewRemote, NodeCounts, PlanBranch, PlanDocs, PlanInfo, PlanState,

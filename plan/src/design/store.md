@@ -305,6 +305,9 @@ partition, as projects and loops are.
   missed never signs in a new user of the name.
 - **A password is rewritten over the version read,** so a change checked against the current
   password can't write over one made since.
+- **A user's preferences are kept in their own row** ([C136](../milestones/m8.md)), in the record beside
+  their password's hash, so they go with the user and no table was added. One is set or cleared
+  under the users' lock, over the version read, and every other rewrite of the row keeps them.
 
 ## Remotes
 

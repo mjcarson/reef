@@ -60,6 +60,9 @@
 //! reef [--conf PATH] user rm <NAME>
 //! reef [--conf PATH] token ls [--user NAME]
 //! reef [--conf PATH] token revoke [ID]... [--others]
+//! reef [--conf PATH] preference ls
+//! reef [--conf PATH] preference set <KEY> <VALUE> [--project [NAME] | --plan [PLAN]]
+//! reef [--conf PATH] preference clear <KEY> [--project [NAME] | --plan [PLAN]]
 //! reef skill [DIR] [--print]
 //! reef claude install [DIR]
 //! reef version [--json]
@@ -133,6 +136,7 @@ use crate::mcp::{self, Tools};
 use crate::node;
 use crate::open;
 use crate::page;
+use crate::preference::{self, ScopePick};
 use crate::queue;
 use crate::run as runner;
 use crate::skill;
@@ -506,6 +510,10 @@ pub enum Command {
     /// List and revoke the tokens that sign a user in
     #[command(subcommand)]
     Token(TokenCommand),
+    /// List, set and clear your preferences: how reef works for you, for everything you work or
+    /// for a project or a plan
+    #[command(subcommand)]
+    Preference(PreferenceCommand),
     /// Print which build this `reef` is: its version, and the commit it was built from and that
     /// commit's date, if it was stamped with them
     ///
@@ -599,6 +607,38 @@ pub enum TokenCommand {
         /// Revoke every token of yours but the one this `reef` sends
         #[arg(long, conflicts_with = "ids")]
         others: bool,
+    },
+}
+
+/// What can be done with your preferences
+#[derive(Debug, Subcommand)]
+pub enum PreferenceCommand {
+    /// List each preference's value for the plan the checkout picks, and where it comes from,
+    /// then every preference you set
+    Ls,
+    /// Set a preference: your own for everything, or an override for a project or a plan, the
+    /// most specific of which wins
+    ///
+    /// `mode` picks the mode each node the loop takes is worked in: `plan`, the default, plans
+    /// it in plan mode for your approval, and `auto` works it in auto mode with no plan to
+    /// approve. A change takes effect at the next node, never the one under way.
+    Set {
+        /// The key, such as `mode`
+        key: String,
+        /// The value to set it to, such as `auto`
+        value: String,
+        /// Where to set it
+        #[command(flatten)]
+        scope: ScopePick,
+    },
+    /// Clear a preference, so the next one out holds: a plan's falls back to its project's, a
+    /// project's to your own, and your own to the default
+    Clear {
+        /// The key, such as `mode`
+        key: String,
+        /// Where it was set
+        #[command(flatten)]
+        scope: ScopePick,
     },
 }
 
@@ -1933,6 +1973,13 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         }
         Command::Token(TokenCommand::Revoke { ids, others }) => {
             login::token_revoke(&client, &ids, others, out).await
+        }
+        Command::Preference(PreferenceCommand::Ls) => preference::ls(&client, cwd, out).await,
+        Command::Preference(PreferenceCommand::Set { key, value, scope }) => {
+            preference::set(&client, cwd, &key, Some(&value), &scope, out).await
+        }
+        Command::Preference(PreferenceCommand::Clear { key, scope }) => {
+            preference::set(&client, cwd, &key, None, &scope, out).await
         }
         Command::Update {
             check,
@@ -3508,9 +3555,9 @@ pub(crate) fn columns<W: Write>(
 mod tests {
     use super::{
         AttachmentCommand, ClaudeCommand, Cli, Command, CommentCommand, Here, HookCommand,
-        JoinArgs, LoopCommand, NodeCommand, PageCommand, PlanCommand, ProjectCommand, QueueCommand,
-        StartArgs, TakeArgs, UserCommand, branch_plan, clear, columns, listed, named_plan,
-        pick_merged, summed_up, unpicked,
+        JoinArgs, LoopCommand, NodeCommand, PageCommand, PlanCommand, PreferenceCommand,
+        ProjectCommand, QueueCommand, StartArgs, TakeArgs, UserCommand, branch_plan, clear,
+        columns, listed, named_plan, pick_merged, summed_up, unpicked,
     };
     use clap::{CommandFactory, Parser};
     use reef_api::{
@@ -3972,6 +4019,54 @@ mod tests {
 
     /// `user log` and `loop log` page as the other logs do, and `--older` and `--all` don't go
     /// together
+    /// A preference is set for everything, or for a project or a plan, named or the checkout's
+    #[test]
+    fn preferences_parse() {
+        // your own, with no place named
+        let own = Cli::try_parse_from(["reef", "preference", "set", "mode", "auto"]).unwrap();
+        match own.command {
+            Command::Preference(PreferenceCommand::Set { key, value, scope }) => {
+                assert_eq!((key.as_str(), value.as_str()), ("mode", "auto"));
+                assert_eq!((scope.project, scope.plan), (None, None));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        // the checkout's plan, by a bare flag, and a project by name
+        let line = ["reef", "preference", "clear", "mode", "--plan"];
+        match Cli::try_parse_from(line).unwrap().command {
+            Command::Preference(PreferenceCommand::Clear { scope, .. }) => {
+                assert_eq!(scope.plan.as_deref(), Some(""));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        let line = [
+            "reef",
+            "preference",
+            "set",
+            "mode",
+            "plan",
+            "--project",
+            "up",
+        ];
+        match Cli::try_parse_from(line).unwrap().command {
+            Command::Preference(PreferenceCommand::Set { scope, .. }) => {
+                assert_eq!(scope.project.as_deref(), Some("up"));
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        // and a project and a plan at once are refused
+        let both = [
+            "reef",
+            "preference",
+            "set",
+            "mode",
+            "auto",
+            "--project",
+            "--plan",
+        ];
+        assert!(Cli::try_parse_from(both).is_err());
+    }
+
     #[test]
     fn act_logs_parse() {
         // every act on a user
@@ -4263,6 +4358,7 @@ mod tests {
             node: Some("reef/central/C70".parse().unwrap()),
             acted: None,
             planned: None,
+            auto: Vec::new(),
             state: reef_api::LoopState::Paused,
             version: 3,
             started_at: 1,

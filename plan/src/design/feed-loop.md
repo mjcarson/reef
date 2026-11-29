@@ -85,6 +85,8 @@ where they are today:
   at low effort skipped plan mode on trivial nodes ([C45](#what-c45-found),
   [C46](#what-c46-and-c47-found)). So reef's hooks put the session in plan mode, and hold the
   node's writes back until its plan goes up for approval. `reef claude install` writes both.
+  A user who prefers auto mode ([C136](../milestones/m8.md)) has each node they take put in auto mode
+  instead, with nothing held back ([A user's preferences](architecture.md#a-users-preferences)).
   - **The mode is set as next_task is called.** A PermissionRequest hook that allows a call may
     set the session's mode, the one hook output that can. So PreToolUse on next_task answers
     `ask` while the call would hand out a node with no plan put up yet, and outside plan mode.

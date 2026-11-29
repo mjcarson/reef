@@ -45,6 +45,10 @@ code { font-size: 0.92em; }
 .reef-app-account-table td.reef-app-account-label { white-space: normal; overflow-wrap: anywhere; }
 .reef-app-account-acts { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .reef-app-account-said { margin: 0.4rem 0 0; font-size: 0.85rem; }
+.reef-app-account-part h3 { font-size: 0.95rem; margin: 1rem 0 0.4rem; }
+.reef-app-account-part select { font: inherit; padding: 0.25rem 0.35rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.reef-app-account-table td.reef-app-pref-about { white-space: normal; }
+.reef-app-add-override { margin: 0.6rem 0 0; }
 @media (max-width: 40rem) { .reef-app-fields { grid-template-columns: minmax(0, 1fr); } }
 .reef-app-projects { list-style: none; padding: 0; margin: 0; display: grid; gap: 1rem; }
 .reef-app-project { border: 1px solid var(--line); border-radius: 8px; padding: 0.9rem 1.1rem; background: var(--panel); }

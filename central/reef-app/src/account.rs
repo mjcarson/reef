@@ -1,15 +1,21 @@
-//! The account page: your password, your tokens, and, for an admin, every user
+//! The account page: your password, your tokens, your preferences, and, for an admin, every user
 //!
 //! The bar's name links here once the server asks callers to sign in. Your own password changes
 //! with your current one, and leaves your tokens signing in. Each token is listed by its id, kind,
-//! label and dates, this browser's marked, and any other is revoked from here. An admin sees every
+//! label and dates, this browser's marked, and any other is revoked from here. Each preference
+//! reef knows is set for everything you work, or overridden for a project or a plan, and each
+//! override is listed with what it is for and cleared from here (C136). An admin sees every
 //! user, sets another's password, which revokes that user's tokens, and removes a user, asked to
 //! confirm first, and never the last admin.
 //!
 //! No password field sits in a `form`, so nothing typed is sent before the page's script runs.
 
 use dioxus::prelude::*;
-use reef_api::{HistoryPage, PasswordChange, TokenInfo, TokenKind, User, UserRemoved};
+use reef_api::preference::{KEYS, key as known_key};
+use reef_api::{
+    HistoryPage, PasswordChange, Preference, Preferences, Scope, SetPreference, TokenInfo,
+    TokenKind, User, UserRemoved,
+};
 
 use crate::app::Route;
 use crate::calls;
@@ -66,6 +72,11 @@ pub fn Account() -> Element {
                         }
                         OwnPassword { name: user.name.clone() }
                         Tokens { tokens: account.tokens.clone(), changed }
+                        YourPreferences {
+                            preferences: account.preferences.clone(),
+                            places: account.places.clone(),
+                            changed,
+                        }
                         if user.admin {
                             Users { users: account.users.clone(), me: user.name.clone(), changed }
                             AdminLog { log: account.log.clone() }
@@ -266,6 +277,285 @@ fn Tokens(tokens: Vec<TokenInfo>, changed: EventHandler) -> Element {
                             }
                         }
                     }
+                }
+            }
+            Said { said: said() }
+        }
+    }
+}
+
+/// Where an override is for, as the page's picker names it: `project:<name>` or
+/// `plan:<project>/<plan>`
+///
+/// # Arguments
+///
+/// * `picked` - The picker's value
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::Scope;
+/// use reef_app::account::picked_scope;
+///
+/// let reef = Scope::Project { project: "reef".to_string() };
+/// assert_eq!(picked_scope("project:reef"), Some(reef));
+/// let central = Scope::plan(&"reef/central".parse().unwrap());
+/// assert_eq!(picked_scope("plan:reef/central"), Some(central));
+/// assert_eq!(picked_scope(""), None);
+/// ```
+pub fn picked_scope(picked: &str) -> Option<Scope> {
+    // a project by its name, or a plan by its full name
+    match picked.split_once(':')? {
+        ("project", project) if !project.is_empty() => Some(Scope::Project {
+            project: project.to_string(),
+        }),
+        ("plan", plan) => plan.parse().ok().map(|plan| Scope::plan(&plan)),
+        _ => None,
+    }
+}
+
+/// What an override is for, as its row names it: a project's every plan, or one plan
+///
+/// # Arguments
+///
+/// * `scope` - Where it was set
+fn scope_shown(scope: &Scope) -> String {
+    match scope {
+        Scope::Project { project } => format!("{project}, every plan"),
+        scope => scope.to_string(),
+    }
+}
+
+/// What setting or clearing a preference came to, as the page says it
+///
+/// # Arguments
+///
+/// * `set` - What was set or cleared
+fn preferred(set: &SetPreference) -> String {
+    // your own, or an override for a project or a plan
+    let place = match &set.scope {
+        Scope::Own => "for everything".to_string(),
+        scope => format!("for {}", scope_shown(scope)),
+    };
+    match &set.value {
+        Some(value) => format!("{} is now {value} {place}, from the next node on.", set.key),
+        None => format!("Cleared {} {place}, from the next node on.", set.key),
+    }
+}
+
+/// Your preferences: each one reef knows, set for everything you work, then each override for
+/// a project or a plan, cleared from here, and a row adding another
+///
+/// # Arguments
+///
+/// * `preferences` - Every preference you set
+/// * `places` - Every project with its plans, which an override can be set for
+/// * `changed` - Called once one is set or cleared, to read the account again
+#[component]
+fn YourPreferences(
+    preferences: Preferences,
+    places: Vec<calls::Places>,
+    changed: EventHandler,
+) -> Element {
+    let mut said = use_signal(|| None::<(bool, String)>);
+    // the override being added: where, which key and which value
+    let mut place = use_signal(String::new);
+    let mut adding = use_signal(|| KEYS[0].key.to_string());
+    let mut value = use_signal(|| KEYS[0].takes[0].to_string());
+    // sends a change, says what came of it, and reads the account again
+    let send = move |set: SetPreference| {
+        spawn(async move {
+            let outcome = match calls::set_preference(set.clone()).await {
+                Ok(_) => (true, preferred(&set)),
+                Err(error) => (false, format!("Setting {} failed: {error}", set.key)),
+            };
+            said.set(Some(outcome));
+            changed.call(());
+        });
+    };
+    // your own, each by its key, and the overrides, each with what it is for
+    let own_values: Vec<(&'static str, Option<String>)> = KEYS
+        .iter()
+        .map(|known| {
+            let own = preferences.find(known.key, &Scope::Own);
+            (known.key, own.map(|set| set.value.clone()))
+        })
+        .collect();
+    let overrides: Vec<Preference> = preferences
+        .set
+        .iter()
+        .filter(|set| set.scope != Scope::Own)
+        .cloned()
+        .collect();
+    // the values the key being added takes
+    let takes: Vec<&'static str> = known_key(&adding())
+        .map(|known| known.takes.to_vec())
+        .unwrap_or_default();
+    rsx! {
+        section { class: "reef-app-account-part reef-app-preferences",
+            h2 { "Your preferences" }
+            p { class: "reef-app-muted",
+                "How reef works for you. Each holds for everything you work, unless an override "
+                "sets it again for a project or a plan, where the most specific wins. A change "
+                "takes effect at the next node, never the one under way."
+            }
+            table { class: "reef-app-account-table",
+                thead {
+                    tr {
+                        th { "Preference" }
+                        th { "Yours" }
+                        th { "What it does" }
+                    }
+                }
+                tbody {
+                    for (known , (key , current)) in KEYS.iter().zip(own_values) {
+                        tr { key: "{key}", "data-key": "{key}",
+                            td { code { "{key}" } }
+                            td {
+                                select {
+                                    "data-act": "prefer",
+                                    "aria-label": "Your {key}",
+                                    onchange: move |event: FormEvent| {
+                                        // the default clears your own
+                                        let picked = event.value();
+                                        send(SetPreference {
+                                            key: key.to_string(),
+                                            value: (!picked.is_empty()).then_some(picked),
+                                            scope: Scope::Own,
+                                        });
+                                    },
+                                    option { value: "", selected: current.is_none(),
+                                        "{known.default}, the default"
+                                    }
+                                    for taken in known.takes.iter() {
+                                        option {
+                                            key: "{taken}",
+                                            value: "{taken}",
+                                            selected: current.as_deref() == Some(*taken),
+                                            "{taken}"
+                                        }
+                                    }
+                                }
+                            }
+                            td { class: "reef-app-muted reef-app-pref-about", "{known.about}" }
+                        }
+                    }
+                }
+            }
+            h3 { "Overrides" }
+            if overrides.is_empty() {
+                p { class: "reef-app-muted reef-app-no-overrides",
+                    "None: your own hold for every project and plan."
+                }
+            } else {
+                table { class: "reef-app-account-table reef-app-overrides",
+                    thead {
+                        tr {
+                            th { "For" }
+                            th { "Preference" }
+                            th { "Value" }
+                            th { "Set" }
+                            th {}
+                        }
+                    }
+                    tbody {
+                        for set in overrides {
+                            tr {
+                                key: "{set.scope}/{set.key}",
+                                "data-override": "{set.scope}",
+                                "data-key": "{set.key}",
+                                td { "{scope_shown(&set.scope)}" }
+                                td { code { "{set.key}" } }
+                                td { class: "reef-app-override-value", "{set.value}" }
+                                td { "{utc_minute(set.set_at)}" }
+                                td {
+                                    button {
+                                        class: "reef-button",
+                                        "data-act": "clear-override",
+                                        onclick: {
+                                            let (key, scope) = (set.key.clone(), set.scope.clone());
+                                            move |_| {
+                                                send(SetPreference {
+                                                    key: key.clone(),
+                                                    value: None,
+                                                    scope: scope.clone(),
+                                                })
+                                            }
+                                        },
+                                        "Clear"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "reef-app-account-acts reef-app-add-override",
+                select {
+                    "data-act": "override-place",
+                    "aria-label": "What the override is for",
+                    onchange: move |event: FormEvent| place.set(event.value()),
+                    option { value: "", selected: place().is_empty(), "Override for…" }
+                    for places in places {
+                        option {
+                            key: "project:{places.project}",
+                            value: "project:{places.project}",
+                            "{places.project}, every plan"
+                        }
+                        for plan in places.plans.iter() {
+                            option {
+                                key: "plan:{places.project}/{plan}",
+                                value: "plan:{places.project}/{plan}",
+                                "{places.project}/{plan}"
+                            }
+                        }
+                    }
+                }
+                select {
+                    "data-act": "override-key",
+                    "aria-label": "The preference",
+                    onchange: move |event: FormEvent| {
+                        // a new key starts at the first value it takes
+                        let picked = event.value();
+                        if let Some(known) = known_key(&picked) {
+                            value.set(known.takes[0].to_string());
+                        }
+                        adding.set(picked);
+                    },
+                    for known in KEYS.iter() {
+                        option { key: "{known.key}", value: "{known.key}", "{known.key}" }
+                    }
+                }
+                select {
+                    "data-act": "override-value",
+                    "aria-label": "Its value there",
+                    onchange: move |event: FormEvent| value.set(event.value()),
+                    for taken in takes {
+                        option {
+                            key: "{taken}",
+                            value: "{taken}",
+                            selected: value() == taken,
+                            "{taken}"
+                        }
+                    }
+                }
+                button {
+                    class: "reef-button",
+                    "data-act": "set-override",
+                    disabled: picked_scope(&place()).is_none(),
+                    onclick: move |_| {
+                        // set where it was picked for, then the picker starts over
+                        let Some(scope) = picked_scope(&place()) else {
+                            return;
+                        };
+                        send(SetPreference {
+                            key: adding(),
+                            value: Some(value()),
+                            scope,
+                        });
+                        place.set(String::new());
+                    },
+                    "Set"
                 }
             }
             Said { said: said() }

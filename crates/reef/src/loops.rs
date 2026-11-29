@@ -775,7 +775,8 @@ pub async fn attach<W: Write>(
         out,
         "\n`{node}` is this session's, a member of the group of the loop in {}, in {} on \
          `{}`. Enter that worktree with EnterWorktree (path: {}), then take the node with \
-         next_task and plan it as the reef skill's loop says. Work it there and nothing else.",
+         next_task and work it as its reply and the reef skill's loop say. Work it there and \
+         nothing else.",
         by.describe(),
         made.path.display(),
         made.branch,
@@ -1128,8 +1129,9 @@ async fn handed(
     Ok(Some(format!(
         "reef's loop in this pane is between nodes: `{done}` is done, and {coming}. When the user \
          says next, or asks for the next node, take it with reef's next_task tool \
-         (`mcp__reef__next_task`, or `reef take` where reef's tools aren't served), then plan \
-         it in plan mode as the reef skill's loop says."
+         (`mcp__reef__next_task`, or `reef take` where reef's tools aren't served), then work \
+         it as its reply and the reef skill's loop say: planned in plan mode, unless the user's \
+         preferences ask for auto mode."
     )))
 }
 
@@ -1151,7 +1153,8 @@ async fn member_started(client: &Client, pane: &Pane) -> anyhow::Result<Option<S
         "This session works `{}`, a member of the group of reef's loop in {}, in a worktree of \
          its own. When the user says next, or asks for its node, take it with reef's next_task \
          tool (`mcp__reef__next_task`, or `reef take` where reef's tools aren't served), then \
-         plan it in plan mode as the reef skill's loop says.",
+         work it as its reply and the reef skill's loop say: planned in plan mode, unless the \
+         user's preferences ask for auto mode.",
         member.node,
         by.pane.describe()
     )))
@@ -1181,6 +1184,7 @@ async fn member_started(client: &Client, pane: &Pane) -> anyhow::Result<Option<S
 ///     node: node.clone(),
 ///     acted: node.clone(),
 ///     planned: None,
+///     auto: Vec::new(),
 ///     state: LoopState::Running,
 ///     version: 5,
 ///     started_at: 1,
@@ -1446,6 +1450,7 @@ mod tests {
             node: Some("reef/central/C39".parse().unwrap()),
             acted: Some("reef/central/C37".parse().unwrap()),
             planned: None,
+            auto: Vec::new(),
             state: LoopState::Paused,
             version: 3,
             started_at: 1,
@@ -1466,6 +1471,7 @@ mod tests {
             node: None,
             acted: None,
             planned: None,
+            auto: Vec::new(),
             state: LoopState::Running,
             ..paused
         };

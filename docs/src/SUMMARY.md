@@ -39,6 +39,7 @@
   - [Setting a repo up for Claude Code](central/projects/claude.md)
 - [Using it](central/using/index.md)
   - [Signing in](central/using/sign-in.md)
+  - [Your preferences](central/using/preferences.md)
   - [Finding work](central/using/finding-work.md)
   - [Changing the plan](central/using/changing.md)
   - [Recording work](central/using/recording.md)

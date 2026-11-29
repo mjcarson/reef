@@ -57,6 +57,7 @@
 //! | `GET` | [`ME`] |
 //! | `GET`, `POST` | [`USERS`] |
 //! | `GET ?older=&limit=` | [`USER_HISTORY`] |
+//! | `GET`, `PUT` | [`PREFERENCES`] |
 //! | `GET ?older=&limit=` | [`LOOP_HISTORY`] |
 //! | `GET` | [`CLIENT`] |
 //! | `GET` | [`CLIENT_BINARY`] |
@@ -291,6 +292,10 @@ pub const USER_HISTORY: &str = "/api/v1/user-history";
 /// One user's password, changed by `PUT`: their own with their current one, or another's by an
 /// admin
 pub const USER_PASSWORD: &str = "/api/v1/users/{name}/password";
+
+/// The caller's own preferences: every one they set, read by `GET`, and one set or cleared by
+/// `PUT`, so nobody reads or sets another user's
+pub const PREFERENCES: &str = "/api/v1/preferences";
 
 /// The build of the `reef` the service hands its users, read by `GET`, which anyone may
 pub const CLIENT: &str = "/api/v1/client";

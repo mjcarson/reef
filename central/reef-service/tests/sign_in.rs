@@ -60,6 +60,7 @@ suite!(
     passwords_are_changed_by_their_user_or_set_by_an_admin,
     an_admin_removes_a_user_and_their_tokens,
     tokens_are_listed_and_revoked_by_their_user,
+    preferences_are_checked_and_kept_per_user,
     a_change_stream_ends_when_its_token_is_revoked,
     the_host_recovers_a_lost_admin,
     the_served_client_is_its_build_its_bytes_and_a_header,

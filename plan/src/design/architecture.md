@@ -477,6 +477,80 @@ With several users, edits, comments and work records said nothing of whose they 
   defaulted, or in the edits' table under a subject of its own, so old rows read back naming
   nobody and the schema's pin is as it was.
 
+## A user's preferences
+
+reef worked every user's nodes the same way, each planned in plan mode ([C134](../milestones/m8.md)), and a
+user who wanted auto mode for everything had no way to say so ([C136](../milestones/m8.md)). Each user now
+keeps preferences, set for everything they work or again for a project or a plan, and read as
+each node starts.
+
+### Design choices
+
+- **Keys reef knows, each with a default.** A preference is a key and a value, and reef knows
+  each key, the values it takes and its default (`reef_api::preference::KEYS`), so a user who
+  sets nothing gets reef as it worked before. An unknown key, or a value its key doesn't take, is
+  refused with what it takes, so a typo never silently does nothing. The first key is `mode`:
+  `plan`, the default, or `auto`.
+- **Kept in the user's own row.** A user's preferences sit in their row's JSON
+  ([Users and tokens](store.md#users-and-tokens)), so they need no table of their own, no schema
+  pin moves, and a removed user's go with them. A row kept before reads as having none. Each is
+  set or cleared under the users' lock, over the version read, and keeps who set it and when.
+- **Your own, overridden for a project or a plan.** The most specific wins: the node's plan's
+  override, else its project's, else the user's own, else the default, and clearing one falls
+  back to the next one out. An override needs its project registered, or its plan listed.
+  Nothing removes a project or a plan yet: [C79](../milestones/m10.md) drops their overrides once it does.
+- **Nobody else's.** `GET` and `PUT /api/v1/preferences` read and set the caller's own, named by
+  their token alone, so one user's preferences never change how reef works for another.
+  `reef preference ls`, `set` and `clear` speak them, a bare `--project` or `--plan` picking
+  the checkout's as other commands do, and so does the account page.
+- **Each change names its author** ([C89](../milestones/m10.md)): it keeps who set it and when, and an entry
+  in the users' log. Setting the value a preference holds, or clearing one never set, writes and
+  logs nothing.
+- **Read at a node's start, by its hold.** The loops' store reads the holder's preferences fresh
+  from their row at each hold, and records on the loop which nodes it holds are worked in auto
+  mode, the members' included, each by its own plan's preference (`Loop::auto`). Every hold sets
+  them afresh, so a change takes effect at the next node, never part way through one, and a
+  node begun in plan mode finishes in it.
+- **Whose preferences: the user who takes the node.** A hold's author is whoever sends it:
+  next_task, `reef take` and the waiter all run as the session's own `reef`. So a loop one user
+  started, worked in another's session, works its nodes the way that session's user prefers, and
+  a group's members take the mode of the session that took the group. A preference a project's
+  or a plan's maintainer sets for everyone working it is left to a node of its own.
+- **The hooks switch to the node's mode.** C134's PreToolUse asks for next_task while it would
+  hand out a node the session isn't in the mode for, and PermissionRequest allows it with a
+  `setMode` naming the node's mode, `plan` or `auto`. A node held already is worked in the mode
+  its hold recorded, and one not held yet in the mode its holder's preferences pick, which the
+  hold then records the same way. A node worked in auto mode holds no write back. A service that
+  can't say leaves the node planned.
+- **What Claude is told follows.** next_task's reply, a round's and a member's say to work the
+  node in auto mode with no plan to approve, and the first step that finishes it is the node's
+  own work rather than an approved plan's. SessionStart's context and `reef join`'s line name no
+  mode, and the skill's loop says to plan unless next_task says auto mode.
+- **A runner starts each session in its node's mode.** With no `--permission-mode`, `reef loop
+  run` starts a session for a node worked in auto mode with `--permission-mode auto`, and any
+  other as Claude Code starts one, which the hooks put in plan mode at next_task: a session
+  started in plan mode would be asked about next_task itself. A run that names a mode starts
+  every session in it, and the hooks still put each in its node's mode.
+
+### What C136 found
+
+- **A hook puts a session in auto mode as it does in plan mode.** PermissionRequest's allow
+  with `setMode: auto` moved a session Claude Code 2.1.332 started in manual mode to auto mode,
+  its status line reading `auto mode on` 3 s after `! reef start`, with nothing typed.
+- **Tried live** against the in-memory twin in plain tmux, with Sonnet 5.5 at low effort, two
+  trivial nodes and auto mode preferred for everything. N1's next_task was asked for, to work it
+  in auto mode, allowed into auto mode, and handed out to be worked with no plan, and N1 was done
+  and committed with no plan mode and nothing to approve. The preference was cleared while N1
+  was under way, and N1 finished in auto mode. N2's next_task was asked for, to plan it: the
+  session went to plan mode with its full reminder, and N2's plan came up for approval.
+- **The runner's read had to move between threads.** The hooks' read of what next_task would
+  take held the checkout's gix repo, which isn't `Sync`, across a call to the service, and the
+  runner's session start, spawned on the runtime, now makes it too. It reads the members'
+  branches from the service first, then the checkout, with nothing awaited between.
+- **No fresh data directory.** No table was added and no row changed shape: a user's
+  preferences and a loop's auto nodes are serde-defaulted JSON in rows kept already, so the
+  schema's pin is as it was.
+
 ## The CLI
 
 The terminal is where Claude and the user already work, and Claude's loop must not wait for the

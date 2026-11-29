@@ -21,7 +21,9 @@ reef user log                      # who added or removed each user, set a passw
 - **The account page** in the app, opened from your name in the bar, does the same for an
   admin: every user, who added them, and whose password you set or whom you remove.
 - **Every act on a user is logged,** for admins alone: adding and removing users, setting a
-  password, revoking a token, and a recovery on the server, which names nobody. `reef user log`
+  password, revoking a token, a user setting or clearing one of their preferences
+  ([Your preferences](../using/preferences.md)), and a recovery on the server, which names
+  nobody. `reef user log`
   prints it, newest first, 200 at a time (`--older`, `--all`), and the account page shows its
   newest 200. Signing in and out isn't logged.
 

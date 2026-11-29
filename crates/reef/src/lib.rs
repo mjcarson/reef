@@ -83,6 +83,8 @@
 //!   server each in a file private to the user, and sent with every request.
 //! - **Signing in** ([`login`]): `reef login`, `logout` and `whoami`, and adding and listing the
 //!   service's users, a password asked for on the terminal with echo off.
+//! - **Preferences** ([`preference`]): `reef preference ls`, `set` and `clear`, your own for
+//!   everything, or an override for a project or a plan.
 //! - **This build** ([`update`]): the commit a release's `reef` was stamped with and that
 //!   commit's time, which `reef version` prints.
 //!
@@ -112,6 +114,7 @@ pub mod node;
 pub mod open;
 pub mod outline;
 pub mod page;
+pub mod preference;
 pub mod queue;
 pub mod run;
 pub mod skill;

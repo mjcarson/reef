@@ -9,7 +9,8 @@
 //!   `reef`, and `.claude/settings.json` runs `reef hook …` on SessionStart, Stop, SessionEnd,
 //!   PostToolUse after reef's status tool, WorktreeCreate, WorktreeRemove, PreToolUse before a
 //!   write, ExitPlanMode or one of reef's tools, and PermissionRequest for next_task, the last two
-//!   so every node the loop takes is planned in plan mode (C134). Those two end `|| true`, since
+//!   so every node the loop takes is planned in plan mode (C134), or worked in auto mode where
+//!   its user prefers it (C136). Those two end `|| true`, since
 //!   Claude Code takes either exiting 2, as a `reef` too old to know them does, as a refusal. A
 //!   group's member is checked out from HEAD, so these reach its session once they are
 //!   committed, as the skill does.

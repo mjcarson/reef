@@ -38,6 +38,7 @@ fn feeding() -> Loop {
         session: Some("s1".to_string()),
         acted: None,
         planned: None,
+        auto: Vec::new(),
         node: Some("reef/central/C84".parse().expect("a node's name")),
         state: LoopState::Running,
         version: 1,

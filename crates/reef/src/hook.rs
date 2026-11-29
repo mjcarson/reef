@@ -6,7 +6,7 @@
 //! reef hook post-rewrite <KIND>  # git: draft it once a rebase ends; an amend is post-commit's
 //! reef hook post-tool-use        # Claude Code, after reef's status tool: draft a node marked done
 //! reef hook pre-tool-use         # Claude Code, before a tool: hold a node's writes until it is planned
-//! reef hook permission-request   # Claude Code, asked for next_task: allow it, in plan mode
+//! reef hook permission-request   # Claude Code, asked for next_task: allow it, in the node's mode
 //! reef hook stop [--pane KEY]    # Claude Code: seal the node done here, and end the loop's node
 //! reef hook clear ...            # Stop's, in the background: clear the session, ask for the next
 //! reef hook worktree-create      # Claude Code, for `claude -w <id>`: the node's worktree, started
@@ -24,14 +24,16 @@
 //! - **So does marking a node done.** Claude marks a node done before it commits, so PostToolUse
 //!   on reef's status tool drafts the node it marked done, uncommitted work and all, when the
 //!   worktree is on it.
-//! - **Every node is planned in plan mode** (C134). PreToolUse on next_task asks for it while it
-//!   would hand out a node whose plan wasn't put up for approval yet, and PermissionRequest
-//!   allows it with a `setMode` update, so the session is in plan mode once the node is taken,
-//!   whatever Claude chooses ([`task::to_plan`]). ExitPlanMode in plan mode marks the plan on the
-//!   loop ([`task::mark_planned`]), and until then PreToolUse refuses the node's writes outside
-//!   plan mode ([`task::unplanned`]): Bash, file edits, and reef's tools that write. A session
-//!   whose mode Claude Code doesn't name, a service that doesn't answer, or one that keeps no
-//!   plan marks holds nothing back.
+//! - **Every node is planned in plan mode** (C134), **unless its user prefers auto mode**
+//!   (C136). PreToolUse on next_task asks for it while it would hand out a node the session
+//!   isn't in the mode for: a node to plan whose plan wasn't put up for approval yet, outside
+//!   plan mode, or a node worked in auto mode, outside auto mode. PermissionRequest allows it
+//!   with a `setMode` update, so the session is in the node's mode once it is taken, whatever
+//!   Claude chooses ([`task::to_work`]). ExitPlanMode in plan mode marks the plan on the loop
+//!   ([`task::mark_planned`]), and until then PreToolUse refuses a planned node's writes outside
+//!   plan mode ([`task::unplanned`]): Bash, file edits, and reef's tools that write. A node
+//!   worked in auto mode has no plan to wait for. A session whose mode Claude Code doesn't name,
+//!   a service that doesn't answer, or one that keeps no plan marks holds nothing back.
 //! - **Stop seals.** Only Stop sees everything after the mark, such as the plan's export and its
 //!   commit, so once the node the worktree is on is done, Stop seals its draft, or takes its
 //!   first revision if it has none. A round of fixes after that leaves a draft of its own, which
@@ -63,7 +65,7 @@
 //! - **Each line it prints starts `reef:`**, since git shows it among a commit's own output.
 
 use reef_api::loops::member_of;
-use reef_api::{Pane, RecordDecisions, Via, WorkRecord};
+use reef_api::{Pane, RecordDecisions, Via, WorkMode, WorkRecord};
 use reef_model::{NodeName, Status};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -193,32 +195,43 @@ fn held_back(node: &NodeName) -> serde_json::Value {
 }
 
 /// What PreToolUse prints to have next_task asked for, so PermissionRequest can allow it in
-/// plan mode
+/// the mode the node is worked in
 ///
 /// # Arguments
 ///
 /// * `node` - The node next_task would hand out
-fn asked_for(node: &NodeName) -> serde_json::Value {
+/// * `mode` - The mode it is worked in
+fn asked_for(node: &NodeName, mode: WorkMode) -> serde_json::Value {
+    // planned in plan mode, or worked in auto mode as the user prefers
+    let reason = match mode {
+        WorkMode::Plan => format!("reef puts this session in plan mode to plan `{node}`"),
+        WorkMode::Auto => {
+            format!("reef puts this session in auto mode to work `{node}`, as your preferences ask")
+        }
+    };
     serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "ask",
-            "permissionDecisionReason": format!(
-                "reef puts this session in plan mode to plan `{node}`"
-            ),
+            "permissionDecisionReason": reason,
         }
     })
 }
 
-/// What PermissionRequest prints to allow next_task and put the session in plan mode
-fn allowed_planning() -> serde_json::Value {
+/// What PermissionRequest prints to allow next_task and put the session in the mode its node
+/// is worked in
+///
+/// # Arguments
+///
+/// * `mode` - The mode, plan mode or auto mode
+fn allowed_working(mode: WorkMode) -> serde_json::Value {
     serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "PermissionRequest",
             "decision": {
                 "behavior": "allow",
                 "updatedPermissions": [
-                    { "type": "setMode", "mode": "plan", "destination": "session" }
+                    { "type": "setMode", "mode": mode.claude(), "destination": "session" }
                 ],
             },
         }
@@ -259,10 +272,13 @@ pub async fn pre_tool_use<W: Write>(
         Asked::Plan if planning => {
             task::mark_planned(client, pane).await?;
         }
-        // next_task is asked for while it would hand out a node to plan outside plan mode
-        Asked::Take if known && !planning => {
-            if let Some(node) = lenient(task::to_plan(client, dir, pane).await) {
-                writeln!(out, "{}", asked_for(&node))?;
+        // next_task is asked for while it would hand out a node the session isn't in the mode
+        // for: one to plan outside plan mode, or one worked in auto mode outside auto mode
+        Asked::Take if known => {
+            if let Some((node, mode)) = lenient(task::to_work(client, dir, pane).await)
+                && asked_now.permission_mode.as_deref() != Some(mode.claude())
+            {
+                writeln!(out, "{}", asked_for(&node, mode))?;
             }
         }
         // and a write waits for the plan of the node the session works
@@ -277,8 +293,9 @@ pub async fn pre_tool_use<W: Write>(
     Ok(())
 }
 
-/// Claude Code's PermissionRequest: allows next_task, putting the session in plan mode, while it
-/// would hand out a node to plan; anything else is left to the dialog
+/// Claude Code's PermissionRequest: allows next_task, putting the session in plan mode or auto
+/// mode, while it would hand out a node to plan or one worked in auto mode; anything else is left
+/// to the dialog
 ///
 /// # Arguments
 ///
@@ -304,21 +321,21 @@ pub async fn permission_request<W: Write>(
     if asked(&asked_now.tool_name) != Asked::Take {
         return Ok(());
     }
-    // allowed, in plan mode, only while it would hand out a node to plan
+    // allowed, in the node's mode, only while it would hand out a node to put a mode on
     let dir = asked_now.cwd.as_deref().unwrap_or(cwd);
-    if lenient(task::to_plan(client, dir, pane).await).is_some() {
-        writeln!(out, "{}", allowed_planning())?;
+    if let Some((_, mode)) = lenient(task::to_work(client, dir, pane).await) {
+        writeln!(out, "{}", allowed_working(mode))?;
     }
     Ok(())
 }
 
-/// A node to plan, or none where the service couldn't say, which holds nothing back: said on
-/// standard error, which Claude Code keeps in the session's transcript
+/// What asking the service found, or none where it couldn't say, which holds nothing back: said
+/// on standard error, which Claude Code keeps in the session's transcript
 ///
 /// # Arguments
 ///
 /// * `found` - What asking the service came to
-fn lenient(found: anyhow::Result<Option<NodeName>>) -> Option<NodeName> {
+fn lenient<T>(found: anyhow::Result<Option<T>>) -> Option<T> {
     match found {
         Ok(node) => node,
         Err(error) => {

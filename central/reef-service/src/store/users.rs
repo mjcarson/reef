@@ -16,10 +16,14 @@
 //!   since a token issued before its user was added was another user's.
 //! - **A password rewritten over the version read,** so a change checked against the current
 //!   password can't write over another made since.
+//! - **Preferences kept in the user's own record** (C136), so they need no table of their own,
+//!   go with the user when they are removed, and are read fresh from the row at every hold. One
+//!   is set or cleared under the users' lock, over the version read, and every other rewrite of
+//!   the row keeps them.
 //! - **Every row checked against its full key on read**, so a hash collision is caught rather
 //!   than served as another user's or another token's.
 
-use reef_api::{Author, TokenKind, User};
+use reef_api::{Author, Preference, Preferences, SetPreference, TokenKind, User};
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 
@@ -35,6 +39,8 @@ pub struct StoredUser {
     pub user: User,
     /// The user's password as an argon2id PHC string
     pub password: String,
+    /// Every preference the user set
+    pub preferences: Preferences,
     /// The row's version, which a later write names
     pub version: u64,
 }
@@ -104,6 +110,9 @@ struct KeptUser {
     /// Who added them, nobody known for one added before reef kept it
     #[serde(default, skip_serializing_if = "Author::is_unknown")]
     added_by: Author,
+    /// Every preference they set, none for one kept before preferences
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    preferences: Vec<Preference>,
 }
 
 /// A token's record, as its row keeps it
@@ -147,6 +156,9 @@ fn read_user(row: UserRow) -> anyhow::Result<StoredUser> {
             added_by: kept.added_by,
         },
         password: kept.password,
+        preferences: Preferences {
+            set: kept.preferences,
+        },
         version: row.version,
     })
 }
@@ -263,6 +275,7 @@ impl<B: Backend> Store<B> {
             admin,
             created_at: user.created_at,
             added_by: added_by.clone(),
+            preferences: Vec::new(),
         };
         let row = user_row(name, &kept, 1)?;
         // where no user of the name is, so a user is never written over
@@ -339,12 +352,13 @@ impl<B: Backend> Store<B> {
     ) -> anyhow::Result<bool> {
         // under the lock, so a removal reads the user as written
         let _held = self.user_lock.lock().await;
-        // who added them stays as it was, whoever sets the password
+        // who added them, and what they prefer, stay as they were, whoever sets the password
         let kept = KeptUser {
             password: password.to_string(),
             admin,
             created_at: stored.user.created_at,
             added_by: stored.user.added_by.clone(),
+            preferences: stored.preferences.set.clone(),
         };
         let row = user_row(&stored.user.name, &kept, stored.version + 1)?;
         // only over the version read, so a change since is never written over
@@ -355,6 +369,69 @@ impl<B: Backend> Store<B> {
         {
             Written::Applied => Ok(true),
             Written::Refused(_) => Ok(false),
+        }
+    }
+
+    /// A user's preferences, read fresh from their row: none for a name no user has, so
+    /// everything reads as its default
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The user's name
+    #[instrument(name = "Store::preferences", skip_all, err(Debug))]
+    pub async fn preferences(&self, name: &str) -> anyhow::Result<Preferences> {
+        // the user's own row, never the minute-long cache of who a token signs in
+        let stored = self.user(name).await?;
+        Ok(stored.map(|stored| stored.preferences).unwrap_or_default())
+    }
+
+    /// Sets one of a user's preferences, or clears it, under the users' lock and over the
+    /// version read, returning their preferences as they now stand and whether anything changed,
+    /// or `None` for a name no user has
+    ///
+    /// The caller has checked the key, its value, and the project or plan it is set for.
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The user's name
+    /// * `set` - What to set or clear
+    /// * `author` - Who sets it
+    #[instrument(name = "Store::set_preference", skip_all, err(Debug))]
+    pub async fn set_preference(
+        &self,
+        name: &str,
+        set: &SetPreference,
+        author: &Author,
+    ) -> anyhow::Result<Option<(Preferences, bool)>> {
+        // under the lock, so no other rewrite of the row comes between the read and the write
+        let _held = self.user_lock.lock().await;
+        let Some(stored) = self.user(name).await? else {
+            return Ok(None);
+        };
+        // a preference set to what it holds, or one cleared that was never set, writes nothing
+        let mut preferences = stored.preferences.clone();
+        if !preferences.apply(set, now_ms(), author) {
+            return Ok(Some((preferences, false)));
+        }
+        // everything else of the row stays as it was
+        let kept = KeptUser {
+            password: stored.password.clone(),
+            admin: stored.user.admin,
+            created_at: stored.user.created_at,
+            added_by: stored.user.added_by.clone(),
+            preferences: preferences.set.clone(),
+        };
+        let row = user_row(name, &kept, stored.version + 1)?;
+        match self
+            .backend
+            .write_user(row, Expect::Version(stored.version))
+            .await?
+        {
+            Written::Applied => Ok(Some((preferences, true))),
+            // a user is rewritten only under the lock, so this is no race but a removal's
+            Written::Refused(refusal) => {
+                anyhow::bail!("`{}` wasn't set for user `{name}`: {refusal:?}", set.key)
+            }
         }
     }
 

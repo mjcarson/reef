@@ -309,7 +309,7 @@ fn token_info(stored: StoredToken, sent: Option<&str>) -> TokenInfo {
 ///
 /// * `asker` - Who asks
 /// * `doing` - What they ask to do, for the refusal
-fn signed_in_user<'a>(asker: Asker<'a>, doing: &str) -> anyhow::Result<&'a User> {
+pub(super) fn signed_in_user<'a>(asker: Asker<'a>, doing: &str) -> anyhow::Result<&'a User> {
     asker
         .user
         .ok_or_else(|| NotSignedIn(format!("sign in to reef to {doing}")).into())

@@ -14,6 +14,11 @@
 //!   them through. Every hold empties the marks, a round's included, and a member let go of
 //!   loses its own. A node it doesn't hold is [`LoopEdited::NotHeld`], and a mark kept already
 //!   changes nothing.
+//! - **A node is worked in the mode its holder prefers** (C136). A hold reads the preferences of
+//!   the user who sends it, and records each node it takes that their preferences say to work
+//!   in auto mode for its plan, the members' included, so none of those waits for a plan. A hold
+//!   records them afresh, so a preference changed while a node is worked takes effect at the
+//!   next one, and a member let go of loses its own.
 //! - **A session takes its pane's loop over.** A clear starts a new session in the same pane,
 //!   and handing it the loop keeps everything else the loop holds ([`Loop::handed_to`]).
 //! - **A group is held as one.** A hold names the loop's own node and the group's members, no
@@ -39,7 +44,7 @@
 //!   resume and clear sends.
 
 use reef_api::loops::{holder, member_of};
-use reef_api::{Author, Loop, LoopAct, LoopEdit, LoopEdited, LoopState, Member, Pane};
+use reef_api::{Author, Loop, LoopAct, LoopEdit, LoopEdited, LoopState, Member, Pane, WorkMode};
 use reef_model::NodeName;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
@@ -69,6 +74,9 @@ struct Kept {
     /// they were marked
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     planned: Vec<NodeName>,
+    /// The nodes of its group worked in auto mode, none in a row kept before preferences
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    auto: Vec<NodeName>,
     /// Whether it takes the next node once this one is done
     state: LoopState,
     /// When it was started, in milliseconds since the epoch
@@ -236,6 +244,7 @@ impl<B: Backend> Store<B> {
                     node: None,
                     acted: None,
                     planned: Some(Vec::new()),
+                    auto: Vec::new(),
                     state: LoopState::Running,
                     version: 1,
                     started_at: now_ms(),
@@ -340,6 +349,30 @@ impl<B: Backend> Store<B> {
         Ok(LoopEdited::Joined { r#loop: joined })
     }
 
+    /// The nodes a hold takes that are worked in auto mode, as the preferences of the user who
+    /// holds them say for each node's own plan, read fresh from their row
+    ///
+    /// # Arguments
+    ///
+    /// * `author` - Who holds them, whose preferences pick the mode
+    /// * `held` - The nodes held, the loop's own and each member's
+    async fn worked_in_auto<'a, I: Iterator<Item = &'a NodeName>>(
+        &self,
+        author: &Author,
+        held: I,
+    ) -> anyhow::Result<Vec<NodeName>> {
+        // nobody signed in has no preferences, so each node is planned in plan mode
+        let Some(user) = author.user.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let preferences = self.preferences(user).await?;
+        // each node by its own plan's mode
+        Ok(held
+            .filter(|node| preferences.mode(&node.plan) == WorkMode::Auto)
+            .cloned()
+            .collect())
+    }
+
     /// Changes a pane's loop that is there by any edit but a start
     ///
     /// # Arguments
@@ -402,9 +435,17 @@ impl<B: Backend> Store<B> {
                     .planned
                     .clone()
                     .map(|planned| planned.into_iter().filter(|kept| *kept != node).collect());
+                // and the mode it was held in
+                let auto = current
+                    .auto
+                    .iter()
+                    .filter(|kept| **kept != node)
+                    .cloned()
+                    .collect();
                 Loop {
                     members,
                     planned,
+                    auto,
                     ..current
                 }
             }
@@ -450,6 +491,10 @@ impl<B: Backend> Store<B> {
                         });
                     }
                 }
+                // each node worked in the mode its holder prefers for its plan, read as it is held
+                let auto = self
+                    .worked_in_auto(author, std::iter::once(&node).chain(&members))
+                    .await?;
                 // the new group's members, none joined yet, in place of the last group's
                 let members = members
                     .into_iter()
@@ -464,14 +509,16 @@ impl<B: Backend> Store<B> {
                     members,
                     acted,
                     planned: Some(Vec::new()),
+                    auto,
                     ..current
                 }
             }
-            // or it lets go of everything it holds, and every mark with it
+            // or it lets go of everything it holds, and every mark and mode with it
             LoopEdit::Hold { node: None, .. } => Loop {
                 node: None,
                 members: Vec::new(),
                 planned: Some(Vec::new()),
+                auto: Vec::new(),
                 ..current
             },
             // a node's end it acted on already is never acted on again, judged under the lock
@@ -548,6 +595,7 @@ fn loop_row(kept: &Loop) -> anyhow::Result<LoopRow> {
         node: kept.node.clone(),
         acted: kept.acted.clone(),
         planned: kept.planned.clone().unwrap_or_default(),
+        auto: kept.auto.clone(),
         state: kept.state,
         started_at: kept.started_at,
         width: kept.width,
@@ -593,6 +641,7 @@ fn read_loop(row: LoopRow) -> anyhow::Result<Loop> {
         node: kept.node,
         acted: kept.acted,
         planned: Some(kept.planned),
+        auto: kept.auto,
         state: kept.state,
         version: row.version,
         started_at: kept.started_at,
@@ -734,6 +783,7 @@ mod tests {
             node: Some("reef/central/C39".parse()?),
             acted: Some("reef/central/C37".parse()?),
             planned: Some(Vec::new()),
+            auto: vec!["reef/central/C40".parse()?],
             state: LoopState::Paused,
             version: 4,
             started_at: 9,
@@ -786,6 +836,7 @@ mod tests {
             node: None,
             acted: None,
             planned: Vec::new(),
+            auto: Vec::new(),
             state: LoopState::Running,
             started_at: 1,
             width: 1,

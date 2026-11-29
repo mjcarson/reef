@@ -48,6 +48,10 @@ tools and skill:
   up for approval, a write for the node outside plan mode is refused, Bash and edits included,
   and Claude is told to plan first. An approval that clears the context goes on to the work
   without planning again. A round of a done node's comments is planned the same way.
+- **Unless you prefer auto mode.** `reef preference set mode auto`, for everything or for a
+  project or a plan ([Your preferences](preferences.md)), has each node you take worked in auto
+  mode instead: the hooks put the session in auto mode as next_task hands it out, next_task asks
+  for no plan, and nothing waits for one. A change takes effect at the next node.
 - **`! reef take <node>` works one node next.** In a pane with no loop it starts one holding that
   node alone, which stops once the node is done; `! reef start` then goes on to the queue.
   Between nodes it takes the node at once, and mid-node it puts the node at the top of the
@@ -70,7 +74,8 @@ tools and skill:
 
   Each node gets a fresh `claude -p` session in your checkout. The server only relays: it holds
   the transcript and the prompts waiting on you, and the app's sessions panel answers them.
-  Ctrl-C ends it and lets go of its node.
+  Ctrl-C ends it and lets go of its node. With no `--permission-mode`, a session for a node you
+  prefer worked in auto mode starts in auto mode, and any other as Claude Code starts one.
 - **The session you are in, shown in the app:** `! reef start` attaches it, or type
   `! reef attach` in it to show it without a loop. Nothing new is spawned and nothing changes in
   the terminal. The command attaches the session to central reef and returns at once, and a

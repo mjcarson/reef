@@ -10,7 +10,8 @@ its first user added there (127.0.0.1:12191, its data under the same directory's
 that serves other hosts beside it (127.0.0.1:12192 and 12193, under `origin`), with a page of
 another origin served from 127.0.0.1:12194, then C85's eight tabs, on a third (127.0.0.1:12197 and
 12198, under `tabs`), then C77's account page, on a fourth (127.0.0.1:12196, under `account`),
-then C50's authors (127.0.0.1:12199, under `authors`) and C89's (127.0.0.1:12189, under `acts`).
+then C50's authors (127.0.0.1:12199, under `authors`), C89's (127.0.0.1:12189, under `acts`) and
+C136's preferences (127.0.0.1:12195, under `preferences`).
 
 It runs everything itself: it builds the CLI, writes a config of its own (the app on
 127.0.0.1:12190, shoal's data under central/target/tmp/reef-app-check), registers a scratch repo,
@@ -91,6 +92,9 @@ ACTS_WORK = WORK / "acts"
 ACTS_URL = "https://127.0.0.1:12189"
 AUTHOR_WORK = WORK / "authors"
 AUTHOR_URL = "https://127.0.0.1:12199"
+# C136's server, where a user sets their preferences and overrides them for a project and a plan
+PREFS_WORK = WORK / "preferences"
+PREFS_URL = "https://127.0.0.1:12195"
 
 
 # the check's own calls take each server's certificate unchecked, as its browser contexts do: the
@@ -1836,6 +1840,9 @@ def c45_a_loop_started_from_the_app_streams_its_transcript(page):
     reef("plan", "new", "runs")
     put("runs", node_yaml("R1", "R1 The first run"))
     put("runs", node_yaml("R2", "R2 The second run"))
+    # a loop takes only the queue (C135)
+    reef("queue", "add", "check/runs/R1")
+    reef("queue", "add", "check/runs/R2")
     process = runner("runs", "permission")
     try:
         open_sessions(page, "runs")
@@ -1888,6 +1895,9 @@ def c46_a_question_is_answered_in_the_app(page):
     reef("plan", "new", "asks")
     put("asks", node_yaml("Q1", "Q1 The first question"))
     put("asks", node_yaml("Q2", "Q2 The second question"))
+    # a loop takes only the queue (C135)
+    reef("queue", "add", "check/asks/Q1")
+    reef("queue", "add", "check/asks/Q2")
     process = runner("asks", "question")
     try:
         open_sessions(page, "asks")
@@ -1927,6 +1937,8 @@ def c47_a_rejected_plan_comes_back_revised(page):
     revised from it, and an approval carries the session on to the node's end."""
     reef("plan", "new", "plans")
     put("plans", node_yaml("P1", "P1 The planned one"))
+    # a loop takes only the queue (C135)
+    reef("queue", "add", "check/plans/P1")
     process = runner("plans", "plan")
     try:
         open_sessions(page, "plans")
@@ -1979,6 +1991,8 @@ def c84_an_attached_session_streams_its_transcript(page):
     reply box, since its terminal answers it; once detached it shows ended."""
     reef("plan", "new", "terminal")
     put("terminal", node_yaml("T1", "T1 Worked in a terminal"))
+    # a loop takes only the queue (C135)
+    reef("queue", "add", "check/terminal/T1")
     pane = "claude:4242"
     # the terminal's loop, holding T1, as `! reef loop start` and next_task leave it
     reef("loop", "start", "--pane", pane, "--plan", "terminal", "--no-open")
@@ -2146,7 +2160,9 @@ def c121_the_front_page_follows_one_stream(page):
         reef("status", "E1", "done", "--plan", "explore")
         waits["done"] = shows(tab, f"{row} .reef-app-done-today", "1 done in the last 24 hours")
         seen["done"] = explorer_row(tab, "explore")
-        # a terminal's loop holding E2, and its session attached: sessions, naming whose and on what
+        # a terminal's loop holding E2, and its session attached: sessions, naming whose and on what;
+        # a loop takes only the queue (C135)
+        reef("queue", "add", "check/explore/E2")
         reef("loop", "start", "--pane", pane, "--plan", "explore", "--no-open")
         reef("loop", "take", "--pane", pane)
         attach = {"id": session, "pane": {"kind": "claude", "pid": 4343}, "project": "check", "plan": "explore",
@@ -4009,6 +4025,8 @@ def c85_many_tabs_over_tls_each_read_a_session(browser):
         node = TABS_WORK / "t1.yaml"
         node.write_text(node_yaml("T1", "T1 The greeting"))
         tabs_reef("node", "put", node, "--plan", "tabs")
+        # a loop takes only the queue (C135)
+        tabs_reef("queue", "add", "check/tabs/T1")
         process = runner("tabs", "question", TABS_WORK / "reef.toml", repo, TABS_WORK / "credentials.toml")
         plan = TABS_TLS + "/plans/check/tabs"
         card = ".reef-app-question[data-prompt=ask-T1]"
@@ -4191,6 +4209,106 @@ def c77_the_account_page_manages_passwords_and_tokens(browser):
               {"landed": landed, "tokens": rows, "revoked": revoked_said, "terminal after": terminal_after.strip(),
                "old login": old_login.strip(), "new login": new_login.strip(), "set": set_said,
                "bob after": bob_after.strip(), "users": users.strip(), "own row": own_row, "waited": waited})
+    finally:
+        stop(server)
+
+
+def prefs_reef(*args, check_ok=True):
+    """Runs the reef CLI against C136's server as ada, from its repo's checkout."""
+    line = [REEF / "target/debug/reef", "--conf", PREFS_WORK / "reef.toml",
+            "--credentials", PREFS_WORK / "ada.toml", *args]
+    done = subprocess.run(line, cwd=PREFS_WORK / "repo", capture_output=True, text=True)
+    if check_ok and done.returncode != 0:
+        raise RuntimeError(f"{' '.join(map(str, line))} failed: {done.stderr}")
+    return done.stdout + done.stderr
+
+
+def said_includes(page, text):
+    """Waits until one of the account page's status lines says a text."""
+    page.wait_for_function(
+        "text => [...document.querySelectorAll('.reef-app-account-said')].some(p => p.textContent.includes(text))",
+        arg=text, timeout=10000)
+
+
+def c136_the_account_page_sets_preferences(browser):
+    """C136: the account page shows the signed-in user's preferences and saves a change to them, and shows each
+    override with the project or plan it is for, setting and clearing them, as `reef preference ls` reads them."""
+    # a server of its own, with ada, an admin, logged in at a terminal, and a project of two plans
+    if PREFS_WORK.exists():
+        shutil.rmtree(PREFS_WORK)
+    repo = PREFS_WORK / "repo"
+    repo.mkdir(parents=True)
+    run("git", "-C", repo, "-c", "init.defaultBranch=main", "init", "-q")
+    (repo / "README.md").write_text("# prefs\n")
+    run("git", "-C", repo, "add", "README.md")
+    run("git", "-C", repo, "-c", "user.name=check", "-c", "user.email=check@example.com", "commit", "-qm", "base")
+    (PREFS_WORK / "reef.toml").write_text(
+        f'{api_section(PREFS_URL, PREFS_WORK)}'
+        f'[shoal]\ndata = "{PREFS_WORK / "shoal"}"\ncores = 1\n'
+    )
+    server = start(PREFS_WORK / "reef.toml", PREFS_URL, PREFS_WORK / "server.log")
+    try:
+        password = PREFS_WORK / "password"
+        password.write_text(PASSWORD + "\n")
+        prefs_reef("user", "add", "ada", "--password-file", password)
+        prefs_reef("login", "--user", "ada", "--password-file", password)
+        prefs_reef("project", "add", "prefs")
+        prefs_reef("plan", "new", "main")
+        prefs_reef("plan", "new", "docs")
+        before = prefs_reef("preference", "ls")
+        # ada signs in in a browser, and comes to her account page, where every key reads its default
+        context = browser.new_context(viewport={"width": 1200, "height": 1000}, ignore_https_errors=True)
+        page = context.new_page()
+        page.on("pageerror", lambda e: logs.append(f"pageerror: {e}"))
+        page.goto(PREFS_URL + "/account")
+        page.fill("#name", "ada")
+        page.fill("#password", PASSWORD)
+        page.click("button[type=submit]")
+        page.wait_for_selector(".reef-app-preferences table", timeout=20000)
+        own = '.reef-app-preferences tr[data-key="mode"] select[data-act=prefer]'
+        shown_default = page.eval_on_selector(own, "s => s.options[s.selectedIndex].textContent")
+        no_overrides = page.query_selector(".reef-app-no-overrides") is not None
+        # she prefers auto mode for everything: once the page's script runs, picking it saves it
+        for _ in range(40):
+            page.select_option(own, "auto")
+            time.sleep(0.25)
+            if any("is now auto for everything" in text
+                   for text in page.eval_on_selector_all(".reef-app-account-said", "ps => ps.map(p => p.textContent)")):
+                break
+        said_includes(page, "mode is now auto for everything")
+        page.wait_for_selector(".reef-app-preferences table", timeout=10000)
+        picked = page.eval_on_selector(own, "s => s.value")
+        own_ls = prefs_reef("preference", "ls")
+        # then plan mode again for the project, and auto mode again for its docs plan
+        page.select_option("select[data-act=override-place]", "project:prefs")
+        page.select_option("select[data-act=override-value]", "plan")
+        page.click("button[data-act=set-override]")
+        page.wait_for_selector('tr[data-override="prefs"]', timeout=10000)
+        page.select_option("select[data-act=override-place]", "plan:prefs/docs")
+        page.select_option("select[data-act=override-value]", "auto")
+        page.click("button[data-act=set-override]")
+        page.wait_for_selector('tr[data-override="prefs/docs"]', timeout=10000)
+        rows = page.eval_on_selector_all(".reef-app-overrides tbody tr",
+                                         "rows => rows.map(r => [...r.cells].slice(0, 3).map(c => c.textContent))")
+        overrides_ls = prefs_reef("preference", "ls")
+        page.screenshot(path=str(SHOTS / "reef-app-preferences.png"))
+        # the project's cleared from its row, leaving the plan's
+        page.click('tr[data-override="prefs"] button[data-act=clear-override]')
+        page.wait_for_selector('tr[data-override="prefs"]', state="detached", timeout=10000)
+        said_includes(page, "Cleared mode for prefs, every plan")
+        left = page.eval_on_selector_all(".reef-app-overrides tbody tr", "rows => rows.map(r => r.dataset.override)")
+        cleared_ls = prefs_reef("preference", "ls")
+        context.close()
+        set_lines = lambda listed: [line.split()[0] for line in listed.split("set:\n", 1)[-1].splitlines()]
+        check("C136 the account page sets your preferences, and overrides them for a project and a plan",
+              "you set none" in before and "plan, the default" in shown_default and no_overrides
+              and picked == "auto" and "mode  auto  (yours)" in own_ls
+              and rows == [["prefs, every plan", "mode", "plan"], ["prefs/docs", "mode", "auto"]]
+              and set_lines(overrides_ls) == ["everything", "prefs", "prefs/docs"]
+              and left == ["prefs/docs"] and set_lines(cleared_ls) == ["everything", "prefs/docs"],
+              {"before": before.strip(), "default shown": shown_default, "no overrides": no_overrides,
+               "picked": picked, "own": own_ls.strip(), "rows": rows, "overrides": overrides_ls.strip(),
+               "left": left, "cleared": cleared_ls.strip()})
     finally:
         stop(server)
 
@@ -4499,6 +4617,8 @@ def main():
                 c50_the_app_says_who_did_what(browser)
             if not ONLY or any("c89_every_act_names_its_author".startswith(name) for name in ONLY):
                 c89_every_act_names_its_author(browser)
+            if not ONLY or any("c136_the_account_page_sets_preferences".startswith(name) for name in ONLY):
+                c136_the_account_page_sets_preferences(browser)
             browser.close()
     finally:
         stop(server)

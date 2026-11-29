@@ -470,7 +470,9 @@ impl Tools {
                        another loop holds. \
                        It records the node's start in this checkout, marks it in progress, and \
                        returns it whole (why, what, acceptance, docs, needs and body), with the \
-                       queue's entries it passed over and why. Called again before the node is \
+                       queue's entries it passed over and why. It says whether to plan the node \
+                       in plan mode or, where the user's preferences ask, work it in auto mode \
+                       with no plan to approve. Called again before the node is \
                        done, it returns the same node. With nothing to take, it says what \
                        everything waits on. A pane with no loop is refused: the user starts one \
                        with `! reef start`. A loop started wider than one node takes a \
@@ -773,6 +775,7 @@ mod tests {
             node: None,
             acted: None,
             planned: None,
+            auto: Vec::new(),
             state: LoopState::Running,
             version: 1,
             started_at: 1,

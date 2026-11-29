@@ -741,3 +741,127 @@ pub async fn a_loop_marks_the_plans_put_up_for_approval<B: Reopen>(
     assert_eq!(let_go.planned, Some(Vec::new()));
     Ok(())
 }
+
+/// A hold records each node it takes in the mode its holder prefers for the node's own plan: a
+/// plan's override over its project's, over the holder's own, over the default; a change made
+/// while a node is worked leaves that node's mode be until the next hold, clearing an override
+/// falls back to the next one out, one user's preferences never touch another's holds, a member
+/// let go of loses its mode, and the modes read back once the store is reopened
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_hold_works_each_node_in_its_holders_mode<B: Reopen>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use super::user_cases::{author_of, mode_set};
+    use reef_api::{Scope, WorkMode};
+    // ada and bob, neither preferring anything yet
+    for (name, admin) in [("ada", true), ("bob", false)] {
+        fx.store
+            .add_user(name, "$argon2id$x", &reef_api::NOBODY, |_| Ok(admin))
+            .await?;
+    }
+    let (ada, bob) = (author_of("ada"), author_of("bob"));
+    // ada's loop takes from every plan of the project, two at a time
+    let here = pane(1);
+    let every_plan = LoopEdit::Start {
+        project: fx.plan.project.clone(),
+        plan: None,
+        session: Some("s1".to_string()),
+        width: Some(2),
+        opens: Some(false),
+        pid: None,
+    };
+    fx.store.edit_loop(&here, every_plan, &ada).await?;
+    let docs = reef_model::PlanName::new("reef", "docs")?;
+    let in_docs = |id: &str| docs.node(id).expect("a node's id");
+    // a hold by ada, with her preferences, and the loop as it left it
+    let hold = |own: &str, member: NodeName| LoopEdit::Hold {
+        node: Some(node_of(&fx, own)),
+        members: vec![member],
+    };
+    let held_by = async |edit: LoopEdit, by: &reef_api::Author, pane: &Pane| match fx
+        .store
+        .edit_loop(pane, edit, by)
+        .await?
+    {
+        LoopEdited::Edited { r#loop } => Ok::<Loop, anyhow::Error>(r#loop),
+        other => panic!("the hold in {pane} wasn't written: {other:?}"),
+    };
+    // with nothing set, each node is planned, as every node was before preferences
+    let held = held_by(hold("C1", in_docs("D1")), &ada, &here).await?;
+    assert!(held.auto.is_empty());
+    assert_eq!(held.mode_of(&node_of(&fx, "C1")), WorkMode::Plan);
+    assert!(held.unplanned(&node_of(&fx, "C1")));
+    // ada prefers plan mode, auto mode for the project, and plan mode again for docs
+    let prefer = async |value: Option<&str>, scope: Scope| {
+        fx.store
+            .set_preference("ada", &mode_set(value, scope), &ada)
+            .await
+    };
+    let project = Scope::Project {
+        project: "reef".to_string(),
+    };
+    prefer(Some("plan"), Scope::Own).await?;
+    prefer(Some("auto"), project.clone()).await?;
+    prefer(Some("plan"), Scope::plan(&docs)).await?;
+    // so far her loop's nodes keep the mode they were held in
+    let kept = fx.store.loop_in(&here).await?.expect("ada's loop");
+    assert!(kept.auto.is_empty());
+    // the next hold works each node by its own plan's: the project's for central, docs' own
+    let held = held_by(hold("C2", in_docs("D2")), &ada, &here).await?;
+    assert_eq!(held.auto, vec![node_of(&fx, "C2")]);
+    assert!(!held.unplanned(&node_of(&fx, "C2")));
+    assert!(held.unplanned(&in_docs("D2")));
+    // clearing docs' override falls back to the project's, at the next hold alone
+    prefer(None, Scope::plan(&docs)).await?;
+    assert_eq!(fx.store.loop_in(&here).await?, Some(held.clone()));
+    let held = held_by(hold("C3", in_docs("D3")), &ada, &here).await?;
+    assert_eq!(held.auto, vec![node_of(&fx, "C3"), in_docs("D3")]);
+    // the modes read back once the store is reopened, and a member let go of loses its own
+    let fx = fx.reopen().await?;
+    assert_eq!(fx.store.loop_in(&here).await?, Some(held.clone()));
+    let release = LoopEdit::Release {
+        node: in_docs("D3"),
+    };
+    let released = edited(&fx, &here, release).await?;
+    assert_eq!(released.auto, vec![node_of(&fx, "C3")]);
+    // clearing the project's falls back to her own plan mode
+    fx.store
+        .set_preference("ada", &mode_set(None, project), &ada)
+        .await?;
+    let alone = LoopEdit::Hold {
+        node: Some(node_of(&fx, "C4")),
+        members: Vec::new(),
+    };
+    let held = match fx.store.edit_loop(&here, alone, &ada).await? {
+        LoopEdited::Edited { r#loop } => r#loop,
+        other => panic!("ada's hold of C4 wasn't written: {other:?}"),
+    };
+    assert!(held.auto.is_empty());
+    // ada preferring auto mode for everything never touches bob's holds
+    fx.store
+        .set_preference("ada", &mode_set(Some("auto"), Scope::Own), &ada)
+        .await?;
+    let there = pane(2);
+    fx.store.edit_loop(&there, start(&fx, "s2"), &bob).await?;
+    let bobs = LoopEdit::Hold {
+        node: Some(node_of(&fx, "C5")),
+        members: Vec::new(),
+    };
+    let held = match fx.store.edit_loop(&there, bobs, &bob).await? {
+        LoopEdited::Edited { r#loop } => r#loop,
+        other => panic!("bob's hold of C5 wasn't written: {other:?}"),
+    };
+    assert!(held.auto.is_empty());
+    assert!(held.unplanned(&node_of(&fx, "C5")));
+    // and a hold by nobody signed in is planned, whatever anyone prefers
+    let nobodys = LoopEdit::Hold {
+        node: Some(node_of(&fx, "C6")),
+        members: Vec::new(),
+    };
+    let held = edited(&fx, &there, nobodys).await?;
+    assert!(held.auto.is_empty());
+    Ok(())
+}

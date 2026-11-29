@@ -74,6 +74,8 @@
 //! | `POST /api/v1/users` | `add_user` | [`UserAdded`]: 201, 409 if the name is taken, 401 or 403 unless an admin, or the first from this host, asks |
 //! | `DELETE /api/v1/users/{name}` | `remove_user` | [`UserRemoved`]: 200, 404 if no user has the name, 409 if they are the last admin, 401 or 403 unless an admin asks |
 //! | `PUT /api/v1/users/{name}/password` | `change_password` | [`PasswordChanged`]: 200, 403 if the current password doesn't match or another's is set by no admin, 404 if no user has the name, 429 if too many failed lately |
+//! | `GET /api/v1/preferences` | `preferences` | the caller's own [`Preferences`]; 401 unless signed in |
+//! | `PUT /api/v1/preferences` | `set_preference` | the caller's [`Preferences`] once a [`SetPreference`] sets or clears one; 400 for a key reef doesn't know or a value it doesn't take, 404 if the project or plan isn't there, 401 unless signed in |
 //! | `GET /api/v1/client` | `served_client` | the [`Build`] of the `reef` it hands its users, or 404 if it hands them none |
 //! | `GET /api/v1/client/reef` | `served_client` | that `reef`'s bytes, as `application/octet-stream`, or 404 |
 //!
@@ -139,7 +141,8 @@ use reef_api::{
 };
 use reef_api::{
     Build, DocsNamed, HistoryPage, HistoryQuery, MoveNodes, Moved, OpenRun, PasswordChange,
-    PasswordChanged, PlanDocs, PlanSummary, RunReport, TestRun, TokenInfo, UserRemoved,
+    PasswordChanged, PlanDocs, PlanSummary, Preferences, RunReport, SetPreference, TestRun,
+    TokenInfo, UserRemoved,
 };
 use reef_model::{AttachmentError, Book, Diagnostic, NameError, Next, NodeName, Payload, PlanName};
 use serde::Deserialize;
@@ -341,6 +344,10 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(
             paths::USER_PASSWORD,
             axum::routing::put(change_password::<S>),
+        )
+        .route(
+            paths::PREFERENCES,
+            get(preferences::<S>).put(set_preference::<S>),
         )
         .route(paths::CLIENT, get(client::<S>))
         .route(paths::CLIENT_BINARY, get(client_binary::<S>))
@@ -3113,6 +3120,38 @@ async fn change_password<S: Serves>(
         .change_password(caller.asker(), &name, change)
         .await?;
     Ok(Json(changed))
+}
+
+/// Lists every preference the caller set, their own and each override
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose preferences they are
+#[instrument(name = "api::preferences", skip_all, err(Debug))]
+async fn preferences<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+) -> Result<Json<Preferences>, Failure> {
+    let preferences = serves.service().preferences(caller.asker()).await?;
+    Ok(Json(preferences))
+}
+
+/// Sets one of the caller's preferences, or clears it
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose preference it is
+/// * `set` - The key, its value or none to clear it, and where it is set
+#[instrument(name = "api::set_preference", skip_all, err(Debug))]
+async fn set_preference<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Body(set): Body<SetPreference>,
+) -> Result<Json<Preferences>, Failure> {
+    let preferences = serves.service().set_preference(caller.asker(), set).await?;
+    Ok(Json(preferences))
 }
 
 #[cfg(test)]

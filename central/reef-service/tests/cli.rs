@@ -4939,3 +4939,97 @@ async fn update_says_when_the_service_hands_out_no_client() -> anyhow::Result<()
     assert_eq!(std::fs::read_to_string(&target)?, "#!/bin/sh\necho old\n");
     Ok(())
 }
+
+/// The CLI lists, sets and clears your preferences: your own for everything, an override for the
+/// checkout's project or a plan of it, each listed with where it comes from, a clear saying what
+/// holds then, and a key, value or place that isn't there refused
+#[tokio::test]
+async fn the_cli_lists_sets_and_clears_preferences() -> anyhow::Result<()> {
+    let cx = Cx::new("preferences").await?;
+    let repo = cx.ax.repo.clone();
+    // nothing set, so each key is its default for the plan the checkout picks
+    let listed = cx.reef(&repo, &["preference", "ls"]).await?;
+    assert_eq!(
+        listed,
+        "for reef/central:\n  mode  plan  (default)\nyou set none, so each is its default\n"
+    );
+    // your own, then the project's and the plan's over it, the plan's named alone
+    let said = cx
+        .reef(&repo, &["preference", "set", "mode", "auto"])
+        .await?;
+    assert_eq!(said, "`mode` is `auto` for everything\n");
+    let said = cx
+        .reef(&repo, &["preference", "set", "mode", "plan", "--project"])
+        .await?;
+    assert_eq!(said, "`mode` is `plan` for reef\n");
+    let said = cx
+        .reef(
+            &repo,
+            &["preference", "set", "mode", "auto", "--plan", "central"],
+        )
+        .await?;
+    assert_eq!(said, "`mode` is `auto` for reef/central\n");
+    // listed with where each comes from, the most specific holding here
+    let listed = cx.reef(&repo, &["preference", "ls"]).await?;
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(
+        lines[..2],
+        ["for reef/central:", "  mode  auto  (set for reef/central)"]
+    );
+    assert_eq!(lines[2], "set:");
+    let places: Vec<&str> = lines[3..]
+        .iter()
+        .map(|line| line.split_whitespace().next().unwrap_or_default())
+        .collect();
+    assert_eq!(places, ["everything", "reef", "reef/central"]);
+    assert!(lines[3].contains("mode = auto  set "), "{listed}");
+    // each clear falls back to the next one out
+    let said = cx
+        .reef(&repo, &["preference", "clear", "mode", "--plan"])
+        .await?;
+    assert_eq!(
+        said,
+        "cleared `mode` for reef/central, so `mode` is `plan`, as you set it for reef\n"
+    );
+    let said = cx
+        .reef(&repo, &["preference", "clear", "mode", "--project", "reef"])
+        .await?;
+    assert_eq!(
+        said,
+        "cleared `mode` for reef, so `mode` is `auto`, as you set it for everything\n"
+    );
+    let said = cx.reef(&repo, &["preference", "clear", "mode"]).await?;
+    assert_eq!(
+        said,
+        "cleared `mode` for everything, so `mode` is `plan`, its default\n"
+    );
+    // a key reef doesn't know, a value it doesn't take, and a place that isn't there are refused
+    for (args, says) in [
+        (
+            &["preference", "set", "colour", "red"][..],
+            "reef knows no preference `colour`",
+        ),
+        (
+            &["preference", "set", "mode", "fast"][..],
+            "`mode` takes `plan` or `auto`, not `fast`",
+        ),
+        (
+            &["preference", "set", "mode", "auto", "--project", "nope"][..],
+            "no project named `nope` is registered",
+        ),
+        (
+            &["preference", "set", "mode", "auto", "--plan", "nope"][..],
+            "reef/nope",
+        ),
+    ] {
+        let (_, error) = cx.failing(&repo, args).await?;
+        assert!(error.contains(says), "{args:?}: {error}");
+    }
+    // and nothing was kept by them
+    let listed = cx.reef(&repo, &["preference", "ls"]).await?;
+    assert!(
+        listed.ends_with("you set none, so each is its default\n"),
+        "{listed}"
+    );
+    Ok(())
+}

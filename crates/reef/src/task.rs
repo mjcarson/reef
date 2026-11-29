@@ -19,11 +19,13 @@
 //! - **Started before plan mode.** The node taken is started in this checkout as `reef take
 //!   --here` starts it: pinned, recorded and marked in progress, since plan mode holds writes
 //!   back. One that can't be started is let go of again.
-//! - **Planned in plan mode, whatever Claude chooses** (C134). reef's PreToolUse hook asks for
-//!   next_task while it would hand out a node whose plan wasn't put up for approval yet
-//!   ([`to_plan`]), and its PermissionRequest hook allows it, putting the session in plan mode.
-//!   Until that plan goes up, ExitPlanMode marking it on the loop ([`mark_planned`]), the
-//!   PreToolUse hook refuses the node's writes outside plan mode ([`unplanned`]).
+//! - **Planned in plan mode, whatever Claude chooses** (C134), **or worked in auto mode where
+//!   its user prefers it** (C136). reef's PreToolUse hook asks for next_task while it would hand
+//!   out a node the session isn't in the mode for ([`to_work`]), and its PermissionRequest hook
+//!   allows it, putting the session in plan mode or auto mode. Each hold records the mode its
+//!   holder prefers for each node's plan, so a node keeps the mode it began in. Until a planned
+//!   node's plan goes up, ExitPlanMode marking it on the loop ([`mark_planned`]), the PreToolUse
+//!   hook refuses its writes outside plan mode ([`unplanned`]).
 //! - **Handed back whole:** the node as `reef node get --md` prints it, then the queue's entries
 //!   passed over and why. With nothing to take, next's report says what everything waits on.
 //! - **With the steps that finish it,** for the plan to end with ([`finish_steps`]): its
@@ -71,7 +73,7 @@
 
 use reef_api::loops::{holder, member_of};
 use reef_api::work::on_worktree;
-use reef_api::{EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Pane, Revision, Thread};
+use reef_api::{EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Pane, Revision, Thread, WorkMode};
 use reef_model::next::entry_lines;
 use reef_model::{Next, NodeName, PlanName, Status};
 use std::collections::HashMap;
@@ -138,6 +140,7 @@ pub enum Choice {
 ///     node: Some("reef/central/C40".parse().unwrap()),
 ///     acted: None,
 ///     planned: None,
+///     auto: Vec::new(),
 ///     state: LoopState::Running,
 ///     version: 2,
 ///     started_at: 1,
@@ -405,6 +408,7 @@ pub enum GroupEnd {
 ///     node: Some(node),
 ///     acted: None,
 ///     planned: None,
+///     auto: Vec::new(),
 ///     state: LoopState::Running,
 ///     version: 2,
 ///     started_at: 1,
@@ -824,6 +828,7 @@ pub async fn waited(
 ///     node: Some(own.clone()),
 ///     acted: None,
 ///     planned: Some(Vec::new()),
+///     auto: Vec::new(),
 ///     state: LoopState::Running,
 ///     version: 3,
 ///     started_at: 1,
@@ -848,34 +853,39 @@ pub fn working<'a>(loops: &'a [Loop], pane: &Pane) -> Option<(&'a Loop, &'a Node
     member_of(loops, pane).map(|(by, member)| (by, &member.node))
 }
 
-/// The node next_task would hand a pane's session now that still waits for its plan, if it
-/// would hand one out: the node its loop is on unless its plan is marked, else the round or the
-/// queued node it would take, else a member's pane's member unless its plan is marked
+/// The node next_task would hand a pane's session now, and the mode it is worked in, if it would
+/// hand out one the session is put in a mode for: one to plan whose plan isn't marked yet, or
+/// one worked in auto mode
 ///
-/// Read only, so a hook can ask it before next_task runs. Nothing waits for a plan from a
-/// service that keeps no plan marks, nor while next_task would take nothing, wait on its group,
-/// or ask for its last group's branches to be merged.
+/// The node its loop is on, or a member's pane's member, is worked in the mode its hold recorded
+/// ([`Loop::mode_of`]). A round or a queued node, not held yet, is worked in the mode the
+/// client's user prefers for its plan, as the hold that takes it records it. Read only, so a
+/// hook can ask it before next_task runs. Nothing is handed out from a service that keeps no plan
+/// marks, nor while next_task would take nothing, wait on its group, or ask for its last group's
+/// branches to be merged.
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
 /// * `cwd` - The session's working directory, which picks the project
 /// * `pane` - The session's pane
-pub async fn to_plan(client: &Client, cwd: &Path, pane: &Pane) -> anyhow::Result<Option<NodeName>> {
+pub async fn to_work(
+    client: &Client,
+    cwd: &Path,
+    pane: &Pane,
+) -> anyhow::Result<Option<(NodeName, WorkMode)>> {
     // the project the session's directory picks, and the loops that feed it
     let project = cli::picked(client, cwd, &Pick::default()).await?;
     let loops = client.project_loops(&project.name).await?;
     let Some(feeding) = loops.iter().find(|feeding| feeding.pane == *pane) else {
-        // a pane with no loop of its own plans the member it joined, unless it is planned or done
+        // a pane with no loop of its own works the member it joined, unless it is done
         let Some((by, member)) = member_of(&loops, pane) else {
             return Ok(None);
         };
-        if !by.unplanned(&member.node)
-            || status_of(client, &member.node).await? == Some(Status::Done)
-        {
+        if status_of(client, &member.node).await? == Some(Status::Done) {
             return Ok(None);
         }
-        return Ok(Some(member.node.clone()));
+        return Ok(held_mode(by, &member.node));
     };
     // a service that keeps no plan marks holds nothing back
     if feeding.planned.is_none() {
@@ -896,8 +906,8 @@ pub async fn to_plan(client: &Client, cwd: &Path, pane: &Pane) -> anyhow::Result
     let next = next_for(client, feeding).await?;
     let rounds = rounds_for(client, feeding).await?;
     let first = match choose(feeding, held, &waiting, &rounds, &next, &loops) {
-        // the node it is on, unless its plan went up already, as before an approval's clear
-        Choice::Again(node) => return Ok(feeding.unplanned(&node).then_some(node)),
+        // the node it is on, in the mode it was held in, unless its plan went up already
+        Choice::Again(node) => return Ok(held_mode(feeding, &node)),
         // nothing is taken while its group is worked, or while it is paused
         Choice::Waiting(_) | Choice::Paused => return Ok(None),
         // a round, else the queue's first ready node, each held afresh and so unplanned
@@ -908,14 +918,48 @@ pub async fn to_plan(client: &Client, cwd: &Path, pane: &Pane) -> anyhow::Result
     let Some(first) = first else {
         return Ok(None);
     };
-    // the last group's members are merged before anything is taken
-    let Ok(checkout) = Checkout::open(cwd) else {
-        return Ok(None);
+    // the last group's members are merged before anything is taken, the checkout read with no
+    // wait on the service, so the hooks' and the runner's reads can move between threads
+    let branches = member_branches(client, feeding).await?;
+    let merged = match Checkout::open(cwd) {
+        Ok(checkout) => unmerged_in(&checkout, branches)?.is_empty(),
+        Err(_) => false,
     };
-    if !unmerged(client, &checkout, feeding).await?.is_empty() {
+    if !merged {
         return Ok(None);
     }
-    Ok(Some(first))
+    // in the mode the user prefers for its plan, as its hold will record it
+    let mode = preferred_mode(client, &first.plan).await;
+    Ok(Some((first, mode)))
+}
+
+/// A held node and the mode the session is put in for it, if it is put in one: auto mode for
+/// one held in it, and plan mode for one whose plan isn't marked yet
+///
+/// # Arguments
+///
+/// * `by` - The loop that holds it
+/// * `node` - The node
+fn held_mode(by: &Loop, node: &NodeName) -> Option<(NodeName, WorkMode)> {
+    match by.mode_of(node) {
+        WorkMode::Auto => Some((node.clone(), WorkMode::Auto)),
+        WorkMode::Plan => by.unplanned(node).then(|| (node.clone(), WorkMode::Plan)),
+    }
+}
+
+/// The mode the client's user prefers a plan's nodes worked in, plan mode where the service
+/// can't say, as one from before preferences can't
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan
+pub async fn preferred_mode(client: &Client, plan: &PlanName) -> WorkMode {
+    // a service that doesn't answer leaves the node planned, as every node was before
+    match client.preferences().await {
+        Ok(preferences) => preferences.mode(plan),
+        Err(_) => WorkMode::Plan,
+    }
 }
 
 /// The node a pane's session works whose writes wait for its plan: one handed out, so in
@@ -1157,19 +1201,20 @@ where
                      on with it. A call before it is done hands it out again.\n",
                     status.as_str()
                 )?;
-                return hand_out(client, &node, &next, &[], &started, Some(&round), out).await;
+                let mode = feeding.mode_of(&node);
+                let round = Some(&round);
+                return hand_out(client, &node, &next, &[], &started, round, mode, out).await;
             }
             // a node held for the loop but not begun, as the waiter and `reef take` hold one, is
-            // handed out as taken, and one under way as carried on with
+            // handed out as taken, in the mode it was held in, and one under way as carried on
+            // with
+            let mode = feeding.mode_of(&node);
             match status {
                 Status::Todo => writeln!(
                     out,
-                    "Took `{node}` for the loop in {}. Plan it now in plan mode, entering it \
-                     with EnterPlanMode unless this session is in it already: read its docs and \
-                     needs, ask what you need to, and exit plan mode for approval. End your plan \
-                     with the steps that finish it, below, since approving it may clear this \
-                     context.\n",
-                    pane.describe()
+                    "Took `{node}` for the loop in {}. {}\n",
+                    pane.describe(),
+                    take_up(mode)
                 )?,
                 _ => writeln!(
                     out,
@@ -1178,7 +1223,7 @@ where
                     status.as_str()
                 )?,
             }
-            hand_out(client, &node, &next, &[], &started, None, out).await?;
+            hand_out(client, &node, &next, &[], &started, None, mode, out).await?;
             members_stand(&feeding, &statuses, checkout.root(), out)
         }
         Choice::Waiting(on) => {
@@ -1379,15 +1424,25 @@ impl Taking<'_> {
                  `{node}` here"
             ),
         };
+        // in the mode the hold recorded, as its holder prefers for its plan
+        let mode = held.mode_of(node);
         writeln!(
             out,
-            "Took `{node}` for the loop in {}{beside}. Plan it now in plan mode, entering it with \
-             EnterPlanMode unless this session is in it already: read its docs and needs, ask \
-             what you need to, and exit plan mode for approval. End your plan with the steps that \
-             finish it, below, since approving it may clear this context.\n",
-            self.pane.describe()
+            "Took `{node}` for the loop in {}{beside}. {}\n",
+            self.pane.describe(),
+            take_up(mode)
         )?;
-        hand_out(self.client, node, self.next, elsewhere, &started, None, out).await?;
+        hand_out(
+            self.client,
+            node,
+            self.next,
+            elsewhere,
+            &started,
+            None,
+            mode,
+            out,
+        )
+        .await?;
         group_said(&opened, root, out)
     }
 
@@ -1413,8 +1468,9 @@ impl Taking<'_> {
                 node: Some(node.clone()),
                 members: Vec::new(),
             };
-            match edited(self.client, self.pane, hold).await? {
-                LoopEdited::Edited { .. } => {}
+            let mode = match edited(self.client, self.pane, hold).await? {
+                // in the mode the hold recorded, as its holder prefers for its plan
+                LoopEdited::Edited { r#loop } => r#loop.mode_of(&node),
                 // another loop took it first, or it went from its plan, so the next is tried
                 LoopEdited::Held { .. }
                 | LoopEdited::NotInPlan { .. }
@@ -1429,7 +1485,7 @@ impl Taking<'_> {
                         self.pane
                     )
                 }
-            }
+            };
             // started again here, or let go of again, saying why
             let mut started = Vec::new();
             if let Err(error) = restarted_here(self.client, self.cwd, &node, &mut started).await {
@@ -1446,14 +1502,26 @@ impl Taking<'_> {
                 writeln!(passed, "`{node}`'s comments were answered meanwhile.\n")?;
                 continue;
             };
+            // planned as a node is, or worked in auto mode as its holder prefers
+            let how = match mode {
+                WorkMode::Plan => {
+                    "Plan the round now as you would a node, in plan mode, entering it with \
+                     EnterPlanMode unless this session is in it already: read its threads and the \
+                     code they are on, ask what you need to, and exit plan mode for approval. Put \
+                     the steps that finish it, below, in your plan, since approving it may clear \
+                     this context."
+                }
+                WorkMode::Auto => {
+                    "Work the round now in auto mode, as your preferences ask, with no plan to put \
+                     up for approval: read its threads and the code they are on, ask what you need \
+                     to, then fix them, finishing with the steps below."
+                }
+            };
             writeln!(
                 out,
                 "`{node}` is done, but {} of its comment threads {} an answer, so the loop in {} \
-                 took it again before any new node, for a round of them, started again here. Plan \
-                 the round now as you would a node, in plan mode, entering it with EnterPlanMode \
-                 unless this session is in it already: read its threads and the code they are on, \
-                 ask what you need to, and exit plan mode for approval. Put the steps that finish \
-                 it, below, in your plan, since approving it may clear this context.\n",
+                 took it again before any new node, for a round of them, started again here. \
+                 {how}\n",
                 round.wanting.len(),
                 if round.wanting.len() == 1 {
                     "wants"
@@ -1469,6 +1537,7 @@ impl Taking<'_> {
                 &[],
                 &started,
                 Some(&round),
+                mode,
                 out,
             )
             .await?;
@@ -1877,24 +1946,58 @@ async fn unmerged(
     checkout: &Checkout,
     feeding: &Loop,
 ) -> anyhow::Result<Vec<(NodeName, String)>> {
-    // a checkout with no commit has nothing merged into it, and nothing to take a group from
-    let Some(head) = checkout.head()? else {
-        return Ok(Vec::new());
-    };
-    let mut unmerged = Vec::new();
+    // the branch each member was started on, then those its checkout's HEAD doesn't hold
+    let branches = member_branches(client, feeding).await?;
+    unmerged_in(checkout, branches)
+}
+
+/// The branch each member of a loop's last group was started on, as its work record says: none
+/// for one never started, or started with no branch
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `feeding` - The loop, holding its last group
+async fn member_branches(
+    client: &Client,
+    feeding: &Loop,
+) -> anyhow::Result<Vec<(NodeName, String)>> {
+    let mut branches = Vec::new();
     for member in &feeding.members {
         // the branch it was started on, as its record says
         let Some(record) = client.work_of(&member.node).await? else {
             continue;
         };
-        let Some(branch) = record.start.branch else {
-            continue;
-        };
+        if let Some(branch) = record.start.branch {
+            branches.push((member.node.clone(), branch));
+        }
+    }
+    Ok(branches)
+}
+
+/// The members' branches a checkout's HEAD doesn't hold, read without the service, so no read
+/// of the checkout waits on one
+///
+/// # Arguments
+///
+/// * `checkout` - The loop's checkout
+/// * `branches` - Each member and the branch it was started on
+fn unmerged_in(
+    checkout: &Checkout,
+    branches: Vec<(NodeName, String)>,
+) -> anyhow::Result<Vec<(NodeName, String)>> {
+    // a checkout with no commit has nothing merged into it, and nothing to take a group from
+    let Some(head) = checkout.head()? else {
+        return Ok(Vec::new());
+    };
+    let mut unmerged = Vec::new();
+    for (node, branch) in branches {
+        // a branch gone, as a squash and a delete leave it, is merged
         let Some(tip) = checkout.commit(&format!("refs/heads/{branch}"))? else {
             continue;
         };
         if !checkout.is_ancestor(&tip, &head)? {
-            unmerged.push((member.node.clone(), branch));
+            unmerged.push((node, branch));
         }
     }
     Ok(unmerged)
@@ -1994,19 +2097,19 @@ async fn member_task<W: Write>(
         }
         _ => {}
     }
+    // in the mode its group's hold recorded for it
+    let mode = by.mode_of(&node);
     writeln!(
         out,
         "`{node}` is this session's, a member of the loop in {}'s group, started in {} on `{}`. \
-         Work it there and nothing else. Plan it now in plan mode, entering it with EnterPlanMode \
-         unless this session is in it already: read its docs and needs, ask what you need to, \
-         and exit plan mode for approval. End your plan with the steps that finish it, below, \
-         since approving it may clear this context. Commit its work on that branch: the loop \
-         merges it once the group is done.\n",
+         Work it there and nothing else. {} Commit its work on that branch: the loop merges it \
+         once the group is done.\n",
         by.pane.describe(),
         record.start.worktree.display(),
-        record.start.branch.as_deref().unwrap_or("its own branch")
+        record.start.branch.as_deref().unwrap_or("its own branch"),
+        take_up(mode)
     )?;
-    hand_out(client, &node, &Next::default(), &[], &said, None, out).await
+    hand_out(client, &node, &Next::default(), &[], &said, None, mode, out).await
 }
 
 /// The member a checkout's worktree is on, if it is one no pane joined
@@ -2148,6 +2251,37 @@ async fn started_here<W: Write>(
     start::start(client, cwd, &node.id, &pick, None, false, out).await
 }
 
+/// How Claude is told to take a node handed out up: plan it in plan mode, or work it in auto
+/// mode, as its holder prefers
+///
+/// # Arguments
+///
+/// * `mode` - The mode it is worked in
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::WorkMode;
+///
+/// assert!(reef::task::take_up(WorkMode::Plan).starts_with("Plan it now in plan mode"));
+/// assert!(reef::task::take_up(WorkMode::Auto).starts_with("Work it now in auto mode"));
+/// ```
+pub fn take_up(mode: WorkMode) -> &'static str {
+    match mode {
+        WorkMode::Plan => {
+            "Plan it now in plan mode, entering it with EnterPlanMode unless this session is in it \
+             already: read its docs and needs, ask what you need to, and exit plan mode for \
+             approval. End your plan with the steps that finish it, below, since approving it may \
+             clear this context."
+        }
+        WorkMode::Auto => {
+            "Work it now in auto mode, as your preferences ask, with no plan to put up for \
+             approval: read its docs and needs, ask what you need to, then do it, finishing with \
+             the steps below."
+        }
+    }
+}
+
 /// Prints a node handed out: the node as a node file, its open comment threads, the steps that
 /// finish it, or its round if it is taken for one, then the queue's entries passed over, the
 /// ready work another loop holds, and what its start printed
@@ -2160,7 +2294,9 @@ async fn started_here<W: Write>(
 /// * `elsewhere` - The ready work another loop holds, each with its pane
 /// * `started` - What starting it printed
 /// * `round` - The round of its comments it is taken for, if it is
+/// * `mode` - The mode it is worked in
 /// * `out` - Where to print it all
+#[allow(clippy::too_many_arguments)]
 async fn hand_out<W: Write>(
     client: &Client,
     node: &NodeName,
@@ -2168,6 +2304,7 @@ async fn hand_out<W: Write>(
     elsewhere: &[(NodeName, Pane)],
     started: &[u8],
     round: Option<&Round>,
+    mode: WorkMode,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the node whole, as `reef node get --md` prints it
@@ -2189,7 +2326,7 @@ async fn hand_out<W: Write>(
                 .filter(|thread| thread.wants_answer())
                 .map(|thread| thread.number)
                 .collect();
-            write!(out, "{}", finish_steps(node, &wanting))?
+            write!(out, "{}", finish_steps(node, &wanting, mode))?
         }
     }
     // the queue's entries passed over, each with why
@@ -2220,30 +2357,41 @@ async fn hand_out<W: Write>(
 /// Approving a plan may clear the context, leaving the plan alone, so the plan carries them.
 /// A seal takes only what is tracked, so the commit is among them. A thread left on the node
 /// that wants an answer is answered among them: a reply in each one the work answers, then the
-/// commit's trailer naming it.
+/// commit's trailer naming it. A node worked in auto mode has no plan, so its first step is the
+/// node's own work.
 ///
 /// # Arguments
 ///
 /// * `node` - The node handed out
 /// * `wanting` - The numbers of its threads that want an answer
+/// * `mode` - The mode it is worked in
 ///
 /// # Examples
 ///
 /// ```
+/// use reef_api::WorkMode;
+///
 /// let node = "reef/central/C44".parse().unwrap();
-/// let steps = reef::task::finish_steps(&node, &[]);
+/// let steps = reef::task::finish_steps(&node, &[], WorkMode::Plan);
 /// assert!(steps.starts_with("How to finish it:\n1. Do what the approved plan says"));
 /// assert!(steps.contains("3. Commit everything it changed"));
 /// // a thread that wants an answer gets a reply, then the commit's trailer
-/// let steps = reef::task::finish_steps(&node, &[7]);
+/// let steps = reef::task::finish_steps(&node, &[7], WorkMode::Plan);
 /// assert!(steps.contains("2. Answer its open comment thread #7."));
 /// assert!(steps.contains("4. Commit everything it changed"));
 /// assert!(steps.contains("--trailer 'Reef-Resolves: 7'"));
+/// // and a node worked in auto mode has no plan to follow
+/// let steps = reef::task::finish_steps(&node, &[], WorkMode::Auto);
+/// assert!(steps.starts_with("How to finish it:\n1. Do what `C44` asks."));
 /// ```
-pub fn finish_steps(node: &NodeName, wanting: &[u32]) -> String {
+pub fn finish_steps(node: &NodeName, wanting: &[u32], mode: WorkMode) -> String {
     let id = &node.id;
-    // the plan's work, then a reply in each thread it answers
-    let mut steps = vec!["Do what the approved plan says.".to_string()];
+    // the plan's work, or the node's own in auto mode, then a reply in each thread it answers
+    let first = match mode {
+        WorkMode::Plan => "Do what the approved plan says.".to_string(),
+        WorkMode::Auto => format!("Do what `{id}` asks."),
+    };
+    let mut steps = vec![first];
     if !wanting.is_empty() {
         let named: Vec<String> = wanting.iter().map(|number| format!("#{number}")).collect();
         let noun = if wanting.len() == 1 {
@@ -2321,7 +2469,7 @@ async fn edited(client: &Client, pane: &Pane, edit: LoopEdit) -> anyhow::Result<
 #[cfg(test)]
 mod tests {
     use super::{Choice, Ending, GroupEnd, Round, Squash, after, choose, finish_steps, group_end};
-    use reef_api::{Loop, LoopState, Member, Pane};
+    use reef_api::{Loop, LoopState, Member, Pane, WorkMode};
     use reef_model::{Next, NodeName, PlanName, Ready, Status};
     use std::collections::HashMap;
 
@@ -2351,6 +2499,7 @@ mod tests {
             node: node.map(named),
             acted: None,
             planned: None,
+            auto: Vec::new(),
             state: LoopState::Running,
             version: 1,
             started_at: 1,
@@ -2481,6 +2630,7 @@ mod tests {
         let acted = Loop {
             acted: Some(named("C40")),
             planned: None,
+            auto: Vec::new(),
             ..on.clone()
         };
         for _ in 0..3 {
@@ -2490,6 +2640,7 @@ mod tests {
         let earlier = Loop {
             acted: Some(named("C39")),
             planned: None,
+            auto: Vec::new(),
             ..on
         };
         assert_eq!(judged(&earlier, "C40", &done), GroupEnd::Done(named("C40")));
@@ -2725,6 +2876,7 @@ mod tests {
         let acted = Loop {
             acted: Some(named("C40")),
             planned: None,
+            auto: Vec::new(),
             ..wide
         };
         for mine in ["C40", "C41"] {
@@ -2906,6 +3058,7 @@ mod tests {
         let acted = Loop {
             acted: Some(named("C40")),
             planned: None,
+            auto: Vec::new(),
             ..on.clone()
         };
         assert_eq!(judged(&acted, "C40", &done), GroupEnd::NotYet);
@@ -2972,7 +3125,7 @@ mod tests {
     #[test]
     fn a_nodes_steps_ask_for_a_reply_only_when_a_thread_wants_one() {
         // with no thread wanting an answer, the steps say nothing of threads
-        let plain = finish_steps(&named("C40"), &[]);
+        let plain = finish_steps(&named("C40"), &[], WorkMode::Plan);
         assert_eq!(
             plain,
             "How to finish it:\n\
@@ -2987,7 +3140,7 @@ mod tests {
         );
         assert!(!plain.contains("reply"), "{plain}");
         // with two, each is answered with a reply first, then named in the commit's trailer
-        let steps = finish_steps(&named("C40"), &[3, 5]);
+        let steps = finish_steps(&named("C40"), &[3, 5], WorkMode::Plan);
         assert!(
             steps.contains(
                 "2. Answer its open comment threads #3, #5. Before committing, reply in each \

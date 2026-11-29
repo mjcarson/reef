@@ -96,8 +96,13 @@ The full key reference is in [reference.md](reference.md). Read it before writin
      and edits included, saying so. End the plan with the steps next_task gives for finishing
      it, the commit among them: approving the plan may clear the context, leaving the plan
      alone.
+     - **Unless next_task says to work it in auto mode.** A user who prefers auto mode
+       (`reef preference set mode auto`, for everything or for a project or a plan) has each
+       node they take worked with no plan: reef's hooks put the session in auto mode instead,
+       and hold nothing back. Read its docs and needs, ask what you need to, and do it, finishing
+       with next_task's steps. Never enter plan mode for such a node, unless the user asks.
   3. **Ask what the plan needs answered** (AskUserQuestion), and exit plan mode (ExitPlanMode) for
-     the user's approval.
+     the user's approval. A node worked in auto mode has no plan to approve.
   4. **Implement it, and finish it** as section 5 says: its status, its criteria, the commit.
   5. **End the turn once it is committed,** rather than taking the next node in the same
      context. The Stop hook (`reef hook stop`) then names the next node, or a round of a done

@@ -172,8 +172,11 @@ sidebar. [C55](../milestones/m4.md) draws all of it with Dioxus.
   same route.
 - **An account page at `/account`** ([C77](../milestones/m10.md)), which the bar's name links to: your
   password, changed with your current one; your tokens, by id, kind, label and dates, this
-  browser's marked and each other revoked from there; and, for an admin, every user, whose
-  password they set or whom they remove, asked to confirm first. Its server functions,
+  browser's marked and each other revoked from there; your preferences ([C136](../milestones/m8.md)), each
+  key reef knows picked for everything you work, and each override listed with the project or
+  plan it is for, cleared from there and added from the row beneath
+  ([A user's preferences](architecture.md#a-users-preferences)); and, for an admin, every user,
+  whose password they set or whom they remove, asked to confirm first. Its server functions,
   `/app/account` and the posts under it, call the service as the JSON API's routes do
   ([Managing users and tokens](architecture.md#managing-users-and-tokens)). No password field sits
   in a `form`, so nothing typed is sent before the page's script runs.

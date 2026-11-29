@@ -33,7 +33,8 @@ use reef_api::{
 };
 use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached};
 use reef_api::{
-    Build, DocsNamed, MoveNodes, Moved, OpenRun, PlanDocs, PlanSummary, RunReport, TestRun,
+    Build, DocsNamed, MoveNodes, Moved, OpenRun, PlanDocs, PlanSummary, Preferences, RunReport,
+    SetPreference, TestRun,
 };
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
@@ -282,6 +283,26 @@ impl Client {
     pub async fn revoke_token(&self, id: &str) -> anyhow::Result<SignedOut> {
         let path = paths::token(id);
         self.send(self.http.delete(self.url(&path)), &path).await
+    }
+
+    /// Lists every preference this client's user set, their own and each override
+    pub async fn preferences(&self) -> anyhow::Result<Preferences> {
+        self.send(
+            self.http.get(self.url(paths::PREFERENCES)),
+            paths::PREFERENCES,
+        )
+        .await
+    }
+
+    /// Sets one of this client's user's preferences, or clears it, returning every preference
+    /// they set as it now stands
+    ///
+    /// # Arguments
+    ///
+    /// * `set` - The key, its value or none to clear it, and where it is set
+    pub async fn set_preference(&self, set: &SetPreference) -> anyhow::Result<Preferences> {
+        let request = self.http.put(self.url(paths::PREFERENCES)).json(set);
+        self.send(request, paths::PREFERENCES).await
     }
 
     /// Lists every project, by name

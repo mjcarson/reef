@@ -1149,6 +1149,7 @@ mod tests {
             session: None,
             acted: None,
             planned: None,
+            auto: Vec::new(),
             node: Some(format!("reef/central/{node}").parse().unwrap()),
             state: LoopState::Running,
             version: 1,

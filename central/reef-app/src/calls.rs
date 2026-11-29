@@ -6,9 +6,10 @@
 use dioxus::prelude::*;
 use reef_api::{
     Branched, Commented, Decision, FileDiff, HISTORY_MAX, HistoryPage, Loop, Marked, Me,
-    PasswordChange, PasswordChanged, PlanInfo, PlanSummary, Project, QueueEdit, QueueListing,
-    Queued, Review, ReviewState, Reviewed, Revision, Session, SessionAct, SessionActed, SignedOut,
-    Target, Thread, ThreadState, TokenInfo, Transcript, User, UserRemoved,
+    PasswordChange, PasswordChanged, PlanInfo, PlanSummary, Preferences, Project, QueueEdit,
+    QueueListing, Queued, Review, ReviewState, Reviewed, Revision, Session, SessionAct,
+    SessionActed, SetPreference, SignedOut, Target, Thread, ThreadState, TokenInfo, Transcript,
+    User, UserRemoved,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -53,14 +54,20 @@ fn caller() -> reef_service::auth::Caller {
         .unwrap_or_default()
 }
 
-/// What the account page shows: who this browser is signed in as, their tokens, and every user
-/// to an admin
+/// What the account page shows: who this browser is signed in as, their tokens and preferences,
+/// and every user to an admin
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     /// Whom the server takes this browser for, and whether it asks callers to sign in
     pub me: Me,
     /// Their tokens, oldest first, this browser's marked
     pub tokens: Vec<TokenInfo>,
+    /// Every preference they set, their own and each override
+    #[serde(default)]
+    pub preferences: Preferences,
+    /// Every project with its plans, which an override can be set for
+    #[serde(default)]
+    pub places: Vec<Places>,
     /// Every user, if they are an admin, else none
     pub users: Vec<User>,
     /// The newest page of the log of acts on users, if they are an admin, else empty
@@ -68,8 +75,17 @@ pub struct Account {
     pub log: HistoryPage,
 }
 
-/// Who this browser is signed in as, their tokens, and every user and the log of acts on them if
-/// they are an admin
+/// A project and the names of its plans, which a preference can be overridden for
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Places {
+    /// The project's name
+    pub project: String,
+    /// Its plans' names
+    pub plans: Vec<String>,
+}
+
+/// Who this browser is signed in as, their tokens and preferences, the projects and plans an
+/// override can be set for, and every user and the log of acts on them if they are an admin
 #[get("/app/account")]
 #[cfg_attr(
     feature = "server",
@@ -87,11 +103,23 @@ pub async fn account() -> Result<Account, ServerFnError> {
         return Ok(Account {
             me,
             tokens: Vec::new(),
+            preferences: Preferences::default(),
+            places: Vec::new(),
             users: Vec::new(),
             log: HistoryPage::default(),
         });
     };
     let tokens = service.tokens(caller.asker(), None).await.map_err(failed)?;
+    // their preferences, and every project's plans, which an override names
+    let preferences = service.preferences(caller.asker()).await.map_err(failed)?;
+    let mut places = Vec::new();
+    for project in service.projects().await.map_err(failed)? {
+        let plans = service.plans(&project.name).await.map_err(failed)?;
+        places.push(Places {
+            project: project.name,
+            plans: plans.into_iter().map(|plan| plan.name.plan).collect(),
+        });
+    }
     // every user, and the log of acts on them, only to an admin
     let (users, log) = match user.admin {
         true => {
@@ -107,9 +135,29 @@ pub async fn account() -> Result<Account, ServerFnError> {
     Ok(Account {
         me,
         tokens,
+        preferences,
+        places,
         users,
         log,
     })
+}
+
+/// Sets one of this browser's user's preferences, or clears it, returning every preference they
+/// set as it now stands
+///
+/// # Arguments
+///
+/// * `set` - The key, its value or none to clear it, and where it is set
+#[post("/app/account/preference")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::set_preference", skip_all, err(Debug))
+)]
+pub async fn set_preference(set: SetPreference) -> Result<Preferences, ServerFnError> {
+    crate::server::service()
+        .set_preference(caller().asker(), set)
+        .await
+        .map_err(failed)
 }
 
 /// Changes a password: this browser's user's own with their current one, or another user's by

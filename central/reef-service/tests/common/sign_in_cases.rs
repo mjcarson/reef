@@ -1831,3 +1831,180 @@ pub async fn with_no_client_the_route_says_not_found<B: Backend + 'static>(
     assert!(response.headers().get(paths::CLIENT_HEADER).is_none());
     Ok(())
 }
+
+/// A loop's edit by a user, which must be written, and the loop as it now stands
+///
+/// # Arguments
+///
+/// * `who` - The user's client
+/// * `pane` - The pane whose loop it changes
+/// * `edit` - The change
+async fn loop_edited(
+    who: &Client,
+    pane: reef_api::Pane,
+    edit: reef_api::LoopEdit,
+) -> anyhow::Result<reef_api::Loop> {
+    let asked = reef_api::EditLoop { pane, edit };
+    let (status, edited): (_, reef_api::LoopEdited) = who.post(paths::LOOPS, &asked).await?;
+    match edited {
+        reef_api::LoopEdited::Started { r#loop } | reef_api::LoopEdited::Edited { r#loop } => {
+            Ok(r#loop)
+        }
+        other => anyhow::bail!("the loop edit answered {status}: {other:?}"),
+    }
+}
+
+/// A user's preferences are their own: only one signed in reads or sets them, a key reef doesn't
+/// know, a value its key doesn't take and an override for a project or plan that isn't there are
+/// refused and write nothing, an override for a listed plan is kept, each change is logged with
+/// its author, and one user's preferences never change how reef works for another, whose holds
+/// stay planned
+///
+/// # Arguments
+///
+/// * `fx` - The fixture, served asking callers to sign in
+pub async fn preferences_are_checked_and_kept_per_user<B: Backend + 'static>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{HistoryPage, LoopEdit, Pane, Preferences, Scope, SetPreference, WorkMode};
+    let ax = fx.api_signing_in().await?;
+    let plan = ax.plan.clone();
+    first_admin(&ax, "ada").await?;
+    let ada = signed_in(&ax, "ada").await?;
+    add_by(&ada, "bob", false).await?;
+    let bob = signed_in(&ax, "bob").await?;
+    // nobody signed in reads or sets any
+    is_refused(
+        ax.client.open(paths::PREFERENCES).await?,
+        "an anonymous read",
+    )
+    .await?;
+    let auto = SetPreference {
+        key: "mode".to_string(),
+        value: Some("auto".to_string()),
+        scope: Scope::Own,
+    };
+    let response = ax
+        .client
+        .raw(
+            ax.client
+                .request(Method::PUT, paths::PREFERENCES)
+                .json(&auto),
+        )
+        .await?;
+    is_refused(response, "an anonymous set").await?;
+    // bob, who set nothing, reads none
+    let (status, bobs): (_, Preferences) = bob.get(paths::PREFERENCES).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(bobs.set.is_empty());
+    // a key reef doesn't know, or a value its key doesn't take, is refused saying what it takes
+    let refused = [
+        (
+            SetPreference {
+                key: "colour".to_string(),
+                ..auto.clone()
+            },
+            "reef knows no preference `colour`: it knows `mode`",
+        ),
+        (
+            SetPreference {
+                value: Some("fast".to_string()),
+                ..auto.clone()
+            },
+            "`mode` takes `plan` or `auto`, not `fast`",
+        ),
+    ];
+    for (set, says) in refused {
+        let (status, error): (_, ApiError) = ada.put(paths::PREFERENCES, &set).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{set:?}");
+        assert!(error.message.contains(says), "{}", error.message);
+    }
+    // and so is an override for a project that isn't registered, or a plan it doesn't list
+    let elsewhere = [
+        Scope::Project {
+            project: "nope".to_string(),
+        },
+        Scope::Plan {
+            project: plan.project.clone(),
+            plan: "nope".to_string(),
+        },
+    ];
+    for scope in elsewhere {
+        let set = SetPreference {
+            scope: scope.clone(),
+            ..auto.clone()
+        };
+        let (status, _): (_, ApiError) = ada.put(paths::PREFERENCES, &set).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{scope:?}");
+    }
+    let (_, untouched): (_, Preferences) = ada.get(paths::PREFERENCES).await?;
+    assert!(untouched.set.is_empty());
+    // ada prefers auto mode, and plan mode again for the case's plan, each naming her
+    let (status, set): (_, Preferences) = ada.put(paths::PREFERENCES, &auto).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(set.set[0].set_by.user.as_deref(), Some("ada"));
+    let planned = SetPreference {
+        value: Some("plan".to_string()),
+        scope: Scope::plan(&plan),
+        ..auto.clone()
+    };
+    let (_, set): (_, Preferences) = ada.put(paths::PREFERENCES, &planned).await?;
+    assert_eq!(set.mode(&plan), WorkMode::Plan);
+    assert_eq!(set.mode(&PlanName::new("reef", "docs")?), WorkMode::Auto);
+    // the plan's override cleared, her own holds there
+    let clear = SetPreference {
+        value: None,
+        ..planned.clone()
+    };
+    let (_, set): (_, Preferences) = ada.put(paths::PREFERENCES, &clear).await?;
+    assert_eq!(set.mode(&plan), WorkMode::Auto);
+    // each change is in the users' log, with who made it
+    let (_, log): (_, HistoryPage) = ada.get(paths::USER_HISTORY).await?;
+    let said: Vec<String> = log
+        .edits
+        .iter()
+        .flat_map(|logged| logged.edits.iter())
+        .filter_map(|edit| match edit {
+            reef_api::Edited::User { name, act } => Some(act.describe(name)),
+            _ => None,
+        })
+        .take(3)
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "ada cleared `mode` for reef/central",
+            "ada set `mode` to `plan` for reef/central",
+            "ada set `mode` to `auto`",
+        ]
+    );
+    // bob still reads none
+    let (_, bobs): (_, Preferences) = bob.get(paths::PREFERENCES).await?;
+    assert!(bobs.set.is_empty());
+    // so a node ada's loop takes is worked in auto mode, and one bob's takes is planned
+    for id in ["C1", "C2"] {
+        let (status, checked): (_, Checked) = ada.post(&paths::nodes(&plan), &work(id)).await?;
+        assert_eq!(status, StatusCode::OK, "{checked:?}");
+    }
+    let start = || LoopEdit::Start {
+        project: plan.project.clone(),
+        plan: Some(plan.plan.clone()),
+        session: None,
+        width: None,
+        opens: None,
+        pid: None,
+    };
+    let hold = |id: &str| LoopEdit::Hold {
+        node: Some(plan.node(id).expect("a node's id")),
+        members: Vec::new(),
+    };
+    let (adas, bobs) = (Pane::Claude { pid: 1 }, Pane::Claude { pid: 2 });
+    loop_edited(&ada, adas.clone(), start()).await?;
+    let held = loop_edited(&ada, adas, hold("C1")).await?;
+    assert_eq!(held.auto, vec![plan.node("C1")?]);
+    loop_edited(&bob, bobs.clone(), start()).await?;
+    let held = loop_edited(&bob, bobs, hold("C2")).await?;
+    assert!(held.auto.is_empty());
+    assert!(held.unplanned(&plan.node("C2")?));
+    Ok(())
+}

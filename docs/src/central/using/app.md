@@ -90,5 +90,8 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
 
   Each row says who attached its session, who started its loop, and who changed the loop last,
   where that was someone else. [With Claude Code](claude-code.md) says how to attach each.
-- **Your name in the bar** opens your account: your password and your tokens, and, for an
-  admin, every user, who added each, and the log of acts on users.
+- **Your name in the bar** opens your account: your password, your tokens and your preferences,
+  and, for an admin, every user, who added each, and the log of acts on users. Each preference
+  is picked for everything you work, and each override is listed with the project or plan it is
+  for, cleared from there, and added from the row beneath, as `reef preference` sets them
+  ([Your preferences](preferences.md)).

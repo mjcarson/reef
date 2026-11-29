@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
+use crate::preference::WorkMode;
 use crate::user::Author;
 
 /// Where a loop's session runs: a terminal multiplexer's pane, or else the Claude Code process,
@@ -304,6 +305,13 @@ pub struct Loop {
     /// Every hold empties it, a round's included, so each node and each round is planned again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned: Option<Vec<NodeName>>,
+    /// The nodes of its group worked in auto mode, as the preferences of the user who held them
+    /// said at the hold, so none waits for a plan; every other node is planned in plan mode
+    ///
+    /// Every hold sets it afresh, so a preference changed while a node is worked takes effect at
+    /// the next one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto: Vec<NodeName>,
     /// Whether it takes the next node once this one is done
     pub state: LoopState,
     /// Bumped by every write of it
@@ -358,8 +366,22 @@ impl Loop {
         self.members.iter().find(|member| member.node == *node)
     }
 
+    /// The mode a node of its group is worked in, as it was recorded at the hold
+    ///
+    /// # Arguments
+    ///
+    /// * `node` - The node's full name
+    pub fn mode_of(&self, node: &NodeName) -> WorkMode {
+        // a node held in auto mode is worked in it, and every other is planned
+        if self.auto.contains(node) {
+            WorkMode::Auto
+        } else {
+            WorkMode::Plan
+        }
+    }
+
     /// Whether a node it holds still waits for a plan to be put up for the user's approval:
-    /// never, from a service that keeps no such marks
+    /// never for one worked in auto mode, nor from a service that keeps no such marks
     ///
     /// # Arguments
     ///
@@ -379,6 +401,7 @@ impl Loop {
     ///     node: Some(node.clone()),
     ///     acted: None,
     ///     planned: Some(Vec::new()),
+    ///     auto: Vec::new(),
     ///     state: LoopState::Running,
     ///     version: 2,
     ///     started_at: 1,
@@ -393,11 +416,18 @@ impl Loop {
     /// // marked, or from a service that keeps no marks, it waits for nothing
     /// let marked = Loop { planned: Some(vec![node.clone()]), ..feeding.clone() };
     /// assert!(!marked.unplanned(&node));
-    /// let older = Loop { planned: None, ..feeding };
+    /// let older = Loop { planned: None, ..feeding.clone() };
     /// assert!(!older.unplanned(&node));
+    /// // and one worked in auto mode waits for no plan
+    /// let auto = Loop { auto: vec![node.clone()], ..feeding };
+    /// assert!(!auto.unplanned(&node));
     /// ```
     pub fn unplanned(&self, node: &NodeName) -> bool {
-        // a service that keeps no marks holds nothing back
+        // a node worked in auto mode has no plan to wait for
+        if self.mode_of(node) == WorkMode::Auto {
+            return false;
+        }
+        // and a service that keeps no marks holds nothing back
         self.planned
             .as_ref()
             .is_some_and(|planned| !planned.contains(node))
@@ -449,6 +479,7 @@ impl Loop {
     ///     node: Some("reef/central/C39".parse().unwrap()),
     ///     acted: None,
     ///     planned: None,
+    ///     auto: Vec::new(),
     ///     state: LoopState::Running,
     ///     version: 3,
     ///     started_at: 1,
@@ -719,6 +750,7 @@ mod tests {
             node: node.map(|id| format!("reef/central/{id}").parse().unwrap()),
             acted: None,
             planned: None,
+            auto: Vec::new(),
             state: LoopState::Running,
             version: 1,
             started_at: 1,
@@ -872,6 +904,7 @@ mod tests {
         let cleared = Loop {
             acted: Some("reef/central/C37".parse().unwrap()),
             planned: None,
+            auto: Vec::new(),
             state: LoopState::Paused,
             ..looped(1, Some("C39"))
         };
