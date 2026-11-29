@@ -69,8 +69,11 @@ pub async fn report(telling: Telling<'_>, shared: &Shared, started: Instant) {
             return;
         }
     };
-    // the failures it held when it opened went with it
-    let mut sent = shared.tally().failures().len();
+    // the failures and ended tests it held when it opened went with it
+    let (mut sent, mut told) = {
+        let tally = shared.tally();
+        (tally.failures().len(), tally.ended().len())
+    };
     loop {
         // wait for news, else the heartbeat, unless the run has ended
         if !shared.tally().state().ended() {
@@ -79,17 +82,19 @@ pub async fn report(telling: Telling<'_>, shared: &Shared, started: Instant) {
                 () = tokio::time::sleep(HEARTBEAT) => {}
             }
         }
-        // the run as it stands, with the failures since the last report that went
-        let (report, upto) = {
+        // the run as it stands, with the failures and ended tests since the last report that went
+        let (report, upto, ended_upto) = {
             let tally = shared.tally();
             let failures = tally.failures();
+            let ended = tally.ended();
             let report = RunReport {
                 elapsed_ms: elapsed_ms(started),
                 state: tally.state(),
                 binaries: tally.binaries(),
                 failures: failures.get(sent..).unwrap_or_default().to_vec(),
+                ended: ended.get(told..).unwrap_or_default().to_vec(),
             };
-            (report, failures.len())
+            (report, failures.len(), ended.len())
         };
         let ended = report.state.ended();
         match opened
@@ -97,12 +102,12 @@ pub async fn report(telling: Telling<'_>, shared: &Shared, started: Instant) {
             .report_test_run(&opened.open.id, &report)
             .await
         {
-            Ok(Some(_)) => sent = upto,
+            Ok(Some(_)) => (sent, told) = (upto, ended_upto),
             // a service that restarted forgot the run, so it opens again with everything held
             Ok(None) => {
                 let again = reopened(&opened.open, shared, started);
                 if opened.client.open_test_run(&again).await.is_ok() {
-                    sent = upto;
+                    (sent, told) = (again.failures.len(), again.ended.len());
                 }
             }
             // a report that fails is dropped, and the next carries what it missed
@@ -164,6 +169,7 @@ async fn open(telling: &Telling<'_>, shared: &Shared, started: Instant) -> anyho
         state: shared.tally().state(),
         binaries: Vec::new(),
         failures: Vec::new(),
+        ended: Vec::new(),
     };
     let first = reopened(&open, shared, started);
     client.open_test_run(&first).await?;
@@ -185,6 +191,7 @@ fn reopened(open: &OpenRun, shared: &Shared, started: Instant) -> OpenRun {
         state: tally.state(),
         binaries: tally.binaries(),
         failures: tally.failures().to_vec(),
+        ended: tally.ended().to_vec(),
         ..open.clone()
     }
 }

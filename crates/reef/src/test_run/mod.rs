@@ -25,6 +25,7 @@ pub mod nextest;
 pub mod pty;
 pub mod report;
 
+use reef_api::test_result::EndedTest;
 use reef_api::test_run::{Binary, FailedTest, RunState};
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -187,6 +188,14 @@ impl Reader {
         match self {
             Reader::Libtest(tally) => tally.failures(),
             Reader::Nextest(tally) => tally.failures(),
+        }
+    }
+
+    /// Each test that ended by name so far, oldest first
+    pub fn ended(&self) -> &[EndedTest] {
+        match self {
+            Reader::Libtest(tally) => tally.ended(),
+            Reader::Nextest(tally) => tally.ended(),
         }
     }
 

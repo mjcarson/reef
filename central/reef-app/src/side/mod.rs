@@ -245,7 +245,8 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
     let (history_project, history_plan, history_id) = (project.clone(), plan.clone(), id.clone());
     let (timeline_project, timeline_plan, timeline_id) =
         (project.clone(), plan.clone(), id.clone());
-    let tests_id = id.clone();
+    let (tests_project, tests_plan, tests_id) = (project.clone(), plan.clone(), id.clone());
+    let (details_project, details_plan) = (project.clone(), plan.clone());
     // what queuing it does: itself, or a group's members not done, and whether it is queued
     let queued = PlanName::new(project.clone(), plan.clone())
         .ok()
@@ -438,7 +439,7 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
             }
             match tab {
                 Tab::Details => rsx! {
-                    Details { i }
+                    Details { project: details_project, plan: details_plan, i }
                 },
                 Tab::Changes => rsx! {
                     Changes { project: changes_project, plan: changes_plan, id: changes_id }
@@ -456,7 +457,7 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                     Timeline { project: timeline_project, plan: timeline_plan, id: timeline_id, changes }
                 },
                 Tab::Tests => rsx! {
-                    Tests { id: tests_id }
+                    Tests { project: tests_project, plan: tests_plan, id: tests_id }
                 },
                 Tab::Edit => rsx! {
                     NodeEditor { project, plan, id: edit_id, changes }

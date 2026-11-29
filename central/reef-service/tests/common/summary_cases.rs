@@ -169,6 +169,7 @@ fn opened(id: &str, plan: &str, node: Option<&str>) -> OpenRun {
         state: RunState::Building,
         binaries: Vec::new(),
         failures: Vec::new(),
+        ended: Vec::new(),
     }
 }
 
@@ -185,6 +186,7 @@ async fn report(client: &Client, id: &str, state: RunState) -> anyhow::Result<()
         state,
         binaries: Vec::new(),
         failures: Vec::new(),
+        ended: Vec::new(),
     };
     let (status, run): (_, TestRun) = client.post(&paths::test_run(id), &report).await?;
     anyhow::ensure!(

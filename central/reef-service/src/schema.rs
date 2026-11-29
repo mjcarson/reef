@@ -2,8 +2,9 @@
 //! its nodes' work records, each node's captured revisions and their files, each plan's
 //! comments, the terminal loops, the users and the tokens they sign in with, the git remotes
 //! projects were registered by, who made each edit of a node, a page or a queue, the branch
-//! each plan follows, each plan's activity and docs, and each node's attachments, whose bytes
-//! sit in a bucket of their own
+//! each plan follows, each plan's activity and docs, each node's attachments, whose bytes sit in
+//! a bucket of their own, and each node's ended test runs and tests' last results, with each
+//! project's last finished run of a command
 //!
 //! Shoal on its `ScanSupport` branch has no client table scans, so everything reef lists sits in
 //! a partition whose key it already knows. All projects share one constant partition, a project's
@@ -11,7 +12,9 @@
 //! revision, and a project's queue and its work records each sit in a partition of their own. A
 //! node's revisions sit in the node's partition, and each revision's files in the revision's.
 //! Each subject's edits sit in a partition of the subject's, and each plan's activity in one of
-//! the plan's, both newest first. Every loop shares one constant partition, as projects do,
+//! the plan's, both newest first. A node's test runs and its tests' results each sit in the
+//! node's partition, and a project's commands' last runs in the project's. Every loop shares one
+//! constant partition, as projects do,
 //! sorted by the pane it feeds, and so do every user, sorted by name, every token, sorted by its
 //! hash, and every remote, sorted by its project's name.
 //! Sort keys are a single `String` there, so each table sorts by a name, an id, a path, a rank, a
@@ -657,6 +660,104 @@ pub struct AttachmentRow {
 /// in-process pool does itself ([`crate::pool::shoal_conf`]).
 pub struct Attachments;
 
+/// One test run that ended on a node: its summary, kept with the node after the service lets
+/// go of it in memory (C108)
+///
+/// A node's runs share its partition, sorted by the run's id, which its client named, so a run
+/// opened again after a restart writes over its own row rather than adding one. A row is written
+/// over whatever is stored under its key, so it has no version. Its record is one JSON field, the
+/// run as a listing gives it, each failure's name kept and its output left out.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct TestRunRow {
+    /// The project whose tests it ran
+    #[shoal(partition)]
+    pub project: String,
+    /// The node its checkout was on, `plan/id`
+    #[shoal(partition)]
+    pub node: String,
+    /// The run's id
+    #[shoal(sort)]
+    pub run: String,
+    /// The run as JSON, as a listing gives it
+    pub record: String,
+}
+
+/// A project's last finished run of one command, which a later run of it is estimated from
+/// (C108)
+///
+/// A project's commands share its partition, sorted by the command as JSON, at most 64 of them,
+/// the one whose run ended longest ago let go past it. A row is written over whatever is stored
+/// under its key, so it has no version. Its record is one JSON field, the run as a listing gives
+/// it.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct TestCommandRow {
+    /// The project whose tests it ran
+    #[shoal(partition)]
+    pub project: String,
+    /// The command, its program first, as a JSON array
+    #[shoal(sort)]
+    pub command: String,
+    /// The run as JSON, as a listing gives it
+    pub record: String,
+}
+
+/// A test result's sort key: its last path segment, then its package, target and name, each
+/// after a tab, which none of them holds but a target's space
+///
+/// # Arguments
+///
+/// * `leaf` - The test's last path segment
+/// * `package` - Its package
+/// * `target` - Its target
+/// * `name` - Its name
+pub fn test_result_key(leaf: &str, package: &str, target: &str, name: &str) -> String {
+    format!("{leaf}\t{package}\t{target}\t{name}")
+}
+
+/// The range of test result keys whose last path segment is one: from it and a tab to it and
+/// the character after a tab, a newline, which no key holds
+///
+/// # Arguments
+///
+/// * `leaf` - The tests' last path segment
+pub fn test_leaf_range(leaf: &str) -> (String, String) {
+    (format!("{leaf}\t"), format!("{leaf}\n"))
+}
+
+/// A test's last result on a node: how it ended in the latest run on the node's checkout that
+/// ran it (C108)
+///
+/// A node's results share its partition, sorted by the test's last path segment, then its
+/// package, target and name, tab-separated, so the results a criterion's test could be are one
+/// range of the partition. A row is written over whatever is stored under its key, so it has no
+/// version. Its record is one JSON field: the test, how it ended, and the run that found it.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct TestResultRow {
+    /// The project whose tests it ran
+    #[shoal(partition)]
+    pub project: String,
+    /// The node its run's checkout was on, `plan/id`
+    #[shoal(partition)]
+    pub node: String,
+    /// `<last segment>\t<package>\t<target>\t<name>`
+    #[shoal(sort)]
+    pub key: String,
+    /// The result as JSON
+    pub record: String,
+}
+
 /// reef's database
 ///
 /// With `embedded` this is the full schema, which also generates the client. Without it only the
@@ -706,6 +807,12 @@ pub struct Reef {
     pub attachments: PersistentSortedTable<AttachmentRow, FileSystem>,
     /// The attachments' bytes, an object each
     pub attachment_bytes: Bucket<Attachments>,
+    /// Each node's runs that ended, by run
+    pub test_runs: PersistentSortedTable<TestRunRow, FileSystem>,
+    /// Each project's last finished run of each command, by command
+    pub test_commands: PersistentSortedTable<TestCommandRow, FileSystem>,
+    /// Each node's tests' last results, by test
+    pub test_results: PersistentSortedTable<TestResultRow, FileSystem>,
 }
 
 #[cfg(test)]
@@ -714,7 +821,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 12424145776316150985;
+    const SCHEMA_ID: u64 = 3920583476411593669;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -739,6 +846,9 @@ mod tests {
         ("AttachmentRow", 1576542841664471190),
         ("AttachmentsObjectMeta", 17679393055863842051),
         ("AttachmentsStripeMeta", 12927408313280496807),
+        ("TestRunRow", 7978644366094286656),
+        ("TestCommandRow", 3694533156267621629),
+        ("TestResultRow", 8768171402221759816),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

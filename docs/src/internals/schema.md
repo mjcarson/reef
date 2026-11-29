@@ -21,11 +21,18 @@
 | `ActivityRow` | (project, plan) | the write's `EditRow` key | one write to the plan's nodes or pages as JSON: who made it, when, whether it wrote the whole plan, the nodes and pages it touched, and the nodes it took to done |
 | `PlanDocsRow` | project | plan name | a `version`, and the docs the plan names as JSON: a folder or a summary, or none for its root node and pages |
 | `AttachmentRow` | (project, `plan/id`) | name | a `version`, and the attachment as JSON: its kind, size, SHA-256, the path of its object, who attached it and when |
+| `TestRunRow` | (project, `plan/id`) | the run's id | a test run that ended on the node as JSON, as a listing gives it: its command, host, checkout, times, state, binaries, and each failure's name without its output (C108) |
+| `TestCommandRow` | project | the command as a JSON array | the command's last finished run as JSON, as a listing gives it, which a later run of it is estimated from (C108) |
+| `TestResultRow` | (project, `plan/id`) | the test's last path segment, package, target and name, tab-separated | a test's last result on the node as JSON: its package, target and name, how it ended, and the run that told it and when (C108) |
 
 Beside the tables, one bucket: `attachment_bytes: Bucket<Attachments>`, whose generated
 `AttachmentsObjectMeta` and `AttachmentsStripeMeta` tables hold each attachment's bytes as an
 object at `attachment/<32 hex>`, inline in a pool the in-process pool binds itself and an
 external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)).
 
+The three test-run tables come after the bucket, so the fingerprints before them didn't move
+and a data directory written before C108 still opens.
+
 `schema::tests::fingerprint_is_pinned` pins it. Shoal can't migrate a table yet, so a change to a
-row needs a fresh data directory, and then a new pin.
+row needs a fresh data directory, and then a new pin. A table added after every other leaves the
+rest pinned as they were, so it needs only the new pin.

@@ -3,27 +3,70 @@
 //!
 //! The project's runs are read once for the page ([`TestRuns`]), each failure's output left out,
 //! so the tab reads the run it shows whole, and again only when that run changes, not on each
-//! report of another.
+//! report of another. The node's runs that ended are read from what the store kept too (C108),
+//! again only when another ends, so its runs from before a restart are listed, each failure
+//! named but its output not kept.
 
 use crate::calls;
 use crate::test_runs::{TestRuns, counts, duration, eta_text, run_bar};
 use dioxus::prelude::*;
 use reef_api::{Binary, BinaryState, RunState, TestRun, test_run::KEPT_FAILURES};
 
-/// The node's test runs: the one picked, else its newest, whole, and its others to pick
+/// A node's runs, newest first: those the page holds, each standing over what the store kept of
+/// it, and those only the store kept
 ///
 /// # Arguments
 ///
+/// * `live` - The runs the page holds on the node
+/// * `kept` - The runs its store kept
+pub fn node_runs(live: Vec<TestRun>, kept: Vec<TestRun>) -> Vec<TestRun> {
+    // by id, a held run over its kept one
+    let mut runs: std::collections::BTreeMap<String, TestRun> =
+        kept.into_iter().map(|run| (run.id.clone(), run)).collect();
+    for run in live {
+        runs.insert(run.id.clone(), run);
+    }
+    let mut runs: Vec<TestRun> = runs.into_values().collect();
+    runs.sort_by(|a, b| (b.started_at, &b.id).cmp(&(a.started_at, &a.id)));
+    runs
+}
+
+/// The node's test runs: the one picked, else its newest, whole, and its others to pick, those
+/// the service holds and those its store kept once they ended
+///
+/// # Arguments
+///
+/// * `project` - The project the node's plan belongs to
+/// * `plan` - The plan's name within it
 /// * `id` - The node's id
 #[component]
-pub fn Tests(id: ReadSignal<String>) -> Element {
-    // the page's runs, which only a plan's page reads
+pub fn Tests(
+    project: ReadSignal<String>,
+    plan: ReadSignal<String>,
+    id: ReadSignal<String>,
+) -> Element {
+    // the page's runs, which only a plan's page reads, and the run picked, shared with the
+    // Timeline and the criteria
     let runs = try_use_context::<TestRuns>();
-    let mut picked = use_signal(|| None::<String>);
-    // the node's runs, newest first
-    let held = use_memo(move || match runs {
-        Some(runs) => runs.on_node(&id()),
-        None => Vec::new(),
+    let own = use_signal(|| None::<String>);
+    let mut picked = runs.map(|runs| runs.picked).unwrap_or(own);
+    // the runs its store kept, read again when one on the node ends
+    let ended = use_memo(move || runs.map(|runs| runs.ended_on(&id())).unwrap_or_default());
+    let kept = use_resource(move || async move {
+        let _ = ended();
+        calls::node_test_runs(project(), plan(), id()).await
+    });
+    // the node's runs, newest first, a run held standing over what was kept of it
+    let held = use_memo(move || {
+        let live = match runs {
+            Some(runs) => runs.on_node(&id()),
+            None => Vec::new(),
+        };
+        let kept = match &*kept.read() {
+            Some(Ok(kept)) => kept.clone(),
+            _ => Vec::new(),
+        };
+        node_runs(live, kept)
     });
     // the run shown: the one picked while it is still held, else the newest
     let shown = use_memo(move || {
@@ -55,13 +98,14 @@ pub fn Tests(id: ReadSignal<String>) -> Element {
     let Some(listed) = shown() else {
         return rsx! {
             p { class: "reef-app-muted reef-app-runs-none",
-                "No test run on this node since the service started. Run "
+                "No test run on this node yet. Run "
                 code { "reef test" }
                 " in its checkout to follow one here."
             }
         };
     };
-    // the run read whole once its read has caught up with the listing, else as listed
+    // the run read whole once its read has caught up with the listing, else as listed, as a run
+    // only the store kept is, its failures' output not kept
     let full = match &*whole.read() {
         Some(Some(Ok(run))) if run.id == listed.id && run.elapsed_ms >= listed.elapsed_ms => {
             Some(run.clone())
@@ -69,6 +113,8 @@ pub fn Tests(id: ReadSignal<String>) -> Element {
         _ => None,
     };
     let outputs = full.is_some();
+    // a run the service no longer holds is the store's alone, which kept no output
+    let stored = matches!(&*whole.read(), Some(Some(Err(_))));
     let run = full.unwrap_or(listed);
     // the node's other runs, to pick
     let others: Vec<TestRun> = held
@@ -78,7 +124,7 @@ pub fn Tests(id: ReadSignal<String>) -> Element {
         .cloned()
         .collect();
     rsx! {
-        RunView { run, outputs }
+        RunView { run, outputs, stored }
         if !others.is_empty() {
             h3 { class: "reef-app-run-sub", "Other runs on this node" }
             ul { class: "reef-app-run-others",
@@ -107,8 +153,9 @@ pub fn Tests(id: ReadSignal<String>) -> Element {
 ///
 /// * `run` - The run
 /// * `outputs` - Whether it was read whole, so each failure holds its output, rather than listed
+/// * `stored` - Whether only the store holds it, which keeps no failure's output
 #[component]
-pub fn RunView(run: TestRun, outputs: bool) -> Element {
+pub fn RunView(run: TestRun, outputs: bool, #[props(default)] stored: bool) -> Element {
     let state = run.state.describe();
     let command = run.command_line();
     let place = format!("on {} in {}", run.host, run.cwd.display());
@@ -177,7 +224,11 @@ pub fn RunView(run: TestRun, outputs: bool) -> Element {
                                 span { class: "reef-app-run-target", " in {binary}" }
                             }
                         }
-                        if !outputs {
+                        if stored {
+                            p { class: "reef-app-muted reef-app-run-stored",
+                                "Its output isn't kept once the service lets go of the run."
+                            }
+                        } else if !outputs {
                             p { class: "reef-app-muted", "Reading its output…" }
                         } else if output.is_empty() {
                             p { class: "reef-app-muted", "It printed nothing." }

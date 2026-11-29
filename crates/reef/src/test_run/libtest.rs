@@ -12,6 +12,7 @@
 //!   turn: libtest's for cargo to name the binary they come from, and cargo's naming the next
 //!   binary for the running one's result.
 
+use reef_api::test_result::{EndedTest, TestOutcome};
 use reef_api::test_run::{Binary, BinaryState, FailedTest, KEPT_FAILURES, RunState, cut_output};
 use std::collections::{HashMap, VecDeque};
 
@@ -400,6 +401,8 @@ pub struct Tally {
     slots: Vec<Planned>,
     /// Its failures, the first [`KEPT_FAILURES`] of them, each output cut
     failures: Vec<FailedTest>,
+    /// Each test that ended by name, in the order it ended
+    ended: Vec<EndedTest>,
     /// Where it stands
     state: RunState,
     /// The slot of the binary running, if one is
@@ -430,6 +433,7 @@ impl Tally {
         Tally {
             slots: Vec::new(),
             failures: Vec::new(),
+            ended: Vec::new(),
             state: RunState::Building,
             current: None,
             reading: Reading::default(),
@@ -455,6 +459,11 @@ impl Tally {
     /// Its failures so far, oldest first
     pub fn failures(&self) -> &[FailedTest] {
         &self.failures
+    }
+
+    /// Each test that ended by name so far, oldest first: quiet marks name none
+    pub fn ended(&self) -> &[EndedTest] {
+        &self.ended
     }
 
     /// Takes the binaries the build made, each counted, in the order cargo will run them
@@ -907,6 +916,16 @@ impl Tally {
     /// * `outcome` - How it ended
     /// * `printed` - What it printed before its result, with `--nocapture`
     fn count(&mut self, slot: usize, name: &str, outcome: Outcome, printed: Vec<String>) {
+        // its name and how it ended, which its node keeps as the test's last result
+        self.ended.push(EndedTest {
+            binary: slot,
+            test: name.to_string(),
+            outcome: match outcome {
+                Outcome::Passed => TestOutcome::Passed,
+                Outcome::Failed => TestOutcome::Failed,
+                Outcome::Ignored => TestOutcome::Ignored,
+            },
+        });
         let binary = &mut self.slots[slot].binary;
         match outcome {
             Outcome::Passed => binary.passed += 1,
@@ -926,6 +945,7 @@ impl Tally {
 #[cfg(test)]
 mod tests {
     use super::{Ending, Lines, Planned, Stream, Tally, visible, waiting};
+    use reef_api::test_result::TestOutcome;
     use reef_api::test_run::{BinaryState, RunState};
 
     /// A real `cargo test --color always --no-fail-fast -- --color always --test-threads=1
@@ -1024,6 +1044,39 @@ mod tests {
         assert!(output.ends_with("to display a backtrace"));
         assert!(!output.contains('\x1b'));
         assert_eq!(tally.state(), RunState::Failed);
+    }
+
+    /// Each test that ends is told by name, its binary and how it ended, passed and ignored as
+    /// well as failed, and with `--nocapture` too
+    #[test]
+    fn each_test_that_ends_is_told_by_name() {
+        for (fixture, width) in [(COLOURED, 37), (NOCAPTURE, 4096)] {
+            let mut tally = Tally::new(false);
+            tally.plan(planned());
+            read_pty(&mut tally, fixture, width);
+            // every test of every binary, once each
+            let mut ended: Vec<(usize, &str, TestOutcome)> = tally
+                .ended()
+                .iter()
+                .map(|ended| (ended.binary, ended.test.as_str(), ended.outcome))
+                .collect();
+            ended.sort();
+            let failed: Vec<_> = ended
+                .iter()
+                .filter(|(_, _, outcome)| *outcome == TestOutcome::Failed)
+                .map(|(binary, test, _)| (*binary, *test))
+                .collect();
+            assert_eq!(failed, [(0, "tests::prints_then_fails")]);
+            let ignored = ended
+                .iter()
+                .filter(|(binary, _, outcome)| *binary == 0 && *outcome == TestOutcome::Ignored)
+                .count();
+            assert_eq!(ignored, 1);
+            let per_binary: Vec<usize> = (0..3)
+                .map(|binary| ended.iter().filter(|ended| ended.0 == binary).count())
+                .collect();
+            assert_eq!(per_binary, [4, 2, 1]);
+        }
     }
 
     /// With `--nocapture`, a failure's output is what it printed before its `FAILED`

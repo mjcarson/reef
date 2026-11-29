@@ -10,6 +10,7 @@ use shoal::shared::protocol::object::ObjectOutcome;
 use shoal::shared::queries::{ConditionRefusal, ConditionalInsert, ConditionalWrite, SortRange};
 use shoal::{Errors, FromShoal, Shoal};
 use std::net::SocketAddr;
+use std::ops::Bound;
 use std::time::Duration;
 use tracing::instrument;
 
@@ -26,8 +27,10 @@ use crate::schema::{
     ProjectRow, ProjectRowGet, QueueRow, QueueRowDelete, QueueRowFilter, QueueRowGet, REMOTES,
     ReefClient, ReefQueryKinds, RemoteRow, RemoteRowFilter, RemoteRowGet, RevisionFileRow,
     RevisionFileRowDelete, RevisionFileRowGet, RevisionRow, RevisionRowDelete, RevisionRowFilter,
-    RevisionRowGet, TOKENS, TokenRow, TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow,
-    UserRowDelete, UserRowFilter, UserRowGet, WorkRow, WorkRowDelete, WorkRowFilter, WorkRowGet,
+    RevisionRowGet, TOKENS, TestCommandRow, TestCommandRowDelete, TestCommandRowGet, TestResultRow,
+    TestResultRowDelete, TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TokenRow,
+    TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow, UserRowDelete, UserRowFilter,
+    UserRowGet, WorkRow, WorkRowDelete, WorkRowFilter, WorkRowGet, test_leaf_range,
 };
 
 #[cfg(feature = "embedded")]
@@ -1076,6 +1079,15 @@ impl Backend for ShoalBackend {
                 } => {
                     bundle.add_mut(AttachmentRowDelete::new(project, node, name));
                 }
+                RowKey::TestRun { project, node, run } => {
+                    bundle.add_mut(TestRunRowDelete::new(project, node, run));
+                }
+                RowKey::TestCommand { project, command } => {
+                    bundle.add_mut(TestCommandRowDelete::new(project, command));
+                }
+                RowKey::TestResult { project, node, key } => {
+                    bundle.add_mut(TestResultRowDelete::new(project, node, key));
+                }
             }
         }
         match self.client.exec(bundle).await {
@@ -1089,9 +1101,7 @@ impl Backend for ShoalBackend {
             {
                 Ok(())
             }
-            Err(error) => Err(anyhow::anyhow!(
-                "deleting a moved node's rows failed: {error:?}"
-            )),
+            Err(error) => Err(anyhow::anyhow!("deleting rows failed: {error:?}")),
         }
     }
 
@@ -1371,6 +1381,113 @@ impl Backend for ShoalBackend {
     #[instrument(name = "ShoalBackend::delete_object", skip(self), err(Debug))]
     async fn delete_object(&self, path: &str) -> anyhow::Result<bool> {
         Ok(self.client.bucket::<Attachments>().delete(path).await?)
+    }
+
+    /// Reads a node's test run rows, in run id order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the node's plan belongs to
+    /// * `node` - The node's name within its project, `plan/id`
+    #[instrument(name = "ShoalBackend::test_runs", skip_all, err(Debug))]
+    async fn test_runs(&self, project: &str, node: &str) -> anyhow::Result<Vec<TestRunRow>> {
+        // a node's runs sit in the node's partition
+        let get = TestRunRowGet::new(vec![(project.to_string(), node.to_string())]);
+        self.read::<_, TestRunRow>(get).await
+    }
+
+    /// Writes one test run row over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    #[instrument(name = "ShoalBackend::write_test_run", skip_all, err(Debug))]
+    async fn write_test_run(&self, row: TestRunRow) -> anyhow::Result<()> {
+        // a bundle of the one row, whose answer `exec` checks
+        let mut bundle = self.client.query();
+        bundle.add_mut(row);
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing a test run's row failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads a project's command rows, in command order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    #[instrument(name = "ShoalBackend::test_commands", skip_all, err(Debug))]
+    async fn test_commands(&self, project: &str) -> anyhow::Result<Vec<TestCommandRow>> {
+        // a project's commands sit in the project's partition
+        let get = TestCommandRowGet::new(vec![project.to_string()]);
+        self.read::<_, TestCommandRow>(get).await
+    }
+
+    /// Writes one command row over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    #[instrument(name = "ShoalBackend::write_test_command", skip_all, err(Debug))]
+    async fn write_test_command(&self, row: TestCommandRow) -> anyhow::Result<()> {
+        // a bundle of the one row, whose answer `exec` checks
+        let mut bundle = self.client.query();
+        bundle.add_mut(row);
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing a command's last run failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads a node's test result rows in key order, those of one last path segment alone if
+    /// it is named
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the node's plan belongs to
+    /// * `node` - The node's name within its project, `plan/id`
+    /// * `leaf` - The tests' last path segment, or `None` for every result
+    #[instrument(name = "ShoalBackend::test_results", skip_all, err(Debug))]
+    async fn test_results(
+        &self,
+        project: &str,
+        node: &str,
+        leaf: Option<&str>,
+    ) -> anyhow::Result<Vec<TestResultRow>> {
+        // a node's results sit in the node's partition, a segment's in one range of it
+        let mut get = TestResultRowGet::new(vec![(project.to_string(), node.to_string())]);
+        if let Some(leaf) = leaf {
+            let (start, end) = test_leaf_range(leaf);
+            get = get.sort_range(SortRange::new(Bound::Included(start), Bound::Excluded(end)));
+        }
+        self.read::<_, TestResultRow>(get).await
+    }
+
+    /// Writes test result rows over whatever is stored under their keys, in one bundle, every
+    /// answer checked
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    #[instrument(name = "ShoalBackend::write_test_results", skip_all, err(Debug))]
+    async fn write_test_results(&self, rows: Vec<TestResultRow>) -> anyhow::Result<()> {
+        // nothing to send is nothing to check
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // one bundle of them all, whose every answer `exec` checks
+        let mut bundle = self.client.query();
+        for row in rows {
+            bundle.add_mut(row);
+        }
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing test results failed: {error:?}"))?;
+        Ok(())
     }
 }
 

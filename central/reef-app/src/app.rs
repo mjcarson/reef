@@ -221,6 +221,14 @@ code { font-size: 0.92em; }
 .reef-app-timeline-entry.start { border-left-color: var(--reef-progress); }
 .reef-app-timeline-entry.capture { border-left-color: var(--links); }
 .reef-app-timeline-entry.comment, .reef-app-timeline-entry.mark, .reef-app-timeline-entry.resolution { border-left-color: var(--reef-done); }
+.reef-app-timeline-entry.test.s-passed { border-left-color: var(--reef-done); }
+.reef-acc-test { display: block; margin: 0.15rem 0 0; padding: 0; border: none; background: none; font: inherit; font-size: 0.75rem; text-align: left; font-variant-numeric: tabular-nums; }
+button.reef-acc-test { cursor: pointer; }
+button.reef-acc-test:hover { text-decoration: underline; }
+.reef-acc-test.t-passed { color: var(--reef-done); }
+.reef-acc-test.t-failed { color: var(--reef-blocked); }
+.reef-acc-test.t-ignored { color: var(--muted); }
+.reef-app-timeline-entry.test.s-failed, .reef-app-timeline-entry.test.s-stopped { border-left-color: var(--reef-blocked); }
 .reef-app-timeline-head { font-size: 0.75rem; color: var(--muted); }
 .reef-app-timeline-kind { font-size: 0.65rem; }
 .reef-app-timeline-what { overflow-wrap: anywhere; }

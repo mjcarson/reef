@@ -34,6 +34,8 @@
 //!   orders the runner takes.
 //! - **Test runs** ([`test_run`]): how far a run of a repo's tests has got, as `reef test`
 //!   reports it: each binary's counts and times, and each failed test with its output.
+//! - **Test results** ([`test_result`]): how each test a run ended went, kept on its node, and
+//!   the tests a criterion's `test:` names, matched against them.
 //! - **Users** ([`user`]): reef's users, the tokens they sign in with, and the requests that add
 //!   and remove them, sign them in and out, change their passwords and list their tokens.
 //! - **Preferences** ([`preference`]): what a user prefers reef to do for them, such as the mode
@@ -72,6 +74,7 @@ pub mod prompt;
 pub mod queue;
 pub mod revision;
 pub mod session;
+pub mod test_result;
 pub mod test_run;
 pub mod user;
 pub mod work;
@@ -118,6 +121,7 @@ pub use session::{
     Answer, Attach, Choice, Entry, EntryKind, Order, Ordered, Prompt, PromptKind, Question, Report,
     Session, SessionAct, SessionActed, SessionState, Transcript,
 };
+pub use test_result::{EndedTest, NamedTest, TestOutcome, TestResult, named_tests, summed};
 pub use test_run::{
     Binary, BinaryState, Eta, FailedTest, OpenRun, RunReport, RunState, TestRun, command_line,
     cut_output,

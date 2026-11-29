@@ -36,13 +36,22 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   - **History**: who made each edit of the node, what it changed and when, newest first, 200
     at a time: **Older edits** shows the next 200. Each start is there too.
   - **Timeline**: everything that happened to the node, newest first, in one list: its edits,
-    each start, each capture, and each comment, thread mark and resolution. A capture's line
-    opens it in **Changes**, and a comment's opens **Comments**. A comment pending in a review
-    isn't there until the review is submitted.
+    each start, each capture, each comment, thread mark and resolution, and each test run that
+    ended, passed, failed or stopped, with its counts, how long it took and its command. A
+    capture's line opens it in **Changes**, a comment's opens **Comments**, and a run's opens it
+    in **Tests**. A comment pending in a review isn't there until the review is submitted.
   - **Tests**: the node's newest test run, from `reef test` in its checkout, as it goes: how
     many tests are done and left, how many failed, when it should end, each test binary with
     its counts and time, and each failure with what it printed. **Other runs on this node**
-    picks an earlier one. The service keeps runs in memory only, so a restart forgets them.
+    picks an earlier one. A run that ended is kept with its node, so it is still listed after
+    the service restarts, its failures named but what they printed no longer kept.
+
+  A criterion whose `test:` names a Rust test, such as `crates/reef/src/task.rs::tests::steps`,
+  says under it how that test last ended in a run on the node's checkout: **✓ last run
+  passed**, **✗ last run failed** or **– last run ignored**, how many of the tests it names ran
+  if more than one, and when. If any of them failed, it reads failed. Click it to open that run
+  in **Tests**; hover for each test and its run. A run with `-q` names no test, so it changes
+  none.
 
   While a run on a node builds or runs, a thin bar along the foot of its box shows how far its
   tests have got, red once one fails, and says how far and when it should end on hover. It

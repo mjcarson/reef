@@ -14,6 +14,7 @@ mod common;
 
 use reef::test_run::{Mode, Tests};
 use reef_api::paths;
+use reef_api::test_result::{TestOutcome, summed};
 use reef_api::test_run::{BinaryState, RunState, TestRun};
 use reef_service::MemoryBackend;
 use std::path::PathBuf;
@@ -324,6 +325,32 @@ async fn a_runs_total_is_known_before_its_first_test() -> anyhow::Result<()> {
     assert!(!done.binaries[2].guessed);
     assert_eq!((done.done(), done.passed(), done.ignored()), (7, 6, 1));
     assert!(said.contains("\x1b["), "no colour through the pty: {said}");
+    // kept with its node, and each test's last result with it, which a criterion finds
+    let t1 = tx.ax.plan.node("T1")?;
+    let kept = tx.ax.service.node_test_runs(&t1).await?;
+    assert!(
+        kept.iter()
+            .any(|run| run.id == done.id && run.state == RunState::Passed),
+        "{kept:#?}"
+    );
+    let named = [
+        "src/lib.rs::tests::adds".to_string(),
+        "tests/more.rs::more_b".to_string(),
+        "src/lib.rs::tests::ignored_holds".to_string(),
+    ];
+    let found = tx.ax.service.criterion_results(&t1, &named).await?;
+    let outcomes: Vec<Option<TestOutcome>> = named
+        .iter()
+        .map(|test| found.get(test).and_then(|results| summed(results)))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            Some(TestOutcome::Passed),
+            Some(TestOutcome::Passed),
+            Some(TestOutcome::Ignored)
+        ]
+    );
     // the same command again guesses the doc tests from the last run
     let (again, ran, said) = tx.held(tests, held_at_first).await?;
     ran.map_err(|error| anyhow::anyhow!("{error:#}: {said}"))?;

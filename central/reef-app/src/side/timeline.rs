@@ -1,29 +1,33 @@
 //! The Timeline tab: everything that happened to the node, newest first, in one list
 //!
-//! - **One list from four sources.** Its edits and starts come from its history, its captures
-//!   from its revisions, and its comments, thread marks and resolutions from its threads, merged
-//!   by when each happened. A start a reef before C90 recorded is in no history, so the node's
-//!   work record adds its latest start where no `started` entry names it.
+//! - **One list from five sources.** Its edits and starts come from its history, its captures
+//!   from its revisions, its comments, thread marks and resolutions from its threads, and its
+//!   test runs that ended from those the service holds and its store kept (C108), merged by when
+//!   each happened. A start a reef before C90 recorded is in no history, so the node's work
+//!   record adds its latest start where no `started` entry names it.
 //! - **Paged as History is.** Edits are read 200 at a time, from the newest each time; while
 //!   older ones are kept, whatever happened before the oldest edit read is left out too, so the
 //!   list never shows an older capture or comment above a gap of edits. "Older" reads 200 more.
-//! - **Read again on any change to the node.** A plan change, a capture, a comment or a start
-//!   reads it again, so each shows live.
-//! - **A capture or a comment opens its tab.** A capture's line opens Changes at its revision, and
-//!   a comment's opens Comments. Pending review comments are left out, as Claude's reads leave
-//!   them out.
+//! - **Read again on any change to the node.** A plan change, a capture, a comment, a start or
+//!   the end of a test run on it reads it again, so each shows live.
+//! - **A capture, a comment or a run opens its tab.** A capture's line opens Changes at its
+//!   revision, a comment's opens Comments, and a run's opens Tests with that run picked. Pending
+//!   review comments are left out, as Claude's reads leave them out.
 
 use crate::calls;
 use crate::canvas::View;
 use crate::live::use_work_changes;
 use crate::side::history::OlderButton;
 use crate::side::{Review, Tab, when};
+use crate::test_runs::{TestRuns, duration};
 use dioxus::prelude::*;
 use reef_api::{
-    Author, Edited, HISTORY_MAX, HistoryPage, Logged, Revision, Thread, ThreadState, WorkRecord,
+    Author, Edited, HISTORY_MAX, HistoryPage, Logged, Revision, RunState, TestRun, Thread,
+    ThreadState, WorkRecord,
 };
 use reef_model::NodeName;
 use serde::{Deserialize, Serialize};
+use std::rc::Rc;
 
 /// The most characters of a comment's first line the timeline shows
 const EXCERPT_MAX: usize = 120;
@@ -73,6 +77,45 @@ pub enum Happened {
         /// The summary of the commit whose trailer named the thread, if one did
         commit: Option<String>,
     },
+    /// A test run on the node's checkout that ended
+    Tested {
+        /// The run's id
+        run: String,
+        /// How it ended: passed, failed or stopped
+        state: RunState,
+        /// Its command as a shell reads it
+        command: String,
+        /// How many tests it held
+        total: u64,
+        /// How many passed
+        passed: u64,
+        /// How many failed
+        failed: u64,
+        /// How many were ignored
+        ignored: u64,
+        /// How long it ran, in milliseconds
+        elapsed_ms: u64,
+    },
+}
+
+impl Happened {
+    /// A run that ended, as the timeline tells it
+    ///
+    /// # Arguments
+    ///
+    /// * `run` - The run
+    pub fn tested(run: &TestRun) -> Happened {
+        Happened::Tested {
+            run: run.id.clone(),
+            state: run.state,
+            command: run.command_line(),
+            total: run.total(),
+            passed: run.passed(),
+            failed: run.failed(),
+            ignored: run.ignored(),
+            elapsed_ms: run.elapsed_ms,
+        }
+    }
 }
 
 /// One thing that happened to a node: when, who did it, and what it was
@@ -96,6 +139,7 @@ impl Moment {
             Happened::Commented { .. } => "comment",
             Happened::Marked { .. } => "mark",
             Happened::Resolved { .. } => "resolution",
+            Happened::Tested { .. } => "test",
         }
     }
 
@@ -146,6 +190,31 @@ impl Moment {
                     said.push_str(&format!(": {commit}"));
                 }
                 said
+            }
+            Happened::Tested {
+                state,
+                command,
+                total,
+                passed,
+                failed,
+                ignored,
+                elapsed_ms,
+                ..
+            } => {
+                // how it ended and how many it took, then how long and what ran
+                let took = duration(*elapsed_ms);
+                let mut said = match state {
+                    RunState::Passed => format!("tests passed: {passed} of {total}"),
+                    RunState::Failed => format!("tests failed: {failed} of {total}"),
+                    _ => {
+                        let done = passed + failed + ignored;
+                        format!("tests stopped after {done} of {total}")
+                    }
+                };
+                if *ignored > 0 && *state != RunState::Stopped {
+                    said.push_str(&format!(", {ignored} ignored"));
+                }
+                format!("{said} in {took} · {command}")
             }
         }
     }
@@ -203,11 +272,13 @@ fn excerpt(body: &str) -> String {
 /// * `work` - The node's work record, if it was started
 /// * `revisions` - Its revisions, in any order
 /// * `threads` - Its threads, pending review comments in them left out
+/// * `runs` - Its test runs, in any order, those that haven't ended left out
 pub fn merge(
     page: HistoryPage,
     work: Option<WorkRecord>,
     revisions: Vec<Revision>,
     threads: Vec<Thread>,
+    runs: Vec<TestRun>,
 ) -> NodeTimeline {
     let older = page.older.is_some();
     // the oldest moment shown, while older edits are kept, is the oldest edit read
@@ -311,6 +382,14 @@ pub fn merge(
             });
         }
     }
+    // and each test run that ended, at its end, by whoever started it
+    for run in runs.iter().filter(|run| run.state.ended()) {
+        moments.push(Moment {
+            at: run.started_at.saturating_add(run.elapsed_ms),
+            author: run.started_by.clone(),
+            happened: Happened::tested(run),
+        });
+    }
     // nothing older than the oldest edit read, while older edits are kept
     if let Some(cutoff) = cutoff {
         moments.retain(|moment| moment.at >= cutoff);
@@ -320,7 +399,8 @@ pub fn merge(
     NodeTimeline { moments, older }
 }
 
-/// The node's timeline, read again after each change to its plan or its work
+/// The node's timeline, read again after each change to its plan or its work, and after each
+/// end of a test run on it
 ///
 /// # Arguments
 ///
@@ -339,6 +419,9 @@ pub fn Timeline(
     let review = use_context::<Review>();
     // captures, comments and starts, which change no plan
     let work = use_work_changes();
+    // and the ends of its test runs, which only a plan's page follows
+    let runs = try_use_context::<TestRuns>();
+    let ended = use_memo(move || runs.map(|runs| runs.ended_on(&id())).unwrap_or_default());
     // how many edits to show, and of which node, so another node starts at its newest again
     let mut shown = use_signal(|| (id(), HISTORY_MAX));
     let count = move || {
@@ -347,7 +430,7 @@ pub fn Timeline(
     };
     // read in the client alone, after each change, or an ask for older edits
     let timeline = use_resource(move || async move {
-        let _ = (changes(), work());
+        let _ = (changes(), work(), ended());
         calls::node_timeline(project(), plan(), id(), count()).await
     });
     let read = timeline.read();
@@ -368,6 +451,13 @@ pub fn Timeline(
                     view.tab.set(Tab::Changes);
                 },
                 on_comment: move |_thread: u32| view.tab.set(Tab::Comments),
+                on_run: move |run: String| {
+                    // the Tests tab, at that run
+                    if let Some(runs) = runs {
+                        runs.pick(run);
+                    }
+                    view.tab.set(Tab::Tests);
+                },
             }
             if timeline.older {
                 OlderButton { on_older: move |_| shown.set((id(), count() + HISTORY_MAX)) }
@@ -383,11 +473,13 @@ pub fn Timeline(
 /// * `moments` - What happened, newest first
 /// * `on_capture` - Opens a capture's revision, by its number
 /// * `on_comment` - Opens a comment's thread, by its number
+/// * `on_run` - Opens a test run, by its id
 #[component]
 pub fn TimelineList(
     moments: Vec<Moment>,
     on_capture: Option<EventHandler<u32>>,
     on_comment: Option<EventHandler<u32>>,
+    on_run: Option<EventHandler<String>>,
 ) -> Element {
     // nothing kept is said plainly
     if moments.is_empty() {
@@ -400,24 +492,26 @@ pub fn TimelineList(
     rsx! {
         ol { class: "reef-app-timeline",
             for moment in moments.iter() {
-                {entry(moment, on_capture, on_comment)}
+                {entry(moment, on_capture, on_comment, on_run)}
             }
         }
     }
 }
 
-/// One moment as a line: when, who, its kind, and what happened, a capture's and a comment's
-/// opening their tab
+/// One moment as a line: when, who, its kind, and what happened, a capture's, a comment's and
+/// a test run's opening their tab
 ///
 /// # Arguments
 ///
 /// * `moment` - The moment
 /// * `on_capture` - Opens a capture's revision
 /// * `on_comment` - Opens a comment's thread
+/// * `on_run` - Opens a test run
 fn entry(
     moment: &Moment,
     on_capture: Option<EventHandler<u32>>,
     on_comment: Option<EventHandler<u32>>,
+    on_run: Option<EventHandler<String>>,
 ) -> Element {
     // who did it, if anyone known did, and what
     let who = moment.author.describe();
@@ -428,15 +522,34 @@ fn entry(
         Happened::Edited(logged) => logged.version.map(|version| format!("v{version}")),
         _ => None,
     };
-    // what a click opens: a capture's revision, or a comment's thread
-    let opens = match &moment.happened {
-        Happened::Captured { revision, .. } => on_capture.map(|open| (open, *revision)),
-        Happened::Commented { thread, .. } => on_comment.map(|open| (open, *thread)),
+    // what a click opens: a capture's revision, a comment's thread, or a test run
+    let opens: Option<Rc<dyn Fn()>> = match &moment.happened {
+        Happened::Captured { revision, .. } => on_capture.map(|open| {
+            let revision = *revision;
+            Rc::new(move || open.call(revision)) as Rc<dyn Fn()>
+        }),
+        Happened::Commented { thread, .. } => on_comment.map(|open| {
+            let thread = *thread;
+            Rc::new(move || open.call(thread)) as Rc<dyn Fn()>
+        }),
+        Happened::Tested { run, .. } => on_run.map(|open| {
+            let run = run.clone();
+            Rc::new(move || open.call(run.clone())) as Rc<dyn Fn()>
+        }),
         _ => None,
+    };
+    // a test run's line is coloured by how it ended
+    let ended = match &moment.happened {
+        Happened::Tested { state, .. } => match state {
+            RunState::Passed => " s-passed",
+            RunState::Failed => " s-failed",
+            _ => " s-stopped",
+        },
+        _ => "",
     };
     rsx! {
         li {
-            class: "reef-app-timeline-entry {kind}",
+            class: "reef-app-timeline-entry {kind}{ended}",
             "data-kind": "{kind}",
             "data-at": "{moment.at}",
             div { class: "reef-app-timeline-head",
@@ -453,11 +566,11 @@ fn entry(
                 span { class: "reef-app-tag reef-app-timeline-kind", "{kind}" }
             }
             match opens {
-                Some((open, number)) => rsx! {
+                Some(open) => rsx! {
                     button {
                         class: "reef-app-timeline-what reef-app-timeline-open",
                         r#type: "button",
-                        onclick: move |_| open.call(number),
+                        onclick: move |_| open(),
                         "{what}"
                     }
                 },

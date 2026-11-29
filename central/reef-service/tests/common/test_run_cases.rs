@@ -6,8 +6,8 @@
 
 use reef_api::test_run::OUTPUT_MAX;
 use reef_api::{
-    AddedPlan, ApiError, Binary, BinaryState, Change, Checked, ErrorCode, Eta, FailedTest, NewPlan,
-    NodePut, OpenRun, Puts, RunReport, RunState, TestRun, paths,
+    AddedPlan, ApiError, Binary, BinaryState, Change, Checked, EndedTest, ErrorCode, Eta,
+    FailedTest, NewPlan, NodePut, OpenRun, Puts, RunReport, RunState, TestOutcome, TestRun, paths,
 };
 use reef_model::PlanName;
 use reef_service::Backend;
@@ -17,7 +17,7 @@ use super::http::{Ax, Events};
 use super::work;
 
 /// The command every case's runs run
-fn command() -> Vec<String> {
+pub fn command() -> Vec<String> {
     ["cargo", "test", "--workspace"].map(String::from).to_vec()
 }
 
@@ -28,7 +28,7 @@ fn command() -> Vec<String> {
 /// * `id` - The run's id
 /// * `plan` - The plan of the node its checkout is on, if one
 /// * `node` - The node its checkout is on, if one
-fn opened(id: &str, plan: Option<&str>, node: Option<&str>) -> OpenRun {
+pub fn opened(id: &str, plan: Option<&str>, node: Option<&str>) -> OpenRun {
     OpenRun {
         id: id.to_string(),
         project: "reef".to_string(),
@@ -41,6 +41,7 @@ fn opened(id: &str, plan: Option<&str>, node: Option<&str>) -> OpenRun {
         state: RunState::Building,
         binaries: Vec::new(),
         failures: Vec::new(),
+        ended: Vec::new(),
     }
 }
 
@@ -53,7 +54,7 @@ fn opened(id: &str, plan: Option<&str>, node: Option<&str>) -> OpenRun {
 /// * `total` - How many tests it holds
 /// * `counts` - How many passed, failed and were ignored
 /// * `times` - When it started and ended, in milliseconds since the run started
-fn binary(
+pub fn binary(
     target: &str,
     state: BinaryState,
     total: u64,
@@ -76,7 +77,7 @@ fn binary(
 
 /// The report of a run whose unit tests are done, one failing at length, and whose integration
 /// tests are running
-fn halfway() -> RunReport {
+pub fn halfway() -> RunReport {
     RunReport {
         elapsed_ms: 1_000,
         state: RunState::Running,
@@ -101,6 +102,7 @@ fn halfway() -> RunReport {
             test: "tests::fails".to_string(),
             output: format!("{}panicked at src/lib.rs:13:43", "x".repeat(9_000)),
         }],
+        ended: Vec::new(),
     }
 }
 
@@ -203,6 +205,7 @@ pub async fn test_run_routes_answer_with_their_status<B: Backend + 'static>(
         state: report.state,
         binaries: report.binaries,
         failures: report.failures,
+        ended: report.ended,
         ..opened("r-lost", None, None)
     };
     let (status, reopened): (_, TestRun) = ax.client.post(paths::TEST_RUNS, &again).await?;
@@ -229,7 +232,7 @@ pub async fn test_run_routes_answer_with_their_status<B: Backend + 'static>(
     assert_eq!(still.state, RunState::Failed);
     assert_eq!(still.failures.len(), 1);
     // and its command's last finished run is that one
-    let last = ax.service.last_test_run("reef", &command());
+    let last = ax.service.last_test_run("reef", &command()).await;
     assert_eq!(
         last.map(|run| (run.id, run.elapsed_ms)),
         Some(("r-1".to_string(), 2_000))
@@ -360,5 +363,67 @@ pub async fn test_runs_are_told_on_the_change_stream<B: Backend + 'static>(
     // and once the service ends the stream, the follower's ends too
     ax.service.end_changes();
     assert_eq!(events.next().await?, None);
+    Ok(())
+}
+
+/// Each test a run's open and reports tell as ended reaches its node's results through the
+/// routes, a later result of a test standing over an earlier one, and a run on no node keeps
+/// none
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+pub async fn ended_tests_reach_their_nodes_results<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    put_node(&ax, &ax.plan, "C1").await?;
+    let ended = |binary: usize, test: &str, outcome: TestOutcome| EndedTest {
+        binary,
+        test: test.to_string(),
+        outcome,
+    };
+    // opened again with a test that failed, then reported with it passing and another ignored
+    let mut open = opened("r-1", Some("central"), Some("C1"));
+    open.state = RunState::Running;
+    open.binaries = halfway().binaries;
+    open.ended = vec![ended(0, "tests::flaky", TestOutcome::Failed)];
+    let (status, _): (_, TestRun) = ax.client.post(paths::TEST_RUNS, &open).await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut report = halfway();
+    report.ended = vec![
+        ended(0, "tests::flaky", TestOutcome::Passed),
+        ended(1, "scans", TestOutcome::Ignored),
+        // a binary the run doesn't have is no test of it
+        ended(7, "tests::nowhere", TestOutcome::Failed),
+    ];
+    let path = paths::test_run("r-1");
+    let (status, _): (_, TestRun) = ax.client.post(&path, &report).await?;
+    assert_eq!(status, StatusCode::OK);
+    // and a run on no node tells a test of the same name
+    let mut loose = opened("r-2", None, None);
+    loose.binaries = halfway().binaries;
+    loose.ended = vec![ended(0, "tests::flaky", TestOutcome::Failed)];
+    let (status, _): (_, TestRun) = ax.client.post(paths::TEST_RUNS, &loose).await?;
+    assert_eq!(status, StatusCode::OK);
+    // the node's criteria find each test's last result on it
+    let tests = [
+        "crates/reef/src/lib.rs::tests::flaky".to_string(),
+        "crates/reef/tests/scan.rs::scans".to_string(),
+        "crates/reef/src/lib.rs::tests::nowhere".to_string(),
+    ];
+    let node = ax.plan.node("C1")?;
+    let found = ax.service.criterion_results(&node, &tests).await?;
+    let said: Vec<(&str, TestOutcome, &str)> = found
+        .values()
+        .flatten()
+        .map(|result| (result.test.as_str(), result.outcome, result.run.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("tests::flaky", TestOutcome::Passed, "r-1"),
+            ("scans", TestOutcome::Ignored, "r-1"),
+        ]
+    );
     Ok(())
 }

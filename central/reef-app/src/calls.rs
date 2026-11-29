@@ -8,8 +8,8 @@ use reef_api::{
     Branched, Commented, Decision, FileDiff, HISTORY_MAX, HistoryPage, Loop, Marked, Me,
     PasswordChange, PasswordChanged, PlanInfo, PlanSummary, Preferences, Project, QueueEdit,
     QueueListing, Queued, Review, ReviewState, Reviewed, Revision, Session, SessionAct,
-    SessionActed, SetPreference, SignedOut, Target, TestRun, Thread, ThreadState, TokenInfo,
-    Transcript, User, UserRemoved,
+    SessionActed, SetPreference, SignedOut, Target, TestResult, TestRun, Thread, ThreadState,
+    TokenInfo, Transcript, User, UserRemoved,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -669,8 +669,18 @@ pub async fn node_timeline(
         .await
         .map_err(failed)?;
     let work = service.work_of(&node).await.map_err(failed)?;
+    // and its test runs that ended
+    let runs = service
+        .node_test_runs(&node)
+        .await
+        .map_err(failed)?
+        .into_iter()
+        .filter(|run| run.state.ended())
+        .collect();
     // merged, newest first
-    Ok(crate::side::timeline::merge(page, work, revisions, threads))
+    Ok(crate::side::timeline::merge(
+        page, work, revisions, threads, runs,
+    ))
 }
 
 /// A project's runners' sessions, and every loop feeding it, a terminal's or a runner's
@@ -715,6 +725,74 @@ pub async fn test_runs(project: String) -> Result<Vec<TestRun>, ServerFnError> {
     // refused for a project that isn't registered
     crate::server::service()
         .project_test_runs(&project)
+        .await
+        .map_err(failed)
+}
+
+/// A node's test runs, newest first: those the service holds and those its store kept once
+/// they ended, each failure's output left out
+///
+/// # Arguments
+///
+/// * `project` - The project the node's plan belongs to
+/// * `plan` - The plan's name within it
+/// * `id` - The node's id
+#[get("/app/node-test-runs?project&plan&id")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::node_test_runs", skip_all, err(Debug))
+)]
+pub async fn node_test_runs(
+    project: String,
+    plan: String,
+    id: String,
+) -> Result<Vec<TestRun>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let node = plan_name(project, plan)?
+        .node(id)
+        .map_err(|error| ServerFnError::new(error.to_string()))?;
+    crate::server::service()
+        .node_test_runs(&node)
+        .await
+        .map_err(failed)
+}
+
+/// The last results on a node of the tests its criteria name, by each criterion's `test:`, a
+/// criterion whose tests never ran on it left out
+///
+/// # Arguments
+///
+/// * `project` - The project the node's plan belongs to
+/// * `plan` - The plan's name within it
+/// * `id` - The node's id
+#[get("/app/criterion-results?project&plan&id")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::criterion_results", skip_all, err(Debug))
+)]
+pub async fn criterion_results(
+    project: String,
+    plan: String,
+    id: String,
+) -> Result<std::collections::BTreeMap<String, Vec<TestResult>>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let name = plan_name(project, plan)?;
+    let node = name
+        .node(id.clone())
+        .map_err(|error| ServerFnError::new(error.to_string()))?;
+    let service = crate::server::service();
+    // the tests its criteria name, as the node stands now
+    let Some(stored) = service.get(&name, &id).await.map_err(failed)? else {
+        return Ok(std::collections::BTreeMap::new());
+    };
+    let tests: Vec<String> = stored
+        .spec
+        .acceptance
+        .iter()
+        .filter_map(|criterion| criterion.test.clone())
+        .collect();
+    service
+        .criterion_results(&node, &tests)
         .await
         .map_err(failed)
 }

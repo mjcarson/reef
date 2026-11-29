@@ -25,6 +25,7 @@ pub mod service_cases;
 pub mod sign_in_cases;
 pub mod summary_cases;
 pub mod test_run_cases;
+pub mod test_run_store_cases;
 pub mod tls;
 pub mod user_cases;
 pub mod work_cases;
@@ -105,6 +106,8 @@ pub struct Sx<B> {
     pub repo: PathBuf,
     /// A directory of the case's own, under cargo's target dir, which holds the repo
     pub dir: PathBuf,
+    /// The config the store was opened with
+    conf: Conf,
 }
 
 /// A fresh directory for one case, under cargo's target dir rather than a tmpfs `/tmp`
@@ -202,6 +205,7 @@ impl<B: Backend> Fx<B> {
             plan: self.plan,
             repo: self.repo,
             dir: self.dir,
+            conf: self.conf,
         }
     }
 }
@@ -226,6 +230,26 @@ pub async fn an_admin<B: Backend>(service: &Service<B>) -> anyhow::Result<reef_a
     match service.add_user(new, local).await? {
         reef_api::UserAdded::Added(user) => Ok(user),
         reef_api::UserAdded::NameTaken => anyhow::bail!("`ada` was taken in a fresh service"),
+    }
+}
+
+impl<B: Reopen> Sx<B> {
+    /// Restarts the service over the rows its store left, as a restarted process would, with
+    /// nothing it held in memory
+    pub async fn reopen(self) -> anyhow::Result<Sx<B>> {
+        // the store's backend alone survives, without the last service's memory or faults
+        let backend = self.service.into_store().into_backend().into_inner();
+        let backend = backend.reopen(&self.conf).await?;
+        let faults = Arc::new(Faults::default());
+        let store = Store::new(Faulty::new(backend, faults.clone()));
+        Ok(Sx {
+            service: Service::new(store).cloning_into(Some(self.dir.join("clones"))),
+            faults,
+            plan: self.plan,
+            repo: self.repo,
+            dir: self.dir,
+            conf: self.conf,
+        })
     }
 }
 

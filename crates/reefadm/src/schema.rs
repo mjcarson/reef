@@ -223,16 +223,16 @@ mod tests {
     fn this_commits_pin_reads() {
         let source = include_str!("../../../central/reef-service/src/schema.rs");
         let pin = Schema::from_pin(source).unwrap();
-        assert_eq!(pin.id, 12424145776316150985);
+        assert_eq!(pin.id, 3920583476411593669);
         assert_eq!(
             pin.tables[0],
             ("ProjectRow".to_string(), 12832186597557680855)
         );
         assert_eq!(
             pin.tables.last().map(|(name, _)| name.as_str()),
-            Some("AttachmentsStripeMeta")
+            Some("TestResultRow")
         );
-        assert_eq!(pin.tables.len(), 21);
+        assert_eq!(pin.tables.len(), 24);
         // and a file with no pin says so
         assert!(Schema::from_pin("fn main() {}").is_err());
     }

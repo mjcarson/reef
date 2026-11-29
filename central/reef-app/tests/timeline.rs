@@ -1,10 +1,11 @@
-//! The Timeline tab: a node's edits, starts, captures and comments merged newest first, and
-//! drawn on the server as a line each
+//! The Timeline tab: a node's edits, starts, captures, comments and test runs merged newest
+//! first, and drawn on the server as a line each
 
 use dioxus::prelude::*;
 use reef_api::{
-    Author, CaptureShas, Comment, Edited, FileStatus, FileSummary, HistoryPage, Logged, Resolution,
-    Revision, Target, Thread, ThreadMark, ThreadState, WorkRecord, WorkStart, Writer,
+    Author, Binary, BinaryState, CaptureShas, Comment, Edited, FileStatus, FileSummary,
+    HistoryPage, Logged, Resolution, Revision, RunState, Target, TestRun, Thread, ThreadMark,
+    ThreadState, WorkRecord, WorkStart, Writer,
 };
 use reef_app::side::timeline::{Happened, TimelineList, merge};
 use reef_model::{NodeName, Status};
@@ -174,8 +175,8 @@ fn thread(number: u32, comments: Vec<Comment>, pending: bool) -> Thread {
     }
 }
 
-/// A timeline whose captures and comments open something, as the tab's do, its handlers made
-/// inside the runtime that draws it
+/// A timeline whose captures, comments and runs open something, as the tab's do, its handlers
+/// made inside the runtime that draws it
 ///
 /// # Arguments
 ///
@@ -183,7 +184,51 @@ fn thread(number: u32, comments: Vec<Comment>, pending: bool) -> Thread {
 #[component]
 fn Opening(moments: Vec<reef_app::side::timeline::Moment>) -> Element {
     rsx! {
-        TimelineList { moments, on_capture: move |_| {}, on_comment: move |_| {} }
+        TimelineList {
+            moments,
+            on_capture: move |_| {},
+            on_comment: move |_| {},
+            on_run: move |_| {},
+        }
+    }
+}
+
+/// A run of the crate's tests on C1, ended or not, that ran three tests, one failing and one
+/// ignored if it ended so, from the epoch's start for a length
+///
+/// # Arguments
+///
+/// * `id` - Its id
+/// * `state` - Where it stands
+/// * `elapsed_ms` - How long it ran
+fn run(id: &str, state: RunState, elapsed_ms: u64) -> TestRun {
+    TestRun {
+        id: id.to_string(),
+        project: "reef".to_string(),
+        plan: Some("central".to_string()),
+        node: Some("C1".to_string()),
+        host: "box".to_string(),
+        cwd: "/src/reef".into(),
+        command: ["cargo", "test", "-p", "reef"].map(String::from).to_vec(),
+        started_at: 0,
+        seen_at: elapsed_ms,
+        elapsed_ms,
+        state,
+        binaries: vec![Binary {
+            package: "reef".to_string(),
+            target: "unittests src/lib.rs".to_string(),
+            total: 3,
+            guessed: false,
+            passed: 1,
+            failed: u64::from(state == RunState::Failed),
+            ignored: 1,
+            state: BinaryState::Done,
+            started_ms: Some(0),
+            ended_ms: Some(elapsed_ms),
+        }],
+        failures: Vec::new(),
+        started_by: by("dee", Writer::Claude),
+        eta: None,
     }
 }
 
@@ -235,16 +280,27 @@ fn the_timeline_merges_newest_first() {
     }];
     let pending = thread(2, vec![comment(2, 45, "Held back", Some(1))], true);
     // the record names the start the history kept, so it isn't added again
+    // a run that ended at 90, and one still running, which isn't shown
+    let runs = vec![
+        run("r-1", RunState::Failed, 90),
+        run("r-2", RunState::Running, 95),
+    ];
     let timeline = merge(
         page.clone(),
         Some(work(20)),
         revisions.clone(),
         vec![first.clone(), pending.clone()],
+        runs,
     );
     assert!(!timeline.older);
     assert_eq!(
         told(&timeline.moments),
         vec![
+            (
+                90,
+                "test",
+                "tests failed: 1 of 3, 1 ignored in 0.1 s · cargo test -p reef".to_string()
+            ),
             (
                 80,
                 "resolution",
@@ -276,7 +332,7 @@ fn the_timeline_merges_newest_first() {
         edits: vec![edit(10, 2)],
         older: None,
     };
-    let timeline = merge(unkept, Some(work(15)), Vec::new(), Vec::new());
+    let timeline = merge(unkept, Some(work(15)), Vec::new(), Vec::new(), Vec::new());
     let start = &timeline.moments[0];
     assert_eq!(
         (start.at, start.kind(), start.describe()),
@@ -288,7 +344,8 @@ fn the_timeline_merges_newest_first() {
         edits: vec![edit(35, 3)],
         older: Some("cursor".to_string()),
     };
-    let timeline = merge(paged, Some(work(20)), revisions, vec![first, pending]);
+    let runs = vec![run("r-1", RunState::Passed, 30)];
+    let timeline = merge(paged, Some(work(20)), revisions, vec![first, pending], runs);
     assert!(timeline.older);
     let ats: Vec<u64> = timeline.moments.iter().map(|moment| moment.at).collect();
     assert_eq!(ats, vec![80, 70, 60, 50, 40, 35]);
@@ -304,6 +361,7 @@ fn a_long_comment_is_cut_short() {
         None,
         Vec::new(),
         vec![thread(1, vec![comment(1, 1, &long, None)], false)],
+        Vec::new(),
     );
     let Happened::Commented { excerpt, .. } = &timeline.moments[0].happened else {
         panic!("not a comment: {:?}", timeline.moments[0]);
@@ -325,6 +383,7 @@ fn the_timeline_tab_draws_a_line_a_moment() {
         None,
         vec![revision(1, 30, false)],
         vec![thread(1, vec![comment(1, 40, "Why?", None)], false)],
+        vec![run("r-1", RunState::Passed, 50)],
     )
     .moments;
     let html = dioxus_ssr::render_element(rsx! {
@@ -363,6 +422,11 @@ fn the_timeline_tab_draws_a_line_a_moment() {
         entries,
         vec![
             (
+                "test".to_string(),
+                "Claude, for dee".to_string(),
+                "tests passed: 1 of 3, 1 ignored in 0.1 s · cargo test -p reef".to_string()
+            ),
+            (
                 "comment".to_string(),
                 "ada".to_string(),
                 "commented in thread #1: Why?".to_string()
@@ -384,13 +448,19 @@ fn the_timeline_tab_draws_a_line_a_moment() {
             ),
         ]
     );
-    // a capture and a comment open their tabs, and an edit opens nothing
+    // a run, a capture and a comment open their tabs, and an edit opens nothing
     let buttons: Vec<&str> = doc
         .descendants()
         .filter(|n| n.tag_name().name() == "button")
         .filter_map(|n| n.ancestors().find_map(|a| a.attribute("data-kind")))
         .collect();
-    assert_eq!(buttons, ["comment", "capture"]);
+    assert_eq!(buttons, ["test", "comment", "capture"]);
+    // a run's line is coloured by how it ended
+    let run_line = doc
+        .descendants()
+        .find(|n| n.attribute("data-kind") == Some("test"))
+        .and_then(|n| n.attribute("class"));
+    assert_eq!(run_line, Some("reef-app-timeline-entry test s-passed"));
     // and nothing kept says so
     let none = dioxus_ssr::render_element(rsx! {
         TimelineList { moments: Vec::new() }

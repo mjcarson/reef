@@ -48,6 +48,9 @@
 //! - **Every user and every token in a partition of its own** ([`users`]): a user under their
 //!   name with their password's hash, added under one lock and judged against every user, and a
 //!   token under its hash alone, so no token is ever stored.
+//! - **Each node's test runs and results in its own partitions** ([`test_run`]): each run that
+//!   ended under its id, and each test's last result under its last path segment, with each
+//!   project's last finished run of a command in the project's.
 
 mod activity;
 mod attachment;
@@ -61,6 +64,7 @@ mod loops;
 mod moving;
 mod remotes;
 mod revision;
+mod test_run;
 mod users;
 mod work;
 
@@ -74,6 +78,7 @@ pub use remotes::{KeptRemote, StoredRemote};
 pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
 
 pub use revision::FILE_ROW_MAX;
+pub use test_run::KEPT_NODE_RUNS;
 
 // the store's data types are the JSON API's, so the service and its clients share them
 pub use reef_api::{

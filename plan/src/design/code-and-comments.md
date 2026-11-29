@@ -433,9 +433,19 @@ repo being tested doesn't change, and its tests run as they always did where ree
   `---- <name> stdout ----` block of `failures:`, a failed test's output. libtest's JSON is
   unstable on stable Rust. A binary cargo never ran, since one before it failed without
   `--no-fail-fast`, is not run rather than left.
-- **Kept in memory, as a runner's session is.** The service keeps each live run and the last
-  finished run of each command, by project, and tells each change as `test-run-changed`. A run
-  unheard from for a minute shows as gone.
+- **Kept in memory while it runs, and in the store once it ends.** The service keeps each live
+  run in memory, as a runner's session is, and tells each change as `test-run-changed`. A run
+  unheard from for a minute shows as gone. A run that ended is kept in shoal with its node, its
+  failures named but their output left out, and each command's last finished run with its
+  project, read back after a restart, so the node's Timeline shows each run and the next run of
+  a command is estimated as before (C108).
+- **Each test's last result is kept on its node.** `reef test` tells every test that ends by
+  name, passed, failed or ignored, not only failures, so a criterion whose `test:` was named
+  after the run still finds its test. A node keeps each test's latest result from runs on its
+  own checkout, and a criterion naming a test shows that result, its tests' worst standing for
+  them all. The `test:` is read forgivingly: each `<path>.rs::<test>` in it, its package the
+  directory before `src/` or `tests/`, a source file's test in its module, a file in `tests/`
+  its own binary, and a deeper one a suite's shared case.
 - **The ETA comes from the last run of the same command:** the binaries still to run at their
   last times, and the running one's last time less its time so far, or its rate so far where
   that says longer. A command with no earlier run estimates from its rate alone, and says so.

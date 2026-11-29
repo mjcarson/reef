@@ -148,6 +148,14 @@ the pages and the JSON API alike.
   65 seconds after each read lands. The Tests tab reads its run whole with `calls::test_run`,
   again only when that run's elapsed time, state or failures change, and the sessions panel
   lists the runs on no node.
+- **A node's ended runs and its tests' results are read again when a run on it ends** (C108).
+  `TestRuns::ended_on` is the ids of the node's runs that ended, a memo key that changes only
+  then, not on each report. The Timeline's `node_timeline` merges `Service::node_test_runs`'s
+  ended runs as `Happened::Tested`, at their end; the Tests tab adds `calls::node_test_runs`,
+  what the store kept, to the runs held, a held run standing over its kept copy (`node_runs`);
+  and the Details tab's criteria read `calls::criterion_results`, each criterion's `test:` to
+  its tests' last results, drawn as `CriterionTest`. The run picked is `TestRuns::picked`, so a
+  Timeline line or a criterion's result opens the Tests tab at its run.
 
 - **It is signed in to as reef-serve is.** Its whole router, pages, server functions and the
   JSON API, sits under `auth::guard`, and `/app/me` reads the `Caller` the guard found, so the bar

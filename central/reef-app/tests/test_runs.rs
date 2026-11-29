@@ -1,13 +1,17 @@
 //! A test run draws as the Tests tab and the sessions panel show it: how far it has got and when
-//! it should end, each binary, and each failure with its output
+//! it should end, each binary, and each failure with its output, and a criterion's tests as
+//! their last results say they ended
 //!
-//! The `RunView` and `TestRunRow` components are rendered natively and parsed, so each check is
-//! of elements, classes and text, not of how the renderer escapes or closes its tags.
+//! The `RunView`, `TestRunRow` and `CriterionTest` components are rendered natively and parsed,
+//! so each check is of elements, classes and text, not of how the renderer escapes or closes its
+//! tags.
 
 use dioxus::prelude::*;
-use reef_api::{Author, Binary, BinaryState, Eta, FailedTest, RunState, TestRun};
-use reef_app::side::tests::RunView;
-use reef_app::test_runs::TestRunRow;
+use reef_api::{
+    Author, Binary, BinaryState, Eta, FailedTest, RunState, TestOutcome, TestResult, TestRun,
+};
+use reef_app::side::tests::{RunView, node_runs};
+use reef_app::test_runs::{CriterionTest, TestRunRow};
 
 /// One binary of a run
 ///
@@ -315,5 +319,124 @@ fn a_run_on_no_node_draws_as_a_row() {
     assert!(
         !root.descendants().any(|n| n.has_tag_name("button")),
         "{html}"
+    );
+}
+
+/// A test's result on a node, in the crate's unit tests
+///
+/// # Arguments
+///
+/// * `test` - The test's name
+/// * `outcome` - How it ended
+/// * `run` - The run that found it
+/// * `at` - When that run told it
+fn result(test: &str, outcome: TestOutcome, run: &str, at: u64) -> TestResult {
+    TestResult {
+        package: "reef".to_string(),
+        target: "tests/api.rs".to_string(),
+        test: test.to_string(),
+        outcome,
+        run: run.to_string(),
+        at,
+    }
+}
+
+/// A criterion's tests' chip that opens its run, as the Details tab's does, its handler made
+/// inside the runtime that draws it
+///
+/// # Arguments
+///
+/// * `results` - The last result of each test it names that ran
+#[component]
+fn Picking(results: Vec<TestResult>) -> Element {
+    rsx! {
+        CriterionTest { results, on_run: move |_| {} }
+    }
+}
+
+/// A criterion whose tests ran says how they last ended, the worst standing for them all, how
+/// many ran and when, and opens the run that decided it; one whose tests never ran says nothing
+#[test]
+fn a_criterions_tests_say_how_they_last_ended() {
+    // two of a suite's tests, one failing in the later run
+    let results = vec![
+        result(
+            "memory::a_case",
+            TestOutcome::Passed,
+            "r-2",
+            1_764_400_000_000,
+        ),
+        result(
+            "shoal::a_case",
+            TestOutcome::Failed,
+            "r-1",
+            1_764_390_000_000,
+        ),
+    ];
+    let html = dioxus_ssr::render_element(rsx! {
+        Picking { results }
+    });
+    let doc = roxmltree::Document::parse(&html).expect("the chip is well-formed");
+    let chip = doc.root_element();
+    assert_eq!(chip.tag_name().name(), "button");
+    assert_eq!(chip.attribute("class"), Some("reef-acc-test t-failed"));
+    assert_eq!(chip.attribute("data-run"), Some("r-1"));
+    assert_eq!(
+        text(chip),
+        "✗ last run failed · 2 tests · 2025-11-29 07:06 UTC"
+    );
+    let title = chip.attribute("title").unwrap_or_default();
+    assert!(
+        title.contains("reef tests/api.rs shoal::a_case: failed in run r-1"),
+        "{title}"
+    );
+    // a pass alone, with nothing to open, is text
+    let results = vec![result("tests::a", TestOutcome::Passed, "r-3", 0)];
+    let html = dioxus_ssr::render_element(rsx! {
+        CriterionTest { results }
+    });
+    let doc = roxmltree::Document::parse(&html).expect("the chip is well-formed");
+    let chip = doc.root_element();
+    assert_eq!(chip.tag_name().name(), "div");
+    assert_eq!(chip.attribute("class"), Some("reef-acc-test t-passed"));
+    assert_eq!(text(chip), "✓ last run passed · 1970-01-01 00:00 UTC");
+    // and none says nothing
+    let html = dioxus_ssr::render_element(rsx! {
+        CriterionTest { results: Vec::new() }
+    });
+    assert!(html.is_empty(), "{html}");
+}
+
+/// The Tests tab lists a node's runs newest first, a run the page holds standing over what the
+/// store kept of it, and one only the store kept says its output isn't kept
+#[test]
+fn a_nodes_kept_runs_list_with_those_held() {
+    // a run held as it now stands, the store's older copy of it, and one only the store kept
+    let mut held = halfway();
+    held.id = "r-2".to_string();
+    held.started_at = 20;
+    let mut old_copy = held.clone();
+    old_copy.elapsed_ms = 1;
+    let mut kept = halfway();
+    kept.id = "r-1".to_string();
+    kept.started_at = 10;
+    kept.state = RunState::Failed;
+    let runs = node_runs(vec![held.clone()], vec![old_copy, kept.clone()]);
+    let ids: Vec<(&str, u64)> = runs
+        .iter()
+        .map(|run| (run.id.as_str(), run.elapsed_ms))
+        .collect();
+    assert_eq!(ids, [("r-2", held.elapsed_ms), ("r-1", kept.elapsed_ms)]);
+    // the store's run, its failure named but its output not kept
+    let mut listed = kept.listed();
+    listed.state = RunState::Failed;
+    let html = quoted(dioxus_ssr::render_element(rsx! {
+        RunView { run: listed, outputs: false, stored: true }
+    }));
+    let doc = roxmltree::Document::parse(&html).expect("the view is well-formed");
+    let note = by_class(doc.root(), "reef-app-run-stored").map(text);
+    assert_eq!(
+        note.as_deref(),
+        Some("Its output isn't kept once the service lets go of the run.")
     );
 }

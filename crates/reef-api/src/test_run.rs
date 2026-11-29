@@ -3,8 +3,9 @@
 //!
 //! - **The service runs nothing.** `reef test` runs `cargo test` on the user's own machine,
 //!   reads its output, and reports each binary's counts and each failure here.
-//! - **Kept in memory,** as a runner's session is. A run lives as long as the service, and a
-//!   client whose service restarted opens its run again with everything it holds.
+//! - **Kept in memory while it runs,** as a runner's session is, and a client whose service
+//!   restarted opens its run again with everything it holds. A run that ended is kept in the
+//!   store with its node, as is each command's last finished run.
 //! - **Times are the client's, from the run's start.** A binary's start and end, and how long
 //!   the run has gone, are milliseconds since the run started by the client's clock, so a host
 //!   whose clock disagrees with the service's still times its binaries right.
@@ -17,6 +18,7 @@
 //!   its time so far, or at its rate so far where that says longer. A binary that run lacks, or
 //!   a command with none, is estimated from the run's rate, and the estimate is marked rough.
 
+use crate::test_result::EndedTest;
 use crate::user::Author;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -480,6 +482,9 @@ pub struct OpenRun {
     /// The failures it holds, empty on its first open
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<FailedTest>,
+    /// The tests that ended, every one it holds, empty on its first open
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<EndedTest>,
 }
 
 /// What a run's client reports: where the run and each binary stand, and the failures since its
@@ -496,6 +501,9 @@ pub struct RunReport {
     /// The failures since its last report
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<FailedTest>,
+    /// The tests that ended since its last report, passed, failed or ignored
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<EndedTest>,
 }
 
 /// A command as a shell would read it, an argument with a space or a quote in it quoted

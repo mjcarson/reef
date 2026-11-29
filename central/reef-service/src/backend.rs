@@ -11,7 +11,8 @@ use std::future::Future;
 use crate::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
     PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
-    RevisionFileRow, RevisionRow, TokenRow, UserRow, WorkRow,
+    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow, UserRow,
+    WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -35,7 +36,8 @@ pub enum Expect {
     Version(u64),
 }
 
-/// The full key of a row of a node's own, which a node moved to another plan leaves behind
+/// The full key of a row to delete: one of a node's own, which a node moved to another plan
+/// leaves behind, or one a store lets go of past what it keeps
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RowKey {
     /// A node's work record
@@ -91,6 +93,31 @@ pub enum RowKey {
         node: String,
         /// The attachment's name
         name: String,
+    },
+    /// One of a node's test runs that ended
+    TestRun {
+        /// The project
+        project: String,
+        /// The node's name within its project, `plan/id`
+        node: String,
+        /// The run's id
+        run: String,
+    },
+    /// A project's last finished run of a command
+    TestCommand {
+        /// The project
+        project: String,
+        /// The command as a JSON array, as the row's sort key is
+        command: String,
+    },
+    /// One of a node's tests' last results
+    TestResult {
+        /// The project
+        project: String,
+        /// The node's name within its project, `plan/id`
+        node: String,
+        /// The result's sort key
+        key: String,
     },
 }
 
@@ -766,4 +793,71 @@ pub trait Backend: Send + Sync {
     ///
     /// * `path` - The object's path
     fn delete_object(&self, path: &str) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
+    /// Reads a node's test run rows, in run id order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the node's plan belongs to
+    /// * `node` - The node's name within its project, `plan/id`
+    fn test_runs(
+        &self,
+        project: &str,
+        node: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<TestRunRow>>> + Send;
+
+    /// Writes one test run row over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    fn write_test_run(&self, row: TestRunRow) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads a project's command rows, each its last finished run of a command, in command order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    fn test_commands(
+        &self,
+        project: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<TestCommandRow>>> + Send;
+
+    /// Writes one command row over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    fn write_test_command(
+        &self,
+        row: TestCommandRow,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads a node's test result rows in key order, those of tests whose last path segment is
+    /// one alone if it is named
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the node's plan belongs to
+    /// * `node` - The node's name within its project, `plan/id`
+    /// * `leaf` - The tests' last path segment, or `None` for every result
+    fn test_results(
+        &self,
+        project: &str,
+        node: &str,
+        leaf: Option<&str>,
+    ) -> impl Future<Output = anyhow::Result<Vec<TestResultRow>>> + Send;
+
+    /// Writes test result rows over whatever is stored under their keys, in one bundle, every
+    /// answer checked
+    ///
+    /// The writes are not atomic: one that fails partway leaves the rows before it written.
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    fn write_test_results(
+        &self,
+        rows: Vec<TestResultRow>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }

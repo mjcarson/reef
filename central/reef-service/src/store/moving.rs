@@ -7,10 +7,10 @@
 //! - **A node keeps its id.** One the other plan has already is refused, unless a killed move
 //!   left it there as this one would write it, and one a loop holds is refused until let go.
 //! - **Everything of a node's moves with it**: its work record, its captured revisions and their
-//!   files, its decisions, its attachments and its queue entry, under its new name, and its
-//!   comments, numbered anew after the other plan's last. Its history is copied under its new
-//!   name, and both plans' keep that it moved. An attachment's row moves alone, since its bytes
-//!   are an object its row names.
+//!   files, its decisions, its attachments, its test runs and results and its queue entry, under
+//!   its new name, and its comments, numbered anew after the other plan's last. Its history is
+//!   copied under its new name, and both plans' keep that it moved. An attachment's row moves
+//!   alone, since its bytes are an object its row names.
 //! - **A move killed partway is finished by running it again.** Each step can be run twice: the
 //!   rows of a node's own are copied where none is stored, and each copied comment names the one
 //!   it came from. The nodes join the other plan before what they leave behind is deleted, and
@@ -29,7 +29,8 @@ use super::{
 use crate::backend::{Backend, Expect, RowKey};
 use crate::rank;
 use crate::schema::{
-    AttachmentRow, DecisionRow, EditRow, QueueRow, RevisionFileRow, RevisionRow, WorkRow,
+    AttachmentRow, DecisionRow, EditRow, QueueRow, RevisionFileRow, RevisionRow, TestResultRow,
+    TestRunRow, WorkRow,
 };
 
 /// How many of a history's edits are read at a time while it is copied
@@ -394,8 +395,8 @@ impl<B: Backend> Store<B> {
     }
 
     /// Copies a node's rows of its own to its new name where none is stored yet: its work
-    /// record, its revisions and their files, its decisions and its attachments, and answers the
-    /// keys of those it leaves behind
+    /// record, its revisions and their files, its decisions, its attachments, its test runs and
+    /// its tests' results, and answers the keys of those it leaves behind
     ///
     /// # Arguments
     ///
@@ -509,6 +510,41 @@ impl<B: Backend> Store<B> {
                 ..row
             };
             self.backend.write_attachment(copy, expect).await?;
+        }
+        // and each test run that ended, naming its new plan, and each test's last result
+        let plan = to.plan.clone();
+        for row in self.backend.test_runs(project, &old).await? {
+            left.push(RowKey::TestRun {
+                project: project.to_string(),
+                node: old.clone(),
+                run: row.run.clone(),
+            });
+            let mut run: reef_api::TestRun = serde_json::from_str(&row.record)?;
+            run.plan = Some(plan.clone());
+            let copy = TestRunRow {
+                node: new.clone(),
+                record: serde_json::to_string(&run)?,
+                ..row
+            };
+            self.backend.write_test_run(copy).await?;
+        }
+        let results = self.backend.test_results(project, &old, None).await?;
+        for row in &results {
+            left.push(RowKey::TestResult {
+                project: project.to_string(),
+                node: old.clone(),
+                key: row.key.clone(),
+            });
+        }
+        let copies: Vec<TestResultRow> = results
+            .into_iter()
+            .map(|row| TestResultRow {
+                node: new.clone(),
+                ..row
+            })
+            .collect();
+        for bundle in bundles(copies, |row| row.key.len() + row.record.len()) {
+            self.backend.write_test_results(bundle).await?;
         }
         Ok(left)
     }

@@ -4,6 +4,7 @@
 //! tree holds the plan's docs.
 
 use reef_api::PutPage;
+use reef_api::{BinaryState, EndedTest, Eta, RunState, TestOutcome};
 use reef_api::{Change, PutNode, paths};
 use reef_model::{Diagnostic, Graph, NodeSpec, PlanName, nodes_from_records};
 use reef_model::{EntryState, Status, WaitsOn};
@@ -15,7 +16,7 @@ use reef_service::{
 };
 use std::time::Duration;
 
-use super::{DESIGN, Sx, an_admin, doc, git, group, member, work};
+use super::{DESIGN, Reopen, Sx, an_admin, doc, git, group, member, test_run_cases, work};
 
 /// A problem at a node's name, as check gives a stored node's
 ///
@@ -1541,4 +1542,148 @@ pub async fn remotes_come_from_the_hosts_listed<B: Backend>(sx: Sx<B>) -> anyhow
     let added = service.add_remote_project("up", &url, None, asker).await?;
     assert!(matches!(added, AddedProject::Added(_)), "{added:?}");
     Ok(())
+}
+
+/// A finished run's summary outlives a restart, and its ETA history with it: the node keeps the
+/// run that ended on it, the project each command's last finished run, which a later run of the
+/// command is estimated from, and the node each test's last result, which a criterion naming
+/// the test finds
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn a_finished_runs_summary_outlives_a_restart<B: Reopen>(
+    sx: Sx<B>,
+) -> anyhow::Result<()> {
+    // a node for runs to be on
+    let answer = sx
+        .service
+        .put(&sx.plan, new(vec![work("T1", 0)]), &reef_api::NOBODY)
+        .await?;
+    assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
+    let node = sx.plan.node("T1")?;
+    let author = reef_api::Author::default();
+    // a run on the node ends failed, its tests told as they ended
+    let open = test_run_cases::opened("r-kept", Some("central"), Some("T1"));
+    sx.service.open_test_run(open, &author).await?;
+    let mut done = test_run_cases::halfway();
+    done.elapsed_ms = 2_000;
+    done.state = RunState::Failed;
+    done.binaries[1] = test_run_cases::binary(
+        "tests/scan.rs",
+        BinaryState::Done,
+        4,
+        [4, 0, 0],
+        (Some(900), Some(1_900)),
+    );
+    done.ended = vec![
+        ended(0, "tests::passes", TestOutcome::Passed),
+        ended(0, "tests::fails", TestOutcome::Failed),
+        ended(1, "scans_a_file", TestOutcome::Passed),
+    ];
+    sx.service.report_test_run("r-kept", done).await?;
+    // and a run of another command on no node passes
+    let mut loose = test_run_cases::opened("r-loose", None, None);
+    loose.command = ["cargo", "test", "-p", "other"].map(String::from).to_vec();
+    loose.state = RunState::Passed;
+    loose.elapsed_ms = 500;
+    sx.service.open_test_run(loose.clone(), &author).await?;
+    // restarted, with nothing held in memory
+    let sx = sx.reopen().await?;
+    // the node's run reads back as it ended, its failure named and its output left out
+    let runs = sx.service.node_test_runs(&node).await?;
+    let ids: Vec<&str> = runs.iter().map(|run| run.id.as_str()).collect();
+    assert_eq!(ids, ["r-kept"]);
+    let kept = &runs[0];
+    assert_eq!((kept.state, kept.elapsed_ms), (RunState::Failed, 2_000));
+    assert_eq!((kept.done(), kept.binaries.len()), (7, 2));
+    let failures: Vec<(&str, bool)> = kept
+        .failures
+        .iter()
+        .map(|failure| (failure.test.as_str(), failure.output.is_empty()))
+        .collect();
+    assert_eq!(failures, [("tests::fails", true)]);
+    // each command's last finished run outlived it, and the project lists them
+    let last = sx
+        .service
+        .last_test_run("reef", &test_run_cases::command())
+        .await;
+    assert_eq!(last.map(|run| run.id), Some("r-kept".to_string()));
+    let last = sx.service.last_test_run("reef", &loose.command).await;
+    assert_eq!(last.map(|run| run.id), Some("r-loose".to_string()));
+    let listed = sx.service.project_test_runs("reef").await?;
+    let mut ids: Vec<&str> = listed.iter().map(|run| run.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, ["r-kept", "r-loose"]);
+    // so the command's next run is estimated from it, not roughly from its rate
+    let next = test_run_cases::opened("r-next", Some("central"), Some("T1"));
+    sx.service.open_test_run(next, &author).await?;
+    let run = sx
+        .service
+        .report_test_run("r-next", test_run_cases::halfway())
+        .await?;
+    let timed = Eta {
+        ends_ms: 1_900,
+        rough: false,
+    };
+    assert_eq!(run.eta, Some(timed));
+    // and the node's tests' results are still found by the criteria naming them
+    let tests = [
+        "crates/reef/src/lib.rs::tests::fails".to_string(),
+        "crates/reef/tests/scan.rs::scans_a_file; crates/reef/src/lib.rs::tests::passes"
+            .to_string(),
+        "crates/reef/src/lib.rs::tests::never_ran".to_string(),
+    ];
+    let found = sx.service.criterion_results(&node, &tests).await?;
+    let outcomes: Vec<(&str, Vec<(&str, TestOutcome)>)> = found
+        .iter()
+        .map(|(value, results)| {
+            let results = results
+                .iter()
+                .map(|result| (result.test.as_str(), result.outcome))
+                .collect();
+            (value.as_str(), results)
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            (
+                tests[0].as_str(),
+                vec![("tests::fails", TestOutcome::Failed)]
+            ),
+            (
+                tests[1].as_str(),
+                vec![
+                    ("scans_a_file", TestOutcome::Passed),
+                    ("tests::passes", TestOutcome::Passed)
+                ]
+            ),
+        ]
+    );
+    let result = &found[&tests[0]][0];
+    assert_eq!(
+        (
+            result.package.as_str(),
+            result.target.as_str(),
+            result.run.as_str()
+        ),
+        ("reef", "unittests src/lib.rs", "r-kept")
+    );
+    Ok(())
+}
+
+/// A test that ended, as a run's report tells it
+///
+/// # Arguments
+///
+/// * `binary` - Its binary's place among the run's
+/// * `test` - Its name
+/// * `outcome` - How it ended
+fn ended(binary: usize, test: &str, outcome: TestOutcome) -> EndedTest {
+    EndedTest {
+        binary,
+        test: test.to_string(),
+        outcome,
+    }
 }

@@ -3740,6 +3740,129 @@ def c105_the_tests_tab_follows_its_run(page):
             quietly(lambda: api("POST", f"/api/v1/test-runs/{run_id}", {"elapsed_ms": 7000, "state": "stopped"}))
 
 
+def c108_binary(target, total, passed, failed=0, ended=900):
+    """One of a C108 run's binaries, done, as `reef test` reports it."""
+    return {"package": "c108", "target": target, "total": total, "guessed": False, "passed": passed,
+            "failed": failed, "ignored": 0, "state": "done", "started_ms": 100, "ended_ms": ended}
+
+
+def c108_run(run_id, elapsed, state, binaries, ended, failures=()):
+    """Opens a C108 run on K1 building, then reports it ended with the tests it says ended, returning both statuses."""
+    opened = {"id": run_id, "project": "check", "plan": "kept", "node": "K1", "host": "check-host",
+              "cwd": str(WORK / "repo"), "command": ["cargo", "test", "-p", "c108"], "state": "building"}
+    status, _ = api("POST", "/api/v1/test-runs", opened)
+    reported, _ = api("POST", f"/api/v1/test-runs/{run_id}",
+                      {"elapsed_ms": elapsed, "state": state, "binaries": binaries, "failures": list(failures),
+                       "ended": [{"binary": b, "test": t, "outcome": o} for b, t, o in ended]})
+    return status, reported
+
+
+def c108_the_timeline_and_criteria_show_finished_runs(page):
+    """C108: a node's test runs that ended are kept with it, and show on its Timeline live, each opening its run in
+    the Tests tab; and each criterion naming a test that ran says how that test last ended on the node, the worst of
+    several standing, and opens the run that found it, while one whose test never ran says nothing."""
+    reef("plan", "new", "kept")
+    put("kept", node_yaml("K1", "K1 Kept runs",
+                          "acceptance:\n"
+                          "- unit: It adds\n  test: crates/c108/src/lib.rs::tests::adds\n"
+                          "- unit: It serves and fails\n"
+                          "  test: crates/c108/src/lib.rs::tests::fails; crates/c108/tests/api.rs::serves\n"
+                          "- unit: It never ran\n  test: crates/c108/src/lib.rs::tests::never\n"))
+    seen, waits = {}, {}
+    side = ".reef-side"
+    try:
+        page.goto(URL + "/plans/check/kept")
+        wait_drawn(page)
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        page.locator(".reef-viewport .reef-node", has_text="K1 Kept runs").click()
+        page.wait_for_selector(side, timeout=5000)
+        page.click("button[data-tab=timeline]")
+        page.wait_for_selector(".reef-app-timeline-entry", timeout=10000)
+        seen["tests before"] = page.locator(".reef-app-timeline-entry[data-kind=test]").count()
+        # a first run passes, its unit and API tests told as they ended
+        seen["first"] = c108_run("c108-first", 1000, "passed",
+                                 [c108_binary("unittests src/lib.rs", 1, 1), c108_binary("tests/api.rs", 1, 1)],
+                                 [(0, "tests::adds", "passed"), (1, "serves", "passed")])
+        waits["first"] = shows(page, ".reef-app-timeline-entry[data-kind=test] .reef-app-timeline-what",
+                               "tests passed: 2 of 2 in 1.0 s · cargo test -p c108")
+        # then a second fails, running only the unit test that fails
+        failure = {"binary": 0, "test": "tests::fails", "output": "thread 'tests::fails' panicked at src/lib.rs:9:5"}
+        seen["second"] = c108_run("c108-second", 2000, "failed", [c108_binary("unittests src/lib.rs", 1, 0, 1)],
+                                  [(0, "tests::fails", "failed")], [failure])
+        waits["second"] = shows(page, ".reef-app-timeline-entry[data-kind=test] .reef-app-timeline-what",
+                                "tests failed: 1 of 1 in 2.0 s · cargo test -p c108")
+        try:
+            page.wait_for_function(
+                "() => document.querySelectorAll('.reef-app-timeline-entry[data-kind=test]').length === 2", timeout=10000)
+        except PlaywrightTimeout:
+            pass
+        seen["timeline"] = page.locator(".reef-app-timeline-entry[data-kind=test]").evaluate_all(
+            "els => els.map(e => [e.className, e.querySelector('.reef-app-timeline-what').textContent])")
+        page.locator(side).screenshot(path=str(SHOTS / "reef-app-c108-timeline.png"))
+        page.emulate_media(color_scheme="dark")
+        page.locator(side).screenshot(path=str(SHOTS / "reef-app-c108-timeline-dark.png"))
+        page.emulate_media(color_scheme="light")
+        # the older run's line opens the Tests tab at it, though the newer is the node's newest
+        page.locator(".reef-app-timeline-entry[data-kind=test].s-passed .reef-app-timeline-open").click()
+        try:
+            page.wait_for_function(
+                "() => document.querySelector('.reef-side .reef-app-run')?.dataset.run === 'c108-first'", timeout=5000)
+            waits["timeline opens"] = True
+        except PlaywrightTimeout:
+            waits["timeline opens"] = False
+        seen["picked from the timeline"] = run_tab(page)
+        # the criteria say how their tests last ended
+        page.click(".reef-side .reef-app-tab:text-is('Details')")
+        try:
+            page.wait_for_function("() => document.querySelectorAll('.reef-side .reef-acc-test').length === 2",
+                                   timeout=10000)
+            waits["criteria"] = True
+        except PlaywrightTimeout:
+            waits["criteria"] = False
+        seen["criteria"] = page.locator(".reef-side .reef-acc-item").evaluate_all(
+            "els => els.map(e => { const t = e.querySelector('.reef-acc-test');"
+            " return t && [t.className, t.dataset.run, t.textContent]; })")
+        acceptance = page.locator(".reef-side .reef-acc")
+        acceptance.screenshot(path=str(SHOTS / "reef-app-c108-criteria.png"))
+        page.emulate_media(color_scheme="dark")
+        acceptance.screenshot(path=str(SHOTS / "reef-app-c108-criteria-dark.png"))
+        page.emulate_media(color_scheme="light")
+        # and the failed criterion's result opens the run that failed it
+        page.click(".reef-side .reef-acc-test.t-failed")
+        try:
+            page.wait_for_function(
+                "() => document.querySelector('.reef-side .reef-app-run')?.dataset.run === 'c108-second'",
+                timeout=5000)
+            waits["criterion opens"] = True
+        except PlaywrightTimeout:
+            waits["criterion opens"] = False
+        seen["picked from a criterion"] = run_tab(page)
+        seen["kept"] = page.evaluate("() => window.__kept")
+        seen["waits"] = waits
+        criteria = seen["criteria"] or [None, None, None]
+        first, second = criteria[0] or [None] * 3, criteria[1] or [None] * 3
+        check("C108 the Timeline shows each finished run, and a criterion naming a test shows its last result",
+              seen["tests before"] == 0 and seen["first"] == (200, 200) and seen["second"] == (200, 200)
+              and seen["timeline"] == [
+                  ["reef-app-timeline-entry test s-failed", "tests failed: 1 of 1 in 2.0 s · cargo test -p c108"],
+                  ["reef-app-timeline-entry test s-passed", "tests passed: 2 of 2 in 1.0 s · cargo test -p c108"]]
+              and (seen["picked from the timeline"] or {}).get("id") == "c108-first"
+              and len(criteria) == 3 and criteria[2] is None
+              and first[0] == "reef-acc-test t-passed" and first[1] == "c108-first"
+              and (first[2] or "").startswith("✓ last run passed · ")
+              and second[0] == "reef-acc-test t-failed" and second[1] == "c108-second"
+              and (second[2] or "").startswith("✗ last run failed · 2 tests · ")
+              and (seen["picked from a criterion"] or {}).get("id") == "c108-second"
+              and seen["kept"] == "same page" and all(waits.values()),
+              seen)
+    finally:
+        # each run stopped, should a step before its end have failed
+        for run_id, step in (("c108-first", "first"), ("c108-second", "second")):
+            if seen.get(step) != (200, 200):
+                quietly(lambda run_id=run_id: api("POST", f"/api/v1/test-runs/{run_id}",
+                                                  {"elapsed_ms": 9000, "state": "stopped"}))
+
+
 def c105_a_run_on_no_node_shows_with_the_sessions(page):
     """C105: a test run on no node shows in the sessions panel, live: its host, command and state, how far it has got
     and when it should end, and once it ends, folded away under the runs that ended; no box draws it."""
@@ -4842,6 +4965,7 @@ def main():
                 c105_a_box_shows_its_runs_progress,
                 c105_the_tests_tab_follows_its_run,
                 c105_a_run_on_no_node_shows_with_the_sessions,
+                c108_the_timeline_and_criteria_show_finished_runs,
                 c131_a_group_is_queued_as_its_members,
                 c132_a_nodes_needs_are_queued_with_it,
                 c133_a_screenshot_shows_in_the_description,

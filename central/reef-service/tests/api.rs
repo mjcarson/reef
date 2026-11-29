@@ -76,6 +76,7 @@ suite!(
     test_run_routes_answer_with_their_status,
     a_runs_eta_comes_from_its_commands_last_run,
     test_runs_are_told_on_the_change_stream,
+    ended_tests_reach_their_nodes_results,
     plan_summaries_count_nodes_and_name_their_activity,
     a_plans_state_is_testing_sessions_or_no_sessions,
     a_plan_is_active_while_work_goes_on,

@@ -1,12 +1,15 @@
 //! The Details tab: what the plan says about the selected node, section by section, as
 //! reef-draw's sidebar markup lays it out for reef-view
 
-use super::Sec;
 use super::docs::DocText;
 use super::perf::{PerfChart, PerfSection};
+use super::{Sec, Tab};
+use crate::calls;
 use crate::canvas::View;
 use crate::canvas::dom::{self, Part};
+use crate::test_runs::{CriterionTest, TestRuns};
 use dioxus::prelude::*;
+use reef_api::TestResult;
 use reef_draw::accept;
 use reef_draw::markup::{from_note, is_external, status_class};
 use reef_draw::perf::ChartRef;
@@ -48,9 +51,11 @@ impl Entry {
 ///
 /// # Arguments
 ///
+/// * `project` - The project the node's plan belongs to
+/// * `plan` - The plan's name within it
 /// * `i` - The node's index in the plan drawn
 #[component]
-pub fn Details(i: usize) -> Element {
+pub fn Details(project: ReadSignal<String>, plan: ReadSignal<String>, i: usize) -> Element {
     let view = use_context::<View>();
     let Some(g) = view.graph() else {
         return rsx! {};
@@ -115,7 +120,7 @@ pub fn Details(i: usize) -> Element {
     rsx! {
         span { hidden: true, onmounted: move |event| marker.set(dom::mounted(&event.data())) }
         Description { i }
-        Acceptance { i }
+        Acceptance { project, plan, id: n.id.clone(), i }
         PerfSection { i }
         if !n.docs.is_empty() {
             Sec { head: "Documentation".to_string(),
@@ -290,17 +295,56 @@ struct Criterion {
     chart: bool,
     /// Its evidence's markup: each screenshot and each cast's place, or nothing (C133)
     evidence: String,
+    /// The last results on the node of the tests it names, if any ran (C108)
+    results: Option<Vec<TestResult>>,
 }
 
 /// The Acceptance section: each kind's chip with its counts, the criteria the filter shows,
-/// and how many it hides; nothing when the node has no criteria
+/// with the last results of the tests each names, and how many it hides; nothing when the node
+/// has no criteria
 ///
 /// # Arguments
 ///
+/// * `project` - The project the node's plan belongs to
+/// * `plan` - The plan's name within it
+/// * `id` - The node's id
 /// * `i` - The node
 #[component]
-fn Acceptance(i: usize) -> Element {
+fn Acceptance(
+    project: ReadSignal<String>,
+    plan: ReadSignal<String>,
+    id: ReadSignal<String>,
+    i: usize,
+) -> Element {
     let view = use_context::<View>();
+    // the tests its criteria name, and the ends of its test runs, which only a plan's page
+    // follows, read their results again
+    let runs = try_use_context::<TestRuns>();
+    let named = use_memo(move || {
+        let Some(g) = view.graph() else {
+            return Vec::new();
+        };
+        let Some(i) = g.index_of(&id()) else {
+            return Vec::new();
+        };
+        g.node(i)
+            .acceptance
+            .iter()
+            .filter_map(|crit| crit.test.clone())
+            .collect::<Vec<String>>()
+    });
+    let ended = use_memo(move || runs.map(|runs| runs.ended_on(&id())).unwrap_or_default());
+    let results = use_resource(move || async move {
+        let (named, _) = (named(), ended());
+        match named.is_empty() {
+            true => Ok(Default::default()),
+            false => calls::criterion_results(project(), plan(), id()).await,
+        }
+    });
+    let found = match &*results.read() {
+        Some(Ok(found)) => found.clone(),
+        _ => Default::default(),
+    };
     let Some(g) = view.graph() else {
         return rsx! {};
     };
@@ -333,6 +377,7 @@ fn Acceptance(i: usize) -> Element {
             meta: accept::meta(&g, i, c),
             chart: r.chart.is_some(),
             evidence: accept::evidence_items(crit),
+            results: crit.test.as_ref().and_then(|test| found.get(test).cloned()),
         });
     }
     let head = format!(
@@ -366,6 +411,8 @@ fn Acceptance(i: usize) -> Element {
 /// * `crit` - The criterion
 #[component]
 fn CriterionItem(i: usize, crit: Criterion) -> Element {
+    let mut view = use_context::<View>();
+    let runs = try_use_context::<TestRuns>();
     let kind = crit.kind.as_str();
     let (mark, word) = accept::state(crit.met);
     let class = format!("reef-acc-item k-{kind} reef-acc-{}", crit.met.as_str());
@@ -379,6 +426,18 @@ fn CriterionItem(i: usize, crit: Criterion) -> Element {
             }
             if !crit.meta.is_empty() {
                 div { class: "reef-acc-meta", dangerous_inner_html: "{crit.meta}" }
+            }
+            if let Some(results) = crit.results {
+                CriterionTest {
+                    results,
+                    on_run: move |run: String| {
+                        // the Tests tab, at the run that found it
+                        if let Some(runs) = runs {
+                            runs.pick(run);
+                        }
+                        view.tab.set(Tab::Tests);
+                    },
+                }
             }
             if !crit.evidence.is_empty() {
                 div {

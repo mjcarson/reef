@@ -13,9 +13,10 @@ use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Wr
 use crate::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
     PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
-    RevisionFileRow, RevisionRow, TokenRow, UserRow, WorkRow,
+    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow, UserRow,
+    WorkRow,
 };
-use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS};
+use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
 /// A node's partition of revisions: its project and its `plan/id`
 type NodePartition = (String, String);
@@ -72,6 +73,12 @@ struct Tables {
     attachments: BTreeMap<NodePartition, BTreeMap<String, AttachmentRow>>,
     /// The attachments' bucket: each object's bytes, by path
     objects: BTreeMap<String, Vec<u8>>,
+    /// Each node's runs that ended, by run id
+    test_runs: BTreeMap<NodePartition, BTreeMap<String, TestRunRow>>,
+    /// Each project's last finished run of each command, by the command as JSON
+    test_commands: BTreeMap<String, BTreeMap<String, TestCommandRow>>,
+    /// Each node's tests' last results, by their keys
+    test_results: BTreeMap<NodePartition, BTreeMap<String, TestResultRow>>,
 }
 
 /// Removes a row from a table by its partition and sort key, and the partition with it once
@@ -1184,6 +1191,15 @@ impl Backend for MemoryBackend {
                 } => {
                     remove_from(&mut tables.attachments, &(project, node), &name);
                 }
+                RowKey::TestRun { project, node, run } => {
+                    remove_from(&mut tables.test_runs, &(project, node), &run);
+                }
+                RowKey::TestCommand { project, command } => {
+                    remove_from(&mut tables.test_commands, &project, &command);
+                }
+                RowKey::TestResult { project, node, key } => {
+                    remove_from(&mut tables.test_results, &(project, node), &key);
+                }
             }
         }
         Ok(())
@@ -1479,5 +1495,122 @@ impl Backend for MemoryBackend {
     /// * `path` - The object's path
     async fn delete_object(&self, path: &str) -> anyhow::Result<bool> {
         Ok(self.tables().objects.remove(path).is_some())
+    }
+
+    /// Reads a node's test run rows, in run id order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the node's plan belongs to
+    /// * `node` - The node's name within its project, `plan/id`
+    async fn test_runs(&self, project: &str, node: &str) -> anyhow::Result<Vec<TestRunRow>> {
+        let tables = self.tables();
+        // the node's partition, whole
+        let key = (project.to_string(), node.to_string());
+        Ok(tables
+            .test_runs
+            .get(&key)
+            .map(|partition| partition.values().cloned().collect())
+            .unwrap_or_default())
+    }
+
+    /// Writes one test run row over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_test_run(&self, row: TestRunRow) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // into its own partition, as its keys hash
+        let key = (row.project.clone(), row.node.clone());
+        tables
+            .test_runs
+            .entry(key)
+            .or_default()
+            .insert(row.run.clone(), row);
+        Ok(())
+    }
+
+    /// Reads a project's command rows, in command order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    async fn test_commands(&self, project: &str) -> anyhow::Result<Vec<TestCommandRow>> {
+        let tables = self.tables();
+        // the project's partition, whole
+        Ok(tables
+            .test_commands
+            .get(project)
+            .map(|partition| partition.values().cloned().collect())
+            .unwrap_or_default())
+    }
+
+    /// Writes one command row over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_test_command(&self, row: TestCommandRow) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // into its project's partition
+        tables
+            .test_commands
+            .entry(row.project.clone())
+            .or_default()
+            .insert(row.command.clone(), row);
+        Ok(())
+    }
+
+    /// Reads a node's test result rows in key order, those of one last path segment alone if
+    /// it is named
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the node's plan belongs to
+    /// * `node` - The node's name within its project, `plan/id`
+    /// * `leaf` - The tests' last path segment, or `None` for every result
+    async fn test_results(
+        &self,
+        project: &str,
+        node: &str,
+        leaf: Option<&str>,
+    ) -> anyhow::Result<Vec<TestResultRow>> {
+        let tables = self.tables();
+        // the node's partition, or the range of it a segment's results sit in
+        let key = (project.to_string(), node.to_string());
+        let Some(partition) = tables.test_results.get(&key) else {
+            return Ok(Vec::new());
+        };
+        let rows = match leaf {
+            Some(leaf) => {
+                let (start, end) = test_leaf_range(leaf);
+                partition
+                    .range((Bound::Included(start), Bound::Excluded(end)))
+                    .map(|(_, row)| row.clone())
+                    .collect()
+            }
+            None => partition.values().cloned().collect(),
+        };
+        Ok(rows)
+    }
+
+    /// Writes test result rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_test_results(&self, rows: Vec<TestResultRow>) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // each into its own partition, as its keys hash
+        for row in rows {
+            let key = (row.project.clone(), row.node.clone());
+            tables
+                .test_results
+                .entry(key)
+                .or_default()
+                .insert(row.key.clone(), row);
+        }
+        Ok(())
     }
 }

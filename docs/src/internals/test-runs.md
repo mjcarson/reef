@@ -5,9 +5,31 @@ have got. The service runs no tests: a client runs `cargo test` on the user's ow
 reports to the routes in [the JSON API](api.md), `POST /api/v1/test-runs` to open a run and
 `POST /api/v1/test-runs/{run}` for each report.
 
-- **Kept in memory,** as runners' sessions are. A run lives as long as the service does. A
-  report for a run the service doesn't hold, as after a restart, is answered 404, and its client
-  opens it again with everything it holds.
+- **Kept in memory while it runs,** as runners' sessions are. A report for a run the service
+  doesn't hold, as after a restart, is answered 404, and its client opens it again with
+  everything it holds.
+- **Kept in the store once it ends** (C108). A run on a node that ended, passed, failed or
+  stopped, is kept in shoal with its node (`TestRunRow`), as a listing gives it: each failure
+  named, its output left out. A node keeps its latest 64. Each command's last finished run is
+  kept with its project too (`TestCommandRow`), and read back into memory on the project's first
+  open, report or listing after a restart, so the next run of the command is estimated as
+  before and listed with the project's runs. A store write that fails is logged, and the run's
+  answer stands, as its client's reports are best-effort too.
+- **Each test that ends is kept on its run's node** (C108). An open and a report carry `ended`,
+  each test that ended since the last report by its binary's place, its name and whether it
+  passed, failed or was ignored. A run on a node keeps each as that test's last result there
+  (`TestResultRow`), by its package, target and name, a later result writing over an earlier
+  one. A run on no node keeps none. For nextest's one binary, the package and target come from
+  the binary id its test's name starts with, `reef-service::api memory::a_case` giving package
+  `reef-service`, target `api` and test `memory::a_case`.
+- **A criterion's `test:` finds its tests' results** (`reef_api::test_result`). Each
+  `<path>.rs::<test>` in it, split on `;` and `,`, a trailing `(…)` note left out, names a test;
+  a browser check, a file alone and free text name none. The directory before the path's `src/`
+  or `tests/` is the package. A `src/` file's test is in its module (`src/test_run/libtest.rs`
+  is `test_run::libtest`, a `lib.rs`, `main.rs` or `mod.rs` naming no module of its own), a file
+  directly in `tests/` is the integration test of its stem, and a deeper `tests/` file is a
+  suite's shared cases, any module's test whose name ends with the path. A criterion's tests
+  together read failed if any failed, else passed if any passed, else ignored.
 - **A run names its client's id for it:** 1 to 64 lowercase letters, digits and dashes. Opening
   an id the service holds replaces that run.
 - **On the node its checkout is on, or on none.** A run names its project, and the plan and node
@@ -29,7 +51,9 @@ reports to the routes in [the JSON API](api.md), `POST /api/v1/test-runs` to ope
   and the last run of each command that ended passed or failed, for at most 64 commands, which a
   later run of that command is estimated from.
 - **The app shows each run** (C105): one on a node as a bar on its box while it runs, and
-  whole in its Tests tab, and one on no node in the project's sessions panel.
+  whole in its Tests tab, and one on no node in the project's sessions panel. A node's runs that
+  ended show on its Timeline, its Tests tab lists those the store kept, and each criterion
+  naming a test that ran says how it last ended (C108).
 - **A running run says when it should end,** as its `eta`: `ends_ms`, in milliseconds since it
   started by its client's clock, and `rough`. The service works it out afresh on each open and
   report. It counts each binary still to run at its time in its command's last finished run, by
@@ -71,6 +95,8 @@ output as it comes.
   and `test result:`, whose counts have the last word. Lines are read as a terminal shows them,
   escapes left out and a carriage return's overdrawn text gone. With `--nocapture`, a failure's
   output is what it printed between its name and its `FAILED`.
+- **Each test that ends is told by name,** passed, failed or ignored, in the next report's
+  `ended`. A quiet run's marks (`-q`) name no test, so it tells none.
 - **Two pipes can arrive out of order,** so a libtest line waits for cargo to name its binary, and
   cargo's line naming the next waits for the running binary's result. A binary that says
   `running N tests` while the last still owes its result shows the last one died: it ends, not
@@ -102,6 +128,8 @@ differs.
   starts. nextest runs every binary's tests at once and never says how many each holds. One
   binary keeps the total right from the start, and keeps the ETA, which counts binaries as
   running one after another, right too: its last time less its time so far, or its rate.
+- **Each try is told as it ends,** a later try after an earlier one, so the last stands as the
+  test's result on its node.
 - **Each test's last try is its result,** from its status line,
   `[TRY n] WORD [ d.ddds] [(i/N)] <binary-id> <test>`. `PASS` and `LEAK` pass. `FAIL`,
   `LEAK-FAIL`, `TIMEOUT`, `ABORT` and any `SIG…` fail. `SKIP`, `SLOW` and the rest end nothing,

@@ -10,14 +10,18 @@
 //! - **A box shows only a live run.** The newest run building or running on each node of the
 //!   plan is drawn as a thin bar inside its box, which leaves its size, and the layout, as they
 //!   were.
+//! - **A run's end is read again once.** The Timeline, the Tests tab's kept runs and the
+//!   criteria's results read what the store kept again when a run on their node ends
+//!   ([`TestRuns::ended_on`]), not on each report.
 //!
 //! [`ProjectChanges::runs`]: crate::live::ProjectChanges::runs
 
 use crate::calls;
 use crate::canvas::dom;
+use crate::side::when;
 use dioxus::prelude::*;
 use reef_api::test_run::RUN_GONE_AFTER_MS;
-use reef_api::{RunState, TestRun};
+use reef_api::{RunState, TestOutcome, TestResult, TestRun, summed};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -36,6 +40,9 @@ pub struct TestRuns {
     pub changes: ReadSignal<u64>,
     /// The plan the page shows, whose nodes' runs its boxes draw
     pub plan: ReadSignal<String>,
+    /// The run the Tests tab shows, picked there, on the Timeline or by a criterion's result,
+    /// else its node's newest
+    pub picked: Signal<Option<String>>,
 }
 
 impl TestRuns {
@@ -60,6 +67,30 @@ impl TestRuns {
             .filter(|run| run.plan.as_deref() == Some(plan.as_str()))
             .filter(|run| run.node.as_deref() == Some(id))
             .collect()
+    }
+
+    /// The ids of the runs on one of the plan's nodes that ended, newest first, which changes
+    /// only when another ends, so what a run's end changes is read again then alone
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The node's id
+    pub fn ended_on(&self, id: &str) -> Vec<String> {
+        self.on_node(id)
+            .into_iter()
+            .filter(|run| run.state.ended())
+            .map(|run| run.id)
+            .collect()
+    }
+
+    /// Picks a run for the Tests tab to show
+    ///
+    /// # Arguments
+    ///
+    /// * `run` - The run's id
+    pub fn pick(&self, run: String) {
+        let mut picked = self.picked;
+        picked.set(Some(run));
     }
 
     /// The project's runs on no node, newest first, whatever plan they name
@@ -212,10 +243,12 @@ pub fn use_test_runs(
         boxes
     });
     use_context_provider(|| BoxRuns(boxes.into()));
+    let picked = use_signal(|| None::<String>);
     use_context_provider(|| TestRuns {
         listing,
         changes,
         plan,
+        picked,
     })
 }
 
@@ -491,5 +524,68 @@ pub fn TestRunRow(run: TestRun) -> Element {
                 div { class: "reef-app-runner-who", "{who}" }
             }
         }
+    }
+}
+
+/// How the tests a criterion names last ended on its node: passed, failed or ignored, how many
+/// tests it names that ran, and when, a click opening the run that decided it (C108)
+///
+/// # Arguments
+///
+/// * `results` - The last result of each test it names that ran
+/// * `on_run` - Opens a run, by its id
+#[component]
+pub fn CriterionTest(results: Vec<TestResult>, on_run: Option<EventHandler<String>>) -> Element {
+    // the worst outcome stands for them all
+    let Some(outcome) = summed(&results) else {
+        return rsx! {};
+    };
+    let mark = match outcome {
+        TestOutcome::Passed => "✓",
+        TestOutcome::Failed => "✗",
+        TestOutcome::Ignored => "–",
+    };
+    let word = outcome.as_str();
+    // the run that decided it: a failure's, else the latest
+    let decided = results
+        .iter()
+        .filter(|result| result.outcome == outcome)
+        .max_by_key(|result| result.at)
+        .cloned();
+    let latest = results.iter().map(|result| result.at).max().unwrap_or(0);
+    let tests = match results.len() {
+        1 => String::new(),
+        n => format!(" · {n} tests"),
+    };
+    // each test, how it ended and in which run, on hover
+    let title = results
+        .iter()
+        .map(|result| {
+            format!(
+                "{} {} {}: {} in run {}",
+                result.package,
+                result.target,
+                result.test,
+                result.outcome.as_str(),
+                result.run
+            )
+        })
+        .collect::<Vec<String>>()
+        .join("\n");
+    let said = format!("{mark} last run {word}{tests} · {}", when(latest));
+    match (on_run, decided) {
+        (Some(open), Some(decided)) => rsx! {
+            button {
+                class: "reef-acc-test t-{word}",
+                r#type: "button",
+                title: "{title}",
+                "data-run": "{decided.run}",
+                onclick: move |_| open.call(decided.run.clone()),
+                "{said}"
+            }
+        },
+        _ => rsx! {
+            div { class: "reef-acc-test t-{word}", title: "{title}", "{said}" }
+        },
     }
 }

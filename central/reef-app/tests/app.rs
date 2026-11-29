@@ -979,6 +979,113 @@ fn a_chapter_is_answered_as_runs() -> anyhow::Result<()> {
     })
 }
 
+/// A node's runs that ended are served with it once the store keeps them, on its Timeline too,
+/// and each criterion naming a test that ran gets that test's last result (C108)
+#[test]
+fn a_nodes_kept_runs_and_its_criteria_results_are_served() -> anyhow::Result<()> {
+    use reef_api::{
+        Author, Binary, BinaryState, EndedTest, OpenRun, RunReport, RunState, TestOutcome,
+    };
+    use reef_app::calls::{criterion_results, node_test_runs, node_timeline};
+    let fx = fx();
+    fx.runtime.block_on(async {
+        // a node whose criteria name a test that will run, and one that won't
+        let repo = fx.project("kept-runs", &["central"]).await?;
+        let file = fx.dir.join("kept-runs-a2.yaml");
+        std::fs::write(
+            &file,
+            "id: A2\ntitle: \"A2 Tested\"\ndescription:\n  why: \"Nothing adds.\"\n  what: \"It adds.\"\nacceptance:\n- unit: It adds\n  test: crates/kept/src/lib.rs::tests::adds\n- unit: It never ran\n  test: crates/kept/src/lib.rs::tests::never\n",
+        )?;
+        let file = file.to_str().expect("the file is a utf-8 path");
+        fx.reef(&repo, &["node", "put", file, "--plan", "central"])
+            .await?;
+        // a run on it passes, its tests told as they ended
+        let service = reef_app::server::service();
+        let open = OpenRun {
+            id: "kept-a2".to_string(),
+            project: "kept-runs".to_string(),
+            plan: Some("central".to_string()),
+            node: Some("A2".to_string()),
+            host: "box".to_string(),
+            cwd: "/src/kept".into(),
+            command: ["cargo", "test"].map(String::from).to_vec(),
+            elapsed_ms: 0,
+            state: RunState::Building,
+            binaries: Vec::new(),
+            failures: Vec::new(),
+            ended: Vec::new(),
+        };
+        service.open_test_run(open, &Author::default()).await?;
+        let report = RunReport {
+            elapsed_ms: 1_000,
+            state: RunState::Passed,
+            binaries: vec![Binary {
+                package: "kept".to_string(),
+                target: "unittests src/lib.rs".to_string(),
+                total: 1,
+                guessed: false,
+                passed: 1,
+                failed: 0,
+                ignored: 0,
+                state: BinaryState::Done,
+                started_ms: Some(100),
+                ended_ms: Some(900),
+            }],
+            failures: Vec::new(),
+            ended: vec![EndedTest {
+                binary: 0,
+                test: "tests::adds".to_string(),
+                outcome: TestOutcome::Passed,
+            }],
+        };
+        service.report_test_run("kept-a2", report).await?;
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        let project = || "kept-runs".to_string();
+        // the node's runs, as the Tests tab lists them
+        let runs = node_test_runs(project(), "central".into(), "A2".into())
+            .await
+            .map_err(failed)?;
+        let ids: Vec<(&str, RunState)> = runs
+            .iter()
+            .map(|run| (run.id.as_str(), run.state))
+            .collect();
+        assert_eq!(ids, [("kept-a2", RunState::Passed)]);
+        // its Timeline's run
+        let timeline = node_timeline(project(), "central".into(), "A2".into(), 50)
+            .await
+            .map_err(failed)?;
+        let tested: Vec<String> = timeline
+            .moments
+            .iter()
+            .filter(|moment| moment.kind() == "test")
+            .map(|moment| moment.describe())
+            .collect();
+        assert_eq!(tested, ["tests passed: 1 of 1 in 1.0 s · cargo test"]);
+        // and the criterion whose test ran, alone
+        let found = criterion_results(project(), "central".into(), "A2".into())
+            .await
+            .map_err(failed)?;
+        let said: Vec<(&str, Vec<(&str, TestOutcome)>)> = found
+            .iter()
+            .map(|(test, results)| {
+                let results = results
+                    .iter()
+                    .map(|result| (result.test.as_str(), result.outcome))
+                    .collect();
+                (test.as_str(), results)
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [(
+                "crates/kept/src/lib.rs::tests::adds",
+                vec![("tests::adds", TestOutcome::Passed)]
+            )]
+        );
+        anyhow::Ok(())
+    })
+}
+
 /// A project's test runs are served as its page reads them: listed newest first with each
 /// failure's output left out, and one read whole with its outputs, its node's and its plan's
 /// names kept
@@ -1003,6 +1110,7 @@ fn test_runs_are_served_through_server_functions() -> anyhow::Result<()> {
             state: RunState::Building,
             binaries: Vec::new(),
             failures: Vec::new(),
+            ended: Vec::new(),
         };
         service
             .open_test_run(open("on-a1", Some("A1")), &Author::default())
@@ -1028,6 +1136,7 @@ fn test_runs_are_served_through_server_functions() -> anyhow::Result<()> {
                 test: "tests::it_fails".to_string(),
                 output: "thread 'tests::it_fails' panicked at src/lib.rs:4:9".to_string(),
             }],
+            ended: Vec::new(),
         };
         service.report_test_run("on-a1", report).await?;
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;

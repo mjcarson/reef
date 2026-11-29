@@ -17,13 +17,14 @@
 //!   the terminal's width rather than ending it, so through a pty the lines are split as a
 //!   terminal shows them ([`Rows`]).
 
+use reef_api::test_result::{EndedTest, NEXTEST_PACKAGE, TestOutcome};
 use reef_api::test_run::{Binary, BinaryState, FailedTest, KEPT_FAILURES, RunState, cut_output};
 use std::collections::HashMap;
 
 use super::libtest::{Ending, Stream, waiting};
 
 /// The package the run's one binary names
-pub const PACKAGE: &str = "nextest";
+pub const PACKAGE: &str = NEXTEST_PACKAGE;
 
 /// What the run's one binary runs, which names it across runs of a command
 pub const TARGET: &str = "all binaries";
@@ -508,6 +509,8 @@ pub struct Tally {
     state: RunState,
     /// Each test's last try, in the order each first ended
     tests: Vec<TestEnd>,
+    /// Each try of a test, in the order it ended, so the last of a test's is its result
+    ended: Vec<EndedTest>,
     /// Where each test's last try is among them, by the test
     places: HashMap<String, usize>,
     /// The failed test whose output nextest is showing, if one is
@@ -528,6 +531,7 @@ impl Default for Tally {
             failures: Vec::new(),
             state: RunState::Building,
             tests: Vec::new(),
+            ended: Vec::new(),
             places: HashMap::new(),
             failing: None,
             held: Vec::new(),
@@ -556,6 +560,11 @@ impl Tally {
     /// Each test's last try so far, in the order each first ended
     pub fn tests(&self) -> &[TestEnd] {
         &self.tests
+    }
+
+    /// Each try of a test so far, oldest first, a test's later try after its earlier
+    pub fn ended(&self) -> &[EndedTest] {
+        &self.ended
     }
 
     /// Reads one line of the run's output
@@ -673,6 +682,15 @@ impl Tally {
     /// * `ms` - How long it took
     /// * `tries` - Which try it was
     fn record(&mut self, test: &str, outcome: Outcome, ms: u64, tries: u32) {
+        // every try is told in turn, so a later one stands as the test's result
+        self.ended.push(EndedTest {
+            binary: 0,
+            test: test.to_string(),
+            outcome: match outcome {
+                Outcome::Passed => TestOutcome::Passed,
+                Outcome::Failed => TestOutcome::Failed,
+            },
+        });
         let ended = TestEnd {
             test: test.to_string(),
             outcome,
@@ -781,6 +799,7 @@ impl Tally {
 mod tests {
     use super::{Outcome, Rows, Tally, TestEnd, status};
     use crate::test_run::libtest::{Ending, Lines, Stream, visible};
+    use reef_api::test_result::TestOutcome;
     use reef_api::test_run::{BinaryState, RunState};
 
     /// A real `cargo nextest run --color always --no-fail-fast -E 'not test(flaky)'` of cargo-nextest
@@ -922,6 +941,28 @@ mod tests {
         );
         tally.end(FAILED, 100);
         assert_eq!(tally.state(), RunState::Failed);
+        // every try is told, so the flaky test's last, its pass, stands as its result
+        let last = |test: &str| {
+            tally
+                .ended()
+                .iter()
+                .rev()
+                .find(|ended| ended.test == test)
+                .map(|ended| (ended.binary, ended.outcome))
+        };
+        assert_eq!(last("fixture tests::flaky"), Some((0, TestOutcome::Passed)));
+        assert_eq!(
+            last("fixture tests::prints_then_fails"),
+            Some((0, TestOutcome::Failed))
+        );
+        let tries = |test: &str| {
+            tally
+                .ended()
+                .iter()
+                .filter(|ended| ended.test == test)
+                .count()
+        };
+        assert_eq!(tries("fixture tests::flaky"), 2);
     }
 
     /// A failed try is held while a later try may pass, and counted failed until one does

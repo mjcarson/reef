@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::{Fx, Reopen, git, ids, node};
 
-// the queue's, the pages', the work records', the comments' and the loops' cases, run by the
-// same suite, which the other suites sharing `common` don't use
+// the queue's, the pages', the work records', the comments', the loops' and the test runs'
+// cases, run by the same suite, which the other suites sharing `common` don't use
 #[allow(unused_imports)]
 pub use super::attachment_cases::*;
 #[allow(unused_imports)]
@@ -26,6 +26,8 @@ pub use super::move_cases::*;
 pub use super::page_cases::*;
 #[allow(unused_imports)]
 pub use super::queue_cases::*;
+#[allow(unused_imports)]
+pub use super::test_run_store_cases::*;
 #[allow(unused_imports)]
 pub use super::user_cases::*;
 #[allow(unused_imports)]

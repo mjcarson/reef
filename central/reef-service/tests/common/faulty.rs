@@ -8,7 +8,8 @@ use reef_model::PlanName;
 use reef_service::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
     PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
-    RevisionFileRow, RevisionRow, TokenRow, UserRow, WorkRow,
+    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow, UserRow,
+    WorkRow,
 };
 use reef_service::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -926,5 +927,67 @@ impl<B: Backend> Backend for Faulty<B> {
     /// * `path` - The object's path
     async fn delete_object(&self, path: &str) -> anyhow::Result<bool> {
         self.inner.delete_object(path).await
+    }
+
+    /// Reads a node's test run rows
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the node's plan belongs to
+    /// * `node` - The node's name within its project, `plan/id`
+    async fn test_runs(&self, project: &str, node: &str) -> anyhow::Result<Vec<TestRunRow>> {
+        self.inner.test_runs(project, node).await
+    }
+
+    /// Writes one test run row
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_test_run(&self, row: TestRunRow) -> anyhow::Result<()> {
+        self.inner.write_test_run(row).await
+    }
+
+    /// Reads a project's command rows
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    async fn test_commands(&self, project: &str) -> anyhow::Result<Vec<TestCommandRow>> {
+        self.inner.test_commands(project).await
+    }
+
+    /// Writes one command row
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_test_command(&self, row: TestCommandRow) -> anyhow::Result<()> {
+        self.inner.write_test_command(row).await
+    }
+
+    /// Reads a node's test result rows, those of one last path segment alone if it is named
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project the node's plan belongs to
+    /// * `node` - The node's name within its project, `plan/id`
+    /// * `leaf` - The tests' last path segment, or `None` for every result
+    async fn test_results(
+        &self,
+        project: &str,
+        node: &str,
+        leaf: Option<&str>,
+    ) -> anyhow::Result<Vec<TestResultRow>> {
+        self.inner.test_results(project, node, leaf).await
+    }
+
+    /// Writes test result rows
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_test_results(&self, rows: Vec<TestResultRow>) -> anyhow::Result<()> {
+        self.inner.write_test_results(rows).await
     }
 }
