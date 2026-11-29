@@ -13,6 +13,7 @@ use reef_model::spec::parse_node_file;
 use reef_model::{Payload, PlanName};
 use reef_render::ROOT;
 use reef_render::book::{Plan, read_nodes};
+use reef_render::markdown::ATTACHED;
 use reef_render::paths;
 use reef_service::MemoryBackend;
 use serde_json::Value;
@@ -1767,6 +1768,8 @@ fn write_files(dir: &Path, files: &[(&str, &str)]) -> anyhow::Result<()> {
 struct Served<'a> {
     /// Where the service serves its plan's docs
     docs: &'a str,
+    /// Where the service serves its plan's attachments
+    attachments: &'a str,
     /// The book's `src`, from the repo's root
     prefix: &'a str,
     /// The book's pages, by their paths from its `src`, which the plan keeps at the same paths
@@ -1783,15 +1786,19 @@ struct Served<'a> {
 ///
 /// A link is a field that starts with the root, or an `href` or `src` that does. The root named
 /// anywhere else is prose, such as a node's text quoting it, which the service swaps for its
-/// docs' path as it is. A doc link is a field of its own, and leads to the file it reads.
+/// docs' path as it is. A doc link is a field of its own, and leads to the file it reads. Every
+/// attachment's placeholder, in a link or in prose, is swapped for where the service serves
+/// its plan's attachments, as the service swaps it.
 ///
 /// # Arguments
 ///
 /// * `text` - The text the links are in
 /// * `book` - Where the book's links are served
 fn served(text: &str, book: &Served) -> String {
+    // each attachment under where the service serves them, wherever it sits
+    let text = text.replace(ATTACHED, book.attachments);
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    let mut rest = text.as_str();
     while let Some(at) = rest.find(ROOT) {
         // the text before the link, then the link's path from where the service serves it
         out.push_str(&rest[..at]);
@@ -1879,6 +1886,7 @@ async fn draws_as_the_book(cx: &Cx, book: &Path, prefix: &str) -> anyhow::Result
         plan.errors()
     );
     let docs = reef_api::paths::docs(&cx.ax.plan);
+    let attachments = reef_api::paths::attachments(&cx.ax.plan);
     let (files, _) = read_nodes(&opened.src, &opened.config.roots);
     let pages: HashSet<String> = reef::import::pages_of(&opened.src, &files)?
         .into_iter()
@@ -1889,6 +1897,7 @@ async fn draws_as_the_book(cx: &Cx, book: &Path, prefix: &str) -> anyhow::Result
         .collect();
     let book = Served {
         docs: &docs,
+        attachments: &attachments,
         prefix,
         pages: &pages,
         nodes: &nodes,
@@ -2825,17 +2834,60 @@ async fn imported_pages_outlive_the_book() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Copies this repo's plan, its `book.toml` and its `src`, into a repo, returning where it is
+/// Copies this repo's plan, its `book.toml` and its `src`, into a repo, with each file outside
+/// the book that its nodes' docs link at its path from the repo's root, returning where the
+/// book is
 ///
 /// # Arguments
 ///
 /// * `repo` - The repo to copy it into
 fn this_plan(repo: &Path) -> anyhow::Result<PathBuf> {
-    let plan_book = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plan");
+    // this repo's root, and its plan's book under it
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let plan_book = root.join("plan");
     let book = repo.join("plan");
     copy_dir(&plan_book.join("src"), &book.join("src"))?;
     std::fs::copy(plan_book.join("book.toml"), book.join("book.toml"))?;
+    // and each file outside the book a node's docs link, so the copy checks as the plan does
+    for path in docs_outside(&book.join("src"), "plan/src") {
+        let to = repo.join(&path);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(root.join(&path), to)
+            .map_err(|error| anyhow::anyhow!("copying {path}: {error}"))?;
+    }
     Ok(book)
+}
+
+/// The files of a repo outside a book that the book's nodes' docs link, each by its path from
+/// the repo's root
+///
+/// # Arguments
+///
+/// * `src` - The book's `src`
+/// * `prefix` - The book's `src`, from the repo's root
+fn docs_outside(src: &Path, prefix: &str) -> HashSet<String> {
+    let (files, _) = read_nodes(src, &[]);
+    let mut linked = HashSet::new();
+    for file in files {
+        // the file's path from the repo's root, which its links lead from
+        let from = format!("{prefix}/{}", file.rel);
+        // its node and each member inline in it, each with docs of its own
+        for spec in reef_api::lift(file.spec) {
+            for link in &spec.docs {
+                // a file of the repo, but not one in the book, which is copied with it, nor one
+                // outside the repo, which check is left to find
+                if let paths::Target::Internal { path, .. } = paths::resolve(&from, link)
+                    && !path.starts_with(&format!("{prefix}/"))
+                    && !path.starts_with("..")
+                {
+                    linked.insert(path);
+                }
+            }
+        }
+    }
+    linked
 }
 
 /// Checks that a book written over holds what it did: the same files, each node file's nodes
