@@ -47,7 +47,10 @@ tools and skill:
   Claude plans it and asks you to approve the plan before anything is written. Until the plan is
   up for approval, a write for the node outside plan mode is refused, Bash and edits included,
   and Claude is told to plan first. An approval that clears the context goes on to the work
-  without planning again. A round of a done node's comments is planned the same way.
+  without planning again. A round of a done node's comments is planned the same way. Claude
+  Code's permission dialog can flash up for a moment as next_task is called, until reef's hook
+  answers it; answer it in that moment and the switch is left to Claude, which next_task's reply
+  still tells to enter plan mode.
 - **Each session is named for its node.** The box's top rule, `/resume` and the terminal's title
   show the title of the node the loop holds for the session, such as `C137 A loop's session named
   for its node`, with `(comments)` after a round's, and the plan's name first where the loop takes

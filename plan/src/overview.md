@@ -1020,6 +1020,28 @@ nodes:
     what: '`export_replace_writes_this_plan_back_as_it_was` and `imported_pages_outlive_the_book` pass again over a plan whose export holds attachments, comparing files as bytes and reading the import''s answer as it is now.'
   acceptance:
   - integration: Both tests pass over this repo's own `plan/`, attachments and all
+- id: C165
+  title: C165 The plan page's bar stays one row with many plans
+  docs:
+  - design/app.md#the-shell
+  description:
+    why: With many plans in a project, the plan page's bar grows a row for each line the plan switch's tabs wrap to, and the Sessions button stretches tall and narrow beside them.
+    what: The bar stays one row tall however many plans the project has, every plan still reachable from it, and the Sessions button keeps its usual size with its label on one line.
+    details: |
+      Asked by the user (2026-11-30). In `central/reef-app/src/app.rs`, `.reef-app-bar` is a flex
+      row that doesn't wrap, while `.reef-app-plan-switch` wraps its tabs onto as many lines as they
+      need, so the bar is as tall as the tabs' lines. The Sessions button (`SessionsButton` in
+      `session.rs`, `.reef-app-sessions-toggle`) is a flex item free to shrink with no
+      `white-space: nowrap`, so its label, count and "N waiting" wrap a word to a line as the tabs
+      take the row's width.
+
+      How the tabs that don't fit stay reachable (scrolling sideways in the bar, or folding those
+      past the row into a menu, the shown plan always among the visible) is settled when it is
+      planned.
+  acceptance:
+  - feature: A project with a dozen plans shows its plan page's bar one row tall at 1280 px and at 900 px wide, the same height as with one plan
+  - feature: Every plan of such a project is reachable from the bar, and the one shown is always visible in it
+  - feature: The Sessions button keeps its label, count and waiting count on one line, at the height of the bar's other controls, however many plans there are
 ---
 # Centralized reef
 

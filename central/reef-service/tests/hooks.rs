@@ -663,12 +663,26 @@ impl Hx {
         tool: &str,
         mode: Option<&str>,
     ) -> anyhow::Result<String> {
-        // the input Claude Code hands it
+        // the input Claude Code hands it, and where what it finds is left for PermissionRequest
         let input = tool_input(cwd, "PreToolUse", tool, mode);
         let pane: reef_api::Pane = pane.parse()?;
+        let records = self.records();
         let mut out = Vec::new();
-        reef::hook::pre_tool_use(&self.client()?, cwd, &input, Some(&pane), &mut out).await?;
+        reef::hook::pre_tool_use(
+            &self.client()?,
+            cwd,
+            &input,
+            Some(&pane),
+            Some(&records),
+            &mut out,
+        )
+        .await?;
         Ok(String::from_utf8(out)?)
+    }
+
+    /// The case's own directory for what PreToolUse leaves for PermissionRequest
+    fn records(&self) -> PathBuf {
+        self.ax.dir.join("asked")
     }
 
     /// Calls Claude Code's PermissionRequest hook as it is called when a tool would ask in a
@@ -687,11 +701,67 @@ impl Hx {
         tool: &str,
         mode: &str,
     ) -> anyhow::Result<String> {
-        // the input Claude Code hands it
-        let input = tool_input(cwd, "PermissionRequest", tool, Some(mode));
+        // what PreToolUse left in the case's records answers first
+        let records = self.records();
+        self.permission_with(cwd, pane, tool, mode, Some(&records))
+            .await
+    }
+
+    /// Calls Claude Code's PermissionRequest hook with no records of what PreToolUse found, so it
+    /// asks the service, returning what it printed
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - The session's working directory
+    /// * `pane` - The pane's key
+    /// * `tool` - The tool asked for, as Claude Code names it
+    /// * `mode` - The session's permission mode
+    async fn permission_fallback(
+        &self,
+        cwd: &Path,
+        pane: &str,
+        tool: &str,
+        mode: &str,
+    ) -> anyhow::Result<String> {
+        // with nowhere to look, the service is asked
+        self.permission_with(cwd, pane, tool, mode, None).await
+    }
+
+    /// Calls Claude Code's PermissionRequest hook in a pane, looking for what PreToolUse left
+    /// where it is told to, returning what it printed
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - The session's working directory
+    /// * `pane` - The pane's key
+    /// * `tool` - The tool asked for, as Claude Code names it
+    /// * `mode` - The session's permission mode
+    /// * `records` - Where PreToolUse left what it found, if anywhere
+    async fn permission_with(
+        &self,
+        cwd: &Path,
+        pane: &str,
+        tool: &str,
+        mode: &str,
+        records: Option<&Path>,
+    ) -> anyhow::Result<String> {
+        // the input Claude Code hands it, which names no tool call, as 2.1.332's doesn't
+        let mut input: serde_json::Value =
+            serde_json::from_str(&tool_input(cwd, "PermissionRequest", tool, Some(mode)))?;
+        if let Some(fields) = input.as_object_mut() {
+            fields.remove("tool_use_id");
+        }
         let pane: reef_api::Pane = pane.parse()?;
         let mut out = Vec::new();
-        reef::hook::permission_request(&self.client()?, cwd, &input, Some(&pane), &mut out).await?;
+        reef::hook::permission_request(
+            &self.client()?,
+            cwd,
+            &input.to_string(),
+            Some(&pane),
+            records,
+            &mut out,
+        )
+        .await?;
         Ok(String::from_utf8(out)?)
     }
 
@@ -3820,5 +3890,88 @@ async fn a_members_plan_is_its_own() -> anyhow::Result<()> {
         ""
     );
     assert_eq!(hx.tool_asked(&a, lead, "Write", Some("auto")).await?, "");
+    Ok(())
+}
+
+/// A loop two wide puts its lead's session in the mode its node is worked in, as a loop one node
+/// wide does: PreToolUse on the lead's next_task asks for it, to plan its node or to work it in
+/// auto mode, and leaves what it found for PermissionRequest, which allows it in that mode from
+/// that record and, with none, by asking the service. Asked again before the node's plan goes up,
+/// it is allowed again in the same mode (C154)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wide_loops_lead_is_put_in_its_nodes_mode() -> anyhow::Result<()> {
+    for mode in ["plan", "auto"] {
+        let hx = Hx::new(&format!("wide-lead-{mode}"), &["A", "B"]).await?;
+        committed(&hx.repo, "base.txt", "base\n", "base").await?;
+        let lead = "tmux:/tmp/tmux-1000/c154:%0";
+        let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+        // the case's user prefers auto mode for the plan, before the loop starts
+        if mode == "auto" {
+            hx.reef(&a, &["preference", "set", "mode", "auto", "--plan"])
+                .await?;
+        }
+        let said = hx.started_wide(&a, lead, 2, false).await?;
+        assert!(said.contains(", 2 nodes at once\n"), "{mode}: {said}");
+        // the session is outside the node's mode, so next_task is asked for, to take A in it
+        let take = "mcp__reef__next_task";
+        let outside = match mode {
+            "plan" => "auto",
+            _ => "default",
+        };
+        let left = hx.records().join("s1.json");
+        let asks = |said: &str| match mode {
+            "plan" => asked_to_plan(said, "cli/docs/A"),
+            _ => asked_to_work_in_auto(said, "cli/docs/A"),
+        };
+        let said = hx.tool_asked(&a, lead, take, Some(outside)).await?;
+        assert!(asks(&said), "{mode}: {said}");
+        assert!(left.exists(), "{mode}: PreToolUse left no record");
+        // PermissionRequest allows it in the node's mode from that record, which it takes
+        let allowed = hx.permission_asked(&a, lead, take, outside).await?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&allowed)?,
+            allowed_in(mode),
+            "{mode}"
+        );
+        assert!(!left.exists(), "{mode}: PermissionRequest left the record");
+        // and with no record, by asking the service, in the same mode
+        let allowed = hx.permission_fallback(&a, lead, take, outside).await?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&allowed)?,
+            allowed_in(mode),
+            "{mode}"
+        );
+        // next_task takes A for the lead, with B beside it as its member
+        let (took, opened) = hx.taken_in(&a, lead).await?;
+        assert!(
+            took.starts_with(
+                "Took `cli/docs/A` for the loop in tmux pane %0 on /tmp/tmux-1000/c154, with 1 \
+                 more of its group beside it for sessions of their own. Work only `cli/docs/A` \
+                 here."
+            ),
+            "{mode}: {took}"
+        );
+        assert!(took.contains("\n  cli/docs/B  "), "{mode}: {took}");
+        assert!(opened.is_empty(), "{mode}: {opened:?}");
+        // asked again before A's plan goes up, the lead is allowed again in the same mode
+        let said = hx.tool_asked(&a, lead, take, Some(outside)).await?;
+        assert!(asks(&said), "{mode} again: {said}");
+        let allowed = hx.permission_asked(&a, lead, take, outside).await?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&allowed)?,
+            allowed_in(mode),
+            "{mode} again"
+        );
+        let allowed = hx.permission_fallback(&a, lead, take, outside).await?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&allowed)?,
+            allowed_in(mode),
+            "{mode} again"
+        );
+        // in the node's mode already, nothing is asked, and no record is left
+        let said = hx.tool_asked(&a, lead, take, Some(mode)).await?;
+        assert_eq!(said, "", "{mode} in it");
+        assert!(!left.exists(), "{mode}: a record left with nothing asked");
+    }
     Ok(())
 }

@@ -1934,8 +1934,10 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                 Some(key) => Some(key.parse::<reef_api::Pane>()?),
                 None => reef_api::Pane::from_env(var),
             };
+            // where what it finds is left for PermissionRequest, in reef's state directory
+            let records = clear::state_dir(var).ok().map(|dir| dir.join("asked"));
             let input = stdin()?;
-            hook::pre_tool_use(&client, cwd, &input, pane.as_ref(), out).await
+            hook::pre_tool_use(&client, cwd, &input, pane.as_ref(), records.as_deref(), out).await
         }
         Command::Hook(HookCommand::PermissionRequest { pane }) => {
             // the pane named, else the session's, and none leaves the dialog as it is
@@ -1944,8 +1946,11 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                 Some(key) => Some(key.parse::<reef_api::Pane>()?),
                 None => reef_api::Pane::from_env(var),
             };
+            // where PreToolUse left what it found, in reef's state directory
+            let records = clear::state_dir(var).ok().map(|dir| dir.join("asked"));
             let input = stdin()?;
-            hook::permission_request(&client, cwd, &input, pane.as_ref(), out).await
+            hook::permission_request(&client, cwd, &input, pane.as_ref(), records.as_deref(), out)
+                .await
         }
         Command::Hook(HookCommand::SessionEnd { pane }) => {
             // the pane named, else the session's, which says where its answers were given

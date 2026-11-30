@@ -29,7 +29,10 @@
 //!   isn't in the mode for: a node to plan whose plan wasn't put up for approval yet, outside
 //!   plan mode, or a node worked in auto mode, outside auto mode. PermissionRequest allows it
 //!   with a `setMode` update, so the session is in the node's mode once it is taken, whatever
-//!   Claude chooses ([`task::to_work`]). ExitPlanMode in plan mode marks the plan on the loop
+//!   Claude chooses ([`task::to_work`]). Claude Code draws the permission dialog while
+//!   PermissionRequest runs, and the first answer wins (C154), so PreToolUse leaves what it found
+//!   under the session's id, and PermissionRequest answers from it at once, asking the service
+//!   only when no fresh record is there. ExitPlanMode in plan mode marks the plan on the loop
 //!   ([`task::mark_planned`]), and until then PreToolUse refuses a planned node's writes outside
 //!   plan mode ([`task::unplanned`]): Bash, file edits, and reef's tools that write. A node
 //!   worked in auto mode has no plan to wait for. A session whose mode Claude Code doesn't name,
@@ -67,7 +70,7 @@
 use reef_api::loops::member_of;
 use reef_api::{Pane, RecordDecisions, Via, WorkMode, WorkRecord};
 use reef_model::{NodeName, Status};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -105,6 +108,140 @@ struct ToolAsked {
     /// The session's permission mode, such as `plan` or `auto`, if Claude Code named it
     #[serde(default)]
     permission_mode: Option<String>,
+    /// The session's id, which names the record PreToolUse leaves for PermissionRequest
+    #[serde(default)]
+    session_id: Option<String>,
+    /// The tool call's id, which PreToolUse is handed and PermissionRequest, as of Claude Code
+    /// 2.1.332, isn't
+    #[serde(default)]
+    tool_use_id: Option<String>,
+}
+
+/// How long, in milliseconds, what PreToolUse found stays fresh enough for PermissionRequest to
+/// answer from
+const ASKED_FOR: u64 = 10_000;
+
+/// What PreToolUse found next_task would hand out, left for the PermissionRequest that follows it
+///
+/// Claude Code draws the permission dialog while PermissionRequest runs, and the first answer
+/// wins, so PermissionRequest answers from this at once rather than asking the service again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct AskedFor {
+    /// The node next_task would hand out
+    node: NodeName,
+    /// The mode it is worked in
+    mode: WorkMode,
+    /// The pane the session runs in
+    pane: Pane,
+    /// The tool call PreToolUse was asked about, if Claude Code named it
+    tool_use_id: Option<String>,
+    /// When PreToolUse found it, in milliseconds since the epoch
+    at: u64,
+}
+
+/// Where a session's record of what PreToolUse found is kept, if its id is safe as a file's name
+///
+/// # Arguments
+///
+/// * `dir` - The directory records are kept in
+/// * `session` - The session's id
+fn asked_path(dir: &Path, session: &str) -> Option<PathBuf> {
+    // only an id of letters, digits, dashes and underscores names a file in the directory
+    let safe = !session.is_empty()
+        && session
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    safe.then(|| dir.join(format!("{session}.json")))
+}
+
+/// Leaves what PreToolUse found for the session's PermissionRequest, written whole or not at all
+///
+/// # Arguments
+///
+/// * `dir` - The directory records are kept in, made if it isn't there
+/// * `session` - The session's id
+/// * `found` - What PreToolUse found
+fn leave_asked(dir: &Path, session: &str, found: &AskedFor) -> anyhow::Result<()> {
+    // a session id that can't name a file leaves nothing
+    let path = asked_path(dir, session)
+        .ok_or_else(|| anyhow::anyhow!("the session's id `{session}` can't name a file"))?;
+    std::fs::create_dir_all(dir)?;
+    // written beside it, then renamed over it, so a reader never sees half of it
+    let temp = dir.join(format!("{session}.json.{}", std::process::id()));
+    std::fs::write(&temp, serde_json::to_vec(found)?)?;
+    std::fs::rename(&temp, &path)?;
+    Ok(())
+}
+
+/// Takes what PreToolUse left for the session, if it is fresh and was found for this call: the
+/// mode to put the session in. The record is gone once read, whether it was used or not
+///
+/// # Arguments
+///
+/// * `dir` - The directory records are kept in
+/// * `session` - The session's id
+/// * `pane` - The pane the session runs in
+/// * `tool_use_id` - The tool call PermissionRequest was asked about, if Claude Code named it
+/// * `now` - The time, in milliseconds since the epoch
+fn take_asked(
+    dir: &Path,
+    session: &str,
+    pane: &Pane,
+    tool_use_id: Option<&str>,
+    now: u64,
+) -> Option<WorkMode> {
+    // the session's record, read once and then removed
+    let path = asked_path(dir, session)?;
+    let read = std::fs::read(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let found: AskedFor = serde_json::from_slice(&read).ok()?;
+    // only a fresh one, for this pane, and for this call where both name one
+    let fresh = now.saturating_sub(found.at) < ASKED_FOR;
+    let call = match (found.tool_use_id.as_deref(), tool_use_id) {
+        (Some(left), Some(asked)) => left == asked,
+        _ => true,
+    };
+    (fresh && found.pane == *pane && call).then_some(found.mode)
+}
+
+/// Forgets what PreToolUse left for the session, so a record it no longer stands by is never
+/// answered from
+///
+/// # Arguments
+///
+/// * `dir` - The directory records are kept in
+/// * `session` - The session's id
+fn forget_asked(dir: &Path, session: &str) -> anyhow::Result<()> {
+    // an id that can't name a file has nothing to forget
+    let Some(path) = asked_path(dir, session) else {
+        return Ok(());
+    };
+    match std::fs::remove_file(&path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Leaves what PreToolUse found for PermissionRequest, or forgets any record when it found
+/// nothing to ask for; one it can't write is said on standard error, and holds nothing back
+///
+/// # Arguments
+///
+/// * `records` - The directory records are kept in, if this reef keeps them
+/// * `asked_now` - What Claude Code handed PreToolUse
+/// * `found` - What it found, if anything
+fn note_asked(records: Option<&Path>, asked_now: &ToolAsked, found: Option<&AskedFor>) {
+    // nothing is kept with no directory, or for a session Claude Code didn't name
+    let (Some(dir), Some(session)) = (records, asked_now.session_id.as_deref()) else {
+        return;
+    };
+    let noted = match found {
+        Some(found) => leave_asked(dir, session, found),
+        None => forget_asked(dir, session),
+    };
+    if let Err(error) = noted {
+        eprintln!("reef: PermissionRequest will ask the service itself, since {error:#}");
+    }
 }
 
 /// What a tool asked for is to reef's hooks that hold a node's writes until it is planned
@@ -248,12 +385,14 @@ fn allowed_working(mode: WorkMode) -> serde_json::Value {
 /// * `cwd` - The working directory, unless the input names the session's
 /// * `input` - The event Claude Code handed the hook, as JSON
 /// * `pane` - The pane the session runs in, if it could be found
+/// * `records` - Where what it finds next_task would hand out is left for PermissionRequest
 /// * `out` - Where the hook's answer goes, which Claude Code reads as JSON
 pub async fn pre_tool_use<W: Write>(
     client: &Client,
     cwd: &Path,
     input: &str,
     pane: Option<&Pane>,
+    records: Option<&Path>,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the tool asked for, and the session's mode
@@ -274,11 +413,25 @@ pub async fn pre_tool_use<W: Write>(
         }
         // next_task is asked for while it would hand out a node the session isn't in the mode
         // for: one to plan outside plan mode, or one worked in auto mode outside auto mode
-        Asked::Take if known => {
-            if let Some((node, mode)) = lenient(task::to_work(client, dir, pane).await)
-                && asked_now.permission_mode.as_deref() != Some(mode.claude())
-            {
-                writeln!(out, "{}", asked_for(&node, mode))?;
+        Asked::Take => {
+            // a mode Claude Code didn't name asks for nothing
+            let found = match known {
+                true => lenient(task::to_work(client, dir, pane).await),
+                false => None,
+            };
+            let found = found
+                .filter(|(_, mode)| asked_now.permission_mode.as_deref() != Some(mode.claude()))
+                .map(|(node, mode)| AskedFor {
+                    node,
+                    mode,
+                    pane: pane.clone(),
+                    tool_use_id: asked_now.tool_use_id.clone(),
+                    at: crate::run::now_ms(),
+                });
+            // what it found is left for PermissionRequest, and a stale record forgotten
+            note_asked(records, &asked_now, found.as_ref());
+            if let Some(found) = found {
+                writeln!(out, "{}", asked_for(&found.node, found.mode))?;
             }
         }
         // and a write waits for the plan of the node the session works
@@ -297,18 +450,23 @@ pub async fn pre_tool_use<W: Write>(
 /// mode, while it would hand out a node to plan or one worked in auto mode; anything else is left
 /// to the dialog
 ///
+/// Claude Code draws the dialog while this runs, and takes whichever answer comes first, so it
+/// answers from what PreToolUse left, with no round trip to the service, where that is fresh.
+///
 /// # Arguments
 ///
 /// * `client` - The service's client
 /// * `cwd` - The working directory, unless the input names the session's
 /// * `input` - The event Claude Code handed the hook, as JSON
 /// * `pane` - The pane the session runs in, if it could be found
+/// * `records` - Where PreToolUse left what it found next_task would hand out
 /// * `out` - Where the hook's answer goes, which Claude Code reads as JSON
 pub async fn permission_request<W: Write>(
     client: &Client,
     cwd: &Path,
     input: &str,
     pane: Option<&Pane>,
+    records: Option<&Path>,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the tool asked for, which must be next_task, in a pane
@@ -321,7 +479,16 @@ pub async fn permission_request<W: Write>(
     if asked(&asked_now.tool_name) != Asked::Take {
         return Ok(());
     }
-    // allowed, in the node's mode, only while it would hand out a node to put a mode on
+    // what PreToolUse found and left for this call answers at once, where it is fresh
+    if let (Some(dir), Some(session)) = (records, asked_now.session_id.as_deref()) {
+        let tool_use_id = asked_now.tool_use_id.as_deref();
+        if let Some(mode) = take_asked(dir, session, pane, tool_use_id, crate::run::now_ms()) {
+            writeln!(out, "{}", allowed_working(mode))?;
+            return Ok(());
+        }
+    }
+    // else it is allowed, in the node's mode, only while the service says it would hand out a
+    // node to put a mode on
     let dir = asked_now.cwd.as_deref().unwrap_or(cwd);
     if let Some((_, mode)) = lenient(task::to_work(client, dir, pane).await) {
         writeln!(out, "{}", allowed_working(mode))?;
@@ -905,7 +1072,11 @@ fn prefixed<W: Write>(said: &[u8], out: &mut W) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ToolUsed, marked_done};
+    use super::{
+        ASKED_FOR, AskedFor, ToolUsed, forget_asked, leave_asked, marked_done, take_asked,
+    };
+    use reef_api::{Pane, WorkMode};
+    use std::path::PathBuf;
 
     /// Reads a PostToolUse input
     ///
@@ -966,5 +1137,140 @@ mod tests {
             "tool_input": { "id": "C56", "status": "finished-ish" },
         }));
         assert!(marked_done(&odd).is_none());
+    }
+
+    /// A fresh directory for one case's records, gone if a run before left it
+    ///
+    /// # Arguments
+    ///
+    /// * `case` - The case's name
+    fn records(case: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("reef-asked-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// What PreToolUse would leave for a call in a pane
+    ///
+    /// # Arguments
+    ///
+    /// * `pane` - The pane's key
+    /// * `mode` - The mode it found
+    /// * `tool_use_id` - The call it was asked about, if named
+    /// * `at` - When it found it, in milliseconds since the epoch
+    fn found(pane: &str, mode: WorkMode, tool_use_id: Option<&str>, at: u64) -> AskedFor {
+        AskedFor {
+            node: "cli/docs/A".parse().unwrap(),
+            mode,
+            pane: pane.parse().unwrap(),
+            tool_use_id: tool_use_id.map(str::to_string),
+            at,
+        }
+    }
+
+    /// A record PreToolUse left is taken once, for its pane, and then gone; a missing directory,
+    /// a missing record or a forgotten one reads as none
+    #[test]
+    fn a_record_is_taken_once() {
+        let dir = records("once");
+        let pane: Pane = "tmux:/tmp/tmux-1000/c154:%0".parse().unwrap();
+        // nothing is there before anything is left, the directory included
+        assert_eq!(take_asked(&dir, "s1", &pane, None, 1_000), None);
+        forget_asked(&dir, "s1").unwrap();
+        // left, it is taken once, in the mode found
+        let left = found(
+            "tmux:/tmp/tmux-1000/c154:%0",
+            WorkMode::Plan,
+            Some("toolu_1"),
+            1_000,
+        );
+        leave_asked(&dir, "s1", &left).unwrap();
+        assert_eq!(
+            take_asked(&dir, "s1", &pane, None, 1_500),
+            Some(WorkMode::Plan)
+        );
+        assert_eq!(take_asked(&dir, "s1", &pane, None, 1_500), None);
+        // a newer one replaces an older, and each session has its own
+        leave_asked(&dir, "s1", &left).unwrap();
+        let auto = found("tmux:/tmp/tmux-1000/c154:%0", WorkMode::Auto, None, 2_000);
+        leave_asked(&dir, "s1", &auto).unwrap();
+        leave_asked(&dir, "s2", &left).unwrap();
+        assert_eq!(
+            take_asked(&dir, "s1", &pane, None, 2_000),
+            Some(WorkMode::Auto)
+        );
+        // and one forgotten is never taken
+        forget_asked(&dir, "s2").unwrap();
+        assert_eq!(take_asked(&dir, "s2", &pane, None, 2_000), None);
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stale record, another pane's, or one left for another call is never answered from, and
+    /// is gone once read
+    #[test]
+    fn only_a_fresh_record_for_this_call_is_taken() {
+        let dir = records("fresh");
+        let pane: Pane = "zellij:work:3".parse().unwrap();
+        // one as old as the window is stale
+        let old = found("zellij:work:3", WorkMode::Plan, None, 1_000);
+        leave_asked(&dir, "s1", &old).unwrap();
+        assert_eq!(take_asked(&dir, "s1", &pane, None, 1_000 + ASKED_FOR), None);
+        assert_eq!(take_asked(&dir, "s1", &pane, None, 1_000), None);
+        // one just under it isn't
+        leave_asked(&dir, "s1", &old).unwrap();
+        assert_eq!(
+            take_asked(&dir, "s1", &pane, None, 1_000 + ASKED_FOR - 1),
+            Some(WorkMode::Plan)
+        );
+        // another pane's is no answer here
+        let other = found("zellij:work:7", WorkMode::Plan, None, 1_000);
+        leave_asked(&dir, "s1", &other).unwrap();
+        assert_eq!(take_asked(&dir, "s1", &pane, None, 1_000), None);
+        // nor is one for another call, where both name theirs; one named on either side alone
+        // is taken
+        let named = found("zellij:work:3", WorkMode::Auto, Some("toolu_1"), 1_000);
+        leave_asked(&dir, "s1", &named).unwrap();
+        assert_eq!(take_asked(&dir, "s1", &pane, Some("toolu_2"), 1_000), None);
+        for (left, asked) in [
+            (Some("toolu_1"), Some("toolu_1")),
+            (Some("toolu_1"), None),
+            (None, Some("toolu_1")),
+        ] {
+            let call = found("zellij:work:3", WorkMode::Auto, left, 1_000);
+            leave_asked(&dir, "s1", &call).unwrap();
+            assert_eq!(
+                take_asked(&dir, "s1", &pane, asked, 1_000),
+                Some(WorkMode::Auto),
+                "{left:?} {asked:?}"
+            );
+        }
+        // a record that doesn't read as one is no answer either, and goes
+        std::fs::write(dir.join("s1.json"), "not json").unwrap();
+        assert_eq!(take_asked(&dir, "s1", &pane, None, 1_000), None);
+        assert!(!dir.join("s1.json").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A session id that can't name a file in the directory leaves and takes nothing
+    #[test]
+    fn a_session_id_must_name_a_file() {
+        let dir = records("names");
+        let pane: Pane = "claude:4242".parse().unwrap();
+        let left = found("claude:4242", WorkMode::Plan, None, 1_000);
+        for session in ["", "../s1", "s1/x", "s 1"] {
+            assert!(leave_asked(&dir, session, &left).is_err(), "{session:?}");
+            assert_eq!(take_asked(&dir, session, &pane, None, 1_000), None);
+            forget_asked(&dir, session).unwrap();
+        }
+        // a UUID, as Claude Code names a session, does
+        let session = "72b94918-bf2c-4b70-b674-37bc485e8c85";
+        leave_asked(&dir, session, &left).unwrap();
+        assert_eq!(
+            take_asked(&dir, session, &pane, None, 1_000),
+            Some(WorkMode::Plan)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
