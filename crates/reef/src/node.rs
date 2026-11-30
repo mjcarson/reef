@@ -5,6 +5,7 @@
 //! reef node get <ID> [--md]     # print a node's YAML, or its markdown, with its version
 //! reef node put [FILE]          # put a node's YAML or markdown, from FILE or standard input
 //! reef node rm <ID>...          # remove the nodes named, as one change
+//! reef node kinds [--apply]     # list the kind each numbered title or id names, or put them
 //! ```
 //!
 //! The YAML is a node's frontmatter, with the keys a book's nodes take. Its markdown is a
@@ -23,12 +24,19 @@
 //!   put back leads where it did.
 //! - **`rm` removes exactly what it names.** A group goes only with its members named too, and
 //!   a node another needs only once nothing needs it, since check refuses either alone.
+//! - **`kinds` reads shoal's numbering.** Each node that writes no kind and whose title opens
+//!   with `Item 346`, `F125` and the like, or whose id is such a number, is given that kind, and
+//!   titled by its name alone. It lists them, and `--apply` puts them all as one change.
 //!
 //! A put or removal that is stale, or that would add a problem to the plan, writes nothing and
 //! fails with what was wrong: each stale node, or check's messages.
 
 pub use reef_api::puts_for;
-use reef_api::{Checked, MoveNodes, Moved, NodeRemove, Puts, Refusal, StalePut, StoredNode, lift};
+use reef_api::{
+    Checked, MoveNodes, Moved, NodePut, NodeRemove, NodeWrite, Puts, Refusal, StalePut, StoredNode,
+    lift,
+};
+use reef_model::kind::numbered_by;
 use reef_model::spec::split_frontmatter;
 use reef_model::{NodeSpec, PlanName};
 use std::collections::HashMap;
@@ -235,6 +243,133 @@ pub async fn rm<W: Write>(
         writeln!(out, "removed `{id}`")?;
     }
     Ok(())
+}
+
+/// Lists the kind each node's numbering names, for the nodes that write none, or puts them all
+/// as one change, each node titled by its kind's name, unless it is stale or breaks the plan
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan whose nodes to give kinds
+/// * `apply` - Whether to put the kinds, rather than only list them
+/// * `out` - Where to print each node and the kind it would be, or was, given
+pub async fn kinds<W: Write>(
+    client: &Client,
+    plan: &PlanName,
+    apply: bool,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the plan as it stands, and each node its numbering gives a kind, at the version read
+    let listing = client.list(plan).await?;
+    let puts: Vec<NodePut> = listing
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            kinded(&node.spec).map(|spec| {
+                let write = NodeWrite {
+                    spec,
+                    body: node.body.clone(),
+                    order: node.order,
+                };
+                NodePut::new(write, Some(node.version))
+            })
+        })
+        .collect();
+    // a plan with none to give says so, and writes nothing
+    if puts.is_empty() {
+        writeln!(
+            out,
+            "no node of `{plan}` that writes no kind has a numbered title or id"
+        )?;
+        return Ok(());
+    }
+    // each node as a text list names it once it has its kind
+    let named: Vec<(String, String)> = puts
+        .iter()
+        .map(|put| (put.node.spec.id.clone(), listed(&put.node.spec)))
+        .collect();
+    // only listed, its ids in a column, unless asked to put them
+    if !apply {
+        let width = named.iter().map(|(id, _)| id.len()).max().unwrap_or(0);
+        for (id, listed) in &named {
+            writeln!(out, "{id:<width$}  {listed}")?;
+        }
+        let count = named.len();
+        let nodes = if count == 1 { "node" } else { "nodes" };
+        writeln!(
+            out,
+            "{count} {nodes} of `{plan}` would be given a kind, each titled by its name: \
+             `--apply` puts them"
+        )?;
+        return Ok(());
+    }
+    // checked against the whole plan as one change
+    let checked = client.batch(plan, &Puts::new(puts)).await?;
+    let versions = settled(checked, plan, "put")?;
+    for ((id, listed), version) in named.iter().zip(versions) {
+        writeln!(out, "put `{id}` at version {version}: {listed}")?;
+    }
+    Ok(())
+}
+
+/// A node's spec given the kind its numbering names and titled by that kind's name, or `None`
+/// for a node that writes a kind already, generic too, or whose title and id are numbered by
+/// nothing
+///
+/// The kind keeps only the number its id's digits don't give, so `F41 Read consistency levels`
+/// becomes `kind: feature` titled `Read consistency levels`.
+///
+/// # Arguments
+///
+/// * `spec` - The node's spec, as it is stored
+///
+/// # Examples
+///
+/// ```
+/// use reef::node::kinded;
+/// use reef_model::NodeSpec;
+///
+/// let title = Some("F41 Read consistency levels".to_string());
+/// let spec = NodeSpec { id: "F41".into(), title, ..NodeSpec::default() };
+/// let kinded = kinded(&spec).unwrap();
+/// assert_eq!(kinded.to_yaml(), "id: F41\nkind: feature\ntitle: Read consistency levels\n");
+/// ```
+pub fn kinded(spec: &NodeSpec) -> Option<NodeSpec> {
+    // a node that writes a kind keeps it
+    if spec.kind.is_some() {
+        return None;
+    }
+    // the kind its title or id is numbered by
+    let mut kind = numbered_by(&spec.id, spec.title.as_deref().unwrap_or_default())?;
+    let mut kinded = spec.clone();
+    // titled by the kind's name, which the kind then needn't write
+    if let Some(numbered) = kind.numbered_mut()
+        && let Some(name) = numbered.name.take()
+    {
+        kinded.title = Some(name);
+    }
+    // and its number left to the id where the id's digits give it
+    kind.tidy(&kinded.id, kinded.title.as_deref());
+    kinded.kind = Some(kind);
+    Some(kinded)
+}
+
+/// A node as a text list names it: its kind's tag, then its name or its title, else its id
+///
+/// # Arguments
+///
+/// * `spec` - The node's spec
+fn listed(spec: &NodeSpec) -> String {
+    // the title written, else its id
+    let title = spec.title.as_deref().unwrap_or(&spec.id);
+    // its kind with the number and name it doesn't write taken from its id and title
+    let kind = spec
+        .kind
+        .clone()
+        .unwrap_or_default()
+        .resolve(&spec.id, title);
+    kind.listed(title)
 }
 
 /// Reads the YAML to put: a file's, else standard input's
@@ -452,9 +587,12 @@ fn stale_line(stale: &StalePut) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{printed, printed_markdown, puts_for, read_put, read_version, settled, stale_line};
+    use super::{
+        kinded, listed, printed, printed_markdown, puts_for, read_put, read_version, settled,
+        stale_line,
+    };
     use reef_api::{Checked, Listing, Refusal, StalePut, StoredNode, lift};
-    use reef_model::{Diagnostic, NodeSpec, PlanName};
+    use reef_model::{Diagnostic, NodeKind, NodeSpec, PlanName};
 
     /// A stored node of an id, at a place and a version, with a body
     ///
@@ -614,5 +752,49 @@ mod tests {
         });
         assert!(exists.contains("it already exists"), "{exists}");
         assert!(exists.contains("`# version:`"), "{exists}");
+    }
+
+    /// A node numbered by its title or id is given that kind and titled by its name, and one
+    /// that writes a kind, or is numbered by nothing, is left as it is
+    #[test]
+    fn numbered_nodes_are_kinded_and_titled_by_their_names() {
+        // a node of an id and a title
+        let spec = |id: &str, title: Option<&str>| NodeSpec {
+            id: id.to_string(),
+            title: title.map(str::to_string),
+            ..NodeSpec::default()
+        };
+        // an id that gives the number writes the short form, titled by the name alone
+        let f41 = kinded(&spec("F41", Some("F41 Read consistency levels"))).unwrap();
+        assert_eq!(
+            f41.to_yaml(),
+            "id: F41\nkind: feature\ntitle: Read consistency levels\n"
+        );
+        assert_eq!(listed(&f41), "Feature 41 Read consistency levels");
+        // one that doesn't writes the title's number
+        let c12 = kinded(&spec("C12", Some("Item 346: Paced reads"))).unwrap();
+        assert_eq!(
+            c12.to_yaml(),
+            "id: C12\nkind:\n  issue: 346\ntitle: Paced reads\n"
+        );
+        assert_eq!(listed(&c12), "Issue 346 Paced reads");
+        // a node with no title stays untitled, named by nothing
+        let x17 = kinded(&spec("X17", None)).unwrap();
+        assert_eq!(x17.to_yaml(), "id: X17\nkind: spike\n");
+        assert_eq!(listed(&x17), "Spike 17 X17");
+        // what is kinded reads back as it was written
+        for kinded in [f41, c12, x17] {
+            assert_eq!(NodeSpec::from_yaml(&kinded.to_yaml()).unwrap(), kinded);
+        }
+        // a node that writes a kind keeps it, generic too
+        for kind in [NodeKind::Refactor, NodeKind::Generic] {
+            let written = NodeSpec {
+                kind: Some(kind),
+                ..spec("O5", Some("O5 Rows"))
+            };
+            assert_eq!(kinded(&written), None);
+        }
+        // and one numbered by nothing is left as it is
+        assert_eq!(kinded(&spec("C13", Some("C13 Some work"))), None);
     }
 }

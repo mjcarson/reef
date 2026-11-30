@@ -6,6 +6,9 @@
 //! long form that gives either, `kind: { issue: 346, name: Paced reads go out together }`. A kind
 //! is written back in the short form when its number and name are those defaults, and a node
 //! that names none is generic, writing no `kind` at all.
+//!
+//! [`numbered_by`] reads the kind shoal's books number their work by from a node's title or id
+//! (`Item 346: …`, `O171 …`, `F125. …`, an id like `X17`), for `reef node kinds` to propose.
 
 use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
@@ -144,7 +147,7 @@ impl NodeKind {
     }
 
     /// A numbered kind's number and name, to fill in or tidy, or `None` for a kind with neither
-    fn numbered_mut(&mut self) -> Option<&mut Numbered> {
+    pub fn numbered_mut(&mut self) -> Option<&mut Numbered> {
         match self {
             NodeKind::Feature(numbered)
             | NodeKind::Issue(numbered)
@@ -337,6 +340,103 @@ pub fn name_from_title(id: &str, title: &str) -> String {
         Some(name) if !name.is_empty() => name.to_string(),
         _ => title.to_string(),
     }
+}
+
+/// The kind a letter of shoal's numbering names: `I` an issue, `F` a feature, `O` an
+/// optimization, `X` a spike, `Q` a question and `M` a milestone
+///
+/// # Arguments
+///
+/// * `letter` - The letter a number opens with
+fn lettered(letter: char) -> Option<NodeKind> {
+    // a numbered kind, its number and name left to be written
+    let numbered = Numbered::default();
+    Some(match letter {
+        'I' => NodeKind::Issue(numbered),
+        'F' => NodeKind::Feature(numbered),
+        'O' => NodeKind::Optimization(numbered),
+        'X' => NodeKind::Spike(numbered),
+        'Q' => NodeKind::Question(numbered),
+        'M' => NodeKind::Milestone(numbered),
+        _ => return None,
+    })
+}
+
+/// The kind and number that open some text in shoal's numbering, `Item 346` or a letter and its
+/// digits (`F125`), and what follows the digits, or `None` for text that opens with neither
+///
+/// # Arguments
+///
+/// * `text` - The text to read, such as a title or an id
+fn numbering(text: &str) -> Option<(NodeKind, u32, &str)> {
+    // `Item` and whitespace open an issue's number, and any other number opens with a letter
+    let (kind, digits) = match text.strip_prefix("Item") {
+        Some(rest) if rest.starts_with(char::is_whitespace) => {
+            (NodeKind::Issue(Numbered::default()), rest.trim_start())
+        }
+        _ => {
+            let mut chars = text.chars();
+            let kind = lettered(chars.next()?)?;
+            (kind, chars.as_str())
+        }
+    };
+    // the number is the run of digits after it, which must have one
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
+    let number = digits[..end].parse().ok()?;
+    Some((kind, number, &digits[end..]))
+}
+
+/// The kind a node's numbering names, as shoal's books number their work, with its number and
+/// name written, or `None` for a node numbered by neither its title nor its id
+///
+/// A title that opens with `Item 346`, or with `I`, `F`, `O`, `X`, `Q` or `M` and a number, and
+/// then ends or breaks (`F125.`, `O171 `, `Item 346:`), names an issue, a feature, an
+/// optimization, a spike, a question or a milestone of that number, named by the rest of the
+/// title. Else an id that is such a letter and number alone (`X17`) names one, named by the
+/// title with any copy of the id dropped. A name left empty is `None`.
+///
+/// # Arguments
+///
+/// * `id` - The node's id
+/// * `title` - The node's title, empty if it writes none
+///
+/// # Examples
+///
+/// ```
+/// use reef_model::kind::numbered_by;
+///
+/// let kind = numbered_by("C12", "Item 346: Paced reads").unwrap();
+/// assert_eq!((kind.as_str(), kind.number(), kind.name()), ("issue", Some(346), Some("Paced reads")));
+/// let kind = numbered_by("X17", "Paced scans").unwrap();
+/// assert_eq!((kind.as_str(), kind.number(), kind.name()), ("spike", Some(17), Some("Paced scans")));
+/// assert_eq!(numbered_by("C150", "Kinds read from numbered titles"), None);
+/// ```
+pub fn numbered_by(id: &str, title: &str) -> Option<NodeKind> {
+    let title = title.trim();
+    // whether a character breaks a number from what follows it
+    let breaks = |c: char| c.is_whitespace() || SEPARATORS.contains(&c);
+    // a title opening with a number that a break follows names its kind, the rest its name
+    let from_title = numbering(title)
+        .filter(|(_, _, rest)| rest.is_empty() || rest.starts_with(breaks))
+        .map(|(kind, number, rest)| (kind, number, rest.trim_start_matches(breaks).to_string()));
+    // else an id that is a number alone, named by the title with any copy of the id dropped
+    let (mut kind, number, name) = match from_title {
+        Some(found) => found,
+        None => {
+            let (kind, number, _) = numbering(id).filter(|(_, _, rest)| rest.is_empty())?;
+            (kind, number, name_from_title(id, title))
+        }
+    };
+    // the number and name written into the kind, an empty name as none
+    if let Some(numbered) = kind.numbered_mut() {
+        *numbered = Numbered {
+            number: Some(number),
+            name: (!name.is_empty()).then_some(name),
+        };
+    }
+    Some(kind)
 }
 
 /// The message for a word that names no kind, listing the kinds
@@ -716,5 +816,88 @@ mod tests {
             .unwrap()
             .resolve("central", "Reads");
         assert_eq!(unnumbered.listed("Reads"), "Spike Reads");
+    }
+
+    /// A title or an id numbered as shoal's books number their work gives its kind, number and
+    /// name, and one numbered otherwise gives none
+    #[test]
+    fn shoals_numbering_gives_a_kind() {
+        // the kind, number and name a node's numbering gives, if any
+        let read = |id: &str, title: &str| {
+            numbered_by(id, title).map(|kind| {
+                (
+                    kind.as_str(),
+                    kind.number(),
+                    kind.name().map(str::to_string),
+                )
+            })
+        };
+        // an item is an issue, named by what follows its number and the break after it
+        assert_eq!(
+            read("C12", "Item 346: paced reads…"),
+            Some(("issue", Some(346), Some("paced reads…".to_string())))
+        );
+        // a letter and a number name their kind, whatever the break after the number
+        assert_eq!(
+            read("C13", "O171 A node's syncs…"),
+            Some((
+                "optimization",
+                Some(171),
+                Some("A node's syncs…".to_string())
+            ))
+        );
+        assert_eq!(
+            read("C14", "F125. Archive reads in runs"),
+            Some((
+                "feature",
+                Some(125),
+                Some("Archive reads in runs".to_string())
+            ))
+        );
+        assert_eq!(
+            read("C15", "I7 — Torn writes"),
+            Some(("issue", Some(7), Some("Torn writes".to_string())))
+        );
+        for (title, key) in [("Q62 Rows?", "question"), ("M23: Scans", "milestone")] {
+            assert_eq!(
+                read("C16", title).map(|found| found.0),
+                Some(key),
+                "{title}"
+            );
+        }
+        // an id that is a number names its kind, named by its title with any copy of it dropped
+        assert_eq!(
+            read("X17", "X17 Paced scans"),
+            Some(("spike", Some(17), Some("Paced scans".to_string())))
+        );
+        assert_eq!(
+            read("X17", "Paced scans"),
+            Some(("spike", Some(17), Some("Paced scans".to_string())))
+        );
+        // and one with no title names nothing
+        assert_eq!(read("X17", ""), Some(("spike", Some(17), None)));
+        // a title's number is read before an id's
+        assert_eq!(
+            read("X17", "Item 3: Rows"),
+            Some(("issue", Some(3), Some("Rows".to_string())))
+        );
+        // a number alone is the title, so there is no name
+        assert_eq!(read("C18", "F41"), Some(("feature", Some(41), None)));
+        // a title with no such number gives none, and nor does its id if it isn't one
+        for (id, title) in [
+            ("C150", "A node's kind"),
+            ("C145", "C145 A node's kind"),
+            ("C19", "Item 350's steps named"),
+            ("C20", "FX12 Rows"),
+            ("C21", "f125 Rows"),
+            ("C22", "I am a title"),
+            ("C23", "Itemized 3 rows"),
+            ("C24", "F12a Rows"),
+            ("X17a", "Rows"),
+            ("x17", "Rows"),
+            ("central", ""),
+        ] {
+            assert_eq!(read(id, title), None, "{id}: {title}");
+        }
     }
 }

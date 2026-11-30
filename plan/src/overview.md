@@ -981,6 +981,7 @@ nodes:
     - feature: '`reef export plan --replace` writes each node''s kind to `plan/`, and the plan''s canvas and registers show them.'
   - id: C150
     title: C150 Kinds read from numbered titles
+    status: done
     optional: true
     needs:
     - C145
@@ -993,7 +994,11 @@ nodes:
         The parsing follows `label_key` in `crates/mdbook-reef/src/import.rs:436`.
     acceptance:
     - unit: '"Item 346: paced reads…", "O171 A node''s syncs…", "F125. Archive reads in runs" and an id like X17 each give their kind, number and name, and a title with no such prefix gives none.'
+      status: met
+      test: crates/reef-model/src/kind.rs::tests::shoals_numbering_gives_a_kind
     - integration: '`reef node kinds` lists what it would set and changes nothing, and `--apply` puts those kinds, each node''s version moving once.'
+      status: met
+      test: central/reef-service/tests/cli.rs::kinds_are_listed_then_put_from_numbered_titles
 - id: C158
   title: C158 Scoped queue and comment badges
   status: done

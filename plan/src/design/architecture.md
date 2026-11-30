@@ -175,6 +175,15 @@ and filtered is in [Kinds on the canvas](app.md#kinds-on-the-canvas).
 - **The node stays the record.** A register only lists. A node's body and its doc page stay its
   long-term record, as a shoal feature's or resolved issue's page is, and a done node is never
   removed.
+- **Kinds read from numbered titles** ([C150](../overview.md)). A plan taken from shoal's books
+  carries its numbers in its titles, so `reef node kinds` reads them: a title that opens with
+  `Item 346`, or `I`, `F`, `O`, `X`, `Q` or `M` and a number that a break follows, names its
+  kind, and else an id that is such a letter and number alone (`X17`).
+  `reef_model::kind::numbered_by` reads them, uppercase only, as mdbook-reef's `label_key`
+  does. It lists what it would set, and `--apply` puts every node it lists as one batch, so
+  each node's version moves once and a number two nodes would share puts none. A node given a
+  kind is titled by its name, the rest of its title, since its badge carries the number. A node
+  that writes a kind, `generic` too, is left as it is.
 
 ## One service, two front doors
 

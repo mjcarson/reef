@@ -41,6 +41,14 @@ reef next                          # Feature 1 Sign-up is ready; Feature 2 Check
   numbered from its id and named by its title, which is why the title leaves the id out. The
   kinds, and how a number and a name are written, are in [A node's
   kind](../../book/nodes.md#a-nodes-kind).
+- **A plan numbered in its titles is given kinds at once.** `reef node kinds` lists the kind
+  each node's numbering names, as shoal's books number their work, and writes nothing. A title
+  that opens with `Item 346` or `I346` names an issue, and `F`, `O`, `X`, `Q` or `M` and a number
+  (`F125.`, `O171`) a feature, an optimization, a spike, a question or a milestone. An id that
+  is such a letter and number names one when its title doesn't. `reef node kinds --apply`
+  puts them as one change, titling each node by the rest of its title (`F41 Read consistency
+  levels` becomes Feature 41 `Read consistency levels`), and puts none if one would break the
+  plan, such as two nodes holding Issue 346. A node that writes a kind already is left alone.
 - **Doc links lead from the repo's root**, so `docs/checkout.md` is that file in the repo, or a
   page at that path.
 - **To change a node, get it, edit it and put it back:**

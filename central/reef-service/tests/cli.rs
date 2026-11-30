@@ -1144,6 +1144,117 @@ async fn a_kind_is_got_back_logged_in_place_and_exported() -> anyhow::Result<()>
     Ok(())
 }
 
+/// `reef node kinds` lists the kind each numbered title or id names and writes nothing, and
+/// `--apply` puts them as one change, each node titled by its name and its version moving once,
+/// or puts none of them if one would break the plan
+#[tokio::test]
+async fn kinds_are_listed_then_put_from_numbered_titles() -> anyhow::Result<()> {
+    let cx = Cx::new("kinds").await?;
+    let repo = cx.ax.repo.clone();
+    // a node retitled from the work helper's title
+    let titled = |id: &str, title: &str| {
+        work(id, &[]).replace(
+            &format!("title: {id} Some work\n"),
+            &format!("title: {title}\n"),
+        )
+    };
+    // numbered by a title its id repeats, by a title alone, and by an id alone
+    cx.put("f41.yml", &titled("F41", "F41 Read consistency levels"))
+        .await?;
+    cx.put("c12.yml", &titled("C12", "'Item 346: Paced reads'"))
+        .await?;
+    cx.put("x17.yml", &work("X17", &[])).await?;
+    // and numbered by nothing, or writing a kind already
+    cx.put("c13.yml", &work("C13", &[])).await?;
+    cx.put("o5.yml", &titled("O5", "O5 Rows\nkind: refactor"))
+        .await?;
+    // each kind is listed by its tag and name, and nothing is written
+    let listed = cx.reef(&repo, &["node", "kinds"]).await?;
+    assert_eq!(
+        listed,
+        "F41  Feature 41 Read consistency levels\n\
+         C12  Issue 346 Paced reads\n\
+         X17  Spike 17 Some work\n\
+         3 nodes of `reef/central` would be given a kind, each titled by its name: `--apply` \
+         puts them\n"
+    );
+    for id in ["F41", "C12", "X17", "C13"] {
+        let got = cx.reef(&repo, &["node", "get", id]).await?;
+        assert!(got.starts_with("# version: 1\n"), "{got}");
+        assert!(!got.contains("kind:"), "{got}");
+    }
+    // applied, each is put once, as one change
+    let applied = cx.reef(&repo, &["node", "kinds", "--apply"]).await?;
+    assert_eq!(
+        applied,
+        "put `F41` at version 2: Feature 41 Read consistency levels\n\
+         put `C12` at version 2: Issue 346 Paced reads\n\
+         put `X17` at version 2: Spike 17 Some work\n"
+    );
+    // each with its kind, in the short form where its id gives the number, titled by its name
+    for (id, head) in [
+        (
+            "F41",
+            "# version: 2\nid: F41\nkind: feature\ntitle: Read consistency levels\n",
+        ),
+        (
+            "C12",
+            "# version: 2\nid: C12\nkind:\n  issue: 346\ntitle: Paced reads\n",
+        ),
+        (
+            "X17",
+            "# version: 2\nid: X17\nkind: spike\ntitle: Some work\n",
+        ),
+    ] {
+        let got = cx.reef(&repo, &["node", "get", id]).await?;
+        assert!(got.starts_with(head), "{id}: {got}");
+    }
+    // its history names the kind and the title in one edit
+    let log = cx.reef(&repo, &["node", "log", "F41"]).await?;
+    let newest = log.lines().next().unwrap_or_default();
+    assert!(
+        newest.starts_with("v2 ") && newest.ends_with(": edited kind, title"),
+        "{log}"
+    );
+    // while the rest are as they were
+    let c13 = cx.reef(&repo, &["node", "get", "C13"]).await?;
+    assert!(
+        c13.starts_with("# version: 1\nid: C13\ntitle: C13 Some work\n"),
+        "{c13}"
+    );
+    let o5 = cx.reef(&repo, &["node", "get", "O5"]).await?;
+    assert!(
+        o5.starts_with("# version: 1\nid: O5\nkind: refactor\ntitle: O5 Rows\n"),
+        "{o5}"
+    );
+    // with nothing left to give, nothing is listed, and no version moves again
+    let again = cx.reef(&repo, &["node", "kinds", "--apply"]).await?;
+    assert_eq!(
+        again,
+        "no node of `reef/central` that writes no kind has a numbered title or id\n"
+    );
+    let f41 = cx.reef(&repo, &["node", "get", "F41"]).await?;
+    assert!(f41.starts_with("# version: 2\n"), "{f41}");
+    // a number another node of its kind holds is refused with check's message, and so is the
+    // rest of the change
+    cx.put("c14.yml", &titled("C14", "'Item 346: Twin reads'"))
+        .await?;
+    cx.put("c15.yml", &titled("C15", "Q3 Rows")).await?;
+    let (printed, error) = cx.failing(&repo, &["node", "kinds", "--apply"]).await?;
+    assert_eq!(printed, "");
+    assert!(error.starts_with("the put was refused"), "{error}");
+    assert!(
+        error.contains("reef/central/C14: Issue 346 is `C12`'s too"),
+        "{error}"
+    );
+    let c15 = cx.reef(&repo, &["node", "get", "C15"]).await?;
+    assert!(
+        c15.starts_with("# version: 1\nid: C15\ntitle: Q3 Rows\n"),
+        "{c15}"
+    );
+    Ok(())
+}
+
 /// A node's body put as a node file through the CLI is stored, drawn and exported, a put of YAML
 /// alone keeps it, and one put at a stale version is refused, writing nothing
 #[tokio::test]

@@ -889,6 +889,21 @@ pub enum NodeCommand {
         #[command(flatten)]
         pick: PlanPick,
     },
+    /// List the kind each node that writes none is numbered by, as shoal's books number their
+    /// work, and put them all as one change with `--apply`
+    ///
+    /// A title that opens with `Item 346`, or with `I`, `F`, `O`, `X`, `Q` or `M` and a number
+    /// (`F125.`, `O171`), names an issue, a feature, an optimization, a spike, a question or a
+    /// milestone of that number; else an id that is such a letter and number (`X17`) names one.
+    /// Each node given a kind is titled by its name alone, the rest of its title.
+    Kinds {
+        /// Put the kinds listed, each node's version moving once, rather than only list them
+        #[arg(long)]
+        apply: bool,
+        /// The plan whose nodes to give kinds, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
     /// Capture a node's changes in this worktree, and keep them as a revision of its own
     ///
     /// The diff runs from the node's start, carried over whatever its base branch brought in
@@ -1641,6 +1656,10 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         Command::Node(NodeCommand::Rm { ids, pick }) => {
             let plan = picked_plan(&client, cwd, &pick).await?;
             node::rm(&client, &plan, &ids, out).await
+        }
+        Command::Node(NodeCommand::Kinds { apply, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            node::kinds(&client, &plan, apply, out).await
         }
         Command::Node(NodeCommand::Capture { id, pick }) => {
             capture::capture(&client, cwd, id.as_deref(), &pick, out).await
@@ -4385,6 +4404,17 @@ mod tests {
         assert!(matches!(
             rm.command,
             Command::Node(NodeCommand::Rm { ids, .. }) if ids == ["M3", "C11"]
+        ));
+        // `kinds` only lists unless it is asked to apply them
+        let kinds = Cli::try_parse_from(["reef", "node", "kinds", "--plan", "shoal"]).unwrap();
+        assert!(matches!(
+            kinds.command,
+            Command::Node(NodeCommand::Kinds { apply: false, pick }) if pick.plan.as_deref() == Some("shoal")
+        ));
+        let apply = Cli::try_parse_from(["reef", "node", "kinds", "--apply"]).unwrap();
+        assert!(matches!(
+            apply.command,
+            Command::Node(NodeCommand::Kinds { apply: true, .. })
         ));
         // and `--plan` means nothing where no plan is picked
         assert!(Cli::try_parse_from(["reef", "plan", "ls", "--plan", "x"]).is_err());
