@@ -119,7 +119,11 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   A node's kind is a badge too, first in the row under its box's title, or before an open
   group's title: its name filled in its colour beside its number (**Feature | 146**), or the
   name alone for an unnumbered kind, and nothing for a generic node. The panel's head shows it
-  before the node's id. It is drawn as a book draws it.
+  before the node's id. It is drawn as a book draws it. The toolbar holds a chip for each kind
+  the plan has: switch one off to fade that kind's boxes and the arrows between them, so the
+  rest stand out, with nothing moved. The choice is kept in the browser, every canvas on the
+  page follows it, and the kinds of acceptance criteria are filtered from the panel's
+  Acceptance chips.
 
   Beside it, a box counts its open comment threads: **comments | 2** for threads waiting on
   Claude's answer, and **questions | 1**, in orange, for threads where Claude replied last and

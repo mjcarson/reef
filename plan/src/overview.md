@@ -905,6 +905,7 @@ nodes:
       - reef-book-kind-sidebar-coal.png
   - id: C147
     title: C147 Kind chips mute the rest
+    status: done
     needs:
     - C145
     helps:
@@ -921,9 +922,23 @@ nodes:
         - The criteria filter stays reachable from the sidebar's Acceptance chips.
     acceptance:
     - unit: The kind filter toggles, is stored as the shown kinds and reads back, and a stored kind the plan lacks is ignored.
+      status: met
+      test: crates/reef-draw/src/kinds.rs::tests
     - feature: Switching a kind's chip off mutes its nodes and the arrows between them, with no new layout, and switching it on brings them back.
+      status: met
+      test: central/reef-app/check.py::c147_kind_chips_mute_the_rest
+      evidence:
+      - reef-app-kinds-muted.png
     - feature: The chips' state is kept across a reload, and every view on a book's page follows it.
+      status: met
+      test: central/reef-app/check.py::c147_kind_chips_mute_the_rest
+      evidence:
+      - reef-book-kinds-muted.png
     - feature: The criteria chips leave the toolbar, and the sidebar's Acceptance chips still hide and show each kind of criteria.
+      status: met
+      test: central/reef-app/check.py::c147_kind_chips_mute_the_rest
+      evidence:
+      - reef-app-acc-sidebar-chips.png
   - id: C148
     title: C148 A plan's registers
     needs:

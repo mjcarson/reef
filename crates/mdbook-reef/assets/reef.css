@@ -583,9 +583,8 @@ span.reef-kind .reef-kind-num { padding: 1px 8px; background: var(--reef-kind-ti
     background: var(--reef-k);
 }
 
-/* Filter chips, in the toolbar and the sidebar */
-.reef-acc-filter { display: inline-flex; gap: 3px; flex-wrap: wrap; }
-.reef-toolbar .reef-acc-chip, .reef-acc-chip {
+/* The criteria's filter chips, in the sidebar's Acceptance section */
+.reef-acc-chip {
     font: inherit;
     font-size: 11px;
     padding: 1px 8px;
@@ -597,15 +596,78 @@ span.reef-kind .reef-kind-num { padding: 1px 8px; background: var(--reef-kind-ti
     opacity: 0.55;
     text-decoration: line-through;
 }
-.reef-toolbar .reef-acc-chip.on, .reef-acc-chip.on {
+.reef-acc-chip.on {
     background: var(--reef-k);
     color: var(--reef-k-fg);
     opacity: 1;
     text-decoration: none;
 }
-.reef-toolbar .reef-acc-chip:hover, .reef-acc-chip:hover { border-color: var(--reef-k); opacity: 1; }
+.reef-acc-chip:hover { border-color: var(--reef-k); opacity: 1; }
 .reef-acc-count { font-variant-numeric: tabular-nums; opacity: 0.85; }
-@media (max-width: 640px) { .reef-toolbar .reef-acc-filter { display: none; } }
+
+/* The toolbar's kind chips (C147): one per kind the plan's nodes have, in its colour, struck
+   through and faded when switched off. Generic's colour is the muted text's, too light to carry
+   white text in a dark theme, so its chip is a tint of it with the theme's own text. */
+.reef-kind-filter { display: inline-flex; gap: 3px; flex-wrap: wrap; }
+.reef-toolbar .reef-kind-chip {
+    font: inherit;
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 10px;
+    border: 1.5px solid var(--reef-kind);
+    background: transparent;
+    color: var(--reef-kind);
+    cursor: pointer;
+    opacity: 0.55;
+    text-decoration: line-through;
+}
+.reef-toolbar .reef-kind-chip.on {
+    background: var(--reef-kind);
+    color: var(--reef-kind-fg);
+    opacity: 1;
+    text-decoration: none;
+}
+.reef-toolbar .reef-kind-chip.kind-generic { color: var(--fg); }
+.reef-toolbar .reef-kind-chip.kind-generic.on { background: color-mix(in srgb, var(--reef-kind) 30%, var(--reef-box)); }
+.reef-toolbar .reef-kind-chip:hover { border-color: var(--reef-kind); opacity: 1; }
+@media (max-width: 640px) { .reef-toolbar .reef-kind-filter { display: none; } }
+
+/* A kind switched off is muted (C147): the view's root takes `reef-mute-<kind>`, and its boxes
+   and open groups' frames fade, a selected one aside. An arrow fades only when both its ends are
+   muted: each end it names muted sets a property, and its opacity is their product, so no rule
+   names a pair. Nothing is laid out again, and a muted box can still be clicked and searched. */
+.reef-edge { opacity: calc(1 - 0.75 * var(--reef-from-muted, 0) * var(--reef-to-muted, 0)); }
+.reef-group { transition: opacity 120ms; }
+.reef-mute-feature .reef-node.kind-feature:not(.sel), .reef-mute-feature .reef-group.kind-feature { opacity: 0.25; }
+.reef-mute-feature .reef-edge.kind-from-feature { --reef-from-muted: 1; }
+.reef-mute-feature .reef-edge.kind-to-feature { --reef-to-muted: 1; }
+.reef-mute-issue .reef-node.kind-issue:not(.sel), .reef-mute-issue .reef-group.kind-issue { opacity: 0.25; }
+.reef-mute-issue .reef-edge.kind-from-issue { --reef-from-muted: 1; }
+.reef-mute-issue .reef-edge.kind-to-issue { --reef-to-muted: 1; }
+.reef-mute-optimization .reef-node.kind-optimization:not(.sel), .reef-mute-optimization .reef-group.kind-optimization { opacity: 0.25; }
+.reef-mute-optimization .reef-edge.kind-from-optimization { --reef-from-muted: 1; }
+.reef-mute-optimization .reef-edge.kind-to-optimization { --reef-to-muted: 1; }
+.reef-mute-spike .reef-node.kind-spike:not(.sel), .reef-mute-spike .reef-group.kind-spike { opacity: 0.25; }
+.reef-mute-spike .reef-edge.kind-from-spike { --reef-from-muted: 1; }
+.reef-mute-spike .reef-edge.kind-to-spike { --reef-to-muted: 1; }
+.reef-mute-question .reef-node.kind-question:not(.sel), .reef-mute-question .reef-group.kind-question { opacity: 0.25; }
+.reef-mute-question .reef-edge.kind-from-question { --reef-from-muted: 1; }
+.reef-mute-question .reef-edge.kind-to-question { --reef-to-muted: 1; }
+.reef-mute-milestone .reef-node.kind-milestone:not(.sel), .reef-mute-milestone .reef-group.kind-milestone { opacity: 0.25; }
+.reef-mute-milestone .reef-edge.kind-from-milestone { --reef-from-muted: 1; }
+.reef-mute-milestone .reef-edge.kind-to-milestone { --reef-to-muted: 1; }
+.reef-mute-refactor .reef-node.kind-refactor:not(.sel), .reef-mute-refactor .reef-group.kind-refactor { opacity: 0.25; }
+.reef-mute-refactor .reef-edge.kind-from-refactor { --reef-from-muted: 1; }
+.reef-mute-refactor .reef-edge.kind-to-refactor { --reef-to-muted: 1; }
+.reef-mute-docs .reef-node.kind-docs:not(.sel), .reef-mute-docs .reef-group.kind-docs { opacity: 0.25; }
+.reef-mute-docs .reef-edge.kind-from-docs { --reef-from-muted: 1; }
+.reef-mute-docs .reef-edge.kind-to-docs { --reef-to-muted: 1; }
+.reef-mute-chore .reef-node.kind-chore:not(.sel), .reef-mute-chore .reef-group.kind-chore { opacity: 0.25; }
+.reef-mute-chore .reef-edge.kind-from-chore { --reef-from-muted: 1; }
+.reef-mute-chore .reef-edge.kind-to-chore { --reef-to-muted: 1; }
+.reef-mute-generic .reef-node.kind-generic:not(.sel), .reef-mute-generic .reef-group.kind-generic { opacity: 0.25; }
+.reef-mute-generic .reef-edge.kind-from-generic { --reef-from-muted: 1; }
+.reef-mute-generic .reef-edge.kind-to-generic { --reef-to-muted: 1; }
 
 /* The sidebar's Acceptance section */
 .reef-acc-chips { display: flex; gap: 4px; flex-wrap: wrap; margin: 2px 0 8px; }

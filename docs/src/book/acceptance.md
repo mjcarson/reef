@@ -40,8 +40,9 @@ The sidebar's Acceptance section lists each criterion with its kind's badge and 
 met or ○ to do. On the diagram, a box with criteria shows a pill for each kind with how many are
 met (`U 1/2`), filled once all are; a collapsed group counts its members'.
 
-The chips in the toolbar and in the Acceptance section show or hide each kind. The choice
-holds for every view in the book and is remembered in the browser. The build checks, with
+The chips in the Acceptance section show or hide each kind. The choice holds for every view in
+the book and is remembered in the browser. The toolbar's chips are the nodes' kinds
+([Nodes](nodes.md)), not the criteria's. The build checks, with
 `file:line`:
 
 - a criterion with no text;

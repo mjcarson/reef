@@ -84,3 +84,8 @@ kind: { issue: 346, name: Paced reads go out together }   # long: the number, th
   unnumbered kind (**Refactor**). It is first in a box's row of pills, between an open group's
   arrow and its title, and before the id in the sidebar's head. A generic node has none. Each
   kind has a colour of its own, the same in every theme, its text readable on light and dark.
+- **The toolbar's chips mute the rest.** The toolbar holds a chip for each kind the plan's nodes
+  have, in its colour, and **Generic** when any node names none. Switching one off fades that
+  kind's boxes and every arrow between two faded ones, so the other kinds stand out. Nothing
+  moves, and a faded node can still be clicked, opened and searched. The choice holds for every
+  view in the book and is remembered in the browser.

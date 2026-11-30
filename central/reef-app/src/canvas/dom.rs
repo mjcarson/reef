@@ -416,6 +416,22 @@ mod web {
         Some(DocListener { kind, callback })
     }
 
+    /// Tells everything listening on the document that something happened, such as a change
+    /// every view on the page follows
+    ///
+    /// # Arguments
+    ///
+    /// * `kind` - The event's name
+    pub fn fire(kind: &str) {
+        // the event, sent to every listener at once
+        let Some(doc) = window().and_then(|w| w.document()) else {
+            return;
+        };
+        if let Ok(event) = web_sys::Event::new(kind) {
+            let _ = doc.dispatch_event(&event);
+        }
+    }
+
     /// Measures labels in the font an element is styled with
     pub struct Measure(reef_draw::web::Measure);
 
@@ -638,6 +654,9 @@ mod server {
     pub fn on_document(_kind: &'static str, _f: impl FnMut() + 'static) -> Option<DocListener> {
         None
     }
+
+    /// The server has no document to tell
+    pub fn fire(_kind: &str) {}
 
     /// Measures labels by their length, as reef-view does with no canvas
     pub struct Measure;

@@ -308,8 +308,9 @@ fn Frame(d: Shown, i: usize, lit: bool, hits: Hits, badges: Vec<Badge>) -> Eleme
     let n = g.node(it.node);
     let (done, total) = g.progress(it.node);
     let class = format!(
-        "reef-group {}{}{}",
+        "reef-group {} kind-{}{}{}",
         status_class(g, it.node),
+        n.kind.as_str(),
         if n.optional { " optional" } else { "" },
         if lit { " lit" } else { "" }
     );
@@ -662,13 +663,17 @@ fn KindMark(x: f64, y: f64, badge: KindBadge) -> Element {
 fn Arrow(d: Shown, k: usize, hl: bool, lit: bool, uid: String) -> Element {
     let e = &d.0.scene.vis.edges[k];
     let path = svg_path(&d.0.scene.out.edges[k], d.0.dir);
+    // the kinds of its two ends, which a muted kind fades it by (C147)
+    let kind_of = |item: usize| d.0.graph.node(d.0.scene.vis.items[item].node).kind.as_str();
     let class = format!(
-        "reef-edge {}{}{}",
+        "reef-edge {} kind-from-{} kind-to-{}{}{}",
         if e.kind == EdgeKind::Helps {
             "helps"
         } else {
             "needs"
         },
+        kind_of(e.from),
+        kind_of(e.to),
         if hl { " hl" } else { "" },
         if lit { " lit" } else { "" },
     );
@@ -741,7 +746,11 @@ fn NodeBox(
         &d.0.scene.sizes[i],
     );
     let n = g.node(it.node);
-    let mut class = format!("reef-node {}", status_class(g, it.node));
+    let mut class = format!(
+        "reef-node {} kind-{}",
+        status_class(g, it.node),
+        n.kind.as_str()
+    );
     for (on, name) in [
         (n.optional, " optional"),
         (it.collapsed, " collapsed"),

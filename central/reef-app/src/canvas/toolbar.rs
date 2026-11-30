@@ -1,30 +1,25 @@
-//! The canvas's toolbar and legend: the search, the acceptance filter, the plan's open comment
-//! threads, and the view's buttons
+//! The canvas's toolbar and legend: the search, the chips that mute kinds of nodes, the plan's
+//! open comment threads, and the view's buttons, and the sidebar's chips that hide kinds of
+//! acceptance criteria
 
 use super::{View, dom};
 use crate::side::Tab;
 use crate::side::threads::{Threads, excerpt, place_label};
 use dioxus::prelude::*;
-use reef_draw::accept;
 use reef_draw::markup::status_class;
+use reef_draw::{accept, kinds};
 use reef_model::Kind;
 
-/// The toolbar: the search, the criteria chips when the plan has criteria, and the buttons
-///
-/// # Arguments
-///
-/// * `has_acc` - Whether the plan has acceptance criteria, which the chips filter
+/// The toolbar: the search, a chip for each kind of node the plan has, and the buttons
 #[component]
-pub fn Toolbar(has_acc: bool) -> Element {
+pub fn Toolbar() -> Element {
     let view = use_context::<View>();
     let page = view.spec.read().page.clone();
     rsx! {
         div { class: "reef-toolbar",
             Search {}
             span { class: "reef-spacer" }
-            if has_acc {
-                AccFilter {}
-            }
+            KindChips {}
             OpenComments {}
             button {
                 "data-act": "expand",
@@ -216,24 +211,58 @@ fn OpenComments() -> Element {
     }
 }
 
-/// The toolbar's criteria chips: each kind shown or hidden, in every view
+/// The toolbar's kind chips: one for each kind of node the plan has, each muting or showing
+/// that kind in every view, as reef-draw's `kinds::toolbar` draws them for a book (C147)
+///
+/// A plan whose nodes are all generic draws none.
 #[component]
-fn AccFilter() -> Element {
+fn KindChips() -> Element {
     let view = use_context::<View>();
-    let f = *view.filter.read();
+    // the plan's kinds, and which of them are shown in full
+    let present = view.graph().map(|g| kinds::of_plan(&g)).unwrap_or_default();
+    let f = *view.kinds.read();
+    if present.iter().all(|key| *key == "generic") {
+        return rsx! {};
+    }
     rsx! {
         span {
-            class: "reef-acc-filter",
+            class: "reef-kind-filter",
             role: "group",
-            "aria-label": "Acceptance criteria shown",
-            for k in Kind::ALL {
-                Chip { k, on: f.shows(k), count: None }
+            "aria-label": "Kinds of nodes shown",
+            for kind in present {
+                KindChip { key: "{kind}", kind, on: f.shows(kind) }
             }
         }
     }
 }
 
-/// A chip that shows or hides a kind of criteria, with its counts in a sidebar's section
+/// A chip that mutes or shows a kind of nodes, in the kind's colour
+///
+/// # Arguments
+///
+/// * `kind` - The kind's key, such as `feature`
+/// * `on` - Whether the kind is shown in full now
+#[component]
+fn KindChip(kind: &'static str, on: bool) -> Element {
+    let view = use_context::<View>();
+    let class = if on {
+        format!("reef-kind-chip kind-{kind} on")
+    } else {
+        format!("reef-kind-chip kind-{kind}")
+    };
+    rsx! {
+        button {
+            class: "{class}",
+            "data-act": "kind:{kind}",
+            "aria-pressed": "{on}",
+            title: "{kinds::chip_title(kind, on)}",
+            onclick: move |_| view.toggle_shown_kind(kind),
+            "{kinds::label(kind)}"
+        }
+    }
+}
+
+/// A chip that shows or hides a kind of criteria, with its counts, in a sidebar's section
 ///
 /// # Arguments
 ///

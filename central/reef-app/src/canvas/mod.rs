@@ -2,7 +2,8 @@
 //!
 //! What it draws comes from reef-draw, as reef-view's does: the scene (each box's size and the
 //! layout), the camera (pan and zoom), the search and the charts. Its state is Dioxus's, held by
-//! id: the open groups, the selection and the acceptance filter. A newer revision of the plan
+//! id: the open groups, the selection, the acceptance filter and the kinds of nodes muted
+//! (C147). A newer revision of the plan
 //! is drawn where the old one was, keeping all of it, and another plan remounts the canvas,
 //! which [`PlanPage`](crate::app::PlanPage) keys by the plan's name. On a plan's page the docs
 //! can take the diagram's place, or the sidebar's, as its [`Panes`] say (C124), and its sidebar
@@ -28,7 +29,7 @@ use dioxus::prelude::*;
 use dom::{El, Measure};
 use float::{DockZone, FloatDrag, Rect, SideSlot};
 use menu::NodeMenu;
-use reef_draw::{Camera, Filter, Scene};
+use reef_draw::{Camera, Filter, KindFilter, Scene, kinds};
 use reef_layout::Dir;
 use reef_model::{Direction, Graph, Kind, Layout, Payload, PlanName, ViewSpec};
 use std::cell::Cell;
@@ -43,6 +44,10 @@ pub type Keyed = (String, Payload);
 const SIDE_MIN_W: f64 = 240.0;
 /// How far the arrow keys move the sidebar's edge
 const SIDE_STEP: f64 = 32.0;
+
+/// The event every view on the page hears when the kinds of nodes muted change, as reef-view's
+/// views do (C147)
+const KINDS_EVENT: &str = "reef-kinds";
 
 /// A plan's graph, shared, and compared by identity, so a memo over it sees each new one
 #[derive(Clone)]
@@ -92,6 +97,8 @@ pub struct View {
     pub expanded: Signal<HashSet<String>>,
     /// Which kinds of acceptance criteria are shown
     pub filter: Signal<Filter>,
+    /// Which kinds of nodes are shown in full, the rest muted, as every view on the page shows
+    pub kinds: Signal<KindFilter>,
     /// The selected node, by id
     pub selected: Signal<Option<String>>,
     /// The pan and zoom
@@ -536,6 +543,19 @@ impl View {
         self.filter.set(f);
     }
 
+    /// Mutes or shows a kind of nodes, in every view on the page (C147)
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - The kind's key, such as `feature`
+    pub fn toggle_shown_kind(mut self, key: &str) {
+        // kept for every view, and the other views on the page told to follow
+        let f = self.kinds.peek().toggled(key);
+        dom::store(KindFilter::STORAGE_KEY, &f.to_stored());
+        self.kinds.set(f);
+        dom::fire(KINDS_EVENT);
+    }
+
     /// Draws the Changes tab's files as the semantic view or the classic one, and keeps the pick
     ///
     /// # Arguments
@@ -760,7 +780,14 @@ pub fn Canvas(
     let boxes = drawn.as_ref().map(|d| d.scene.vis.items.len().to_string());
     let layout_ms = drawn.as_ref().map(|d| format!("{:.1}", d.ms));
     let draws = drawn.as_ref().map(|d| d.draws.to_string());
-    let has_acc = view.graph().is_some_and(|g| g.has_acceptance());
+    // the kinds of nodes muted, by a class each on the root, which reef.css fades them by, so
+    // muting lays nothing out again (C147)
+    let mut classes = classes;
+    if let Some(g) = view.graph() {
+        for key in view.kinds.read().muted(&kinds::of_plan(&g)) {
+            classes.push_str(&format!(" reef-mute-{key}"));
+        }
+    }
     // what is said over the view until its plan is drawn: over the stage for the whole plan,
     // and inside the view for a fence's, which sits in a chapter's text
     let note = match &*payload.read() {
@@ -783,7 +810,7 @@ pub fn Canvas(
             onmounted: move |event| mounted(view, &event.data()),
             onkeydown: move |event| keyed(view, event),
             if board {
-                Toolbar { has_acc }
+                Toolbar {}
             }
             Stage { changes, project: project.clone(), plan: plan.clone() }
             ChartTip {}
@@ -818,6 +845,7 @@ fn use_view(
     let spec = use_signal(move || spec.unwrap_or_else(whole_plan));
     let expanded = use_signal(HashSet::<String>::new);
     let mut filter = use_signal(Filter::default);
+    let mut kinds = use_signal(KindFilter::default);
     let measure = use_signal(|| None::<Rc<Measure>>);
     let mut side_w = use_signal(|| None);
     let mut floating = use_signal(|| None::<Rect>);
@@ -829,6 +857,9 @@ fn use_view(
         if let Some(stored) = dom::load(Filter::STORAGE_KEY) {
             filter.set(Filter::from_stored(&stored));
         }
+        if let Some(stored) = dom::load(KindFilter::STORAGE_KEY) {
+            kinds.set(KindFilter::from_stored(&stored));
+        }
         if let Some(px) = dom::load(reef_draw::side_w_key(true)).and_then(|w| w.parse().ok()) {
             side_w.set(Some(px));
         }
@@ -838,6 +869,21 @@ fn use_view(
         if let Some(stored) = dom::load(DiffMode::STORAGE_KEY) {
             diff_mode.set(DiffMode::from_stored(&stored));
         }
+    });
+    // another view on the page muting or showing a kind of nodes is followed (C147)
+    use_hook(move || {
+        Rc::new(dom::on_document(KINDS_EVENT, move || {
+            // a view let go of hears nothing, and one that made the change has it already
+            if kinds.try_peek().is_err() {
+                return;
+            }
+            let f = dom::load(KindFilter::STORAGE_KEY).map_or_else(KindFilter::default, |stored| {
+                KindFilter::from_stored(&stored)
+            });
+            if *kinds.peek() != f {
+                kinds.set(f);
+            }
+        }))
     });
     // how many layouts the view has done, which the page shows as `data-draws`
     let draws = use_hook(|| Rc::new(Cell::new(0u64)));
@@ -885,6 +931,7 @@ fn use_view(
         spec,
         expanded,
         filter,
+        kinds,
         selected: use_signal(|| None),
         camera: use_signal(Camera::default),
         hover: use_signal(|| None),

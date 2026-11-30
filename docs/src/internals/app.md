@@ -201,6 +201,17 @@ the pages and the JSON API alike.
   compares them as it compares the rest. The sidebar's head mirrors `kind_html`. The colours are
   reef.css's `--reef-kind-<kind>`, one palette for every theme, the number's half a
   `color-mix` of the colour into the box.
+- **A kind is muted by a class on the view's root, with no new layout** (C147,
+  `reef_draw::kinds`). Each box and open group's frame carries `kind-<kind>`, `kind-generic`
+  for an untyped node, and each arrow `kind-from-<kind> kind-to-<kind>`, in reef-draw's markup
+  and the app's `NodeBox`, `Frame` and `Arrow` alike. `KindFilter` keeps the kinds shown under
+  `reef:kinds`, and a chip switched off puts `reef-mute-<kind>` on the `.reef` root, for the
+  plan's kinds alone (`muted(&of_plan(g))`). reef.css fades a muted kind's boxes, and each arrow
+  end whose kind is muted sets `--reef-from-muted` or `--reef-to-muted`, the arrow's opacity
+  their product, so an arrow fades only when both its ends do, with no rule for each pair.
+  reef-view tells the page's other views by a `reef-kinds` event, as `reef-acceptance` tells
+  them of the criteria filter, and the app's canvases hear the same event through
+  `dom::on_document`. The criteria chips are the sidebar's alone.
 - **A queue entry's click shows its node** (C144, `queue.rs`). The panel sits beside the
   canvas, outside it, so it can't reach the canvas's `View`. A click on an entry, or Enter on
   a focused one, puts the entry's node in `Queue::shown` instead. The plan page's canvas

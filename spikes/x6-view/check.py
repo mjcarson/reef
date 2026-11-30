@@ -159,8 +159,10 @@ with sync_playwright() as p:
     # a filter change reaches every view through a document event; a live view draws again
     page.evaluate("() => { window.__old.removeAttribute('data-layout-ms');"
                   " document.querySelector('.reef').removeAttribute('data-layout-ms'); }")
-    chip = page.locator(".reef-acc-filter button").first
-    chip.click()
+    # the criteria filter changed as another view's sidebar chip changes it, since C147 left the toolbar none
+    page.evaluate("() => { window.__acc = localStorage.getItem('reef:acceptance');"
+                  " localStorage.setItem('reef:acceptance', window.__acc === 'unit' ? 'feature' : 'unit');"
+                  " document.dispatchEvent(new Event('reef-acceptance')); }")
     page.wait_for_timeout(500)
     drew = page.evaluate("() => [window.__old.getAttribute('data-layout-ms') !== null,"
                          " document.querySelector('.reef').getAttribute('data-layout-ms') !== null]")
@@ -168,7 +170,9 @@ with sync_playwright() as p:
     check("5c a view hidden and shown again leaves one viewer listening", drew == [False, True],
           {"hidden view drew": drew[0], "shown view drew": drew[1],
            "hidden element emptied": page.evaluate("() => window.__old.children.length === 0")})
-    chip.click()
+    page.evaluate("() => { if (window.__acc === null) localStorage.removeItem('reef:acceptance');"
+                  " else localStorage.setItem('reef:acceptance', window.__acc);"
+                  " document.dispatchEvent(new Event('reef-acceptance')); }")
 
     # 6. a newer revision keeps the selection, the open groups, and the pan and zoom
     pick(page, "Example book")

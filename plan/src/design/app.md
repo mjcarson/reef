@@ -815,10 +815,14 @@ mute nodes by it ([M17](../overview.md)).
   its colour, plus generic if any node is untyped. A chip switched off adds `reef-mute-<kind>`
   to the canvas's root, and CSS fades each `.reef-node.kind-<kind>`, as `.reef-node.ghost` is
   faded, and each arrow whose two ends are muted, which carries its ends' kinds as classes. So
-  muting needs no new layout, and a muted node can still be clicked, opened and searched.
+  muting needs no new layout, and a muted node can still be clicked, opened and searched. An
+  open group's frame fades with its kind too, and a selected box shows whole. An arrow's two
+  ends each set a property when muted and its opacity is their product, so no rule names a
+  pair of kinds.
 - **Kept and followed.** The kinds shown are kept in localStorage under `reef:kinds`, and a
   stored kind the plan lacks is ignored. Every view on a book's page follows a change, as
-  `ACC_EVENT` makes them follow the criteria filter now.
+  `ACC_EVENT` makes them follow the criteria filter now, and so does every canvas on an app's
+  page, through the same `reef-kinds` event.
 - **The criteria chips leave the toolbar.** `AccFilter` and reef-view's `accept::toolbar` go.
   The criteria filter, still kept under `reef:acceptance`, stays in the sidebar's Acceptance
   chips, which toggle it already.

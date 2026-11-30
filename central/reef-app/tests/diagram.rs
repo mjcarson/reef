@@ -504,6 +504,70 @@ fn the_plan_draws_kinds_on_boxes_and_frames() {
     );
 }
 
+/// The app's canvas names each box's kind, a generic one's too, each open group's frame's, and
+/// each arrow's two ends' as classes, as reef-draw's markup does, so a kind is muted by the view
+/// root's class alone (C147)
+#[test]
+fn boxes_frames_and_arrows_name_their_kinds() {
+    let g = Rc::new(plan());
+    let spec = ViewSpec {
+        expand: Expand::Keyword("all".into()),
+        ..ViewSpec::default()
+    };
+    let (d, sel) = drawing(&g, &spec, None);
+    let reference = markup::diagram(
+        &g,
+        &d.scene.vis,
+        &d.scene.out,
+        &d.scene.sizes,
+        d.dir,
+        UID,
+        sel,
+    );
+    let drawn = native(d, sel);
+    // the classes of every box, frame and arrow the app draws, which are reef-draw's
+    let classes = |drawn: &str, of: &str| -> Vec<String> {
+        let doc = roxmltree::Document::parse(drawn).expect("the drawing parses");
+        doc.descendants()
+            .filter_map(|n| n.attribute("class"))
+            .filter(|class| class.split(' ').next() == Some(of))
+            .map(String::from)
+            .collect()
+    };
+    let wrapped = format!("<svg>{drawn}</svg>");
+    let reference = format!("<svg>{reference}</svg>");
+    for of in ["reef-node", "reef-group", "reef-edge"] {
+        assert_eq!(classes(&wrapped, of), classes(&reference, of), "{of}");
+    }
+    let boxes = classes(&wrapped, "reef-node");
+    // a feature's box, a refactor's and a generic one's each name their kind
+    for kind in ["kind-feature", "kind-refactor", "kind-generic"] {
+        assert!(
+            boxes
+                .iter()
+                .any(|class| class.split(' ').any(|c| c == kind)),
+            "{kind}: {boxes:?}"
+        );
+    }
+    // the open milestone's frame names its kind
+    let frames = classes(&wrapped, "reef-group");
+    assert!(
+        frames.iter().any(|class| class.contains(" kind-milestone")),
+        "{frames:?}"
+    );
+    // b, a refactor, needs a, a feature, and x, generic, needs both
+    let arrows = classes(&wrapped, "reef-edge");
+    for ends in [
+        "kind-from-feature kind-to-refactor",
+        "kind-from-refactor kind-to-generic",
+    ] {
+        assert!(
+            arrows.iter().any(|class| class.contains(ends)),
+            "{ends}: {arrows:?}"
+        );
+    }
+}
+
 /// A live run as a box draws it
 ///
 /// # Arguments

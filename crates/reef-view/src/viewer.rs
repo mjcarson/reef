@@ -2,6 +2,7 @@
 
 use crate::Plan;
 use reef_draw::accept::{self, Filter};
+use reef_draw::kinds::{self, KindFilter};
 use reef_draw::web::Measure;
 use reef_draw::{Camera, Scene, markup};
 use reef_layout::Dir;
@@ -64,6 +65,8 @@ pub struct Viewer {
     seen: (f64, f64),
     /// Which kinds of acceptance criteria are shown, shared by every view in the book.
     acc: Filter,
+    /// Which kinds of nodes are shown in full, the rest muted, shared by every view in the book
+    kinds: KindFilter,
     /// What the view shows, kept to start it again when its plan is swapped
     spec: ViewSpec,
     /// The sidebar's charts, told of each swapped plan
@@ -128,6 +131,16 @@ const ACC_EVENT: &str = "reef-acceptance";
 
 fn load_filter() -> Filter {
     storage().and_then(|s| s.get_item(Filter::STORAGE_KEY).ok().flatten()).map_or_else(Filter::default, |v| Filter::from_stored(&v))
+}
+
+/// The event every view on the page hears when the kinds of nodes muted change (C147)
+const KIND_EVENT: &str = "reef-kinds";
+
+/// The kinds of nodes shown in full, as the browser keeps them, or every kind when it keeps none
+fn load_kinds() -> KindFilter {
+    storage()
+        .and_then(|s| s.get_item(KindFilter::STORAGE_KEY).ok().flatten())
+        .map_or_else(KindFilter::default, |v| KindFilter::from_stored(&v))
 }
 
 fn window() -> web_sys::Window {
@@ -265,11 +278,13 @@ impl Viewer {
         });
         let acc = load_filter();
         let has_acc = plan.graph.has_acceptance();
-        let acc_bar = if has_acc { accept::toolbar(&acc) } else { String::new() };
+        // the toolbar's chips, one for each kind of node the plan has (C147)
+        let kinds = load_kinds();
+        let kind_bar = kinds::toolbar(&kinds::of_plan(&plan.graph), &kinds);
         let acc_legend = if has_acc { acc_legend() } else { String::new() };
         let hint_text = if page_mode { "Scroll to zoom · drag to pan" } else { "Ctrl + scroll to zoom · drag to pan" };
         el.set_inner_html(&format!(
-            r##"<div class="reef-toolbar"><div class="reef-searchbox"><input class="reef-search" type="search" placeholder="Search nodes ( / )" aria-label="Search nodes" autocomplete="off"><ul class="reef-results" hidden></ul></div><span class="reef-spacer"></span>{acc_bar}<button data-act="expand" title="Open every group">Expand all</button><button data-act="collapse" title="Close every group">Collapse all</button><button data-act="out" title="Zoom out ( - )">−</button><button data-act="in" title="Zoom in ( + )">+</button><button data-act="fit" title="Fit to view ( 0 )">Fit</button>{open_page}<button data-act="full" title="Full screen ( f )">⛶</button></div><div class="reef-stage"><svg class="reef-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plan diagram"><defs><marker id="reef-arrow-{uid}" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="reef-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs><g class="reef-viewport"></g></svg><aside class="reef-side" hidden></aside><div class="reef-side-grip" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0" title="Drag to resize · double-click to reset"></div><div class="reef-legend"><span><i class="reef-dot s-done"></i>done</span><span><i class="reef-dot s-progress"></i>in progress</span><span><i class="reef-dot s-ready"></i>ready</span><span><i class="reef-dot s-todo"></i>to do</span><span><i class="reef-dot s-blocked"></i>blocked</span><span><i class="reef-dot optional"></i>optional</span>{acc_legend}</div><div class="reef-hint">{hint_text}</div></div>"##
+            r##"<div class="reef-toolbar"><div class="reef-searchbox"><input class="reef-search" type="search" placeholder="Search nodes ( / )" aria-label="Search nodes" autocomplete="off"><ul class="reef-results" hidden></ul></div><span class="reef-spacer"></span>{kind_bar}<button data-act="expand" title="Open every group">Expand all</button><button data-act="collapse" title="Close every group">Collapse all</button><button data-act="out" title="Zoom out ( - )">−</button><button data-act="in" title="Zoom in ( + )">+</button><button data-act="fit" title="Fit to view ( 0 )">Fit</button>{open_page}<button data-act="full" title="Full screen ( f )">⛶</button></div><div class="reef-stage"><svg class="reef-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plan diagram"><defs><marker id="reef-arrow-{uid}" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="reef-arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs><g class="reef-viewport"></g></svg><aside class="reef-side" hidden></aside><div class="reef-side-grip" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0" title="Drag to resize · double-click to reset"></div><div class="reef-legend"><span><i class="reef-dot s-done"></i>done</span><span><i class="reef-dot s-progress"></i>in progress</span><span><i class="reef-dot s-ready"></i>ready</span><span><i class="reef-dot s-todo"></i>to do</span><span><i class="reef-dot s-blocked"></i>blocked</span><span><i class="reef-dot optional"></i>optional</span>{acc_legend}</div><div class="reef-hint">{hint_text}</div></div>"##
         ));
         let svg = q(&el, ".reef-svg");
         let vp = q(&el, ".reef-viewport");
@@ -315,6 +330,7 @@ impl Viewer {
             page_mode,
             seen: (0.0, 0.0),
             acc,
+            kinds,
             spec,
             charts: None,
             on_select: None,
@@ -324,6 +340,7 @@ impl Viewer {
             let mut b = v.borrow_mut();
             let w = storage().and_then(|s| s.get_item(b.side_w_key()).ok().flatten()).and_then(|w| w.parse().ok());
             b.set_side_w(w);
+            b.apply_kinds();
             b.render();
             b.initial_view();
             b.seen = b.stage_size();
@@ -346,6 +363,10 @@ impl Viewer {
         self.el.set_inner_html("");
         let classes = self.el.class_list();
         let _ = classes.remove_3("reef-mounted", "reef-has-side", "reef-resizing");
+        // and none of the kinds it muted
+        for key in reef_model::kind::KINDS {
+            let _ = classes.remove_1(&format!("reef-mute-{key}"));
+        }
         for attr in ["tabindex", "data-boxes", "data-layout-ms"] {
             let _ = self.el.remove_attribute(attr);
         }
@@ -461,29 +482,28 @@ impl Viewer {
     }
 
     /// Points what draws from the plan outside `render` at the plan just taken: the charts'
-    /// handlers, and the toolbar's criteria chips and legend dots, which only a plan with
-    /// acceptance criteria shows
+    /// handlers, the toolbar's kind chips and the kinds muted, which follow the plan's kinds,
+    /// and the legend's criteria dots, which only a plan with acceptance criteria shows
     fn replanned(&mut self) {
         // the sidebar's charts redraw from the new plan
         if let Some(charts) = &self.charts {
             charts.set_plan(self.plan.clone());
         }
-        // the chips and dots come and go with whether the plan has criteria
+        // the kind chips are the new plan's kinds, and so are the kinds muted
+        self.kind_chips();
+        self.apply_kinds();
+        // the dots come and go with whether the plan has criteria
         let has = self.graph().has_acceptance();
-        let bar = self.el.query_selector(".reef-toolbar .reef-acc-filter").ok().flatten();
-        match (has, bar) {
+        let dots = self.el.query_selector(".reef-legend .reef-acc-dot").ok().flatten();
+        match (has, dots) {
             (true, None) => {
-                // the chips sit before the toolbar's buttons, the dots after the legend's statuses
-                if let Ok(Some(expand)) = self.el.query_selector(".reef-toolbar [data-act=expand]") {
-                    let _ = expand.insert_adjacent_html("beforebegin", &accept::toolbar(&self.acc));
-                }
+                // the dots sit after the legend's statuses
                 if let Ok(Some(legend)) = self.el.query_selector(".reef-legend") {
                     let _ = legend.insert_adjacent_html("beforeend", &acc_legend());
                 }
             }
-            (false, Some(bar)) => {
+            (false, Some(_)) => {
                 // each dot is its legend entry's only mark, so the entry goes with it
-                bar.remove();
                 if let Ok(dots) = self.el.query_selector_all(".reef-legend .reef-acc-dot") {
                     for k in 0..dots.length() {
                         if let Some(entry) = dots.item(k).and_then(|dot| dot.parent_element()) {
@@ -814,8 +834,8 @@ impl Viewer {
         }
     }
 
-    /// Draw again with filter `f`: the boxes' pills, the toolbar's chips, and the sidebar's
-    /// Acceptance section, in place so the sidebar keeps its scroll.
+    /// Draw again with filter `f`: the boxes' pills and the sidebar's Acceptance section, in
+    /// place so the sidebar keeps its scroll.
     fn set_filter(&mut self, f: Filter) {
         if f == self.acc {
             return;
@@ -823,9 +843,6 @@ impl Viewer {
         self.acc = f;
         self.render();
         self.refresh_selection();
-        if let Ok(Some(bar)) = self.el.query_selector(".reef-toolbar .reef-acc-filter") {
-            bar.set_outer_html(&accept::toolbar(&f));
-        }
         if let (Some(n), false) = (self.selected, self.side.hidden())
             && let Ok(Some(sec)) = self.side.query_selector(".reef-acc")
         {
@@ -834,9 +851,76 @@ impl Viewer {
         }
     }
 
+    /// Mutes or shows kind `key` of nodes, in every view in the book (C147)
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - The kind's key, such as `feature`
+    fn toggle_shown_kind(&mut self, key: &str) {
+        // keep the kinds shown for every view and every page of the book
+        let f = self.kinds.toggled(key);
+        if let Some(s) = storage() {
+            let _ = s.set_item(KindFilter::STORAGE_KEY, &f.to_stored());
+        }
+        self.set_kinds(f);
+        // the other views on this page follow
+        if let Some(doc) = window().document()
+            && let Ok(e) = Event::new(KIND_EVENT)
+        {
+            let _ = doc.dispatch_event(&e);
+        }
+    }
+
+    /// Mutes the kinds of nodes filter `f` switches off, by the root's classes alone so nothing
+    /// is laid out again, and draws the toolbar's chips to match
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The kinds shown in full
+    fn set_kinds(&mut self, f: KindFilter) {
+        // a view that changed it already has nothing to do when the others are told
+        if f == self.kinds {
+            return;
+        }
+        self.kinds = f;
+        self.apply_kinds();
+        self.kind_chips();
+    }
+
+    /// Mutes each kind the plan has that is switched off, by a `reef-mute-<kind>` class on the
+    /// view's root, which reef.css fades its boxes and the arrows between them by
+    fn apply_kinds(&self) {
+        let muted = self.kinds.muted(&kinds::of_plan(self.graph()));
+        let classes = self.el.class_list();
+        // every kind's class set or taken off, so a kind the plan lost is muted no longer
+        for key in reef_model::kind::KINDS {
+            let _ = classes.toggle_with_force(&format!("reef-mute-{key}"), muted.contains(&key));
+        }
+    }
+
+    /// Draws the toolbar's kind chips again for the plan's kinds and the kinds shown, where
+    /// they were, or before the toolbar's buttons when the plan had none
+    fn kind_chips(&self) {
+        // the chips as they are now, none when every node is generic
+        let html = kinds::toolbar(&kinds::of_plan(self.graph()), &self.kinds);
+        match self.el.query_selector(".reef-toolbar .reef-kind-filter").ok().flatten() {
+            Some(bar) if html.is_empty() => bar.remove(),
+            Some(bar) => bar.set_outer_html(&html),
+            None => {
+                if let Ok(Some(expand)) = self.el.query_selector(".reef-toolbar [data-act=expand]") {
+                    let _ = expand.insert_adjacent_html("beforebegin", &html);
+                }
+            }
+        }
+    }
+
     fn act(&mut self, act: &str) {
         if let Some(k) = accept::act_kind(act) {
             self.toggle_kind(k);
+            return;
+        }
+        if let Some(key) = kinds::act_kind(act) {
+            self.toggle_shown_kind(key);
             return;
         }
         match act {
@@ -1167,6 +1251,9 @@ impl Viewer {
         // Another view changed the acceptance filter.
         let vc = v.clone();
         w.listen(&doc, ACC_EVENT, false, true, move |_: Event| with(&vc, |v| v.set_filter(load_filter())));
+        // Another view muted or showed a kind of nodes.
+        let vc = v.clone();
+        w.listen(&doc, KIND_EVENT, false, true, move |_: Event| with(&vc, |v| v.set_kinds(load_kinds())));
 
         let vc = v.clone();
         w.listen(&doc, "fullscreenchange", false, true, move |_: Event| {

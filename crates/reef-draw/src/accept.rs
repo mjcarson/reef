@@ -76,12 +76,6 @@ pub fn chip(k: Kind, f: &Filter, count: Option<(usize, usize)>) -> String {
     )
 }
 
-/// The toolbar's filter: a chip for each kind.
-pub fn toolbar(f: &Filter) -> String {
-    let chips: String = Kind::ALL.iter().map(|&k| chip(k, f, None)).collect();
-    format!(r#"<span class="reef-acc-filter" role="group" aria-label="Acceptance criteria shown">{chips}</span>"#)
-}
-
 /// A criterion's mark and its state in words
 pub fn state(m: Met) -> (&'static str, &'static str) {
     match m {

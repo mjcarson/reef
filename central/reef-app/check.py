@@ -371,15 +371,21 @@ def c54_one_viewer_listens(page):
     page.click(".reef-app-plans a:text-is('draws')")
     wait_drawn(page)
     page.wait_for_timeout(300)
-    # a filter change lays the live canvas out again, which counts it in `data-draws`
+    # a filter change lays the live canvas out again, which counts it in `data-draws`: the criteria filter's chips
+    # are the sidebar's since C147
+    search_select(page, PLAN_VIEW, "W2")
+    page.wait_for_selector(".reef-side .reef-acc-chip")
+    page.wait_for_timeout(300)
     before = page.get_attribute(".reef", "data-draws")
-    chip = page.locator(".reef-acc-filter button").first
+    chip = page.locator(".reef-side .reef-acc-chip").first
     chip.click()
     page.wait_for_timeout(500)
     drew = page.evaluate("() => [window.__old.getAttribute('data-draws') !== window.__oldDraws,"
                          " document.querySelector('.reef').getAttribute('data-draws'),"
                          " window.__old.isConnected, window.__kept]")
     chip.click()
+    page.wait_for_timeout(300)
+    page.click(".reef-side .reef-close")
     check("C54 a plan left and opened again leaves one viewer listening",
           drew[0] is False and drew[1] != before and drew[2] is False and drew[3] == "same page",
           {"left view drew": drew[0], "new view's layouts": [before, drew[1]], "left element in the page": drew[2],
@@ -5304,6 +5310,202 @@ def c146_a_kinds_badge(page):
           {k: [(b["title"], b["label"], b["number"]) for b in seen[k]] for k in canvases + sidebars})
 
 
+MUTED = """id: MG
+title: "MG Muted kinds"
+collapsed: false
+description:
+  why: "Every kind looks alike."
+  what: "A kind can be muted."
+nodes:
+  - id: F1
+    kind: feature
+    title: "A feature"
+    description: { why: "w", what: "w" }
+    acceptance:
+      - unit: It holds
+      - unit: It holds again
+        status: met
+      - feature: It shows
+  - { id: F2, kind: feature, title: "Another feature", needs: [F1], description: { why: "w", what: "w" } }
+  - { id: I3, kind: issue, title: "An issue", needs: [F1], description: { why: "w", what: "w" } }
+  - { id: X4, kind: spike, title: "A spike", needs: [I3], description: { why: "w", what: "w" } }
+  - { id: G5, title: "G5 Generic work", needs: [X4], description: { why: "w", what: "w" } }
+"""
+# the kind chips MUTED draws, each with whether it is on, all on
+MUTED_CHIPS = [["kind:feature", "true"], ["kind:issue", "true"], ["kind:spike", "true"], ["kind:generic", "true"]]
+# a book's page with two views of the plan, which follow each other
+TWO_VIEWS = '\n```reef\nexpand = "all"\n```\n\nAgain:\n\n```reef\nexpand = "all"\ndirection = "LR"\n```\n'
+
+
+def muting(page, root, nth=0):
+    """What a view mutes (C147): each box's and frame's opacity by its title, each arrow's by its ends' titles, its
+    toolbar's kind chips and whether each is on, its root's mute classes, and how many criteria chips its toolbar
+    holds."""
+    return page.evaluate("""([root, nth]) => {
+        const view = document.querySelectorAll(root)[nth];
+        const name = (g) => (g.querySelector('.reef-label') || g.querySelector('.reef-group-title'))
+            .textContent.replace('▾', '').trim();
+        const items = {};
+        view.querySelectorAll('.reef-viewport .reef-node, .reef-viewport .reef-group')
+            .forEach(g => { items[g.dataset.item] = g; });
+        const opacity = (el) => Math.round(+getComputedStyle(el).opacity * 100) / 100;
+        const boxes = {};
+        Object.values(items).forEach(g => { boxes[name(g)] = opacity(g); });
+        const arrows = {};
+        view.querySelectorAll('.reef-viewport .reef-edge').forEach(e => {
+            arrows[name(items[e.dataset.from]) + ' -> ' + name(items[e.dataset.to])] = opacity(e);
+        });
+        return {
+            boxes, arrows,
+            chips: [...view.querySelectorAll('.reef-toolbar .reef-kind-chip')]
+                .map(c => [c.dataset.act, c.getAttribute('aria-pressed')]),
+            mutes: [...view.classList].filter(c => c.startsWith('reef-mute-')),
+            criteria_chips: view.querySelectorAll('.reef-toolbar .reef-acc-chip').length,
+        };
+    }""", [root, nth])
+
+
+def features_muted(seen):
+    """Whether a view mutes the features alone: their boxes and the arrow between them faded, every other box and
+    arrow whole, its root's class saying so and the feature chip off."""
+    faded = {"A feature", "Another feature"}
+    return (all((o < 0.5) == (b in faded) for b, o in seen["boxes"].items())
+            and all((o < 0.5) == (a == "A feature -> Another feature") for a, o in seen["arrows"].items())
+            and "A feature -> An issue" in seen["arrows"] and seen["mutes"] == ["reef-mute-feature"]
+            and seen["chips"][0] == ["kind:feature", "false"] and seen["chips"][1:] == MUTED_CHIPS[1:])
+
+
+def none_muted(seen):
+    """Whether a view mutes nothing: every box and arrow whole and every chip on."""
+    return (all(o == 1 for o in seen["boxes"].values()) and all(o == 1 for o in seen["arrows"].values())
+            and len(seen["boxes"]) == 6 and len(seen["arrows"]) == 4 and seen["mutes"] == []
+            and seen["chips"] == MUTED_CHIPS)
+
+
+def criteria_shown(page, scope):
+    """The kinds of criteria F1's sidebar lists, the kinds of its box's pills, and whether its unit chip is on."""
+    return page.evaluate("""([scope]) => {
+        const root = scope ? document.querySelectorAll(scope)[0] : document;
+        const box = [...root.querySelectorAll('.reef-viewport .reef-node')]
+            .find(g => g.querySelector('.reef-label').textContent.trim() === 'A feature');
+        const kind = (el) => [...el.classList].find(c => c.startsWith('k-'));
+        return {
+            listed: [...root.querySelectorAll('.reef-side .reef-acc-item')].map(kind),
+            pills: [...box.querySelectorAll('.reef-acc-pill')].map(kind),
+            unit_on: root.querySelector('.reef-side .reef-acc-chip.k-unit').getAttribute('aria-pressed'),
+        };
+    }""", [scope])
+
+
+def c147_kind_chips_mute_the_rest(page):
+    """C147: the toolbar holds a chip for each kind the plan has, in the app and in a book. Switching one off mutes
+    its boxes and the arrows between them with no new layout, and on brings them back. The chips' state is kept
+    across a reload and every view on a book's page follows it. The criteria chips leave the toolbar, and the
+    sidebar's Acceptance chips still hide and show each kind of criteria."""
+    reef("plan", "new", "muted")
+    put("muted", MUTED)
+    seen = {}
+    chip = lambda root: page.locator(root + " .reef-toolbar [data-act='kind:feature']").first
+    # the app's canvas, with nothing muted yet
+    page.goto(URL + "/plans/check/muted")
+    wait_drawn(page)
+    page.evaluate("() => localStorage.removeItem('reef:kinds')")
+    page.reload()
+    wait_drawn(page)
+    page.wait_for_timeout(400)
+    seen["app at first"] = muting(page, PLAN_VIEW)
+    # the features muted, with no new layout
+    draws = page.get_attribute(PLAN_VIEW, "data-draws")
+    chip(PLAN_VIEW).click()
+    page.wait_for_timeout(400)
+    seen["app muted"] = muting(page, PLAN_VIEW)
+    seen["app layouts"] = [draws, page.get_attribute(PLAN_VIEW, "data-draws")]
+    page.locator(PLAN_VIEW).screenshot(path=str(SHOTS / "reef-app-kinds-muted.png"))
+    # still muted after a reload, and shown again by the chip
+    page.reload()
+    wait_drawn(page)
+    page.wait_for_timeout(400)
+    seen["app reloaded"] = muting(page, PLAN_VIEW)
+    chip(PLAN_VIEW).click()
+    page.wait_for_timeout(400)
+    seen["app shown"] = muting(page, PLAN_VIEW)
+    # the sidebar's Acceptance chips hide and show a kind of criteria, in the list and on the box
+    search_select(page, PLAN_VIEW, "F1")
+    page.wait_for_selector(".reef-side .reef-acc-chip.k-unit")
+    page.wait_for_timeout(300)
+    seen["app criteria"] = [criteria_shown(page, None)]
+    page.click(".reef-side .reef-acc-chip.k-unit")
+    page.wait_for_timeout(400)
+    seen["app criteria"].append(criteria_shown(page, None))
+    page.locator(".reef-side").first.screenshot(path=str(SHOTS / "reef-app-acc-sidebar-chips.png"))
+    page.click(".reef-side .reef-acc-chip.k-unit")
+    page.wait_for_timeout(400)
+    seen["app criteria"].append(criteria_shown(page, None))
+    page.click(".reef-side .reef-close")
+    # a book's page with two views, the first's chip muting in both, and nothing laid out again
+    views = ".reef.reef-mounted"
+    html = book_of({"muted": ("Muted kinds", MUTED, TWO_VIEWS)}, name="muted-book")
+    page.goto(f"file://{html}")
+    page.evaluate("() => localStorage.removeItem('reef:kinds')")
+    page.reload()
+    page.wait_for_function("() => document.querySelectorAll('.reef.reef-mounted .reef-node').length >= 10")
+    seen["book at first"] = [muting(page, views, 0), muting(page, views, 1)]
+    page.evaluate("() => document.querySelectorAll('.reef.reef-mounted').forEach(v => v.removeAttribute('data-layout-ms'))")
+    page.locator(views).nth(0).locator(".reef-toolbar [data-act='kind:feature']").click()
+    page.wait_for_timeout(400)
+    seen["book muted"] = [muting(page, views, 0), muting(page, views, 1)]
+    seen["book laid out"] = page.evaluate(
+        "() => [...document.querySelectorAll('.reef.reef-mounted')].map(v => v.hasAttribute('data-layout-ms'))")
+    page.locator(views).nth(1).screenshot(path=str(SHOTS / "reef-book-kinds-muted.png"))
+    # kept across a reload, in both views
+    page.reload()
+    page.wait_for_function("() => document.querySelectorAll('.reef.reef-mounted .reef-node').length >= 10")
+    page.wait_for_timeout(400)
+    seen["book reloaded"] = [muting(page, views, 0), muting(page, views, 1)]
+    # the second view's chip shows them again in both
+    page.locator(views).nth(1).locator(".reef-toolbar [data-act='kind:feature']").click()
+    page.wait_for_timeout(400)
+    seen["book shown"] = [muting(page, views, 0), muting(page, views, 1)]
+    # the sidebar's Acceptance chips in a book
+    first = page.locator(views).nth(0)
+    first.locator(".reef-search").fill("F1")
+    page.wait_for_timeout(200)
+    first.locator(".reef-search").press("Enter")
+    first.locator(".reef-side .reef-acc-chip.k-unit").wait_for()
+    seen["book criteria"] = [criteria_shown(page, views)]
+    first.locator(".reef-side .reef-acc-chip.k-unit").click()
+    page.wait_for_timeout(400)
+    seen["book criteria"].append(criteria_shown(page, views))
+    first.locator(".reef-side .reef-acc-chip.k-unit").click()
+    page.wait_for_timeout(400)
+    seen["book criteria"].append(criteria_shown(page, views))
+    quietly(lambda: page.evaluate("() => localStorage.removeItem('reef:kinds')"))
+    at_first = [seen["app at first"]] + seen["book at first"]
+    check("C147 the toolbar holds a chip for each kind the plan has, and no criteria chips, in the app and in a "
+          "book",
+          all(s["chips"] == MUTED_CHIPS and s["criteria_chips"] == 0 for s in at_first),
+          {k: [s["chips"], s["criteria_chips"]] for k, s in zip(["app", "book 1", "book 2"], at_first)})
+    check("C147 a kind's chip switched off mutes its boxes and the arrows between them with no new layout, and on "
+          "brings them back",
+          all(none_muted(s) for s in at_first) and features_muted(seen["app muted"])
+          and seen["app layouts"][0] == seen["app layouts"][1] and none_muted(seen["app shown"])
+          and all(features_muted(s) for s in seen["book muted"]) and seen["book laid out"] == [False, False]
+          and all(none_muted(s) for s in seen["book shown"]),
+          {"app": [seen["app at first"], seen["app muted"], seen["app shown"]], "app layouts": seen["app layouts"],
+           "book": seen["book muted"], "book laid out": seen["book laid out"], "book shown": seen["book shown"]})
+    check("C147 the chips' state is kept across a reload, and every view on a book's page follows it",
+          features_muted(seen["app reloaded"]) and all(features_muted(s) for s in seen["book muted"])
+          and all(features_muted(s) for s in seen["book reloaded"]),
+          {"app reloaded": seen["app reloaded"], "book muted": seen["book muted"],
+           "book reloaded": seen["book reloaded"]})
+    shown = {"listed": ["k-unit", "k-unit", "k-feature"], "pills": ["k-unit", "k-feature"], "unit_on": "true"}
+    hidden = {"listed": ["k-feature"], "pills": ["k-feature"], "unit_on": "false"}
+    check("C147 the criteria chips leave the toolbar, and the sidebar's Acceptance chips still hide and show each "
+          "kind of criteria",
+          all(s["criteria_chips"] == 0 for s in at_first)
+          and seen["app criteria"] == [shown, hidden, shown] and seen["book criteria"] == [shown, hidden, shown],
+          {"app": seen["app criteria"], "book": seen["book criteria"]})
+
 def c87_http_lands_on_https(page):
     """C87: a server that names no certificate serves reef's own, made under its `certs`, over HTTPS and HTTP/2, and
     a page asked for over http:// lands there, its path kept."""
@@ -6426,6 +6628,7 @@ def main():
                 c144_a_queue_entrys_click_shows_its_node,
                 c139_hide_done_and_state_badges,
                 c146_a_kinds_badge,
+                c147_kind_chips_mute_the_rest,
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,

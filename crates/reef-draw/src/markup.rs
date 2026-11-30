@@ -160,8 +160,9 @@ pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: D
         };
         let _ = write!(
             s,
-            r#"<g class="reef-group {cls}{opt}" data-item="{i}"><rect class="reef-frame" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="8"/><g class="reef-head" data-toggle="{i}"><rect class="reef-head-hit" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{hh}"/><text class="reef-group-title" x="{tx:.1}" y="{ty:.1}"><tspan class="reef-chev">▾</tspan>{title}</text>{badge}</g><text class="reef-count" x="{cx:.1}" y="{ty:.1}" text-anchor="end">{done}/{total}</text></g>"#,
+            r#"<g class="reef-group {cls} kind-{kd}{opt}" data-item="{i}"><rect class="reef-frame" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="8"/><g class="reef-head" data-toggle="{i}"><rect class="reef-head-hit" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{hh}"/><text class="reef-group-title" x="{tx:.1}" y="{ty:.1}"><tspan class="reef-chev">▾</tspan>{title}</text>{badge}</g><text class="reef-count" x="{cx:.1}" y="{ty:.1}" text-anchor="end">{done}/{total}</text></g>"#,
             cls = status_class(g, it.node),
+            kd = n.kind.as_str(),
             opt = if n.optional { " optional" } else { "" },
             x = r.x,
             y = r.y,
@@ -183,7 +184,9 @@ pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: D
         let width = if e.count > 1 { format!(r#" style="stroke-width:{:.1}px""#, (1.4 + (e.count as f64).ln()).min(4.0)) } else { String::new() };
         let _ = write!(
             s,
-            r#"<path class="reef-edge {kind}{hl}" data-edge="{k}" data-from="{f}" data-to="{t}" d="{d}" marker-end="url(#reef-arrow-{uid})"{width}>"#,
+            r#"<path class="reef-edge {kind} kind-from-{a} kind-to-{b}{hl}" data-edge="{k}" data-from="{f}" data-to="{t}" d="{d}" marker-end="url(#reef-arrow-{uid})"{width}>"#,
+            a = g.node(vis.items[e.from].node).kind.as_str(),
+            b = g.node(vis.items[e.to].node).kind.as_str(),
             hl = if hl { " hl" } else { "" },
             f = e.from,
             t = e.to,
@@ -201,7 +204,7 @@ pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: D
         let r = out.rects[i];
         let n = g.node(it.node);
         let sz = &sizes[i];
-        let mut cls = format!("reef-node {}", status_class(g, it.node));
+        let mut cls = format!("reef-node {} kind-{}", status_class(g, it.node), n.kind.as_str());
         if n.optional {
             cls.push_str(" optional");
         }
@@ -785,5 +788,53 @@ mod tests {
         let sb = sidebar(&g, g.index_of("r").unwrap(), None, &Filter::default());
         assert!(sb.contains(r#"<span class="reef-kind kind-refactor" title="Refactor"><span class="reef-kind-label">Refactor</span></span>"#), "{sb}");
         assert!(!sidebar(&g, g.index_of("n").unwrap(), None, &Filter::default()).contains("reef-kind"));
+    }
+
+    /// Each box and open group's frame names its kind as a class, generic too, and each arrow
+    /// its two ends' kinds, so a kind is muted by the view root's class alone (C147)
+    #[test]
+    fn boxes_and_arrows_name_their_kinds() {
+        use reef_model::Numbered;
+        // a feature an issue needs, a generic node that needs the issue, and an open milestone
+        let mk = |id: &str, parent: Option<&str>, needs: &[&str], kind: NodeKind| Node {
+            id: id.into(),
+            title: id.into(),
+            parent: parent.map(Into::into),
+            needs: needs.iter().map(|s| s.to_string()).collect(),
+            kind,
+            ..Node::default()
+        };
+        let numbered = |number| Numbered { number: Some(number), name: None };
+        let (g, problems) = Graph::build(vec![
+            mk("f", None, &[], NodeKind::Feature(numbered(1))),
+            mk("i", None, &["f"], NodeKind::Issue(numbered(2))),
+            mk("n", None, &["i"], NodeKind::Generic),
+            mk("m", None, &["f"], NodeKind::Milestone(numbered(3))),
+            mk("x", Some("m"), &[], NodeKind::Refactor),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        // drawn with the milestone open
+        let vis = g.visible(None, false, &HashSet::from([g.index_of("m").unwrap()]));
+        let sz = sizes(&g, &vis, &Filter::default(), &measure);
+        let input = reef_layout::Input {
+            dir: Dir::TB,
+            nodes: vis.items.iter().zip(&sz).map(|(it, s)| reef_layout::LNode { parent: it.parent, w: s.w, h: s.h, container: it.open }).collect(),
+            edges: vis.edges.iter().map(|e| reef_layout::LEdge { from: e.from, to: e.to }).collect(),
+            spacing: Default::default(),
+        };
+        let out = reef_layout::layout(&input);
+        let svg = diagram(&g, &vis, &out, &sz, Dir::TB, "u", None);
+        // each box names its kind after its status, a generic one too
+        for kind in ["feature", "issue", "generic", "refactor"] {
+            let class = format!(r#" kind-{kind}" data-item="#);
+            let boxed = svg.split(r#"<g class="reef-node s-"#).skip(1).any(|rest| rest.split_once('>').is_some_and(|(head, _)| head.contains(&class)));
+            assert!(boxed, "{kind}: {svg}");
+        }
+        // the open milestone's frame names its kind
+        assert!(svg.contains(r#"class="reef-group s-todo kind-milestone" data-item="#), "{svg}");
+        // each arrow names its two ends' kinds
+        assert!(svg.contains(r#"class="reef-edge needs kind-from-feature kind-to-issue""#), "{svg}");
+        assert!(svg.contains(r#"class="reef-edge needs kind-from-issue kind-to-generic""#), "{svg}");
+        assert!(svg.contains(r#"class="reef-edge needs kind-from-feature kind-to-milestone""#), "{svg}");
     }
 }
