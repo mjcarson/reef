@@ -4891,6 +4891,7 @@ mod tests {
             members: Vec::new(),
             started_by: reef_api::Author::default(),
             changed_by: reef_api::Author::default(),
+            aside: None,
         };
         // an older Stop's, a waiting one, a new loop's and a take's
         let orders = [

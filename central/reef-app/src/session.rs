@@ -375,6 +375,10 @@ fn RunnerRow(session: Session, feeding: Option<Loop>, picked: bool) -> Element {
                     (Some(_), Some(node)) => rsx! { span { if paused { "Paused on " } else { "On " } code { "{node}" } } },
                 }
             }
+            // why reef stepped aside between its nodes, if it did, and what carries on (C155)
+            if let Some(aside) = feeding.as_ref().and_then(|feeding| feeding.aside.as_ref()) {
+                div { class: "reef-app-runner-aside", "{aside.told()}" }
+            }
             if let Some(who) = who_line(Some(&session), feeding.as_ref()) {
                 div { class: "reef-app-muted reef-app-runner-who", "{who}" }
             }
@@ -448,6 +452,10 @@ pub fn AttachedRow(session: Session, feeding: Option<Loop>, picked: bool) -> Ele
                     (Some(_), Some(node)) => rsx! { span { if paused { "Paused on " } else { "On " } code { "{node}" } } },
                 }
             }
+            // why reef stepped aside between its nodes, if it did, and what carries on (C155)
+            if let Some(aside) = feeding.as_ref().and_then(|feeding| feeding.aside.as_ref()) {
+                div { class: "reef-app-runner-aside", "{aside.told()}" }
+            }
             if let Some(who) = who_line(Some(&session), feeding.as_ref()) {
                 div { class: "reef-app-muted reef-app-runner-who", "{who}" }
             }
@@ -503,7 +511,8 @@ fn state_class(state: SessionState) -> &'static str {
     }
 }
 
-/// One loop in a terminal, to read: its pane, its node and whether it runs
+/// One loop in a terminal, to read: its pane, its node, whether it runs, and why reef stepped
+/// aside between its nodes if it did
 ///
 /// # Arguments
 ///
@@ -519,6 +528,10 @@ fn TerminalRow(feeding: Loop) -> Element {
             }
             if let Some(node) = &feeding.node {
                 div { class: "reef-app-runner-loop", "On " code { "{node.id}" } }
+            }
+            // why reef stepped aside between its nodes, if it did, and what carries on (C155)
+            if let Some(aside) = &feeding.aside {
+                div { class: "reef-app-runner-aside", "{aside.told()}" }
             }
             if let Some(who) = who_line(None, Some(&feeding)) {
                 div { class: "reef-app-muted reef-app-runner-who", "{who}" }
@@ -1167,6 +1180,7 @@ mod tests {
             opens: false,
             pid: None,
             members: Vec::new(),
+            aside: None,
         }
     }
 

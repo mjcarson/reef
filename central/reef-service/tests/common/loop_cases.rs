@@ -742,6 +742,93 @@ pub async fn a_loop_marks_the_plans_put_up_for_approval<B: Reopen>(
     Ok(())
 }
 
+/// Why reef's injector stepped aside, from where the loop stood
+///
+/// # Arguments
+///
+/// * `holds` - The id of the node the loop held, if one
+/// * `acted` - The id of the node whose end it had acted on, if one
+/// * `fx` - The store and its plan
+fn aside<B>(fx: &Fx<B>, holds: Option<&str>, acted: Option<&str>) -> LoopEdit {
+    LoopEdit::Aside {
+        holds: holds.map(|id| node_of(fx, id)),
+        acted: acted.map(|id| node_of(fx, id)),
+        why: "waited 10 minutes on a draft in the input box".to_string(),
+    }
+}
+
+/// A loop keeps why reef's injector stepped aside between its nodes, the loop's own doing with
+/// no history, unless the loop moved on from where the injector was handed it, and a node's end
+/// acted on, a hold, a new session and a start each clear it, while the same session and a pause
+/// keep it
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_loop_keeps_why_reef_stepped_aside<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    // a loop that worked C39 and acted on its end, between nodes
+    let here = pane(1);
+    edited(&fx, &here, start(&fx, "s1")).await?;
+    edited(&fx, &here, group(&fx, &["C39"])).await?;
+    let acted = LoopEdit::Acted {
+        node: node_of(&fx, "C39"),
+    };
+    let between = edited(&fx, &here, acted).await?;
+    assert_eq!(between.aside, None);
+    let before = logged(&fx).await?;
+    // a step aside from where it stands is kept, saying why
+    let kept = edited(&fx, &here, aside(&fx, Some("C39"), Some("C39"))).await?;
+    let said = kept.aside.clone().expect("the step aside kept");
+    assert_eq!(said.why, "waited 10 minutes on a draft in the input box");
+    assert!(said.at > 0);
+    assert_eq!(kept.version, between.version + 1);
+    // as the loop's own doing, keeping no history and leaving who changed it last
+    assert_eq!(logged(&fx).await?, before);
+    assert_eq!(kept.changed_by, between.changed_by);
+    // it reads back once the store is reopened, and the same session and a pause keep it
+    let fx = fx.reopen().await?;
+    assert_eq!(fx.store.loop_in(&here).await?, Some(kept.clone()));
+    let same = LoopEdit::Session {
+        session: "s1".to_string(),
+        pid: None,
+    };
+    assert_eq!(edited(&fx, &here, same).await?.aside, Some(said.clone()));
+    assert_eq!(
+        edited(&fx, &here, LoopEdit::Pause).await?.aside,
+        Some(said.clone())
+    );
+    // a start, a new session, a hold and a node's end acted on each carry on from it
+    let resumed = edited(&fx, &here, start(&fx, "s1")).await?;
+    assert_eq!(resumed.aside, None);
+    edited(&fx, &here, aside(&fx, Some("C39"), Some("C39"))).await?;
+    let cleared = LoopEdit::Session {
+        session: "s2".to_string(),
+        pid: None,
+    };
+    assert_eq!(edited(&fx, &here, cleared).await?.aside, None);
+    edited(&fx, &here, aside(&fx, Some("C39"), Some("C39"))).await?;
+    let took = edited(&fx, &here, group(&fx, &["C40"])).await?;
+    assert_eq!(took.aside, None);
+    // one from where the loop stood before it took C40 changes nothing
+    let stale = edited(&fx, &here, aside(&fx, Some("C39"), Some("C39"))).await?;
+    assert_eq!(stale, took);
+    // and one from where it stands now is kept until C40's end is acted on
+    let mid = edited(&fx, &here, aside(&fx, Some("C40"), Some("C39"))).await?;
+    assert!(mid.aside.is_some());
+    let ended = LoopEdit::Acted {
+        node: node_of(&fx, "C40"),
+    };
+    assert_eq!(edited(&fx, &here, ended).await?.aside, None);
+    // a pane with no loop keeps none
+    assert_eq!(
+        fx.store
+            .edit_loop(&pane(2), aside(&fx, None, None), &reef_api::NOBODY)
+            .await?,
+        LoopEdited::NoLoop { pane: pane(2) }
+    );
+    Ok(())
+}
+
 /// A hold records each node it takes in the mode its holder prefers for the node's own plan: a
 /// plan's override over its project's, over the holder's own, over the default; a change made
 /// while a node is worked leaves that node's mode be until the next hold, clearing an override

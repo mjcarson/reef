@@ -31,6 +31,9 @@
 //!   asked for the same way.
 //! - **Waiting on the queue** ([`wait`]): a loop with nothing queued ready waits in the
 //!   background, with no tokens spent, and holds the next node queued before it types.
+//! - **Background work** ([`background`]): the background shells and monitors a session's
+//!   transcript shows running, which Stop asks Claude to stop at a loop's node's end, since they
+//!   keep Claude Code busy and the injector waits on them.
 //! - **The runner** ([`run`]): `reef loop run` runs a loop's sessions headless here, a fresh one
 //!   a node, and relays each one's transcript and prompts through central reef to the app.
 //! - **The follower** ([`follow`]): `reef attach` typed in a Claude Code session, or `reef
@@ -94,6 +97,7 @@
 //! against a service they serve.
 
 pub mod attachment;
+pub mod background;
 pub mod capture;
 pub mod claude;
 pub mod clear;

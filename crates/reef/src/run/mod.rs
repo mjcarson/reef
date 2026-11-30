@@ -923,6 +923,7 @@ mod tests {
             opens: false,
             pid: None,
             members: Vec::new(),
+            aside: None,
         }
     }
 

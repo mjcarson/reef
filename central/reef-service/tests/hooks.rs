@@ -269,10 +269,36 @@ impl Hx {
         pid: Option<u32>,
         fails: bool,
     ) -> anyhow::Result<(String, Vec<reef::clear::Clear>)> {
+        // a transcript that holds nothing
+        let nothing = Path::new("/dev/null");
+        self.stopped_after(cwd, pane, active, pid, fails, nothing)
+            .await
+    }
+
+    /// Calls Claude Code's Stop hook as `stopped_by` does, handing it the session's transcript,
+    /// returning what it printed and each injector it would have started
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - The session's working directory
+    /// * `pane` - The pane's key, if the session runs in one
+    /// * `active` - Whether Claude Code says a Stop hook kept this turn going
+    /// * `pid` - The Claude Code process, `CLAUDE_PID`, if Claude Code named it
+    /// * `fails` - Whether starting the injector fails
+    /// * `transcript` - The session's transcript
+    async fn stopped_after(
+        &self,
+        cwd: &Path,
+        pane: Option<&str>,
+        active: bool,
+        pid: Option<u32>,
+        fails: bool,
+        transcript: &Path,
+    ) -> anyhow::Result<(String, Vec<reef::clear::Clear>)> {
         // the input Claude Code hands it
         let input = serde_json::json!({
             "session_id": "s1",
-            "transcript_path": "/dev/null",
+            "transcript_path": transcript,
             "cwd": cwd,
             "hook_event_name": "Stop",
             "stop_hook_active": active,
@@ -1342,6 +1368,136 @@ async fn a_loop_in_zellij_clears_between_nodes() -> anyhow::Result<()> {
     hx.reef(&a, &["status", "C", "done"]).await?;
     let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
     assert!(said.contains("nothing queued is ready"), "{said}");
+    Ok(())
+}
+
+/// A transcript's records as Claude Code writes them, one a line: a background shell started as
+/// `b11`, `Run the tests`, and a monitor as `b22`, `disk space`, its half hour from now
+fn background_started() -> String {
+    // the monitor's start stamped as Claude Code stamps it, so its timeout runs from now
+    let now = time::OffsetDateTime::now_utc();
+    let stamp = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        now.year(),
+        u8::from(now.month()),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second(),
+        now.millisecond()
+    );
+    let records = [
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+            "id": "t1", "name": "Bash", "input": {"command": "reef test", "description":
+            "Run the tests", "run_in_background": true}}]}}),
+        serde_json::json!({"type": "user", "toolUseResult": {"backgroundTaskId": "b11"},
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content":
+            "Command running in background with ID: b11."}]}}),
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+            "id": "t2", "name": "Monitor", "input": {"command": "df -h /", "description":
+            "disk space", "timeout_ms": 1_800_000}}]}}),
+        serde_json::json!({"type": "user", "timestamp": stamp, "toolUseResult": {"taskId":
+            "b22", "timeoutMs": 1_800_000, "persistent": false}, "message": {"content":
+            [{"type": "tool_result", "tool_use_id": "t2", "content": "Monitor started (task b22,"}]}}),
+    ];
+    records.iter().map(|record| format!("{record}\n")).collect()
+}
+
+/// A node done while the session's background work runs holds its turn open once, naming each
+/// task and leaving its end unacted on, and the next Stop, on the turn the block continues,
+/// acts on it once that work is stopped or whatever still runs. Mid-node, or with nothing
+/// running, a turn's end goes on as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_done_with_background_work_holds_its_turn_once() -> anyhow::Result<()> {
+    let hx = Hx::new("loop-background", &["A", "B", "C"]).await?;
+    committed(&hx.repo, "base.txt", "base\n", "base").await?;
+    // a loop in a zellij pane, which takes A into a worktree of its own
+    let pane = "zellij:work:3";
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    hx.reef(&a, &["loop", "start", "--pane", pane]).await?;
+    let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
+    assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
+    // the session started a background shell and a monitor
+    let transcript = hx.ax.dir.join("background.jsonl");
+    std::fs::write(&transcript, background_started())?;
+    // mid-node, a turn's end with both running says nothing, as before
+    committed(&a, "a.txt", "A's\n", "A one").await?;
+    let (said, spawned) = hx
+        .stopped_after(&a, Some(pane), false, Some(4242), false, &transcript)
+        .await?;
+    assert_eq!((said.as_str(), spawned.len()), ("", 0));
+    // once A is done, its turn is held open, naming both, the seal said beside it
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    let (said, spawned) = hx
+        .stopped_after(&a, Some(pane), false, Some(4242), false, &transcript)
+        .await?;
+    let held: serde_json::Value = serde_json::from_str(&said)?;
+    assert_eq!(held["decision"], "block", "{said}");
+    let reason = held["reason"].as_str().unwrap_or_default();
+    assert!(
+        reason.starts_with(
+            "`cli/docs/A` is done, but background work this session started still runs: the \
+             shell `b11` (Run the tests) and the monitor `b22` (disk space)."
+        ),
+        "{reason}"
+    );
+    assert!(reason.contains("Stop each with TaskStop"), "{reason}");
+    let sealed = held["systemMessage"].as_str().unwrap_or_default();
+    assert!(
+        sealed.starts_with("reef: sealed `A` as revision 1"),
+        "{said}"
+    );
+    // its end isn't acted on, and nothing clears the session
+    assert!(spawned.is_empty(), "{spawned:?}");
+    let listed = hx.reef(&a, &["loop", "ls"]).await?;
+    assert!(!listed.contains("acted on"), "{listed}");
+    // the turn the block continues stops the shell, and the monitor's notification ends it
+    let stopped = [
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+            "id": "t3", "name": "TaskStop", "input": {"task_id": "b11"}}]}}),
+        serde_json::json!({"type": "queue-operation", "operation": "enqueue", "content":
+            "<task-notification>\n<task-id>b22</task-id>\n<status>completed</status>\n</task-notification>"}),
+    ];
+    let mut text = std::fs::read_to_string(&transcript)?;
+    for record in stopped {
+        text.push_str(&format!("{record}\n"));
+    }
+    std::fs::write(&transcript, &text)?;
+    // so its Stop acts on A's end, once, and hands the pane to the injector
+    let (said, spawned) = hx
+        .stopped_after(&a, Some(pane), true, Some(4242), false, &transcript)
+        .await?;
+    let said = told(&said);
+    assert!(
+        said.ends_with(
+            "reef: `cli/docs/A` is done. `cli/docs/B` is next: reef clears the context and asks \
+             for it once Claude is idle and the input box is empty"
+        ),
+        "{said}"
+    );
+    assert_eq!(spawned.len(), 1);
+    let listed = hx.reef(&a, &["loop", "ls"]).await?;
+    assert!(listed.contains("acted on `cli/docs/A`'s end"), "{listed}");
+    // B, with nothing running at its end, hands off at once
+    let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
+    assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
+    hx.reef(&a, &["status", "B", "done"]).await?;
+    let (said, spawned) = hx
+        .stopped_after(&a, Some(pane), false, Some(4242), false, &transcript)
+        .await?;
+    assert!(told(&said).contains("`cli/docs/C` is next"), "{said}");
+    assert_eq!(spawned.len(), 1);
+    // and a turn a Stop hook kept going is never held, whatever still runs: C's end, its shell
+    // running, is acted on
+    let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
+    assert!(took.starts_with("Took `cli/docs/C`"), "{took}");
+    std::fs::write(&transcript, background_started())?;
+    hx.reef(&a, &["status", "C", "done"]).await?;
+    let (said, spawned) = hx
+        .stopped_after(&a, Some(pane), true, Some(4242), false, &transcript)
+        .await?;
+    assert!(told(&said).contains("nothing queued is ready"), "{said}");
+    assert_eq!(spawned.len(), 1);
     Ok(())
 }
 

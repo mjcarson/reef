@@ -783,6 +783,7 @@ mod tests {
             opens: true,
             pid: None,
             members: Vec::new(),
+            aside: None,
         }
     }
 

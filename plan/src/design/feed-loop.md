@@ -69,6 +69,15 @@ where they are today:
   - **It waits out the start's own turn.** Claude Code answers a `!` command with a turn of its
     own, busy from the command's Enter to the reply's end. The injector starts inside that turn,
     so it waits it out as it waits out the turn that ended a node.
+  - **It tells its waits apart** ([C155](../milestones/m8.md)): a turn running, as the footer's `esc to
+    interrupt` says; background work alone, the session busy with an empty box and a footer
+    counting it, as `1 shell` or `1 shell, 1 monitor`; a draft; and a screen with no box. Each
+    change of what it waits on goes to `clear.log`.
+  - **Background work is waited on, never cleared over.** A background shell or monitor still
+    running keeps `claude agents --json` reading the session busy, however idle its box looks,
+    and its notification would start a turn in the cleared session. So the injector waits for it
+    to end, with no time limit, looking every two seconds once it has waited half a minute, and
+    Stop asks Claude to stop it first.
 - **A draft is never typed over.** The injector reads the pane's input box with its colours,
   through zellij's `dump-screen --ansi` or tmux's `capture-pane -e`: the last `❯` line right
   under a rule, up to the rule that closes it. It waits while the box holds anything that isn't
@@ -77,8 +86,11 @@ where they are today:
   - **Enter only on its own line.** After typing, it reads the box back, and presses Enter only
     if the box holds what it typed, so a key the user pressed meanwhile never sends their line.
   - **It steps aside** once a turn starts that it didn't type, such as the user sending their
-    draft, or after ten minutes. The user's own `/clear` and `next`, or `! reef start`, then
-    start the next node.
+    draft, or after ten minutes on a turn, a draft or a screen with no box, saying which. The
+    loop keeps why ([C155](../milestones/m8.md)), from where it stood when the injector was handed it, so
+    `reef loop ls` and the sessions panel say it, until a start, a new session, a hold or a
+    node's end acted on carries on from it. The user's own `/clear` and `next`, or `! reef
+    start`, then start the next node.
 - **Without a multiplexer, the user types `/clear` and `next`.** The Stop hook's message says
   which node is next. SessionStart(clear) holds a queued node or a round next for the session,
   as the waiter would, and names it to Claude, so one word after the clear starts it, and that
@@ -120,6 +132,13 @@ where they are today:
 - **The hook acts once per finished node.** It records the node whose end it acted on, and never
   acts on it again. `stop_hook_active` stays true across a whole chain, so it can't be the
   guard.
+- **A node's end waits for its background work once** ([C155](../milestones/m8.md)). When the node is done
+  and its end not acted on yet, and the session's transcript shows a background shell or monitor
+  started and not ended, Stop blocks the turn's end, naming each task, and tells Claude to stop
+  it with TaskStop or wait for it. A task ends by a notification with a status, a TaskStop of
+  it, or a monitor's timeout, and a monitor's events end nothing. It blocks only then, since
+  Claude Code shows a block as a problem, and once: `stop_hook_active` is true on the turn a
+  block continues, so that turn's Stop acts on the end, whatever still runs.
 - **One loop per pane** ([C39](../milestones/m8.md)). A clear gives the session a new id, so a loop
   follows its pane. Each session that starts in a pane takes its loop, a clear's included,
   through the SessionStart hook (`reef hook session-start`). Two loops never take the same
@@ -461,6 +480,41 @@ was worked, for a round.
 - **A name outlives a clear.** Each cleared session's transcript began with the last one's
   `custom-title`, so between nodes a session shows its last node until the next is named.
   Claude Code's own titles never replaced one reef gave.
+
+### What C155 found
+
+Tried with Claude Code 2.1.332. A probe first ran Haiku 5.5 on a private tmux server with a
+scrubbed environment, in tmux and in zellij inside tmux, each with a Stop hook that copied the
+transcript as Stop saw it. Then three loops ran Sonnet 5.5 at low effort against the service's
+in-memory twin, in scratch repos `reef claude install` set up, each with N1 and N2 queued and
+N1 asking for a background `sleep` started beside its file. A stand-in script approved each plan
+with its first option.
+
+- **Background work keeps a session busy, and the footer says so.** With a background `sleep`
+  and a monitor running after the turn ended, `claude agents --json` read the session `busy`,
+  its box empty and its footer `⏵⏵ auto mode on · 1 shell, 1 monitor · ← 1 agent · ↓ to
+  manage`, with no `esc to interrupt`, in tmux and zellij alike. A turn's footer says `esc to
+  interrupt`, an idle one neither.
+- **A monitor's events each start a turn.** A monitor printing every 7 s had the footer read `1
+  monitor · esc to interrupt` for a second or two each time, and its transcript a
+  `<task-notification>` with no `<status>` as a prompt. A shell's end is a notification with
+  `<status>completed</status>`, and starts a turn too.
+- **A TaskStop leaves no notification.** Stopping the shell, and later the monitor, left nothing
+  queued after it, and the session idle once its turn ended.
+- **Stop reads a turn's tool calls.** Each copy Stop's hook took held the turn's background
+  starts, its TaskStops and their results. Only the turn's last reply was missing, written after
+  the hooks ran.
+- **A node's end held open, then moved on, in tmux and zellij.** Told to leave the sleep for
+  reef's Stop hook to deal with, Sonnet ended N1's turn with it running. Stop blocked, naming
+  the shell `b5l0ztecm` (Start long background check), and Claude Code put the reason to Claude
+  as Stop hook feedback. Claude stopped it with TaskStop, and the next Stop handed off. N2's
+  kickoff came 1.2 s later, 5.1 s after the block in tmux and 5.4 s in zellij, against the ten
+  minutes C141's loop waited.
+- **Background work left running was waited on, not cleared over.** Told never to stop the
+  sleep, Claude answered the block by leaving it running and ending the turn. That Stop handed
+  off at once, as a turn a block continues. The waiter logged `waiting on background work (1
+  shell)` for the 30 s the sleep had left. Its notification's turn ended, and N2's kickoff came 2 s
+  later.
 
 ## Groups of nodes at once
 

@@ -19,6 +19,10 @@
 //!   in auto mode for its plan, the members' included, so none of those waits for a plan. A hold
 //!   records them afresh, so a preference changed while a node is worked takes effect at the
 //!   next one, and a member let go of loses its own.
+//! - **Why reef's injector stepped aside is kept on the loop** (C155), from where the loop
+//!   stood when the injector was handed it, so `reef loop ls` and the sessions panel say why its
+//!   next node didn't start. A step aside from where the loop no longer stands changes nothing.
+//!   A start, a new session, a hold and a node's end acted on clear it, each carrying on.
 //! - **A session takes its pane's loop over.** A clear starts a new session in the same pane,
 //!   and handing it the loop keeps everything else the loop holds ([`Loop::handed_to`]).
 //! - **A group is held as one.** A hold names the loop's own node and the group's members, no
@@ -44,7 +48,9 @@
 //!   resume and clear sends.
 
 use reef_api::loops::{holder, member_of};
-use reef_api::{Author, Loop, LoopAct, LoopEdit, LoopEdited, LoopState, Member, Pane, WorkMode};
+use reef_api::{
+    Aside, Author, Loop, LoopAct, LoopEdit, LoopEdited, LoopState, Member, Pane, WorkMode,
+};
 use reef_model::NodeName;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
@@ -99,6 +105,9 @@ struct Kept {
     /// Who made its latest change, a node's end it acted on aside
     #[serde(default, skip_serializing_if = "Author::is_unknown")]
     changed_by: Author,
+    /// Why reef's injector stepped aside since the loop last moved, none in a row kept before
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aside: Option<Aside>,
 }
 
 /// A loop's width in a row written before groups: one node at a time
@@ -277,6 +286,7 @@ impl<B: Backend> Store<B> {
                     members: Vec::new(),
                     started_by: author.clone(),
                     changed_by: author.clone(),
+                    aside: None,
                 };
                 self.keep_loop(&started, Expect::Absent).await?;
                 Ok(LoopEdited::Started { r#loop: started })
@@ -293,6 +303,8 @@ impl<B: Backend> Store<B> {
                     opens: opens.unwrap_or(current.opens),
                     pid: pid.or(current.pid),
                     changed_by: author.clone(),
+                    // a start hands it to a new injector, so an old step aside is gone
+                    aside: None,
                     ..current
                 };
                 self.keep_loop(&resumed, Expect::Version(read)).await?;
@@ -412,10 +424,12 @@ impl<B: Backend> Store<B> {
         author: &Author,
     ) -> anyhow::Result<LoopEdited> {
         let read = current.version;
-        // a node's end acted on, or its plan marked, is the loop's own doing, so it leaves who
-        // changed it last
+        // a node's end acted on, its plan marked, or the injector's step aside is the loop's own
+        // doing, so it leaves who changed it last
         let changed_by = match edit {
-            LoopEdit::Acted { .. } | LoopEdit::Planned { .. } => current.changed_by.clone(),
+            LoopEdit::Acted { .. } | LoopEdit::Planned { .. } | LoopEdit::Aside { .. } => {
+                current.changed_by.clone()
+            }
             _ => author.clone(),
         };
         let changed = match edit {
@@ -472,11 +486,17 @@ impl<B: Backend> Store<B> {
                     ..current
                 }
             }
-            // handed to the session now in its pane, keeping everything else
+            // handed to the session now in its pane, keeping everything else but a step aside,
+            // which a new session, as a clear starts, carries on from
             LoopEdit::Session { session, pid } => {
                 let pid = pid.or(current.pid);
+                let aside = match current.session.as_ref() == Some(&session) {
+                    true => current.aside.clone(),
+                    false => None,
+                };
                 Loop {
                     pid,
+                    aside,
                     ..current.handed_to(&session)
                 }
             }
@@ -526,13 +546,15 @@ impl<B: Backend> Store<B> {
                 // a node whose end it acted on, taken again for a round of its comments, has
                 // that round's end to act on as well
                 let acted = current.acted.clone().filter(|acted| *acted != node);
-                // and every node it takes, a round's included, is planned afresh
+                // and every node it takes, a round's included, is planned afresh, any step aside
+                // carried on from
                 Loop {
                     node: Some(node),
                     members,
                     acted,
                     planned: Some(Vec::new()),
                     auto,
+                    aside: None,
                     ..current
                 }
             }
@@ -542,6 +564,7 @@ impl<B: Backend> Store<B> {
                 members: Vec::new(),
                 planned: Some(Vec::new()),
                 auto: Vec::new(),
+                aside: None,
                 ..current
             },
             // a node's end it acted on already is never acted on again, judged under the lock
@@ -551,9 +574,11 @@ impl<B: Backend> Store<B> {
                     r#loop: current,
                 });
             }
-            // else the node whose end it acted on, so it acts on it no more
+            // else the node whose end it acted on, so it acts on it no more, a new injector to
+            // come for what is next
             LoopEdit::Acted { node } => Loop {
                 acted: Some(node),
+                aside: None,
                 ..current
             },
             // a plan is marked only for a node the loop holds
@@ -573,6 +598,19 @@ impl<B: Backend> Store<B> {
                     ..current
                 }
             }
+            // a step aside from where the loop no longer stands changes nothing
+            LoopEdit::Aside {
+                ref holds,
+                ref acted,
+                ..
+            } if current.node != *holds || current.acted != *acted => {
+                return Ok(LoopEdited::Edited { r#loop: current });
+            }
+            // else it says why reef stepped aside, until the loop moves on
+            LoopEdit::Aside { why, .. } => Loop {
+                aside: Some(Aside { why, at: now_ms() }),
+                ..current
+            },
         };
         // written over the version read, saying who changed it
         let changed = Loop {
@@ -627,6 +665,7 @@ fn loop_row(kept: &Loop) -> anyhow::Result<LoopRow> {
         members: kept.members.clone(),
         started_by: kept.started_by.clone(),
         changed_by: kept.changed_by.clone(),
+        aside: kept.aside.clone(),
     };
     Ok(LoopRow {
         list: LOOPS.to_string(),
@@ -674,6 +713,7 @@ fn read_loop(row: LoopRow) -> anyhow::Result<Loop> {
         members: kept.members,
         started_by: kept.started_by,
         changed_by: kept.changed_by,
+        aside: kept.aside,
     })
 }
 
@@ -749,7 +789,8 @@ fn loop_act(
             }
             LoopAct::LetGo { held }
         }
-        // a node's end acted on, a plan marked, and every outcome that wrote nothing
+        // a node's end acted on, a plan marked, a step aside, and every outcome that wrote
+        // nothing
         _ => return None,
     };
     // the project of the loop it was done to: a join's is the loop it joined
@@ -817,6 +858,7 @@ mod tests {
                 node: "reef/central/C40".parse()?,
                 pane: Some(Pane::Claude { pid: 7 }),
             }],
+            aside: None,
         };
         let row = loop_row(&kept)?;
         assert_eq!(row.pane, "tmux:/tmp/tmux-1000/default:%3");
@@ -839,8 +881,10 @@ mod tests {
         let read = read_loop(row)?;
         assert_eq!((read.width, read.opens, read.pid), (1, true, None));
         assert!(read.members.is_empty());
-        // and written back one wide, it says nothing groups added
+        assert_eq!(read.aside, None);
+        // and written back one wide, it says nothing groups, or a step aside, added
         let written = loop_row(&read)?;
+        assert!(!written.record.contains("aside"), "{}", written.record);
         assert!(!written.record.contains("width"), "{}", written.record);
         assert!(!written.record.contains("members"), "{}", written.record);
         Ok(())
@@ -866,6 +910,7 @@ mod tests {
             opens: true,
             pid: None,
             members: Vec::new(),
+            aside: None,
         })?;
         let stray = LoopRow {
             list: "other".to_string(),

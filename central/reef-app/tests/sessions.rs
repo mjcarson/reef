@@ -47,6 +47,7 @@ fn feeding() -> Loop {
         opens: false,
         pid: Some(4242),
         members: Vec::new(),
+        aside: None,
     }
 }
 
@@ -103,4 +104,37 @@ fn a_terminals_session_draws_with_no_buttons() {
     });
     assert!(html.contains("answered in its terminal"), "{html}");
     assert!(!html.contains("<button"), "{html}");
+}
+
+/// A terminal's session whose loop reef stepped aside from between its nodes says why, and
+/// that `/clear` and `next`, or `! reef start`, carry on, and one it didn't says nothing of it
+#[test]
+fn a_session_reef_stepped_aside_from_says_why() {
+    // its loop between C84 and the next, reef having waited out a draft
+    let aside = Loop {
+        acted: Some("reef/central/C84".parse().expect("a node's name")),
+        aside: Some(reef_api::Aside {
+            why: "waited 10 minutes on a draft in the input box".to_string(),
+            at: 1,
+        }),
+        ..feeding()
+    };
+    let html = dioxus_ssr::render_element(rsx! {
+        AttachedRow { session: attached(), feeding: Some(aside), picked: false }
+    });
+    let doc = roxmltree::Document::parse(&html).expect("the row is well formed");
+    let line = doc
+        .descendants()
+        .find(|n| n.attribute("class") == Some("reef-app-runner-aside"))
+        .unwrap_or_else(|| panic!("no step aside drawn: {html}"));
+    assert_eq!(
+        text(line),
+        "reef stepped aside: waited 10 minutes on a draft in the input box; `/clear` and \
+         `next`, or `! reef start`, carry on"
+    );
+    // a loop reef never stepped aside from draws no such line
+    let html = dioxus_ssr::render_element(rsx! {
+        AttachedRow { session: attached(), feeding: Some(feeding()), picked: false }
+    });
+    assert!(!html.contains("reef-app-runner-aside"), "{html}");
 }

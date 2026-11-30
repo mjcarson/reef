@@ -42,6 +42,14 @@ tools and skill:
   session you are working in is never cleared: `! reef start` waits again. It ends once the loop
   is paused or stopped, the session is detached, or Claude Code exits. Without a multiplexer,
   the node's end says to queue one, and your `next` takes it.
+- **A node ends with no background work left running.** A background shell or monitor still
+  running after a turn keeps Claude Code busy, its footer counting `1 shell` or `1 monitor`, so
+  reef can't clear the session. When one runs as a node's turn ends, reef holds the turn open
+  once, naming each, and Claude stops them or waits for them; the next turn's end moves on. If
+  background work still runs, reef waits for it to end rather than clearing over it. Where reef
+  stepped aside instead, after ten minutes on a turn or a draft, or for a turn of your own,
+  `reef loop ls` and the app's sessions panel say why: `/clear` and `next`, or `! reef start`,
+  carry on.
 - **Every node the loop takes is planned in plan mode,** whatever Claude would choose. As
   next_task hands a node out, reef's hooks put the session in plan mode, with nothing typed, so
   Claude plans it and asks you to approve the plan before anything is written. Until the plan is

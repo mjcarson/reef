@@ -45,7 +45,12 @@
 //!   on its end once ([`task::ended`]), telling the user what is next, that the loop is paused,
 //!   or that nothing else is ready, as a `systemMessage`, since Claude Code shows the user a
 //!   Stop's output only as JSON. Mid-node Claude is waiting on the user, so Stop says nothing.
-//!   Stop never blocks, since Claude Code shows a block as a problem.
+//! - **Stop holds a done node's turn open once for its background work** (C155). A background
+//!   shell or monitor still running keeps Claude Code busy, and the injector waits on it, so at
+//!   a node's end with one running, as its transcript shows ([`background`]), Stop blocks the
+//!   turn's end, naming each task, and tells Claude to stop it or wait for it. It blocks only
+//!   then, since Claude Code shows a block as a problem, and only once: `stop_hook_active` is
+//!   true on the turn a block continues, so the next Stop acts on the end whatever still runs.
 //! - **Then it clears between nodes.** With another node next in a zellij or tmux pane, Stop
 //!   starts the injector in the background ([`crate::clear`]), which types `/clear` and the
 //!   next node's kickoff into the pane once Claude is idle and its input box empty. Anywhere
@@ -75,6 +80,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::background;
 use crate::capture::{Keep, Report, capture_record, seal_if_done};
 use crate::clear::{self, Clear};
 use crate::client::Client;
@@ -550,9 +556,12 @@ struct Stopped {
     /// The session's working directory
     #[serde(default)]
     cwd: Option<PathBuf>,
-    /// The session's transcript, which its decisions are read from
+    /// The session's transcript, which its decisions and background work are read from
     #[serde(default)]
     transcript_path: Option<PathBuf>,
+    /// Whether a Stop hook kept this turn going, as it does on the turn a block continues
+    #[serde(default)]
+    stop_hook_active: bool,
 }
 
 /// What Claude Code hands SessionEnd: the session's transcript, and where it was
@@ -669,6 +678,9 @@ pub async fn post_tool_use<W: Write>(
 /// none, then acts once on the end of the node the pane's loop holds, starting the injector
 /// that clears the session when another node is next and the pane can be typed into
 ///
+/// A node done while the session's background work still runs has its turn held open once
+/// first, with a block telling Claude to stop that work, and its end acted on at the next Stop.
+///
 /// # Arguments
 ///
 /// * `client` - The service's client
@@ -713,6 +725,18 @@ where
             "reef: keeping the session's decisions failed: {error:#}"
         )?;
     }
+    // a node done with background work still running holds its turn open once, so Claude stops
+    // it first, since that work keeps Claude Code busy and the injector waits on it (C155)
+    if let Some(reason) = held_open(client, transcript, pane, stopped.stop_hook_active).await? {
+        // the seal's lines shown the user beside the block, which Claude reads
+        let mut held = serde_json::json!({ "decision": "block", "reason": reason });
+        if !said.is_empty() {
+            let sealed = String::from_utf8_lossy(&said).trim_end().to_string();
+            held["systemMessage"] = serde_json::Value::String(sealed);
+        }
+        writeln!(out, "{held}")?;
+        return Ok(());
+    }
     // then the end of the loop's node, or of its group, acted on once, wherever the session runs
     let ended = match pane {
         Some(pane) => task::ended(client, pane).await?,
@@ -752,6 +776,43 @@ where
     told.push_str(&format!("reef: {message}"));
     writeln!(out, "{}", serde_json::json!({ "systemMessage": told }))?;
     Ok(())
+}
+
+/// What Stop tells Claude when it holds a turn open: the background work still running at the
+/// end of the pane's node, once, or `None` to let Claude stop
+///
+/// Only a turn no Stop hook kept going is held, since `stop_hook_active` is true on the turn a
+/// block continues (X4), so the next Stop acts on the node's end whatever still runs. Mid-node,
+/// or once the end was acted on, nothing is held.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `transcript` - The session's transcript, if Claude Code named one
+/// * `pane` - The pane the session runs in, if it could be found
+/// * `active` - Whether a Stop hook kept this turn going already
+async fn held_open(
+    client: &Client,
+    transcript: Option<&Path>,
+    pane: Option<&Pane>,
+    active: bool,
+) -> anyhow::Result<Option<String>> {
+    // held once, only in a pane a loop or a member's session runs in
+    let Some(pane) = pane.filter(|_| !active) else {
+        return Ok(None);
+    };
+    // only for background work its transcript shows still running
+    let Some(text) = transcript.and_then(|path| std::fs::read_to_string(path).ok()) else {
+        return Ok(None);
+    };
+    let tasks = background::running(&text, crate::run::now_ms());
+    if tasks.is_empty() {
+        return Ok(None);
+    }
+    // and only at the end of the pane's node, before it is acted on
+    Ok(task::due(client, pane)
+        .await?
+        .map(|node| background::held_open(&node, &tasks)))
 }
 
 /// Makes the worktree `claude -w <name>` asks for, and prints its path alone: a node's own,

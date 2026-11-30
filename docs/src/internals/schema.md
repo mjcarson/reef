@@ -11,7 +11,7 @@
 | `RevisionRow` | (project, `plan/id`) | number, padded | a `version`, and the revision as JSON: its SHAs, conflicts, files without their hunks, and who sent its capture |
 | `RevisionFileRow` | (project, `plan/id`, number) | path | the file's diff as JSON, its hunks and lines |
 | `CommentRow` | (project, plan) | number, padded | a `version`, and the comment as JSON: its node, time, author and body, and a thread's target, trail, state, resolutions and marks, a reply's thread, or a review's state and who marked it |
-| `LoopRow` | the constant `"loops"` | the pane's key | a `version`, and the loop as JSON: its project, plan, session, node, the node it acted on, its state, when it started, and who started it and changed it last |
+| `LoopRow` | the constant `"loops"` | the pane's key | a `version`, and the loop as JSON: its project, plan, session, node, the node it acted on, the plans put up for approval, the nodes worked in auto mode, its state, when it started, who started it and changed it last, and why reef's injector last stepped aside between its nodes |
 | `DecisionRow` | (project, `plan/id`) | number, padded | a `version`, and the decision as JSON: its call, session, where and when it was asked and answered, what it asked, what came of it, and whose session asked it |
 | `UserRow` | the constant `"users"` | name | a `version`, and the user as JSON: their password's argon2id hash, whether they are an admin, when they were added and by whom, and every preference they set (C136), none for a row kept before |
 | `TokenRow` | the constant `"tokens"` | the token's SHA-256 | a `version`, and what it signs in as JSON: its user, kind, label, and when it was issued and expires |

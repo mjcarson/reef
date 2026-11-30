@@ -26,7 +26,11 @@
 //!   while idle, writes a turn's last records only once its Stop hooks have run, and rewrites the
 //!   file to keep its metadata at its end, so only a prompt or a reply made after the session
 //!   was seen idle counts. So does the session busy after it was seen idle, as `claude agents
-//!   --json` says. After it steps aside, `! reef start` waits again.
+//!   --json` says. After it steps aside, the loop says why, and `! reef start` waits again.
+//! - **Background work the last turn left is waited out** (C155). A background shell or monitor
+//!   keeps the session busy, so it is never seen idle meanwhile, and the turn its notification
+//!   starts is still the last one's. It looks every two seconds once it has waited half a
+//!   minute, and its log says what it waits on each time that changes.
 //! - **It ends** once the loop is paused, stopped or holds another node, the session is cleared,
 //!   a session it saw attached is detached, Claude Code exits, or a newer waiter for the same
 //!   Claude Code process takes over its lock, `$XDG_STATE_HOME/reef/wait/<CLAUDE_PID>`
@@ -34,11 +38,12 @@
 
 use reef_api::Loop;
 use reef_model::NodeName;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::time::Instant;
 
-use crate::clear::{self, Agent, Clear, Step, Typist, Watch, input_box};
+use crate::clear::{self, Agent, Clear, Left, Seen, Step, Typist, Waiting, Watch, seen};
 use crate::client::Client;
 use crate::follow;
 use crate::task::{self, Found};
@@ -46,8 +51,12 @@ use crate::task::{self, Found};
 /// How often it asks again once the session was seen idle
 pub const WAIT: Duration = Duration::from_secs(10);
 
-/// How often it looks until it first sees the session idle
+/// How often it looks until it first sees the session idle, for its first half minute
 const QUICK: Duration = Duration::from_millis(500);
+
+/// How long it looks quickly for the session idle, before it looks every two seconds, as it
+/// does while background work the last turn left keeps the session busy (C155)
+const QUICKLY_FOR: Duration = Duration::from_secs(30);
 
 /// How long it looks for the session's transcript before it steps aside
 const FINDING: Duration = Duration::from_secs(30);
@@ -59,18 +68,20 @@ pub enum Ready {
     Held(Box<Loop>),
     /// A node is ready that next_task takes itself: a wider loop's round, or a group's first
     Ready(NodeName),
-    /// It stepped aside or ended without typing, for this reason
-    Quit(String),
+    /// It stepped aside, or ended, without typing
+    Left(Left),
 }
 
 /// What one look while it waits makes of where things stand
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Look {
-    /// Look again later
-    Wait,
+    /// Look again later, waiting on the session as this
+    Wait(Waiting),
     /// The session is idle with an empty box, so it asks what is ready
     Ready,
-    /// Step aside, or end, for this reason
+    /// Step aside, for this reason, the loop still between nodes
+    Aside(String),
+    /// End, for this reason: the loop, the session or Claude Code moved on
     Quit(String),
 }
 
@@ -85,18 +96,19 @@ pub enum Look {
 /// * `turned` - Whether the transcript holds a prompt or a reply made since the session was first
 ///   seen idle
 /// * `detached` - Whether the session, once seen attached to central reef, is detached now
-/// * `input` - What the input box holds, or `None` if no box is on screen
+/// * `seen` - What the pane's screen shows: its box and its footer
 ///
 /// # Examples
 ///
 /// ```
-/// use reef::clear::{Clear, Watch};
+/// use reef::clear::{Clear, Seen, Watch};
 /// use reef::wait::{Look, judge};
 ///
 /// let order = Clear::waiting("zellij:work:3".parse().unwrap(), "s1".to_string(), 7, None, None);
 /// let mut watch = Watch::new(&order, "s1".to_string());
 /// // a pane whose loop was stopped has nothing to wait for
-/// assert!(matches!(judge(&mut watch, None, None, false, false, Some("")), Look::Quit(_)));
+/// let empty = Seen::boxed(Some(""));
+/// assert!(matches!(judge(&mut watch, None, None, false, false, &empty), Look::Quit(_)));
 /// ```
 pub fn judge(
     watch: &mut Watch,
@@ -104,7 +116,7 @@ pub fn judge(
     agent: Option<&Agent>,
     turned: bool,
     detached: bool,
-    input: Option<&str>,
+    seen: &Seen,
 ) -> Look {
     // a session the user let go of from central reef is waited for no more
     if detached {
@@ -113,15 +125,16 @@ pub fn judge(
     // a prompt or a reply since the session was seen idle is a turn reef didn't type, however
     // short; before that, it is the last turn's own end
     if turned && watch.idle_seen {
-        return Look::Quit(
+        return Look::Aside(
             "a prompt or a reply reef didn't type reached the session's transcript".to_string(),
         );
     }
-    // the loop, the session and the box, as the injector judges them before it types, a busy
-    // look once the session was seen idle being a turn reef didn't type
-    match clear::judge(watch, feeding, agent, input) {
+    // the loop, the session and the screen, as the injector judges them before it types, a
+    // busy look once the session was seen idle being a turn reef didn't type
+    match clear::judge(watch, feeding, agent, seen) {
         Step::Type => Look::Ready,
-        Step::Wait => Look::Wait,
+        Step::Wait(waiting) => Look::Wait(waiting),
+        Step::Aside(why) => Look::Aside(why),
         Step::Quit(why) => Look::Quit(why),
     }
 }
@@ -173,7 +186,7 @@ pub fn turns_in(text: &str) -> Vec<u64> {
 /// # Arguments
 ///
 /// * `stamp` - The timestamp
-fn millis(stamp: &str) -> Option<u64> {
+pub(crate) fn millis(stamp: &str) -> Option<u64> {
     // the date and the time of day, split at the `T`, a `Z` ending it
     let (date, time) = stamp.strip_suffix('Z')?.split_once('T')?;
     let mut parts = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
@@ -237,14 +250,21 @@ impl Drop for Lock {
 }
 
 /// Waits until something is ready for the pane's loop, holding a queued node for it, or until
-/// it must step aside, saying why
+/// it must step aside, saying why, and saying in the log each time what it waits on the session
+/// for changes
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
 /// * `order` - The injector's order: the pane, session and process, and where the loop stands
 /// * `typist` - Reads the pane's screen
-pub async fn until_ready(client: &Client, order: &Clear, typist: &Typist) -> anyhow::Result<Ready> {
+/// * `log` - Where to say what it waits on
+pub async fn until_ready<W: Write>(
+    client: &Client,
+    order: &Clear,
+    typist: &Typist,
+    log: &mut W,
+) -> anyhow::Result<Ready> {
     let var = |name: &str| std::env::var(name).ok();
     // the only waiter of this Claude Code process, a newer one taking over
     let dir = clear::state_dir(var)?.join("wait");
@@ -256,24 +276,26 @@ pub async fn until_ready(client: &Client, order: &Clear, typist: &Typist) -> any
     let mut transcript: Option<PathBuf> = None;
     let mut idle_at: Option<u64> = None;
     let mut attached = false;
+    let mut last: Option<Waiting> = None;
+    let quit = |why: &str| Ok(Ready::Left(Left::Quit(why.to_string())));
     loop {
         // a Claude Code process gone, or a newer waiter, ends it
         if !follow::alive(order.pid) {
-            return Ok(Ready::Quit("Claude Code exited".to_string()));
+            return quit("Claude Code exited");
         }
         if !lock.ours() {
-            return Ok(Ready::Quit("a newer waiter took over".to_string()));
+            return quit("a newer waiter took over");
         }
         // the session's transcript, once it is found
         if transcript.is_none() {
             match follow::transcript_of(&order.session, var) {
                 Some(path) => transcript = Some(path),
                 None if started.elapsed() >= FINDING => {
-                    return Ok(Ready::Quit(
+                    return Ok(Ready::Left(Left::Aside(
                         "the session's transcript wasn't found, so a turn of the user's couldn't \
                          be told from reef's"
                             .to_string(),
-                    ));
+                    )));
                 }
                 None => {}
             }
@@ -294,7 +316,7 @@ pub async fn until_ready(client: &Client, order: &Clear, typist: &Typist) -> any
             .as_deref()
             .is_some_and(|inbox| follow::holder(inbox).is_some());
         attached |= held;
-        let input = input_box(&typist.screen().await?);
+        let shown = seen(&typist.screen().await?);
         // a prompt or a reply made since the session was first seen idle is a turn reef didn't
         // type
         let turned = idle_at.is_some_and(|idle| turns.iter().any(|made| *made > idle));
@@ -304,15 +326,25 @@ pub async fn until_ready(client: &Client, order: &Clear, typist: &Typist) -> any
             agent.as_ref(),
             turned,
             attached && !held,
-            input.as_deref(),
+            &shown,
         );
         // when the session was first seen idle, which a turn of the user's comes after
         if watch.idle_seen && idle_at.is_none() {
             idle_at = Some(looked);
         }
         match look {
-            Look::Quit(why) => return Ok(Ready::Quit(why)),
-            Look::Wait => {}
+            Look::Aside(why) => return Ok(Ready::Left(Left::Aside(why))),
+            Look::Quit(why) => return Ok(Ready::Left(Left::Quit(why))),
+            // each change of what it waits on the session for said once, such as background
+            // work the last turn left running
+            Look::Wait(waiting) => {
+                if last.as_ref() != Some(&waiting) {
+                    let what =
+                        format!("waiting on {} in session {}", waiting.said(), order.session);
+                    clear::note(log, &order.pane, &what)?;
+                    last = Some(waiting);
+                }
+            }
             // idle with nothing typed: what next_task would take now, held if it holds one
             Look::Ready => {
                 if let Some(feeding) = feeding
@@ -325,10 +357,12 @@ pub async fn until_ready(client: &Client, order: &Clear, typist: &Typist) -> any
                 }
             }
         }
-        // quickly until the session is first seen idle, then every ten seconds
-        let pause = match watch.idle_seen {
-            true => WAIT,
-            false => QUICK,
+        // quickly until the session is first seen idle, slower once it has stayed busy half a
+        // minute, then every ten seconds
+        let pause = match (watch.idle_seen, started.elapsed() < QUICKLY_FOR) {
+            (true, _) => WAIT,
+            (false, true) => QUICK,
+            (false, false) => clear::SLOW_POLL,
         };
         tokio::time::sleep(pause).await;
     }
@@ -337,7 +371,7 @@ pub async fn until_ready(client: &Client, order: &Clear, typist: &Typist) -> any
 #[cfg(test)]
 mod tests {
     use super::{Lock, Look, judge, turns_in};
-    use crate::clear::{Agent, Clear, Watch};
+    use crate::clear::{Agent, Clear, Seen, Waiting, Watch};
     use reef_api::{Loop, LoopState, Pane};
     use reef_model::NodeName;
 
@@ -374,6 +408,7 @@ mod tests {
             opens: true,
             pid: Some(4242),
             members: Vec::new(),
+            aside: None,
         }
     }
 
@@ -419,9 +454,9 @@ mod tests {
                 Some(&session(false)),
                 true,
                 false,
-                Some("")
+                &Seen::boxed(Some(""))
             ),
-            Look::Wait
+            Look::Wait(Waiting::Turn)
         );
         // the first idle look reads the end of that turn too, and asks
         assert_eq!(
@@ -431,12 +466,15 @@ mod tests {
                 Some(&session(true)),
                 true,
                 false,
-                Some("")
+                &Seen::boxed(Some(""))
             ),
             Look::Ready
         );
         // a draft, or no box drawn, is waited on
-        for input in [Some("half a thought"), None] {
+        for (input, waiting) in [
+            (Some("half a thought"), Waiting::Draft),
+            (None, Waiting::NoBox),
+        ] {
             assert_eq!(
                 judge(
                     &mut watch,
@@ -444,9 +482,9 @@ mod tests {
                     Some(&session(true)),
                     false,
                     false,
-                    input
+                    &Seen::boxed(input)
                 ),
-                Look::Wait,
+                Look::Wait(waiting),
                 "{input:?}"
             );
         }
@@ -458,7 +496,7 @@ mod tests {
                 Some(&session(true)),
                 false,
                 false,
-                Some("")
+                &Seen::boxed(Some(""))
             ),
             Look::Ready
         );
@@ -469,13 +507,30 @@ mod tests {
     #[test]
     fn it_steps_aside_for_the_user_and_ends_with_the_loop() {
         let feeding = between("C61");
-        let quits =
-            |watch: &mut Watch, feeding: Option<&Loop>, agent: Option<&Agent>, turned, detached| {
-                matches!(
-                    judge(watch, feeding, agent, turned, detached, Some("")),
-                    Look::Quit(_)
-                )
-            };
+        // a turn of the user's is stepped aside for, the loop left between nodes
+        fn asides(
+            watch: &mut Watch,
+            feeding: Option<&Loop>,
+            agent: Option<&Agent>,
+            turned: bool,
+            detached: bool,
+        ) -> bool {
+            let empty = Seen::boxed(Some(""));
+            let look = judge(watch, feeding, agent, turned, detached, &empty);
+            matches!(look, Look::Aside(_))
+        }
+        // and the rest end it, the loop, the session or Claude Code having moved on
+        fn quits(
+            watch: &mut Watch,
+            feeding: Option<&Loop>,
+            agent: Option<&Agent>,
+            turned: bool,
+            detached: bool,
+        ) -> bool {
+            let empty = Seen::boxed(Some(""));
+            let look = judge(watch, feeding, agent, turned, detached, &empty);
+            matches!(look, Look::Quit(_))
+        }
         // seen idle, then a prompt and its reply in the transcript, the session idle again
         let mut watch = watching("C61");
         judge(
@@ -484,9 +539,9 @@ mod tests {
             Some(&session(true)),
             false,
             false,
-            Some("x"),
+            &Seen::boxed(Some("x")),
         );
-        assert!(quits(
+        assert!(asides(
             &mut watch,
             Some(&feeding),
             Some(&session(true)),
@@ -501,9 +556,9 @@ mod tests {
             Some(&session(true)),
             false,
             false,
-            Some("x"),
+            &Seen::boxed(Some("x")),
         );
-        assert!(quits(
+        assert!(asides(
             &mut watch,
             Some(&feeding),
             Some(&session(false)),
@@ -555,6 +610,55 @@ mod tests {
             false
         ));
         assert!(quits(&mut watch, Some(&feeding), None, false, false));
+    }
+
+    /// Background work the last turn left keeps the session busy, and is waited on as such for
+    /// as long as it runs, the session never seen idle meanwhile, so the turn its end starts is
+    /// still the last one's, never the user's
+    #[test]
+    fn background_work_is_waited_on_until_it_ends() {
+        let feeding = between("C61");
+        let mut watch = watching("C61");
+        let left_running = crate::clear::seen(include_str!("clear/tmux-background.ansi"));
+        // busy on a background shell, with a prompt of its own in the transcript, is a wait
+        for _ in 0..3 {
+            assert_eq!(
+                judge(
+                    &mut watch,
+                    Some(&feeding),
+                    Some(&session(false)),
+                    true,
+                    false,
+                    &left_running
+                ),
+                Look::Wait(Waiting::Background("1 shell".to_string()))
+            );
+        }
+        assert!(!watch.idle_seen);
+        // its notification's turn, then idle with an empty box, asks what is ready
+        let turn = Seen::boxed(Some(""));
+        assert_eq!(
+            judge(
+                &mut watch,
+                Some(&feeding),
+                Some(&session(false)),
+                true,
+                false,
+                &turn
+            ),
+            Look::Wait(Waiting::Turn)
+        );
+        assert_eq!(
+            judge(
+                &mut watch,
+                Some(&feeding),
+                Some(&session(true)),
+                true,
+                false,
+                &turn
+            ),
+            Look::Ready
+        );
     }
 
     /// Only a prompt or a reply is a turn, by when it was made, never what Claude Code writes

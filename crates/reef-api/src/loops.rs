@@ -337,6 +337,44 @@ pub struct Loop {
     /// Who made its latest change, a node's end it acted on aside
     #[serde(default, skip_serializing_if = "Author::is_unknown")]
     pub changed_by: Author,
+    /// Why reef's injector stepped aside between its nodes, leaving the next to the user's
+    /// `/clear` and `next`, or `! reef start`, if it did since the loop last moved
+    ///
+    /// A start, a clear's new session, a hold and a node's end acted on each clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<Aside>,
+}
+
+/// Why reef's injector stepped aside between a loop's nodes, as its log says it
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Aside {
+    /// Why, such as `waited 10 minutes on a draft in the input box`
+    pub why: String,
+    /// When, in milliseconds since the epoch
+    pub at: u64,
+}
+
+impl Aside {
+    /// What a person is told of it: why reef stepped aside, and what carries on from there
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::Aside;
+    ///
+    /// let aside = Aside { why: "a turn started that reef didn't type".to_string(), at: 1 };
+    /// assert_eq!(
+    ///     aside.told(),
+    ///     "reef stepped aside: a turn started that reef didn't type; `/clear` and `next`, or \
+    ///      `! reef start`, carry on"
+    /// );
+    /// ```
+    pub fn told(&self) -> String {
+        format!(
+            "reef stepped aside: {}; `/clear` and `next`, or `! reef start`, carry on",
+            self.why
+        )
+    }
 }
 
 impl Loop {
@@ -411,6 +449,7 @@ impl Loop {
     ///     members: Vec::new(),
     ///     started_by: reef_api::Author::default(),
     ///     changed_by: reef_api::Author::default(),
+    ///     aside: None,
     /// };
     /// assert!(feeding.unplanned(&node));
     /// // marked, or from a service that keeps no marks, it waits for nothing
@@ -489,6 +528,7 @@ impl Loop {
     ///     members: Vec::new(),
     ///     started_by: reef_api::Author::default(),
     ///     changed_by: reef_api::Author::default(),
+    ///     aside: None,
     /// };
     /// let handed = cleared.clone().handed_to("after");
     /// assert_eq!(handed.session.as_deref(), Some("after"));
@@ -613,6 +653,19 @@ pub enum LoopEdit {
     Planned {
         /// The node
         node: NodeName,
+    },
+    /// Record why reef's injector stepped aside between its nodes, unless the loop moved on
+    /// from where the injector was handed it: holding another node, or having acted on
+    /// another's end
+    Aside {
+        /// The node the loop held when the injector was handed it, or `None` for none
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        holds: Option<NodeName>,
+        /// The node whose end the loop had acted on last then, or `None` for none
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        acted: Option<NodeName>,
+        /// Why it stepped aside, as its log says it
+        why: String,
     },
 }
 
@@ -758,6 +811,7 @@ mod tests {
             opens: true,
             pid: None,
             members: Vec::new(),
+            aside: None,
         }
     }
 
@@ -969,8 +1023,9 @@ mod tests {
         assert!(read.opens);
         assert_eq!(read.pid, None);
         assert!(read.members.is_empty());
+        assert_eq!(read.aside, None);
         let value = serde_json::to_value(&read).unwrap();
-        for key in ["width", "opens", "pid", "members"] {
+        for key in ["width", "opens", "pid", "members", "aside"] {
             assert!(value.get(key).is_none(), "{key} was written");
         }
         // and a hold or a session from before reads as one with no members or process
@@ -996,6 +1051,16 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&edit).unwrap(),
             r#"{"pane":{"kind":"claude","pid":7},"edit":{"edit":"hold"}}"#
+        );
+        // an injector's step aside names the nodes only where the loop held them
+        let aside = LoopEdit::Aside {
+            holds: None,
+            acted: Some("reef/central/C155".parse().unwrap()),
+            why: "waited 10 minutes on a draft in the input box".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_string(&aside).unwrap(),
+            r#"{"edit":"aside","acted":"reef/central/C155","why":"waited 10 minutes on a draft in the input box"}"#
         );
         let start: LoopEdit = serde_json::from_str(r#"{"edit":"start","project":"reef"}"#).unwrap();
         assert_eq!(

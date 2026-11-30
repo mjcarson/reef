@@ -98,7 +98,7 @@ pub use history::{
     Activity, ActivityCell, ActivityCounts, ActivityPage, CountBy, CountsQuery, Edited,
     HISTORY_MAX, HistoryPage, HistoryQuery, Logged, LoopAct, Touched, UserAct, Wrote,
 };
-pub use loops::{EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Member, Pane};
+pub use loops::{Aside, EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Member, Pane};
 pub use node::{
     Checked, Listing, MoveNodes, Moved, NodePut, NodeRemove, NodeWrite, PlanWrite, Puts, Refusal,
     Renumbered, Rewrite, Rewritten, StalePut, StoredNode, lift, puts_for, records,

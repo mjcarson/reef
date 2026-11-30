@@ -154,6 +154,7 @@ pub enum Choice {
 ///     members: Vec::new(),
 ///     started_by: reef_api::Author::default(),
 ///     changed_by: reef_api::Author::default(),
+///     aside: None,
 /// };
 /// let again = choose(&feeding, Some(Status::InProgress), &[], &[], &Next::default(), &[]);
 /// assert_eq!(again, Choice::Again("reef/central/C40".parse().unwrap()));
@@ -422,6 +423,7 @@ pub enum GroupEnd {
 ///     members: Vec::new(),
 ///     started_by: reef_api::Author::default(),
 ///     changed_by: reef_api::Author::default(),
+///     aside: None,
 /// };
 /// let own = feeding.node.clone().unwrap();
 /// assert_eq!(group_end(&feeding, &own, |_| Some(Status::Done)), GroupEnd::Done(own.clone()));
@@ -573,6 +575,43 @@ pub async fn ended(client: &Client, pane: &Pane) -> anyhow::Result<Ended> {
         feeding: Some(feeding.clone()),
         member,
     })
+}
+
+/// The node the pane works, the loop's own or a member's, if it is done and its end is the
+/// Stop hook's to act on still: its group's end not acted on yet
+///
+/// It reads what [`ended`] would act on without acting, so Stop can hold the turn open first,
+/// while the session's background work runs (C155).
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `pane` - The pane the session runs in
+pub async fn due(client: &Client, pane: &Pane) -> anyhow::Result<Option<NodeName>> {
+    let loops = client.loops().await?;
+    // the pane's own loop and its node, else the loop whose member the pane works
+    let (feeding, mine) = match loops.iter().find(|feeding| feeding.pane == *pane) {
+        Some(feeding) => match &feeding.node {
+            Some(node) => (feeding, node.clone()),
+            None => return Ok(None),
+        },
+        None => match member_of(&loops, pane) {
+            Some((feeding, member)) => (feeding, member.node.clone()),
+            None => return Ok(None),
+        },
+    };
+    // a group whose end was acted on reads nothing more, as act_on_end reads it
+    if feeding.node.is_some() && feeding.acted == feeding.node {
+        return Ok(None);
+    }
+    // done, whether its group waits on the rest or ends with it
+    let statuses = statuses(client, feeding.group()).await?;
+    Ok(
+        match group_end(feeding, &mine, |node| stood(&statuses, node)) {
+            GroupEnd::NotYet => None,
+            GroupEnd::Waiting { .. } | GroupEnd::Done(_) => Some(mine),
+        },
+    )
 }
 
 /// Acts once on the end of a node of a loop's group: nothing while the node isn't done or the
@@ -855,6 +894,7 @@ pub async fn waited(
 ///     members: vec![Member { node: member.clone(), pane: Some(Pane::Claude { pid: 8 }) }],
 ///     started_by: reef_api::Author::default(),
 ///     changed_by: reef_api::Author::default(),
+///     aside: None,
 /// };
 /// let loops = [feeding];
 /// assert_eq!(working(&loops, &Pane::Claude { pid: 7 }).map(|(_, node)| node), Some(&own));
@@ -2549,6 +2589,7 @@ mod tests {
             opens: true,
             pid: None,
             members: Vec::new(),
+            aside: None,
         }
     }
 

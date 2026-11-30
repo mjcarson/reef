@@ -106,14 +106,18 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   3. **Ask what the plan needs answered** (AskUserQuestion), and exit plan mode (ExitPlanMode) for
      the user's approval. A node worked in auto mode has no plan to approve.
   4. **Implement it, and finish it** as section 5 says: its status, its criteria, the commit.
-  5. **End the turn once it is committed,** rather than taking the next node in the same
-     context. The Stop hook (`reef hook stop`) then names the next node, or a round of a done
-     node's comments, or says the loop is paused or nothing queued is ready. In a zellij or tmux
-     pane, reef itself types `/clear` and asks for the next node once Claude is idle and the
-     input box is empty. With nothing queued, it waits outside Claude, typing nothing, until a
-     node is queued, then does the same. Elsewhere, the user types `/clear` and `next`. After a
-     paused node's end, or once reef stepped aside, the user's `! reef start` moves on the same
-     way. Either way, the next node starts in a fresh context, with next_task again. When a
+  5. **End the turn once it is committed, with no background task left running,** rather than
+     taking the next node in the same context. A background shell or monitor still running
+     keeps Claude Code busy, so reef can't clear the session: stop each with TaskStop first, or
+     wait for it. If one runs as the node's turn ends, Stop holds the turn open once, naming
+     each, so they can be stopped. The Stop hook (`reef hook stop`) then names the next node,
+     or a round of a done node's comments, or says the loop is paused or nothing queued is
+     ready. In a zellij or tmux pane, reef itself types `/clear` and asks for the next node once
+     Claude is idle and the input box is empty. With nothing queued, it waits outside Claude,
+     typing nothing, until a node is queued, then does the same. Elsewhere, the user types
+     `/clear` and `next`. After a paused node's end, or once reef stepped aside, which `reef
+     loop ls` says the reason for, the user's `! reef start` moves on the same way. Either way,
+     the next node starts in a fresh context, with next_task again. When a
      `! reef start` or `! reef take` says reef asks for a node, answer it in a line and leave
      the node to the turn reef types.
 - **A loop started wider than one node works a group** (`! reef start --width 2`):

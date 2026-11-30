@@ -1330,6 +1330,7 @@ async fn member_started(client: &Client, pane: &Pane) -> anyhow::Result<Option<S
 ///     members: Vec::new(),
 ///     started_by: reef_api::Author::default(),
 ///     changed_by: reef_api::Author::default(),
+///     aside: None,
 /// };
 /// assert_eq!(between(&feeding), node);
 /// // mid-node, its node's end not acted on yet, it isn't
@@ -1461,6 +1462,10 @@ fn listed(feeding: &Loop) -> String {
         && let Some(changed) = crate::history::by_whom("last changed", &feeding.changed_by)
     {
         parts.push(changed);
+    }
+    // and last, why reef stepped aside between its nodes, if it did, and what carries on
+    if let Some(aside) = &feeding.aside {
+        parts.push(aside.told());
     }
     parts.join(", ")
 }
@@ -1595,6 +1600,7 @@ mod tests {
             opens: true,
             pid: None,
             members: Vec::new(),
+            aside: None,
         };
         assert_eq!(
             listed(&paused),
@@ -1631,13 +1637,29 @@ mod tests {
                     pane: None,
                 },
             ],
-            ..running
+            ..running.clone()
         };
         assert_eq!(
             listed(&grouped),
             "running, feeding every plan of `reef`, on `reef/central/C40`, 3 at once, opening \
              no panes, with `reef/central/C41` in claude:9, with `reef/central/C42` waiting for \
              a session"
+        );
+        // a loop between nodes that reef stepped aside from says why, last, and what carries on
+        let aside = Loop {
+            node: Some("reef/central/C40".parse().unwrap()),
+            acted: Some("reef/central/C40".parse().unwrap()),
+            aside: Some(reef_api::Aside {
+                why: "waited 10 minutes on a draft in the input box".to_string(),
+                at: 1,
+            }),
+            ..running
+        };
+        assert_eq!(
+            listed(&aside),
+            "running, feeding every plan of `reef`, on `reef/central/C40`, acted on \
+             `reef/central/C40`'s end, reef stepped aside: waited 10 minutes on a draft in the \
+             input box; `/clear` and `next`, or `! reef start`, carry on"
         );
     }
 }

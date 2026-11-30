@@ -305,6 +305,7 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-runner-top { display: flex; gap: 0.45rem; align-items: baseline; flex-wrap: wrap; }
 .reef-app-runner-where { color: var(--muted); font-family: monospace; font-size: 0.78rem; overflow-wrap: anywhere; }
 .reef-app-runner-loop { margin-top: 0.15rem; }
+.reef-app-runner-aside { margin-top: 0.15rem; font-size: 0.78rem; color: var(--reef-blocked); overflow-wrap: anywhere; }
 .reef-app-runner .reef-app-actions { margin: 0.3rem 0 0; }
 .reef-app-session-state { font-size: 0.75rem; color: var(--muted); }
 .reef-app-session-state.s-working { color: var(--reef-progress); }
