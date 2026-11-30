@@ -151,7 +151,8 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   away under **Chapters**. A section folds and unfolds with its ❱, and the one holding the open
   chapter starts unfolded. The chapter shows in mdbook's column, with links to the chapters
   before and after it. A ```` ```reef ```` fence draws as a live view of the plan, as on the
-  plan's page. A link to another chapter opens it in the same pane, at the heading its anchor
+  plan's page. The docs end with the plan's [registers](../../book/registers.md#a-plans-registers),
+  a chapter for each kind its nodes have, which follow the plan as a view does. A link to another chapter opens it in the same pane, at the heading its anchor
   names. On the docs' own page the browser's back button goes back, and a link naming a node
   opens the plan's page with that node shown. A page edited, or a fetch that moves the plan's
   branch, shows with no reload. **Graph** there goes back to the plan's graph.

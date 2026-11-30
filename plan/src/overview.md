@@ -941,6 +941,7 @@ nodes:
       - reef-app-acc-sidebar-chips.png
   - id: C148
     title: C148 A plan's registers
+    status: done
     needs:
     - C145
     docs:
@@ -955,9 +956,24 @@ nodes:
         - The registers follow the plan live.
     acceptance:
     - unit: A register fence draws its kind's nodes in number order under its done and open headings, each name a node link and each text the node's `what` or `why`.
+      status: met
+      test: crates/reef-render/src/registers.rs::tests (a_register_lists_its_kind_done_then_open, an_unnumbered_kind_keeps_plan_order, register_with_view_keys_is_a_problem, an_unknown_register_kind_is_a_problem), crates/reef-render/src/markdown.rs::tests::runs_draw_a_register_from_the_plan
     - integration: A plan's book ends with a Registers part holding a chapter for each kind its nodes have, and a plan page at the same path replaces it.
+      status: met
+      test: central/reef-service/tests/common/service_cases.rs::a_plans_book_ends_with_its_registers (tests/service.rs, memory and shoal), crates/reef-render/src/registers.rs::tests::with_registers_reads_under_a_page_and_lists_nothing
     - integration: '`reef export plan` writes the registers as pages its SUMMARY lists, and mdbook-reef draws the fence in a static book.'
+      status: met
+      test: central/reef-service/tests/cli.rs::export_writes_the_registers_its_summary_lists, crates/reef/src/export.rs::tests::registers_are_written_and_listed_last, crates/mdbook-reef/src/plan.rs::tests::a_register_fence_draws_in_a_static_book, central/reef-app/check.py::c148_an_exported_book_draws_the_registers
+      evidence:
+      - reef-book-registers-light.png
+      - reef-book-registers-coal.png
     - feature: The app's Docs pane shows a plan's registers, and a node set done moves to its register's done list without a reload.
+      status: met
+      test: central/reef-app/check.py::c148_the_docs_end_with_the_registers
+      evidence:
+      - reef-app-registers-light.png
+      - reef-app-registers-dark.png
+      - reef-app-registers-moved.png
   - id: C149
     title: C149 reef/central given kinds
     needs:

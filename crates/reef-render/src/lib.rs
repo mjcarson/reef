@@ -14,7 +14,9 @@
 //! and briefed, as mdbook-reef draws it and `reef import` lifts it into a central plan. The
 //! links written in a node are moved with it by [`links`], so they lead where they did. The docs
 //! a central plan names are read as a book of chapters by [`chapters`], from a folder or a
-//! summary in mdbook's format, over any source that lists its folders.
+//! summary in mdbook's format, over any source that lists its folders. A fence naming a kind
+//! draws a register of the plan's nodes of that kind, and a plan's book ends with them
+//! ([`registers`]).
 
 pub mod book;
 pub mod chapters;
@@ -24,12 +26,13 @@ pub mod highlight;
 pub mod links;
 pub mod markdown;
 pub mod paths;
+pub mod registers;
 pub mod source;
 
 pub use docs::{KnownAttachments, Renderer, Sections};
 pub use markdown::{
     HeadingSpan, ROOT, heading_spans, headings_of, inline_html, is_reef, md_options, page_title,
-    render, render_body, render_comment, render_page, render_runs,
+    render, render_body, render_comment, render_page, render_runs, render_runs_in,
 };
 pub use source::{
     Cached, DocSource, Entry, FsSource, Headings, Layered, MemSource, RepoSource, doc_body, leaves,

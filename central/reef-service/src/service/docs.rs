@@ -17,6 +17,7 @@
 use reef_api::{Change, DocsNamed};
 use reef_model::{Diagnostic, PlanName};
 use reef_render::chapters::{docs_path, read_book};
+use reef_render::registers::WithRegisters;
 use reef_render::{Cached, DocSource, Layered};
 use tracing::instrument;
 
@@ -123,7 +124,7 @@ async fn docs_added(project: Project, proposal: DocsProposal) -> anyhow::Result<
 fn book_problems<S: DocSource>(source: &S, named: Option<&str>) -> Vec<Diagnostic> {
     match named {
         // read the book from the docs it names and keep only its problems
-        Some(named) => read_book(source, named).1,
+        Some(named) => read_book(&WithRegisters::new(source), named).1,
         // add no problems for a plan that names no docs since its root node and pages are there
         None => Vec::new(),
     }

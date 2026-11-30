@@ -44,6 +44,7 @@ use reef_render::book::{
 };
 use reef_render::links::{LinkError, rewrite_links, rewrite_spec};
 use reef_render::paths::Target;
+use reef_render::registers;
 use reef_render::{Sections, paths};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -429,7 +430,9 @@ impl BookLinks {
 /// The paths of a book's pages: every markdown file in its `src` that isn't a node file, from
 /// its `src`
 ///
-/// A page a link can't name, or the plan can't keep, is refused at its file.
+/// A register's chapter that is only what export writes for it is no page, since the plan's
+/// book draws it anyway, while one written over is the page that replaces it (C148). A page a
+/// link can't name, or the plan can't keep, is refused at its file.
 ///
 /// # Arguments
 ///
@@ -440,13 +443,29 @@ pub fn pages_of(src: &Path, nodes: &[BookNode]) -> anyhow::Result<Vec<String>> {
     let nodes: BTreeSet<&str> = nodes.iter().map(|node| node.rel.as_str()).collect();
     let pages: Vec<String> = markdown_files(src, &[])
         .into_iter()
-        .filter(|rel| !nodes.contains(rel.as_str()))
+        .filter(|rel| !nodes.contains(rel.as_str()) && !generated(src, rel))
         .collect();
     // each at a path a page can have
     for rel in &pages {
         check_page_path(rel).map_err(|why| anyhow::anyhow!("{rel}: {why}"))?;
     }
     Ok(pages)
+}
+
+/// Whether a book's file is a register's chapter as export writes it, which the plan's book
+/// draws with no page of its own
+///
+/// # Arguments
+///
+/// * `src` - The book's `src`
+/// * `rel` - The file, from its `src`
+fn generated(src: &Path, rel: &str) -> bool {
+    // only a file at a register's path can be one
+    let Some(kind) = registers::kind_at(rel) else {
+        return false;
+    };
+    // and only one that says just what export writes there
+    std::fs::read_to_string(src.join(rel)).is_ok_and(|text| text == registers::page(&kind))
 }
 
 /// The rows a book's node files make: each file's node, then each of its members lifted out

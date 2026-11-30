@@ -167,11 +167,25 @@ and filtered is in [Kinds on the canvas](app.md#kinds-on-the-canvas).
   an unnumbered kind's in the plan's, under Done and Open. Each row gives the number, the name
   as a `node:` link, a status badge, and the node's `what` if it is done or its `why` if it is
   open. `register` with a view's keys (`root`, `focus`…) is a problem.
+- **Drawn from the built plan, by reef-render** ([C148](../overview.md)). `registers::html` draws
+  it from a `Graph` whose whys and whats are rendered: the service builds the plan, as its
+  payload is built, for a chapter that holds one and puts the register in a run of HTML, so the
+  Docs pane, which reads its open chapter again on every node put, follows it with no change of
+  its own. mdbook-reef draws it in place of the fence, each name leading to the chapter its node
+  is written in, with no blank line so it stays one HTML block. A list with nothing in it says
+  "None yet."
 - **The plan's book ends with its registers.** A plan's docs end with a generated Registers
   part, one chapter per kind its nodes have, at `registers/<kind>.md`, and a plan page at that
   path replaces its chapter. The app's Docs pane shows them, following the plan live, and
   `reef export` writes them as pages its SUMMARY lists, which mdbook-reef draws in a static
   book. A generic node is in none.
+- **Read under the plan's docs** ([C148](../overview.md)). `WithRegisters` reads each register's
+  chapter, the fence under its kind's plural, beneath the plan's pages and its repo, so a page
+  or a file at its path replaces it, and lists it in no folder, so a folder book never takes it
+  for one of its own. Check reads a named summary through it, so one may list a register, and
+  the part then leaves that chapter out. Export writes each as that text, listed last under
+  `# Registers`, and import leaves out a file that says just that, so a round trip adds no
+  page.
 - **The node stays the record.** A register only lists. A node's body and its doc page stay its
   long-term record, as a shoal feature's or resolved issue's page is, and a done node is never
   removed.

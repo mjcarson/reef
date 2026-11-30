@@ -19,6 +19,7 @@
   - [Performance](book/performance.md)
   - [Screenshots and casts](book/attachments.md)
 - [Drawing a view](book/views.md)
+- [Registers](book/registers.md)
 - [The sidebar](book/sidebar.md)
 - [Commands](book/commands.md)
 

@@ -7,6 +7,7 @@ use mdbook_preprocessor::{Preprocessor, PreprocessorContext};
 use reef_model::NodeSpec;
 use reef_model::spec::frontmatter_is_yaml;
 use reef_render::paths;
+use reef_render::registers::FenceSpec;
 use std::collections::HashSet;
 
 pub struct Reef;
@@ -53,22 +54,29 @@ impl Preprocessor for Reef {
             }
             let mut content = ch.content.clone();
             for f in fences.iter().rev() {
-                let spec = match &f.spec {
-                    Ok(s) => s,
+                // a view is drawn by reef.js from the plan's data, and a register here (C148)
+                let html = match &f.spec {
+                    Ok(FenceSpec::View(spec)) => {
+                        for e in spec.check(&plan.graph) {
+                            errors.push(format!("  {where_}: reef fence at line {}: {e}", f.line));
+                        }
+                        plan::fence_html(spec)
+                    }
+                    Ok(FenceSpec::Register(kind)) => plan::register_html(&plan, kind, &page, &chapters),
                     Err(e) => {
                         errors.push(format!("  {where_}: reef fence at line {}: {e}", f.line));
                         continue;
                     }
                 };
-                for e in spec.check(&plan.graph) {
-                    errors.push(format!("  {where_}: reef fence at line {}: {e}", f.line));
-                }
-                content.replace_range(f.range.clone(), &plan::fence_html(spec));
+                content.replace_range(f.range.clone(), &html);
             }
-            let json = payload.get_or_insert_with(|| plan.payload_json(&chapters));
-            content.push_str("\n\n");
-            content.push_str(&plan::data_script(json, &paths::prefix_for(&page)));
-            content.push('\n');
+            // the plan's data, which only a page with a view needs
+            if fences.iter().any(|f| f.view().is_some()) {
+                let json = payload.get_or_insert_with(|| plan.payload_json(&chapters));
+                content.push_str("\n\n");
+                content.push_str(&plan::data_script(json, &paths::prefix_for(&page)));
+                content.push('\n');
+            }
             ch.content = content;
         });
         if !errors.is_empty() {

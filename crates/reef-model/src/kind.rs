@@ -444,7 +444,7 @@ pub fn numbered_by(id: &str, title: &str) -> Option<NodeKind> {
 /// # Arguments
 ///
 /// * `word` - The word as written
-fn unknown(word: &str) -> String {
+pub fn unknown(word: &str) -> String {
     // the kinds in the reference's order, the last after an "or"
     let (last, rest) = KINDS.split_last().expect("there are kinds");
     format!(

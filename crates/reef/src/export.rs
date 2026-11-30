@@ -15,6 +15,10 @@
 //! - **Pages where they were.** Each page is written at its path under the book's `src`, and
 //!   listed in the summary after the node files, under `# Pages`, so its links to other pages
 //!   lead where they did, and a ```` ```reef ```` fence's `page` can name it.
+//! - **The registers last.** Each kind the plan's nodes have, but generic, has a register
+//!   chapter at `registers/<kind>.md`, a ```` ```reef ```` fence naming its kind under its
+//!   title, listed under `# Registers` after the pages, which mdbook-reef draws (C148). A page
+//!   at that path replaces it, and is listed there instead of under `# Pages`.
 //! - **Links lead from each file.** A stored node's links lead from the repo's root, and a
 //!   page's from its own path, so each link to a file of the repo is rewritten to lead to the
 //!   same file and heading from where the book's file is, in the project's repo. A node's link
@@ -38,12 +42,13 @@
 //! `mdbook-reef install` puts it in.
 
 use reef_api::{StoredNode, StoredPage};
-use reef_model::NodeSpec;
 use reef_model::spec::{first_heading, frontmatter_is_yaml};
+use reef_model::{NodeKind, NodeSpec};
 use reef_render::book::{ATTACHMENTS_DIR, markdown_files, read_nodes};
 use reef_render::doc_body;
 use reef_render::links::{LinkError, rewrite_links, rewrite_spec};
 use reef_render::paths::{self, Target};
+use reef_render::registers;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
@@ -214,14 +219,21 @@ struct Pages<'a> {
 }
 
 impl<'a> Pages<'a> {
-    /// The paths of a plan's pages
+    /// The paths of a plan's pages, and of the register chapters its book holds beside them,
+    /// which links reach as they reach a page
     ///
     /// # Arguments
     ///
     /// * `pages` - The plan's pages
-    fn new(pages: &'a [StoredPage]) -> Self {
+    /// * `registers` - The plan's registers
+    fn new(pages: &'a [StoredPage], registers: &'a Registers) -> Self {
+        let pages = pages.iter().map(|page| page.path.as_str());
+        let registers = registers
+            .listed
+            .iter()
+            .map(|register| register.path.as_str());
         Pages {
-            paths: pages.iter().map(|page| page.path.as_str()).collect(),
+            paths: pages.chain(registers).collect(),
         }
     }
 
@@ -289,6 +301,91 @@ impl<'a> Pages<'a> {
     }
 }
 
+/// One of the registers a plan's book lists (C148)
+struct Register {
+    /// Its chapter's path, from the book's `src`
+    path: String,
+    /// The title the summary lists it by
+    title: String,
+    /// The text export writes for it, or `None` where a page of the plan replaces it
+    text: Option<String>,
+}
+
+/// The registers a plan's book lists: one for each kind its nodes have, but generic, in the
+/// reference's order
+struct Registers {
+    /// Each register, in order
+    listed: Vec<Register>,
+}
+
+impl Registers {
+    /// The registers of a plan's nodes, a page at one's path replacing it
+    ///
+    /// # Arguments
+    ///
+    /// * `nodes` - The plan's nodes
+    /// * `pages` - The plan's pages
+    fn new(nodes: &[StoredNode], pages: &[StoredPage]) -> Self {
+        // the kinds the nodes have that have registers
+        let kinds = registers::kinds_of(nodes.iter().filter_map(|node| node.spec.kind.as_ref()));
+        let by_path: HashMap<&str, &StoredPage> = pages
+            .iter()
+            .map(|page| (page.path.as_str(), page))
+            .collect();
+        // each written as its fence, unless a page lies at its path
+        let listed = kinds
+            .iter()
+            .map(|kind: &NodeKind| {
+                let path = registers::path(kind);
+                match by_path.get(path.as_str()) {
+                    Some(page) => Register {
+                        title: page_title(page),
+                        path,
+                        text: None,
+                    },
+                    None => Register {
+                        title: registers::title(kind).to_string(),
+                        path,
+                        text: Some(registers::page(kind)),
+                    },
+                }
+            })
+            .collect();
+        Registers { listed }
+    }
+
+    /// Whether a path is a register's chapter
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The path, from the book's `src`
+    fn holds(&self, path: &str) -> bool {
+        self.listed.iter().any(|register| register.path == path)
+    }
+
+    /// The files the registers no page replaces make: each one's path and its text
+    fn files(&self) -> Vec<(String, String)> {
+        self.listed
+            .iter()
+            .filter_map(|register| Some((register.path.clone(), register.text.clone()?)))
+            .collect()
+    }
+
+    /// The summary's lines listing each register, from where it opens its part
+    ///
+    /// # Arguments
+    ///
+    /// * `indent` - What each line starts with before its link
+    /// * `only` - The registers' paths to list, or `None` for every one
+    fn lines(&self, indent: &str, only: Option<&HashSet<&str>>) -> Vec<String> {
+        self.listed
+            .iter()
+            .filter(|register| only.is_none_or(|only| only.contains(register.path.as_str())))
+            .map(|register| summary_line(indent, &register.title, &register.path))
+            .collect()
+    }
+}
+
 /// The files a plan's nodes and pages make in a book: each file's path under the book's
 /// directory and its text
 ///
@@ -322,8 +419,9 @@ pub fn files(
     pages: &[StoredPage],
     to_dir: &str,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    // each node placed in a numbered file at the root of `src`
-    let known = Pages::new(pages);
+    // each node placed in a numbered file at the root of `src`, the registers listed last
+    let registers = Registers::new(nodes, pages);
+    let known = Pages::new(pages, &registers);
     let placing = chain_placing(nodes);
     // a page at the same path as a node's file would be written over
     for (head, name) in placing.heads.iter().zip(&placing.paths) {
@@ -338,11 +436,12 @@ pub fn files(
     let placed = NodeFiles::new(nodes, &placing);
     let node_files = render_nodes(nodes, &placing, &known, &placed, to_dir)?;
     let page_files = render_pages(pages, &known, &placed, to_dir)?;
-    // and the summary listing each, the node files first
-    let summary = fresh_summary(&placing, nodes, pages);
+    // and the summary listing each, the node files first and the registers last
+    let summary = fresh_summary(&placing, nodes, pages, &registers);
     let mut out: Vec<(String, String)> = node_files
         .into_iter()
         .chain(page_files)
+        .chain(registers.files())
         .map(|(path, text)| (format!("src/{path}"), text))
         .collect();
     out.push(("src/SUMMARY.md".to_string(), summary));
@@ -656,27 +755,41 @@ fn summary_line(indent: &str, title: &str, path: &str) -> String {
 }
 
 /// A new book's summary: each node file in the order the files are listed, then each page
-/// under `# Pages`
+/// under `# Pages`, then each register under `# Registers`
 ///
 /// # Arguments
 ///
 /// * `placing` - Where each node is written
 /// * `nodes` - The plan's nodes, in the order it was written in
 /// * `pages` - The plan's pages
-fn fresh_summary(placing: &Placing, nodes: &[StoredNode], pages: &[StoredPage]) -> String {
+/// * `registers` - The plan's registers, a page that replaces one listed with them
+fn fresh_summary(
+    placing: &Placing,
+    nodes: &[StoredNode],
+    pages: &[StoredPage],
+    registers: &Registers,
+) -> String {
     let mut summary = String::from("# Summary\n\n");
     // each node file by its node's title
     for (head, path) in placing.heads.iter().zip(&placing.paths) {
         summary.push_str(&summary_line("- ", node_title(&nodes[*head].spec), path));
     }
-    // then each page by its first heading, in path order
-    let mut sorted: Vec<&StoredPage> = pages.iter().collect();
+    // then each page by its first heading, in path order, but those listed as registers
+    let mut sorted: Vec<&StoredPage> = pages
+        .iter()
+        .filter(|page| !registers.holds(&page.path))
+        .collect();
     sorted.sort_by(|a, b| a.path.cmp(&b.path));
     if !sorted.is_empty() {
         summary.push_str("\n# Pages\n\n");
     }
     for page in sorted {
         summary.push_str(&summary_line("- ", &page_title(page), &page.path));
+    }
+    // and the registers last, in the kinds' order
+    if !registers.listed.is_empty() {
+        summary.push_str("\n# Registers\n\n");
+        summary.push_str(&registers.lines("- ", None).concat());
     }
     summary
 }
@@ -717,12 +830,17 @@ struct Listing<'a> {
     new_nodes: Vec<(&'a str, &'a str)>,
     /// The pages new to the book, in path order, with their titles
     new_pages: Vec<(&'a str, String)>,
+    /// The plan's registers, which the summary lists under a part of their own
+    registers: &'a Registers,
+    /// The registers' chapters new to the book
+    new_registers: HashSet<&'a str>,
 }
 
 /// A book's summary, kept as it was but for its files: a line of a file gone dropped, a node
 /// file's line retitled if it was listed by its node's old title, each new node file listed
-/// after the last node file's line and each new page after the last page's, or under a
-/// `# Pages` of its own
+/// after the last node file's line, each new page after the last page's, or under a `# Pages`
+/// of its own, and each new register after the last register's, or under a `# Registers` of
+/// its own, which ends the summary
 ///
 /// A summary that lists no node file lists no new one either.
 ///
@@ -736,6 +854,7 @@ fn kept_summary(old: &str, titles: &HashMap<String, String>, listing: &Listing) 
     // where each kind's last line is, and what it starts with before its link
     let mut last_node: Option<(usize, String)> = None;
     let mut last_page: Option<(usize, String)> = None;
+    let mut last_register: Option<(usize, String)> = None;
     for line in old.split_inclusive('\n') {
         let Some(path) = listed(line) else {
             lines.push(line.to_string());
@@ -758,6 +877,8 @@ fn kept_summary(old: &str, titles: &HashMap<String, String>, listing: &Listing) 
         lines.push(line);
         if listing.nodes.contains_key(path.as_str()) {
             last_node = Some((lines.len(), indent));
+        } else if listing.registers.holds(&path) {
+            last_register = Some((lines.len(), indent));
         } else if listing.pages.contains(path.as_str()) {
             last_page = Some((lines.len(), indent));
         }
@@ -778,15 +899,28 @@ fn kept_summary(old: &str, titles: &HashMap<String, String>, listing: &Listing) 
             .map(|(path, title)| summary_line(indent, title, path))
             .collect()
     };
+    // the parts new to the summary, which end it after every line it had and every one added
+    let mut tail: Vec<String> = Vec::new();
     match &last_page {
         Some((after, indent)) if !listing.new_pages.is_empty() => {
             inserts.push((*after, page_lines(indent)));
         }
         // a summary listing no page lists the new ones under a part of their own
         None if !listing.new_pages.is_empty() => {
-            let mut part = vec!["\n# Pages\n\n".to_string()];
-            part.extend(page_lines("- "));
-            inserts.push((lines.len(), part));
+            tail.push("\n# Pages\n\n".to_string());
+            tail.extend(page_lines("- "));
+        }
+        _ => {}
+    }
+    // and the same for the registers, whose part comes last (C148)
+    let new_registers = Some(&listing.new_registers);
+    match &last_register {
+        Some((after, indent)) if !listing.new_registers.is_empty() => {
+            inserts.push((*after, listing.registers.lines(indent, new_registers)));
+        }
+        None if !listing.new_registers.is_empty() => {
+            tail.push("\n# Registers\n\n".to_string());
+            tail.extend(listing.registers.lines("- ", new_registers));
         }
         _ => {}
     }
@@ -797,6 +931,15 @@ fn kept_summary(old: &str, titles: &HashMap<String, String>, listing: &Listing) 
             lines[after - 1].push('\n');
         }
         lines.splice(after..after, new);
+    }
+    // the new parts after everything else, on lines of their own
+    if !tail.is_empty() {
+        if let Some(last) = lines.last_mut()
+            && !last.ends_with('\n')
+        {
+            last.push('\n');
+        }
+        lines.extend(tail);
     }
     lines.concat()
 }
@@ -831,16 +974,30 @@ fn kept_files(
             );
         }
     }
+    // a register's chapter at the path of a file a node of the plan keeps would be written over
+    let registers = Registers::new(nodes, pages);
+    let kept = layout
+        .heads
+        .iter()
+        .find(|(id, path)| registers.holds(path) && ids.contains(id.as_str()));
+    if let Some((id, path)) = kept {
+        anyhow::bail!(
+            "node `{id}`'s file in the book is at `{path}`, where a register is written: move \
+             the node's file"
+        );
+    }
     // each node placed as the book has it, and each file's text
-    let known = Pages::new(pages);
+    let known = Pages::new(pages, &registers);
     let placing = kept_placing(nodes, pages, layout);
     let placed = NodeFiles::new(nodes, &placing);
     let node_files = render_nodes(nodes, &placing, &known, &placed, src_dir)?;
     let page_files = render_pages(pages, &known, &placed, src_dir)?;
+    let register_files = registers.files();
     // the files the book has that the plan no longer does, and those it didn't have
     let written: HashSet<&str> = node_files
         .iter()
         .chain(&page_files)
+        .chain(&register_files)
         .map(|(path, _)| path.as_str())
         .collect();
     let removed: Vec<String> = layout
@@ -857,6 +1014,7 @@ fn kept_files(
             .collect()
     };
     let (added_nodes, added_pages) = (added(&node_files), added(&page_files));
+    let added_registers = added(&register_files);
     // the summary kept, listing what is new, else written as a new book's
     let summary = match &layout.summary {
         Some(old) => {
@@ -874,9 +1032,17 @@ fn kept_files(
                 .iter()
                 .map(|page| (page.path.as_str(), page))
                 .collect();
+            // a page new to the book that replaces a register is a new register's chapter
             let new_pages = added_pages
                 .iter()
+                .filter(|path| !registers.holds(path))
                 .map(|path| (path.as_str(), page_title(by_path[path.as_str()])))
+                .collect();
+            let new_registers = added_pages
+                .iter()
+                .chain(&added_registers)
+                .filter(|path| registers.holds(path))
+                .map(String::as_str)
                 .collect();
             let listing = Listing {
                 nodes: titles,
@@ -884,15 +1050,26 @@ fn kept_files(
                 removed: removed.iter().map(String::as_str).collect(),
                 new_nodes,
                 new_pages,
+                registers: &registers,
+                new_registers,
             };
             kept_summary(old, &layout.titles, &listing)
         }
-        None => fresh_summary(&placing, nodes, pages),
+        None => fresh_summary(&placing, nodes, pages, &registers),
     };
-    // the node files and pages, then the summary, which then lists no file not yet written
-    let mut files: Vec<(String, String)> = node_files.into_iter().chain(page_files).collect();
+    // the node files, pages and registers, then the summary, which then lists no file not yet
+    // written
+    let mut files: Vec<(String, String)> = node_files
+        .into_iter()
+        .chain(page_files)
+        .chain(register_files)
+        .collect();
     files.push(("SUMMARY.md".to_string(), summary));
-    let mut added: Vec<String> = added_nodes.into_iter().chain(added_pages).collect();
+    let mut added: Vec<String> = added_nodes
+        .into_iter()
+        .chain(added_pages)
+        .chain(added_registers)
+        .collect();
     if layout.summary.is_none() {
         added.push("SUMMARY.md".to_string());
     }
@@ -1332,8 +1509,8 @@ fn counted(count: usize, word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Layout, Listing, NodeFiles, Pages, Placing, files, free_name, kept_files, kept_placing,
-        kept_summary, slug,
+        Layout, Listing, NodeFiles, Pages, Placing, Registers, files, free_name, kept_files,
+        kept_placing, kept_summary, slug,
     };
     use reef_api::{StoredNode, StoredPage};
     use reef_model::NodeSpec;
@@ -1615,7 +1792,8 @@ mod tests {
     #[test]
     fn links_lead_from_each_files_directory() {
         let pages = [page("design/app.md", "# App\n")];
-        let known = Pages::new(&pages);
+        let none = Registers { listed: Vec::new() };
+        let known = Pages::new(&pages, &none);
         let lead = |file: &str, link: &str| known.from_node(file, "plan/src", link);
         // a page, as written from the root, else from the file's directory
         assert_eq!(lead("overview.md", "design/app.md#rows"), None);
@@ -1718,6 +1896,8 @@ mod tests {
             removed: ["m/gone.md"].into(),
             new_nodes: vec![("m/m3.md", "M3")],
             new_pages: vec![("design/store.md", "The store".to_string())],
+            registers: &Registers { listed: Vec::new() },
+            new_registers: HashSet::new(),
         };
         assert_eq!(
             kept_summary(old, &titles, &listing),
@@ -1733,6 +1913,72 @@ mod tests {
         assert_eq!(
             kept_summary("# Summary\n\n- [M2](m/m2.md)", &titles, &listing),
             "# Summary\n\n- [M2](m/m2.md)\n\n# Pages\n\n- [The store](design/store.md)\n"
+        );
+    }
+
+    /// A plan's registers are written at `registers/<kind>.md` and listed last, under a part of
+    /// their own, a page at one's path listed there in its place; a kept summary lists a new
+    /// one after the last it lists, or under a part of their own after every other (C148)
+    #[test]
+    fn registers_are_written_and_listed_last() {
+        // a feature, an issue and a generic root, and a page that replaces the issues' register
+        let nodes = [
+            stored("id: R\ntitle: R\n", "# R\n", 0),
+            stored("id: C2\ngroup: R\nkind: feature\n", "", 1),
+            stored("id: C3\ngroup: R\nkind: issue\n", "", 2),
+        ];
+        let pages = [
+            page("design.md", "# Design\n"),
+            page("registers/issue.md", "# Fixed\n"),
+        ];
+        let written = files(&nodes, &pages, "book/src").unwrap();
+        let paths: Vec<&str> = written.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "src/001-r.md",
+                "src/design.md",
+                "src/registers/issue.md",
+                "src/registers/feature.md",
+                "src/SUMMARY.md"
+            ]
+        );
+        // the features' as their fence, the issues' as the page
+        assert_eq!(
+            written[3].1,
+            "# Features\n\n```reef\nregister = \"feature\"\n```\n"
+        );
+        assert_eq!(written[2].1, "# Fixed\n");
+        // listed last, in the kinds' order, the page with them and not with the pages
+        assert_eq!(
+            written[4].1,
+            "# Summary\n\n- [R](001-r.md)\n\n# Pages\n\n- [Design](design.md)\n\n# Registers\n\n- [Features](registers/feature.md)\n- [Fixed](registers/issue.md)\n"
+        );
+        // a kept summary lists a new register after the last one it lists
+        let registers = Registers::new(&nodes, &pages);
+        let titles = HashMap::new();
+        let listing = Listing {
+            nodes: HashMap::new(),
+            pages: HashSet::new(),
+            removed: HashSet::new(),
+            new_nodes: Vec::new(),
+            new_pages: Vec::new(),
+            registers: &registers,
+            new_registers: ["registers/feature.md"].into(),
+        };
+        let old = "# Summary\n\n# Kinds\n\n  - [Fixed](registers/issue.md)\n\n# Design\n";
+        assert_eq!(
+            kept_summary(old, &titles, &listing),
+            "# Summary\n\n# Kinds\n\n  - [Fixed](registers/issue.md)\n  - [Features](registers/feature.md)\n\n# Design\n"
+        );
+        // and one that lists none under a part of their own, after a new part of pages
+        let listing = Listing {
+            new_pages: vec![("design.md", "Design".to_string())],
+            ..listing
+        };
+        assert_eq!(
+            kept_summary("# Summary\n\n- [R](001-r.md)", &titles, &listing),
+            "# Summary\n\n- [R](001-r.md)\n\n# Pages\n\n- [Design](design.md)\n\n# Registers\n\n- [Features](registers/feature.md)\n"
         );
     }
 

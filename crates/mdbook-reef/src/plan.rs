@@ -1,10 +1,12 @@
 //! Finding a book's nodes, checking them, and rendering them for the viewer.
 
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
-use reef_model::{Layout, ViewSpec};
+use reef_model::{Layout, Node, NodeKind, ViewSpec};
 use reef_render::paths;
 use reef_render::markdown::ATTACHED;
+use reef_render::registers::{self, FenceSpec, read_fence};
 use reef_render::{ROOT, is_reef, md_options};
+use std::collections::HashSet;
 use std::ops::Range;
 
 // the book's node files and the plan they make are read by reef-render, which `reef import`
@@ -17,8 +19,18 @@ pub struct Fence {
     pub range: Range<usize>,
     /// The line the fence opens on
     pub line: usize,
-    /// The view the fence draws, or why it can't be read
-    pub spec: Result<ViewSpec, String>,
+    /// What the fence draws, a view or a register, or why it can't be read
+    pub spec: Result<FenceSpec, String>,
+}
+
+impl Fence {
+    /// The view the fence draws, or `None` for a register or a fence that can't be read
+    pub fn view(&self) -> Option<&ViewSpec> {
+        match &self.spec {
+            Ok(FenceSpec::View(spec)) => Some(spec),
+            _ => None,
+        }
+    }
 }
 
 /// Every ```` ```reef ```` fence in a chapter's markdown.
@@ -40,7 +52,7 @@ pub fn find_fences(md: &str) -> Vec<Fence> {
             Event::End(TagEnd::CodeBlock) => {
                 if let Some((range, body)) = cur.take() {
                     let line = md[..range.start].matches('\n').count() + 1;
-                    let spec = toml::from_str::<ViewSpec>(&body).map_err(|e| e.message().to_string());
+                    let spec = read_fence(&body);
                     out.push(Fence { range, line, spec });
                 }
             }
@@ -101,7 +113,7 @@ pub fn check_fences_together(fences: &[Fence], from: &str, is_chapter: impl Fn(&
     let mut out = Vec::new();
     let mut first_page: Option<usize> = None;
     for f in fences {
-        let Ok(spec) = &f.spec else { continue };
+        let Some(spec) = f.view() else { continue };
         if spec.layout == Layout::Page {
             match first_page {
                 Some(l) => out.push((f.line, format!("a page has one layout = \"page\" view, and line {l} has it already"))),
@@ -117,6 +129,32 @@ pub fn check_fences_together(fences: &[Fence], from: &str, is_chapter: impl Fn(&
         }
     }
     out
+}
+
+/// The HTML a register fence becomes in a book's page: the register drawn from the book's plan,
+/// each name leading to the page of the chapter its node is written in, and its whys' and
+/// whats' links leading from the page (C148)
+///
+/// # Arguments
+///
+/// * `plan` - The book's plan
+/// * `kind` - The kind the fence lists
+/// * `page` - The page's chapter, from the book's `src`
+/// * `chapters` - The book's chapter files, which have pages of their own
+pub fn register_html(plan: &Plan, kind: &NodeKind, page: &str, chapters: &HashSet<String>) -> String {
+    // the page's way back to the book's root, which its links lead from
+    let prefix = paths::prefix_for(page);
+    // a name leads to its node's chapter, and a node in none is named with no link
+    let anchor = |node: &Node| {
+        let file = node.origin.file().filter(|file| chapters.contains(*file))?;
+        let href = format!("{prefix}{}", paths::html_of(file));
+        Some(format!("<a href=\"{}\">", paths::escape(&href)))
+    };
+    // the links in its whys and whats lead from the page, its attachments to the book's folder
+    let attachments = format!("{prefix}{}/", reef_render::book::ATTACHMENTS_DIR);
+    registers::html(&plan.graph, kind, &anchor)
+        .replace(ROOT, &prefix)
+        .replace(ATTACHED, &attachments)
 }
 
 /// The data a page with fences carries, once.
@@ -308,7 +346,7 @@ mod tests {
     fn page_fences() {
         let md = "```reef\nlayout = \"page\"\n```\n\n```reef\nlayout = \"page\"\npage = \"../p.md#x\"\n```\n";
         let f = find_fences(md);
-        let html = fence_html(f[1].spec.as_ref().unwrap());
+        let html = fence_html(f[1].view().unwrap());
         assert!(html.contains("class=\"reef reef-page\""), "{html}");
         assert!(!html.contains("style="), "{html}");
         assert!(html.contains("../p.html#x"), "{html}");
@@ -325,9 +363,60 @@ mod tests {
         let f = find_fences(md);
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].line, 3);
-        let spec = f[0].spec.as_ref().unwrap();
+        let spec = f[0].view().unwrap();
         assert_eq!(spec.root.as_deref(), Some("g"));
         assert!(find_fences("```reef\nnope = 1\n```\n")[0].spec.is_err());
+        // a register is a fence too, with no view, and one with a view's key can't be read
+        let f = find_fences("```reef\nregister = \"issue\"\n```\n");
+        assert_eq!(f[0].spec, Ok(FenceSpec::Register(NodeKind::parse("issue").unwrap())));
+        assert!(f[0].view().is_none());
+        assert!(find_fences("```reef\nregister = \"issue\"\nroot = \"g\"\n```\n")[0].spec.is_err());
+    }
+
+    /// A register fence in a book's page draws the book's nodes of its kind, each name leading
+    /// to its node's chapter from the page, with its what or its why (C148)
+    #[test]
+    fn a_register_fence_draws_in_a_static_book() {
+        let dir = std::env::temp_dir().join(format!("reef-register-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // a feature done, a feature open in a chapter of its own, and an issue
+        std::fs::write(
+            dir.join("a.md"),
+            "---\nid: C3\ntitle: Fast reads\nkind: feature\nstatus: done\ndescription: { why: Slow reads., what: Reads are fast. }\n---\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("b.md"),
+            "---\nid: C5\ntitle: Paced writes\nkind: feature\ndescription: { why: Writes burst., what: Paced. }\n---\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("c.md"),
+            "---\nid: I2\ntitle: A crash\nkind: issue\ndescription: { why: It crashes., what: It doesn't. }\n---\n",
+        )
+        .unwrap();
+        let plan = Plan::load(&dir, &Config::default());
+        assert!(plan.diags.is_empty(), "{}", plan.errors());
+        // the fence export writes for the features, drawn on its page under `registers/`
+        let feature = NodeKind::parse("feature").unwrap();
+        let fences = find_fences(&registers::page(&feature));
+        let Ok(FenceSpec::Register(kind)) = &fences[0].spec else {
+            panic!("a register fence: {:?}", fences[0].spec);
+        };
+        let chapters: HashSet<String> = ["a.md".to_string()].into();
+        let html = register_html(&plan, kind, "registers/feature.md", &chapters);
+        // the done one by its what, linked back up to its chapter's page
+        assert!(html.contains(r#"<a href="../a.html">Fast reads</a>"#), "{html}");
+        assert!(html.contains("Reads are fast."), "{html}");
+        // the open one by its why, named with no link since its file is no chapter
+        assert!(html.contains(r#"<td class="reef-register-name">Paced writes</td>"#), "{html}");
+        assert!(html.contains("Writes burst."), "{html}");
+        // under the two heads, with no blank line to end mdbook's HTML block, and no issue
+        assert!(html.contains(">Delivered <") && html.contains(">Planned <"), "{html}");
+        assert!(!html.contains("\n\n"), "{html}");
+        assert!(!html.contains("A crash"), "{html}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

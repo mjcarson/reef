@@ -5506,6 +5506,145 @@ def c147_kind_chips_mute_the_rest(page):
           and seen["app criteria"] == [shown, hidden, shown] and seen["book criteria"] == [shown, hidden, shown],
           {"app": seen["app criteria"], "book": seen["book criteria"]})
 
+
+# C148's plan: a group of three features, one done, one blocked and one waiting on it, and an issue
+REGISTERED = """id: RG
+title: "RG The registered work"
+collapsed: false
+description:
+  why: "Work is not listed by kind."
+  what: "Work is listed by kind."
+nodes:
+  - { id: C3, kind: feature, title: "Fast reads", status: done, description: { why: "Reads are slow.", what: "Reads are fast." } }
+  - { id: C8, kind: feature, title: "Quiet logs", needs: [C5], description: { why: "Logs are loud.", what: "Logs are quiet." } }
+  - { id: C5, kind: feature, title: "Paced writes", status: blocked, description: { why: "Writes burst.", what: "Writes are paced." } }
+  - { id: C6, kind: issue, title: "A crash on start", description: { why: "It crashes on start.", what: "It starts." } }
+"""
+# whether C148's plan has been made, by the run's first check that needs it
+REGISTERED_MADE = []
+
+
+def registered_plan():
+    """C148's plan, `registers`, made once."""
+    if REGISTERED_MADE:
+        return
+    reef("plan", "new", "registers")
+    put("registers", REGISTERED)
+    REGISTERED_MADE.append("registers")
+
+
+def register_lists(page, root):
+    """A register's headings and the names each of its lists holds, in order, inside the given root, or None."""
+    return page.evaluate("""(root) => {
+        const register = document.querySelector(root + ' .reef-register');
+        if (!register) return null;
+        const heads = [...register.querySelectorAll('h2')];
+        return {
+            heads: heads.map((h) => h.textContent.trim()),
+            lists: heads.map((h) => {
+                const next = h.nextElementSibling;
+                if (!next || next.tagName !== 'TABLE') return [];
+                return [...next.querySelectorAll('tbody tr .reef-register-name')].map((td) => td.textContent.trim());
+            }),
+            numbers: [...register.querySelectorAll('tbody .reef-register-num')].map((td) => td.textContent.trim()),
+            texts: [...register.querySelectorAll('tbody .reef-register-text')].map((td) => td.textContent.trim()),
+            badges: [...register.querySelectorAll('tbody .reef-badge')].map((b) => b.textContent.trim()),
+            links: [...register.querySelectorAll('tbody .reef-register-name a')]
+                .map((a) => a.getAttribute('data-goto') || a.getAttribute('href')),
+        };
+    }""", root)
+
+
+def c148_the_docs_end_with_the_registers(page):
+    """C148: a plan's docs end with a Registers part, a chapter for each kind its nodes have, and a register's chapter
+    lists the kind's nodes done then open, in number order, each with its what or its why, in the light theme and the
+    dark; a node set done moves to the done list with no reload, and a name opens its node."""
+    registered_plan()
+    page.goto(URL + "/plans/check/registers/docs/registers/feature.md")
+    wait_heading(page, "Features")
+    try:
+        page.wait_for_selector(".reef-app-book-main .reef-register", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    bar = page.inner_text(".reef-app-book-bar")
+    opened = docs_state(page)
+    first = register_lists(page, ".reef-app-book-main")
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(".reef-app-book-main").screenshot(path=str(SHOTS / f"reef-app-registers-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    check("C148 a plan's docs end with its registers, and a register lists its kind's nodes done then open, in number "
+          "order, with their whats and whys",
+          "Registers" in bar and opened["listed"][-2:] == ["Features", "Issues"]
+          and first is not None and first["heads"] == ["Delivered 1", "Planned 2"]
+          and first["lists"] == [["Fast reads"], ["Paced writes", "Quiet logs"]]
+          and first["numbers"] == ["3", "5", "8"]
+          and first["texts"] == ["Reads are fast.", "Writes burst.", "Logs are loud."]
+          and first["badges"] == ["done", "blocked", "to do"] and first["links"] == ["C3", "C5", "C8"],
+          {"bar": bar, "listed": opened["listed"], "register": first})
+    # a node set done from the terminal moves to the done list, the page as it was
+    page.evaluate("() => { window.__kept = 'same page'; }")
+    reef("status", "C5", "done", "--plan", "registers")
+    try:
+        page.wait_for_function("() => [...document.querySelectorAll('.reef-app-book-main .reef-register h2')]"
+                               ".map((h) => h.textContent.trim())[0] === 'Delivered 2'", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    moved = register_lists(page, ".reef-app-book-main")
+    kept = page.evaluate("() => window.__kept")
+    page.locator(".reef-app-book-main").screenshot(path=str(SHOTS / "reef-app-registers-moved.png"))
+    check("C148 a node set done moves to its register's done list without a reload",
+          moved is not None and moved["lists"] == [["Fast reads", "Paced writes"], ["Quiet logs"]]
+          and moved["texts"][:2] == ["Reads are fast.", "Writes are paced."] and kept == "same page",
+          {"register": moved, "no reload": kept})
+    # a name opens its node, on the plan's page with the node shown
+    page.click(".reef-app-book-main .reef-register a[data-goto='C8']")
+    try:
+        page.wait_for_function("() => document.querySelector('.reef-side .reef-id')?.textContent.trim() === 'C8'",
+                               timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    shown = page.evaluate("() => document.querySelector('.reef-side .reef-id')?.textContent.trim() ?? null")
+    check("C148 a register's name opens its node", shown == "C8", {"sidebar": shown, "url": page.url})
+
+
+def c148_an_exported_book_draws_the_registers(page):
+    """C148: `reef export` writes a plan's registers as pages its summary lists last, and mdbook-reef draws each in the
+    built book, every name leading to its node's chapter, in mdbook's light theme and its coal."""
+    registered_plan()
+    repo = WORK / "repo"
+    book = repo / "registers-book"
+    if book.exists():
+        shutil.rmtree(book)
+    reef("export", "registers-book", "--plan", "registers")
+    # the repo's own mdbook-reef, as the book's preprocessor and its viewer
+    mdbook_reef = REEF / "target/release/mdbook-reef"
+    run(mdbook_reef, "install", str(book), "--no-skill")
+    toml = book / "book.toml"
+    toml.write_text(toml.read_text().replace("[preprocessor.reef]\n", f'[preprocessor.reef]\ncommand = "{mdbook_reef}"\n', 1))
+    run("mdbook", "build", str(book))
+    summary = (book / "src/SUMMARY.md").read_text()
+    seen = {}
+    for theme in ["light", "coal"]:
+        page.goto(f"file://{book / 'book/registers/feature.html'}")
+        page.evaluate(f"() => localStorage.setItem('mdbook-theme', '{theme}')")
+        page.reload()
+        page.wait_for_selector("main .reef-register", timeout=10000)
+        seen[theme] = register_lists(page, "main")
+        page.locator("main").screenshot(path=str(SHOTS / f"reef-book-registers-{theme}.png"))
+    quietly(lambda: page.evaluate("() => localStorage.removeItem('mdbook-theme')"))
+    # its sidebar lists the part and its chapters
+    chapters = page.inner_text("#mdbook-sidebar, .sidebar, nav")
+    listed = summary.rstrip().endswith("# Registers\n\n- [Features](registers/feature.md)\n- [Issues](registers/issue.md)")
+    drawn = seen["light"]
+    check("C148 `reef export` writes the registers as pages its summary lists last, and the built book draws them, "
+          "each name leading to its node's chapter",
+          listed and "Registers" in chapters and drawn is not None and drawn == seen["coal"]
+          and drawn["lists"] == [["Fast reads", "Paced writes"], ["Quiet logs"]]
+          and all(link.endswith("001-rg.html") for link in drawn["links"]) and len(drawn["links"]) == 3,
+          {"summary": summary[-120:], "register": drawn})
+
 def c87_http_lands_on_https(page):
     """C87: a server that names no certificate serves reef's own, made under its `certs`, over HTTPS and HTTP/2, and
     a page asked for over http:// lands there, its path kept."""
@@ -6629,6 +6768,8 @@ def main():
                 c139_hide_done_and_state_badges,
                 c146_a_kinds_badge,
                 c147_kind_chips_mute_the_rest,
+                c148_the_docs_end_with_the_registers,
+                c148_an_exported_book_draws_the_registers,
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,

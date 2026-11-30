@@ -2611,6 +2611,93 @@ async fn export_then_import_gives_equal_specs() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A plan's registers are exported as pages its summary lists last, each a fence that
+/// mdbook-reef reads and draws from the book's plan, which import leaves out; exported over the
+/// book they are kept as written, and a kind gone takes its register with it (C148)
+#[tokio::test]
+async fn export_writes_the_registers_its_summary_lists() -> anyhow::Result<()> {
+    let cx = Cx::new("export-registers").await?;
+    let repo = cx.ax.repo.clone();
+    // a generic root, a feature done, a feature open and an issue
+    let kinded = |id: &str, kind: &str| {
+        work(id, &[]).replace(
+            &format!("title: {id} Some work\n"),
+            &format!("kind: {kind}\ntitle: Work {id}\n"),
+        )
+    };
+    cx.put("r.yml", &work("R", &[])).await?;
+    cx.put(
+        "c2.yml",
+        &format!("{}status: done\n", kinded("C2", "feature")),
+    )
+    .await?;
+    cx.put("c4.yml", &kinded("C4", "feature")).await?;
+    cx.put("c7.yml", &kinded("C7", "issue")).await?;
+    // exported, each register is its fence under its title, listed last in the kinds' order
+    cx.reef(&repo, &["export", "out"]).await?;
+    let src = repo.join("out/src");
+    let features = std::fs::read_to_string(src.join("registers/feature.md"))?;
+    assert_eq!(
+        features,
+        "# Features\n\n```reef\nregister = \"feature\"\n```\n"
+    );
+    assert!(src.join("registers/issue.md").is_file());
+    let summary = std::fs::read_to_string(src.join("SUMMARY.md"))?;
+    assert!(
+        summary.ends_with(
+            "\n# Registers\n\n- [Features](registers/feature.md)\n- [Issues](registers/issue.md)\n"
+        ),
+        "{summary}"
+    );
+    // the book's plan has no problems, and its fence draws the features from it
+    let opened = reef::import::open_book(&repo.join("out"))?;
+    let plan = Plan::load(&opened.src, &opened.config);
+    assert!(plan.diags.is_empty(), "{}", plan.errors());
+    let fence = features
+        .split("```reef\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .unwrap_or_default();
+    let Ok(reef_render::registers::FenceSpec::Register(kind)) =
+        reef_render::registers::read_fence(fence)
+    else {
+        panic!("a register fence: {fence}");
+    };
+    let drawn = reef_render::registers::html(&plan.graph, &kind, &|_| None);
+    assert!(
+        drawn.contains(">Work C2<") && drawn.contains(">Work C4<"),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("Work C7"), "{drawn}");
+    // imported, it is the same plan, its registers no pages of it
+    cx.reef(&repo, &["import", "out", "--plan", "again"])
+        .await?;
+    let again = PlanName::new("reef", "again")?;
+    same_plans(&cx, &cx.ax.plan, &again, true).await?;
+    assert!(cx.ax.service.pages(&again).await?.pages.is_empty());
+    // exported over the book, it is written as it is
+    let central = ["--plan", "central"];
+    let replace = ["export", "out", "--replace"];
+    let out = cx.reef(&repo, &[&replace[..], &central].concat()).await?;
+    assert!(out.contains(": 0 files written, "), "{out}");
+    // the issue made a feature, the issues' register goes, and its line with it
+    let got = cx
+        .reef(&repo, &["node", "get", "C7", "--plan", "central"])
+        .await?;
+    let file = cx.yaml("c7.yml", &got.replace("kind: issue", "kind: feature"))?;
+    cx.reef(&repo, &["node", "put", &file, "--plan", "central"])
+        .await?;
+    let out = cx.reef(&repo, &[&replace[..], &central].concat()).await?;
+    assert!(out.contains("removed src/registers/issue.md"), "{out}");
+    assert!(!src.join("registers/issue.md").exists());
+    let summary = std::fs::read_to_string(src.join("SUMMARY.md"))?;
+    assert!(
+        summary.ends_with("\n# Registers\n\n- [Features](registers/feature.md)\n"),
+        "{summary}"
+    );
+    Ok(())
+}
+
 /// An export refuses a directory that holds anything, and one outside the project's repo,
 /// leaving no directory it made behind
 #[tokio::test]

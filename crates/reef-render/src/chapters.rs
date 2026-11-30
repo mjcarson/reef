@@ -709,7 +709,7 @@ fn section<S: DocSource>(
 ///
 /// * `source` - Where the docs are read from
 /// * `path` - The doc's path
-fn chapter_of<S: DocSource>(source: &S, path: &str) -> Chapter {
+pub(crate) fn chapter_of<S: DocSource>(source: &S, path: &str) -> Chapter {
     // read the doc, leaving it empty if it can't be read so it is titled by its name alone
     let text = source.read(path).unwrap_or_default();
     // build the chapter titled by the doc's first heading

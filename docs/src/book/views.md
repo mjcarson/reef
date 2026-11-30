@@ -34,6 +34,9 @@ layout = "page"
 
 A page holds at most one `layout = "page"` view, and it takes no `height`.
 
+A fence naming a kind, `register = "feature"`, lists the plan's nodes of that kind instead of
+drawing them ([Registers](registers.md)).
+
 Opening and closing groups is remembered for each page in the browser.
 
 | In the diagram | |

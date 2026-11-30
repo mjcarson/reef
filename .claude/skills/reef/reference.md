@@ -168,6 +168,22 @@ layout = "page"         # fill the page; at most one per page, no height
 ```
 ````
 
+## A register
+
+A fence naming a kind lists the plan's nodes of that kind, its done ones then its open ones,
+each by its number, its name, its status and its what (done) or its why (open): a feature's
+under Delivered and Planned, an issue's under Resolved and Open. It takes no view's key.
+
+````markdown
+```reef
+register = "feature"    # any kind: feature, issue, optimization, spike, question, …
+```
+````
+
+A plan's book ends with a Registers part, a chapter for each kind its nodes have at
+`registers/<kind>.md`, which a plan page at that path replaces. `reef export` writes them,
+listed last in its summary.
+
 ## Tools
 
 Claude Code names reef's MCP tools `mcp__reef__<name>`. Each but next_task takes a `plan` where

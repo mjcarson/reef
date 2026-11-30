@@ -1211,6 +1211,164 @@ pub async fn plan_pages_are_docs_over_the_repo<B: Backend>(sx: Sx<B>) -> anyhow:
     Ok(())
 }
 
+/// A node of a kind, as a put writes it
+///
+/// # Arguments
+///
+/// * `node` - The node
+/// * `kind` - Its kind's key
+fn kinded(mut node: NodeWrite, kind: &str) -> NodeWrite {
+    node.spec.kind = reef_model::NodeKind::parse(kind);
+    node
+}
+
+/// The titles and paths of a book's items in order, a part as `# Title`
+///
+/// # Arguments
+///
+/// * `book` - The book
+fn outline(book: &reef_model::Book) -> Vec<String> {
+    book.items
+        .iter()
+        .map(|item| match item {
+            reef_model::BookItem::Chapter(chapter) => {
+                format!(
+                    "{} {}",
+                    chapter.title,
+                    chapter.path.as_deref().unwrap_or("-")
+                )
+            }
+            reef_model::BookItem::Part { title } => format!("# {title}"),
+            reef_model::BookItem::Separator => "---".to_string(),
+        })
+        .collect()
+}
+
+/// A chapter's runs of HTML, joined
+///
+/// # Arguments
+///
+/// * `text` - The chapter's text
+fn html_of(text: &reef_model::ChapterText) -> String {
+    text.runs
+        .iter()
+        .map(|run| match run {
+            reef_model::Run::Html { html } => html.clone(),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// A plan's book ends with its registers, one chapter for each kind its nodes have, each drawn
+/// from the plan as it stands; a page at a register's path replaces it, listed with the
+/// registers once, and a summary the plan names may list one itself (C148)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn a_plans_book_ends_with_its_registers<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    // a generic root, a feature done and one open, and an issue
+    let mut shipped = kinded(work("C2", 1), "feature");
+    shipped.spec.status = Some(Status::Done);
+    let nodes = vec![
+        work("R", 0),
+        shipped,
+        kinded(work("C4", 2), "feature"),
+        kinded(work("C7", 3), "issue"),
+    ];
+    let answer = sx
+        .service
+        .put(&sx.plan, new(nodes), &reef_api::NOBODY)
+        .await?;
+    assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
+    // the book is the root, then a part of the registers, the features' before the issues'
+    let book = sx.service.read(&sx.plan).await?;
+    let expected = [
+        "R Some work -",
+        "# Registers",
+        "Features registers/feature.md",
+        "Issues registers/issue.md",
+    ];
+    assert_eq!(outline(&book), expected);
+    // each served as a page of the plan's docs
+    let docs = paths::docs(&sx.plan);
+    let features = &book.chapters()[1];
+    assert_eq!(features.page, Some(format!("{docs}registers/feature.html")));
+    let page = sx
+        .service
+        .doc_page(&sx.plan, "registers/feature.html")
+        .await?;
+    assert!(page.is_some_and(|page| page.contains("<h1 id=\"features\">Features</h1>")));
+    // its chapter draws the features from the plan, the done one by its what, the open by its why
+    let text = sx.service.chapter(&sx.plan, "registers/feature.md").await?;
+    let text = text.expect("a register's chapter with no doc at its path");
+    assert_eq!(text.title, "Features");
+    let html = html_of(&text);
+    let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("{s} in {html}"));
+    let planned = at(r#"<h2 id="planned">"#);
+    assert!(at(r#"data-goto="C2""#) < planned, "{html}");
+    assert!(at(r#"data-goto="C4""#) > planned, "{html}");
+    assert!(html.contains("With C2, it is there."), "{html}");
+    assert!(html.contains("Without C4, something is missing."), "{html}");
+    assert!(!html.contains("C7"), "{html}");
+    // the open one set done moves to the done list when the chapter is read again
+    let mut done = kinded(work("C4", 2), "feature");
+    done.spec.status = Some(Status::Done);
+    let puts = vec![NodePut::new(done, Some(1))];
+    let answer = sx.service.put(&sx.plan, puts, &reef_api::NOBODY).await?;
+    assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
+    let text = sx.service.chapter(&sx.plan, "registers/feature.md").await?;
+    let html = html_of(&text.expect("the chapter again"));
+    let planned = html.find(r#"<h2 id="planned">"#).expect("an open heading");
+    assert!(html.find(r#"data-goto="C4""#) < Some(planned), "{html}");
+    // a page at the features' path replaces their chapter, and is listed with the registers
+    put_page(&sx, "registers/feature.md", "# Shipped\n\nBy hand.\n", None).await?;
+    let book = sx.service.read(&sx.plan).await?;
+    let expected = [
+        "R Some work -",
+        "# Registers",
+        "Shipped registers/feature.md",
+        "Issues registers/issue.md",
+    ];
+    assert_eq!(outline(&book), expected);
+    let text = sx.service.chapter(&sx.plan, "registers/feature.md").await?;
+    let text = text.expect("the page's chapter");
+    assert_eq!(text.title, "Shipped");
+    assert!(html_of(&text).contains("By hand."), "{text:?}");
+    // a summary may list a register itself, which the part then leaves out, and check passes
+    put_page(
+        &sx,
+        "book/SUMMARY.md",
+        "# Summary\n\n- [Issues](../registers/issue.md)\n",
+        None,
+    )
+    .await?;
+    let asker = Asker {
+        local: true,
+        ..Asker::default()
+    };
+    let named = sx
+        .service
+        .set_plan_docs(&sx.plan, Some("book/SUMMARY.md".to_string()), &asker)
+        .await?;
+    assert!(
+        matches!(named, reef_api::DocsNamed::Applied { .. }),
+        "{named:?}"
+    );
+    let book = sx.service.read(&sx.plan).await?;
+    let titles: Vec<String> = outline(&book);
+    assert_eq!(
+        titles,
+        [
+            "Issues registers/issue.md",
+            "# Registers",
+            "Shipped registers/feature.md"
+        ]
+    );
+    assert_eq!(sx.service.check(&sx.plan).await?, Vec::<Diagnostic>::new());
+    Ok(())
+}
+
 /// A page edit is refused only if it adds a problem, a stale one as stale, and an applied one
 /// is a change while a refused one is none
 ///

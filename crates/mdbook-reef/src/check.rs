@@ -3,6 +3,7 @@
 use crate::plan::{self, Config, Plan};
 use anyhow::{Context, Result};
 use mdbook_preprocessor::config::Config as BookConfig;
+use reef_render::registers::FenceSpec;
 use std::path::Path;
 
 /// Load a book's config and its `src` directory.
@@ -31,11 +32,13 @@ pub fn check(dir: &Path, quiet: bool) -> Result<usize> {
         for f in found {
             fences += 1;
             match &f.spec {
-                Ok(spec) => {
+                Ok(FenceSpec::View(spec)) => {
                     for e in spec.check(&plan.graph) {
                         problems.push(format!("{rel}:{}: {e}", f.line + body_line));
                     }
                 }
+                // a register's kind was checked as it was read
+                Ok(FenceSpec::Register(_)) => {}
                 Err(e) => problems.push(format!("{rel}:{}: {e}", f.line + body_line)),
             }
         }

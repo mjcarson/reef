@@ -3,8 +3,9 @@
 
 use crate::highlight;
 use crate::paths::{self, Target};
+use crate::registers::{self, FenceSpec};
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
-use reef_model::{Run, ViewSpec};
+use reef_model::{Graph, Node, Run};
 use std::collections::HashSet;
 
 /// Where links in rendered node bodies start. Each page replaces it with its way back to the
@@ -466,7 +467,7 @@ impl<'s> Links<'s> {
 ///
 /// * `id` - The node's id
 /// * `title` - The link's title, if it was written with one
-fn node_anchor(id: &str, title: &str) -> String {
+pub(crate) fn node_anchor(id: &str, title: &str) -> String {
     // the title the link was written with, as the HTML writer gives a link's
     let title = match title.is_empty() {
         true => String::new(),
@@ -573,6 +574,21 @@ pub fn page_title(md: &str, source: &str) -> String {
 /// assert!(matches!(&runs[2], Run::Html { html } if html == "<p>After.</p>\n"));
 /// ```
 pub fn render_runs(md: &str, source: &str) -> Vec<Run> {
+    // a doc read without its plan, whose registers can't be drawn
+    render_runs_in(md, source, None)
+}
+
+/// Render a doc as the app's docs view draws it, as [`render_runs`] does, with each register
+/// fence drawn from its plan as a run of HTML, its names opening their nodes (C148)
+///
+/// A register fence in a doc read without its plan is a run saying why it can't be drawn.
+///
+/// # Arguments
+///
+/// * `md` - The doc's markdown, without its frontmatter
+/// * `source` - The doc's path, which its links are written relative to
+/// * `plan` - The plan its registers are drawn from, its nodes' whys and whats rendered
+pub fn render_runs_in(md: &str, source: &str, plan: Option<&Graph>) -> Vec<Run> {
     // the ids mdbook gives the headings, in the order they come
     let spans = heading_spans(md);
     let mut ids = spans.iter().map(|h| CowStr::from(h.id.clone()));
@@ -604,13 +620,10 @@ pub fn render_runs(md: &str, source: &str) -> Vec<Run> {
                 }
                 continue;
             }
-            // its view is its own run, or why it can't be read
+            // its view is its own run, its register drawn as HTML, or why it can't be read
             Event::End(TagEnd::CodeBlock) if fence.is_some() => {
                 let body = fence.take().unwrap_or_default();
-                runs.push(match toml::from_str::<ViewSpec>(&body) {
-                    Ok(spec) => Run::View { spec },
-                    Err(error) => Run::Unread { error: error.message().to_string() },
-                });
+                runs.push(fence_run(&body, plan));
                 continue;
             }
             _ if fence.is_some() => continue,
@@ -624,6 +637,28 @@ pub fn render_runs(md: &str, source: &str) -> Vec<Run> {
     // the HTML after the last fence
     html_run(&mut runs, &mut events);
     runs
+}
+
+/// A ```` ```reef ```` fence's run: its view, its register drawn from the plan with each name
+/// opening its node, or why it can't be read or drawn
+///
+/// # Arguments
+///
+/// * `body` - The fence's body
+/// * `plan` - The plan its register is drawn from, if the doc was read with it
+fn fence_run(body: &str, plan: Option<&Graph>) -> Run {
+    match (registers::read_fence(body), plan) {
+        // a view is drawn by the docs view itself, over the plan's payload
+        (Ok(FenceSpec::View(spec)), _) => Run::View { spec },
+        // a register is drawn here, each name a link to its node's box
+        (Ok(FenceSpec::Register(kind)), Some(g)) => Run::Html {
+            html: registers::html(g, &kind, &|node: &Node| Some(node_anchor(&node.id, ""))),
+        },
+        (Ok(FenceSpec::Register(_)), None) => Run::Unread {
+            error: "a register is drawn from its plan, which this doc was read without".to_string(),
+        },
+        (Err(error), _) => Run::Unread { error },
+    }
 }
 
 /// Ends a run of HTML: the events since the last run, written as HTML, unless there are none
@@ -846,6 +881,36 @@ mod tests {
         let plain = render_runs("# A\n\nText.\n", "docs/a.md");
         assert_eq!(plain, [Run::Html { html: "<h1 id=\"a\">A</h1>\n<p>Text.</p>\n".to_string() }]);
         assert!(render_page("# A\n\nText.\n", "docs/a.md").contains("<main>\n<h1 id=\"a\">A</h1>\n<p>Text.</p>\n</main>"));
+    }
+
+    /// A register fence read with its plan is a run of HTML listing the kind's nodes, each
+    /// name opening its node's box, and read without it a run saying why it can't be drawn
+    /// (C148)
+    #[test]
+    fn runs_draw_a_register_from_the_plan() {
+        // a plan of one feature, done, with its what rendered
+        let node = reef_model::Node {
+            id: "C9".into(),
+            title: "C9 Nine".into(),
+            kind: reef_model::NodeKind::parse("feature").unwrap().resolve("C9", "C9 Nine"),
+            status: Some(reef_model::Status::Done),
+            what: "<p>It works.</p>\n".into(),
+            ..reef_model::Node::default()
+        };
+        let (g, problems) = Graph::build(vec![node]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let md = "# Features\n\n```reef\nregister = \"feature\"\n```\n\nAfter.\n";
+        let runs = render_runs_in(md, "registers/feature.md", Some(&g));
+        let [Run::Html { html: head }, Run::Html { html: register }, Run::Html { html: after }] = &runs[..] else {
+            panic!("the heading, the register and what follows, each as HTML: {runs:?}");
+        };
+        assert_eq!(head, "<h1 id=\"features\">Features</h1>\n");
+        assert!(register.contains(r#"<a href="javascript:void 0" data-goto="C9">Nine</a>"#), "{register}");
+        assert!(register.contains("It works."), "{register}");
+        assert_eq!(after, "<p>After.</p>\n");
+        // read without its plan, it says why it isn't drawn
+        let runs = render_runs(md, "registers/feature.md");
+        assert!(matches!(&runs[1], Run::Unread { error } if error.contains("drawn from its plan")), "{runs:?}");
     }
 
     #[test]

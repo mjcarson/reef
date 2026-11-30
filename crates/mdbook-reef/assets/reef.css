@@ -708,3 +708,35 @@ span.reef-kind .reef-kind-num { padding: 1px 8px; background: var(--reef-kind-ti
     border-radius: 4px;
 }
 .reef-evidence .reef-cast { margin: 0; }
+
+/* C148: a plan's register, its nodes of one kind done and open, drawn outside any view, so it
+   sets the colours its badges read as `.reef` sets them */
+div.reef-register {
+    --reef-done: #2e7d32;
+    --reef-done-fg: #ffffff;
+    --reef-progress: #e0a100;
+    --reef-blocked: #d32f2f;
+    --reef-ready: var(--links, #2b79a2);
+    --reef-border: color-mix(in srgb, var(--fg, #333) 40%, var(--bg, #fff));
+    --reef-muted: color-mix(in srgb, var(--fg, #333) 60%, var(--bg, #fff));
+}
+div.reef-register table { width: 100%; }
+div.reef-register th, div.reef-register td { vertical-align: top; text-align: left; }
+div.reef-register .reef-register-num {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+div.reef-register .reef-register-status { white-space: nowrap; }
+div.reef-register .reef-register-text p { margin: 0 0 0.4em; }
+div.reef-register .reef-register-text p:last-child { margin-bottom: 0; }
+.reef-register-count {
+    font-size: 0.55em;
+    font-weight: 600;
+    padding: 1px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--reef-border);
+    color: var(--reef-muted);
+    vertical-align: middle;
+}
+.reef-register-none { color: var(--reef-muted); font-style: italic; }

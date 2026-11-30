@@ -75,9 +75,10 @@ use reef_model::{
 };
 use reef_render::chapters::{plan_book, read_book};
 use reef_render::docs::page_node_problems;
+use reef_render::registers::{self, WithRegisters};
 use reef_render::{
     Cached, DocSource, Layered, MemSource, ROOT, Renderer, Sections, doc_body, page_title,
-    render_page, render_runs,
+    render_page, render_runs_in,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -1033,9 +1034,10 @@ impl<B: Backend> Service<B> {
             .doc_source(plan, reef_render::paths::md_of(&page))
             .await?;
         let docs = paths::docs(plan);
-        // read and render it off the async threads, since its doc may be a file or a blob
+        // read and render it off the async threads, since its doc may be a file or a blob, a
+        // register chapter under them where neither holds a doc at its path (C148)
         let html = tokio::task::spawn_blocking(move || {
-            let source = Layered::new(pages, repo.source()?);
+            let source = WithRegisters::new(Layered::new(pages, repo.source()?));
             anyhow::Ok(page_of(&source, &page).map(|html| html.replace(ROOT, &docs)))
         })
         .await??;
@@ -1048,7 +1050,9 @@ impl<B: Backend> Service<B> {
     ///
     /// The doc is read as [`Service::doc_page`] reads it, the plan's page over the repo's file,
     /// and its runs are what that page's `<main>` holds, each heading under the id mdbook gives
-    /// it and its links leading under [`paths::docs`], with its fences kept as views.
+    /// it and its links leading under [`paths::docs`], with its fences kept as views. A register
+    /// chapter, `registers/<kind>.md`, is read where neither holds a doc at its path, and a
+    /// register fence is drawn from the plan as it stands (C148).
     ///
     /// # Arguments
     ///
@@ -1063,17 +1067,72 @@ impl<B: Backend> Service<B> {
         // the plan's page at the path, over its repo
         let path = reef_render::paths::join("", path);
         let (pages, repo) = self.doc_source(plan, vec![path.clone()]).await?;
-        let docs = paths::docs(plan);
-        // read and render it off the async threads, since its doc may be a file or a blob
+        // read it off the async threads, since its doc may be a file or a blob, a register
+        // chapter under them
+        let at = path.clone();
         let text = tokio::task::spawn_blocking(move || {
-            let source = Layered::new(pages, repo.source()?);
-            anyhow::Ok(source.read(&path).map(|text| {
-                let body = doc_body(&text);
-                chapter_text(page_title(body, &path), render_runs(body, &path), &docs)
-            }))
+            let source = WithRegisters::new(Layered::new(pages, repo.source()?));
+            anyhow::Ok(source.read(&at))
         })
         .await??;
-        Ok(text)
+        let Some(text) = text else {
+            return Ok(None);
+        };
+        // render it with the plan it draws its registers from, if it holds any
+        Ok(Some(self.render_chapter(plan, &text, path).await?))
+    }
+
+    /// Renders a doc as a chapter of a plan's book, titled by its first heading, else its path,
+    /// its registers drawn from the plan as it stands and its links under the plan's docs
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `text` - The doc as written, frontmatter and all
+    /// * `path` - The doc's path from the root of the plan's docs, which its links are written
+    ///   from, or empty for a stored node's body
+    #[instrument(name = "Service::render_chapter", skip_all, err(Debug))]
+    async fn render_chapter(
+        &self,
+        plan: &PlanName,
+        text: &str,
+        path: String,
+    ) -> anyhow::Result<ChapterText> {
+        // a register is drawn from the plan's nodes, which a doc with none never builds (C148)
+        let graph = match registers::holds(doc_body(text)) {
+            true => Some(self.built(plan).await?),
+            false => None,
+        };
+        let (docs, attachments) = (paths::docs(plan), paths::attachments(plan));
+        let text = text.to_string();
+        // render it off the async threads, since its code may be highlighted
+        let chapter = tokio::task::spawn_blocking(move || {
+            let body = doc_body(&text);
+            let runs = render_runs_in(body, &path, graph.as_ref());
+            chapter_text(page_title(body, &path), runs, &docs, &attachments)
+        })
+        .await?;
+        Ok(chapter)
+    }
+
+    /// Builds a plan as its payload is built: its nodes checked as one graph, each briefed from
+    /// its docs, so their whys and whats are rendered
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    #[instrument(name = "Service::built", skip_all, err(Debug))]
+    async fn built(&self, plan: &PlanName) -> anyhow::Result<Graph> {
+        // the plan and its pages as they stand, and the repo under them
+        let (records, pages, docs) = self.snapshot(plan).await?;
+        let sections = self.sections.clone();
+        // build it off the async threads, since its docs are files or git's objects
+        let graph = tokio::task::spawn_blocking(move || {
+            let renderer = Renderer::new(Layered::new(pages, docs.source()?), sections);
+            anyhow::Ok(build(&renderer, records).0)
+        })
+        .await??;
+        Ok(graph)
     }
 
     /// Reads a node's body as a chapter of its plan's book, as the root node of a plan that
@@ -1112,12 +1171,10 @@ impl<B: Backend> Service<B> {
             true => body,
             false => format!("# {title}\n\n{body}"),
         };
-        // a stored node's links are written from the root of its plan's docs
-        Ok(Some(chapter_text(
-            title,
-            render_runs(&md, ""),
-            &paths::docs(plan),
-        )))
+        // a stored node's links are written from the root of its plan's docs, and it is titled
+        // by its node
+        let chapter = self.render_chapter(plan, &md, String::new()).await?;
+        Ok(Some(ChapterText { title, ..chapter }))
     }
 
     /// The plan's pages at some paths, read alone rather than with the rest, and where its other
@@ -1177,12 +1234,18 @@ impl<B: Backend> Service<B> {
             .ok_or_else(|| NotListed(plan.clone()))?;
         // read the plan's nodes and pages as they stand now and the repo its docs come from
         let (records, pages, docs) = self.snapshot(plan).await?;
+        // the kinds its nodes have that have registers, which end its book (C148)
+        let nodes = nodes_from_records(records.clone());
+        let kinds = registers::kinds_of(nodes.iter().map(|node| &node.kind));
         // read the book on a blocking thread since its docs may be files on disk or git objects
         let mut book = tokio::task::spawn_blocking(move || match info.docs {
-            // read the folder or summary the plan names with its pages laid over its repo's files
+            // read the folder or summary the plan names with its pages laid over its repo's files,
+            // and its register chapters under them
             Some(named) => {
-                let source = Layered::new(&pages, docs.source()?);
-                anyhow::Ok(read_book(&source, &named).0)
+                let source = WithRegisters::new(Layered::new(&pages, docs.source()?));
+                let mut book = read_book(&source, &named).0;
+                registers::append_part(&mut book, &kinds, &source);
+                anyhow::Ok(book)
             }
             // otherwise open the book with the plan's root node, then list its pages by path
             None => {
@@ -1197,8 +1260,18 @@ impl<B: Backend> Service<B> {
                         let title = record.spec.title_or_name().unwrap_or(&record.spec.id);
                         (record.spec.id.as_str(), title)
                     });
-                // read the root node's chapter followed by a chapter for each page
-                anyhow::Ok(plan_book(root, &pages))
+                // a page that replaces a register is listed with the registers, not the pages
+                let replaces = |path: &str| kinds.iter().any(|kind| registers::path(kind) == path);
+                let listed = pages
+                    .iter()
+                    .filter(|(path, _)| !replaces(path))
+                    .fold(MemSource::new(), |listed, (path, text)| {
+                        listed.with(path, text)
+                    });
+                // read the root node's chapter, a chapter for each page, then the registers
+                let mut book = plan_book(root, &listed);
+                registers::append_part(&mut book, &kinds, &WithRegisters::new(&pages));
+                anyhow::Ok(book)
             }
         })
         .await??;
@@ -1298,8 +1371,10 @@ fn checked<S: DocSource>(
     // and each page's links to nodes, against the nodes built
     problems.extend(page_node_problems(&graph, pages.iter()));
     // check that every chapter of the book the plan names is there, read over the same docs
+    // with its register chapters under them, which a summary may list (C148)
     if let Some(docs) = docs {
-        problems.extend(read_book(renderer.source(), docs).1);
+        let source = WithRegisters::new(renderer.source());
+        problems.extend(read_book(&source, docs).1);
     }
     (graph, problems)
 }
@@ -1395,20 +1470,25 @@ fn rooted(payload: Payload, docs: &str, attachments: &str) -> anyhow::Result<Pay
     Ok(serde_json::from_str(&json)?)
 }
 
-/// A chapter's text, its HTML's links put under the path its plan's docs are served from
+/// A chapter's text, its HTML's links put under the path its plan's docs are served from, and
+/// its attachments under the path its plan's attachments are, as a register's whys and whats
+/// may name them
 ///
 /// # Arguments
 ///
 /// * `title` - The chapter's title
 /// * `runs` - Its runs, their links starting with `ROOT`
 /// * `docs` - The path its plan's docs are served from, ending in `/`
-fn chapter_text(title: String, runs: Vec<Run>, docs: &str) -> ChapterText {
+/// * `attachments` - The path its plan's attachments are served from, ending in `/`
+fn chapter_text(title: String, runs: Vec<Run>, docs: &str, attachments: &str) -> ChapterText {
     // each run of HTML has its links rooted, as a served page's are
     let runs = runs
         .into_iter()
         .map(|run| match run {
             Run::Html { html } => Run::Html {
-                html: html.replace(ROOT, docs),
+                html: html
+                    .replace(ROOT, docs)
+                    .replace(reef_render::markdown::ATTACHED, attachments),
             },
             run => run,
         })

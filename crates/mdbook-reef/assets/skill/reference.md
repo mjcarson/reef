@@ -163,6 +163,20 @@ layout = "page"         # fill the page; at most one per page, no height
 ```
 ````
 
+## A register
+
+A fence naming a kind lists the plan's nodes of that kind, its done ones then its open ones,
+each by its number, its name, its status and its what (done) or its why (open): a feature's
+under Delivered and Planned, an issue's under Resolved and Open. It takes no view's key.
+
+````markdown
+```reef
+register = "feature"    # any kind: feature, issue, optimization, spike, question, …
+```
+````
+
+`reef export` writes a book's registers at `registers/<kind>.md`, listed last in its summary.
+
 ## Commands
 
 ```sh

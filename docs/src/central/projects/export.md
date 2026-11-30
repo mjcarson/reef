@@ -12,6 +12,12 @@ The directory must be in the project's repo. Commit the book with the work it de
 never edit it by hand, since the next export writes over it. This repo keeps its own plan this
 way, in `plan/`.
 
+The book ends with the plan's registers, a chapter at `registers/<kind>.md` for each kind its
+nodes have, listed under `# Registers` after the pages ([Registers](../../book/registers.md)).
+A kind gone takes its chapter with it, and a plan page at that path is written in its place.
+`reef import` leaves out a register's chapter as export writes it, so the plan gets no page
+for it, and keeps one written over as the page that replaces it.
+
 Each node's screenshots and casts are written under `src/attachments/<ID>/`, where the book's
 check and viewer find them ([Screenshots and casts](../../book/attachments.md)). `--replace`
 writes one whose bytes changed and removes one the plan no longer has. A service older than
