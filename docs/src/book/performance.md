@@ -22,6 +22,8 @@ performance:
       points: [[1, 1.2, 0.5], [64, 31, 2.4], [1024, 480, 19]]
 ```
 
+![X44's Performance section in shoal's book: each metric on both sides, its change, and whether the ranges overlap](../media/shots/book-perf.png)
+
 The sidebar's Performance section starts folded, with the first two changes in its summary. Open,
 it shows:
 

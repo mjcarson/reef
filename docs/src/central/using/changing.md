@@ -16,6 +16,12 @@ reef page log design/checkout.md   # the same for a page
 reef plan log                      # every write to the plan, each node and page it changed
 ```
 
+[A first plan on central reef](../../start/tour.md) plays these on a plan of its own on europa:
+a put refused for a need the plan doesn't have, then fixed, a node taken, its criterion met and
+the node done.
+
+![Nodes put, a bad put refused, a node taken, met and done, on europa](../../media/casts/tour-central.cast)
+
 Every change names you, from your login, and Claude, for you, when Claude makes it through
 reef's tools. A history keeps each edit since the server kept histories, newest first. A log
 prints the newest 200, then the cursor onto the rest, which `--older <cursor>` prints; `--all`

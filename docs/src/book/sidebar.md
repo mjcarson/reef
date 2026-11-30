@@ -1,5 +1,7 @@
 # The sidebar
 
+![X44's sidebar in shoal's book: its status, its group's path, why and what, then its details](../media/shots/book-sidebar.png)
+
 Clicking a box opens a sidebar. Each of its sections folds from its header (▾), and the
 header stays pinned to the sidebar's top while you scroll through the section, so a long one
 can be folded from anywhere in it. The sections, all open to start:
@@ -16,3 +18,9 @@ can be folded from anywhere in it. The sections, all open to start:
   nothing to the page. A book opened from `file://` cannot fetch, and says so.
 - **Design choices.**
 - **The rest:** members, needs, what needs it, and the node's own body.
+
+Above the sections, the head says where the node stands (done, in progress, ready, to do or
+blocked, and optional), its id, its title, and the path of groups it sits in, each a link that
+shows that group. **Open page** goes to the node's own chapter when it has one, and **Show in
+diagram** centres the diagram on it. `Esc` or × closes the sidebar, and its left edge drags to
+widen it.

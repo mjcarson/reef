@@ -2,7 +2,8 @@
 
 This chapter is for everyone who works from a server someone else runs. It covers setting up the
 CLI, signing in, the everyday commands, the app, and Claude Code. To start a plan of your own,
-see [Adding projects and plans](../projects/index.md).
+see [Projects and plans](../projects/index.md). [Joining a central reef](../../start/join.md)
+goes through this chapter's setup in one go, each step recorded against europa.
 
 ## Install the CLI
 

@@ -4,8 +4,13 @@ Central reef keeps plans on a server instead of in a book's markdown. A team sha
 every project's plans live there, every write is checked against the whole plan, and the CLI,
 Claude Code and a browser all read and write the same nodes.
 
+![europa's central reef: two projects, reef and shoal, each plan's progress and who works on what](../media/shots/app-explorer.png)
+
 This part of the book is for the people who run it and the people who use it. The service's
 internals, its JSON API and its store are in [Internals](../internals/central.md).
+
+To start, [Joining a central reef](../start/join.md) sets a user's machine up, and
+[Deploying a central reef](../start/deploy.md) a server, each step recorded.
 
 | Chapter | For | What it covers |
 |---|---|---|

@@ -6,6 +6,11 @@ and reef draws the whole plan as a directed graph you can zoom, pan, collapse an
 It replaces the large mermaid flowcharts that planning docs outgrow. At a few hundred boxes,
 mermaid shrinks the whole diagram to the page width and it cannot be zoomed.
 
+<video src="media/clips/central-app.mp4" controls muted loop playsinline poster="media/shots/app-plan.png"></video>
+
+*Central reef's app on europa: from the front page into reef's own plan, a node's sidebar and
+its criteria, its changes, then the plan's timeline and docs.*
+
 - **Markdown is the source of truth.** A node is a file with YAML frontmatter, or a short entry
   in a group's `nodes:` list when it does not deserve a page of its own.
 - **One graph, many views.** Every fence draws part of the same plan, so a box is written once
@@ -33,12 +38,17 @@ mermaid shrinks the whole diagram to the page width and it cannot be zoomed.
   (through reef's MCP tools) and a web app all read and write the same nodes. A node's keys, the
   checks and the viewer are the same as a book's. [Central reef](central/overview.md) covers it.
 
+![shoal's scans plan, exported from europa and built as a book: the same graph, drawn in a page](media/shots/book-plan.png)
+
 A repo holds one or the other, and the Claude skill that comes with each says how to keep the
 plan in step with the work: `mdbook-reef install` writes the book's, and `reef claude install`
 the server's ([Setting a repo up for Claude Code](central/projects/claude.md)).
+[Installing reef](start/index.md) sets either up, each step recorded.
 
 ## This book
 
+- **[Getting started](start/index.md):** installing reef for a book, joining a central reef or
+  deploying one, and a first plan on a server, each with a recording of every command.
 - **[Plans in a book](book/setup.md):** setting a book up, writing nodes, their why and what,
   acceptance criteria and performance, drawing views, the sidebar, and the commands.
 - **[Central reef](central/overview.md):** what it is, then deploying a server, adding

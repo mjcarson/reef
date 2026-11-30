@@ -31,6 +31,7 @@ toolchain.
 `assets/asciinema-player.min.js` and `assets/asciinema-player.css` are asciinema's player,
 vendored from npm's `asciinema-player` 3.17.0 (`dist/bundle/`, its tarball checked against the
 registry's sha512), under the Apache-2.0 license beside them, `asciinema-player.LICENSE`. Books
-and the app load it to play a node's casts (C133). To move it, take a release some weeks old,
-copy the two files and the license over, and run `mdbook-reef install` in `plan/` and
-`example-book/`.
+and the app load it to play a node's casts (C133), and this book loads it to play its own
+([The docs' screenshots and casts](docs-media.md)). To move it, take a release some weeks old,
+copy the two files and the license over, run `mdbook-reef install` in `plan/` and
+`example-book/`, and copy the three files into `docs/` as well.

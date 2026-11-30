@@ -2,6 +2,21 @@
 
 On a server reefadm deployed, `reefadm status` says all of this at once and exits 1 when reef
 isn't serving, and `reefadm logs` shows the journal ([With reefadm](../deploy/reefadm.md#administering)).
+Here it looks over europa from an admin's machine, through ssh:
+
+![reefadm status on europa: its release, its unit, both ports asking callers to sign in, its data and its certificate](../../media/casts/reefadm-status.cast)
+
+```sh
+reefadm --host europa2 status      # what is deployed, and whether it answers
+reefadm --host europa2 logs -f     # the unit's journal, followed
+reefadm --host europa2 logs -n 50  # its last 50 lines
+```
+
+Each line of `status` is one check: the release and the commit it was built from, the unit and
+how long it has run, each port and whether it asks callers to sign in, the size of the data and
+of the remote projects' clones with the disk left, when reef's own certificate is made again,
+and the unit's locked-memory limit, which shoal's shards need.
+
 By hand:
 
 ```sh

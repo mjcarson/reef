@@ -2,6 +2,11 @@
 
 Open the server's root in a browser and sign in. The sign-in lasts 30 days on that browser.
 
+<video src="../../media/clips/central-app.mp4" controls muted loop playsinline poster="../../media/shots/app-plan.png"></video>
+
+*europa's app, signed in as `demo`: the front page, then reef's own plan, C159's panel and its
+criteria, its changes, and the plan's timeline and docs.*
+
 - **The front page** lists every project, who registered it, how many plans it has and how many
   are active, then its plans: the active ones first, then the rest by their last update. A plan is
   active while a node of it is in progress, a session on it is live, or a test run on it builds
@@ -17,6 +22,8 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
 
   It changes as the work does, with no reload, over one change stream for the whole page. Times
   are relative; hover over one for the exact time.
+
+  ![europa's front page: reef and shoal, each plan's progress, what is in progress and the live sessions](../../media/shots/app-explorer.png)
 - **A plan's page** draws the plan, and follows changes live. Its bar lists the project's plans,
   each with its branch, to move between them, and picks the branch the plan follows from the
   repo's branches: a pick is checked as `reef plan branch` is, and one that would break a link
@@ -25,6 +32,9 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   on one, to show its node: a collapsed group hiding it opens, the graph pans to it, and its
   panel opens. With the docs in the graph's place, only its panel opens. Click a box to open
   its panel:
+
+  ![reef/central's page: the plan's bar, its queue, and C159's panel open beside the graph](../../media/shots/app-sidebar.png)
+
   - its YAML, which you can edit and save, checked as a put is;
   - **Changes**: the node's captured revisions and their diffs. Each Rust file's changes are
     grouped by what they change: a struct, enum or trait with its definition and the methods
@@ -49,12 +59,20 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
     picks an earlier one. A run that ended is kept with its node, so it is still listed after
     the service restarts, its failures named but what they printed no longer kept.
 
+  | Changes, outlined by symbol | Tests, the node's newest run |
+  |---|---|
+  | ![C159's Changes tab: its revision, each file, and each Rust file's structs and functions tagged new or changed](../../media/shots/app-changes.png) | ![C157's Tests tab: a passed run, how many tests and how long, and each binary](../../media/shots/app-tests.png) |
+  | **History**, each edit of the node | **Timeline**, everything that happened to it |
+  | ![C159's History tab: each version, who made it and what it changed](../../media/shots/app-history.png) | ![C159's Timeline tab: its edits, start, captures and test runs in one list](../../media/shots/app-node-timeline.png) |
+
   A criterion whose `test:` names a Rust test, such as `crates/reef/src/task.rs::tests::steps`,
   says under it how that test last ended in a run on the node's checkout: **✓ last run
   passed**, **✗ last run failed** or **– last run ignored**, how many of the tests it names ran
   if more than one, and when. If any of them failed, it reads failed. Click it to open that run
   in **Tests**; hover for each test and its run. A run with `-q` names no test, so it changes
   none.
+
+  ![C159's criteria, each with how its test last ran, and the screenshot that shows the last met](../../media/shots/app-criteria.png)
 
   While a run on a node builds or runs, a thin bar along the foot of its box shows how far its
   tests have got, red once one fails, and says how far and when it should end on hover. It
@@ -118,6 +136,8 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   names. On the docs' own page the browser's back button goes back, and a link naming a node
   opens the plan's page with that node shown. A page edited, or a fetch that moves the plan's
   branch, shows with no reload. **Graph** there goes back to the plan's graph.
+
+  ![reef/central's docs in the graph's place: its chapters on the left, Goals open](../../media/shots/app-docs.png)
 - **A plan's timeline**: **Timeline** in the plan's bar shows every write to the plan in the
   graph's place, newest first, as `reef plan log` prints them. Each says when, with the exact
   time on hover, who made it, and whether it wrote the whole plan at once, as an import does,
@@ -131,6 +151,8 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   plan still has.
   A write from anywhere, the terminal, Claude or another tab, shows at the top with no reload,
   and the browser keeps the plan on its timeline over a reload.
+
+  ![reef/central's timeline: the activity calendar, then each write, newest first](../../media/shots/app-timeline.png)
 - **A plan's activity calendar** sits atop its timeline: a cell a day over the last 53 weeks,
   as GitHub's contribution graph draws them, or with **Hours** a cell an hour of each day over
   the last 28 days, so when in the day work happens shows. Each cell is shaded by how many

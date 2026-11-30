@@ -2,6 +2,14 @@
 
 [Introduction](introduction.md)
 
+# Getting started
+
+- [Installing reef](start/index.md)
+  - [A plan in a book](start/book.md)
+  - [Joining a central reef](start/join.md)
+  - [Deploying a central reef](start/deploy.md)
+  - [A first plan on central reef](start/tour.md)
+
 # Plans in a book
 
 - [Setting up a book](book/setup.md)
@@ -73,6 +81,7 @@
   - [The store](internals/store.md)
   - [The schema](internals/schema.md)
   - [reef's own plan](internals/own-plan.md)
+- [The docs' screenshots and casts](internals/docs-media.md)
 
 # Appendix
 

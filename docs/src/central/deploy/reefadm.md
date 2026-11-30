@@ -14,6 +14,10 @@ reefadm deploy --user              # one person's server, as reef's own plan run
 reefadm --dry-run deploy           # every step it would take, taking none
 ```
 
+![reefadm installed from git, then `reefadm --host reef-demo deploy` on a fresh host, its status, and its first admin](../../media/casts/deploy-central.cast)
+
+[Deploying a central reef](../../start/deploy.md) walks through that recording.
+
 **Install reefadm with `RUSTFLAGS` unset.** A `RUSTFLAGS="-C target-cpu=native"` exported in your
 shell would build reefadm for your own CPU. reefadm copies itself to every host it deploys to,
 and asks each host's CPU what it has, so it must be built to run on any x86-64. `--host`

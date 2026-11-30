@@ -32,6 +32,8 @@ acceptance:
   when it has `points`, else its before and after bars. The target is a dashed line. The chart
   answers the pointer like those in the Performance section.
 
+![F156's criteria in shoal's book: a chip for each kind with how many are met, then each criterion with its test](../media/shots/book-acceptance.png)
+
 The sidebar's Acceptance section lists each criterion with its kind's badge and ✓ met, ✗ not
 met or ○ to do. On the diagram, a box with criteria shows a pill for each kind with how many are
 met (`U 1/2`), filled once all are; a collapsed group counts its members'.

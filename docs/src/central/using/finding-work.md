@@ -1,5 +1,7 @@
 # Finding work
 
+![reef's own plan on europa, read from a checkout of reef: its plans, what is ready, the queue, a node and the check](../../media/casts/finding-work.cast)
+
 ## Find your project
 
 Run `reef` from a checkout of the repo. It finds the project from the URLs your checkout's

@@ -11,6 +11,11 @@ page = "../plan.md"     # a "Full page" button linking to that chapter
 ```
 ````
 
+<video src="../media/clips/book-viewer.mp4" controls muted loop playsinline poster="../media/shots/book-plan.png"></video>
+
+*shoal's scans plan, exported from europa and built as a book: the whole plan fitted, zoomed
+into, a group opened, X44's sidebar and its figures, then its page.*
+
 A fence with `layout = "page"` fills the page instead of the text column. mdbook keeps its
 pages 750px wide, and a large plan needs more than that. Such a view takes everything to the
 right of the book's sidebar and is as tall as the window. The sidebar stays, so readers leave
