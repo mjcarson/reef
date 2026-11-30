@@ -8,8 +8,9 @@ mermaid shrinks the whole diagram to the page width and it cannot be zoomed.
 
 <video src="media/clips/central-app.mp4" controls muted loop playsinline poster="media/shots/app-plan.png"></video>
 
-*Central reef's app on europa: from the front page into reef's own plan, a node's sidebar and
-its criteria, its changes, then the plan's timeline and docs.*
+*Central reef's app on europa, on shoal/demo, a copy of shoal's scans plan: zoomed into, a group
+opened, a node queued from its menu, a node's performance charts and a group's trend, then the
+plan's timeline.*
 
 - **Markdown is the source of truth.** A node is a file with YAML frontmatter, or a short entry
   in a group's `nodes:` list when it does not deserve a page of its own.
@@ -38,7 +39,7 @@ its criteria, its changes, then the plan's timeline and docs.*
   (through reef's MCP tools) and a web app all read and write the same nodes. A node's keys, the
   checks and the viewer are the same as a book's. [Central reef](central/overview.md) covers it.
 
-![shoal's scans plan, exported from europa and built as a book: the same graph, drawn in a page](media/shots/book-plan.png)
+![shoal/demo, a copy of shoal's scans plan, exported from europa and built as a book: the same graph, drawn in a page](media/shots/book-plan.png)
 
 A repo holds one or the other, and the Claude skill that comes with each says how to keep the
 plan in step with the work: `mdbook-reef install` writes the book's, and `reef claude install`

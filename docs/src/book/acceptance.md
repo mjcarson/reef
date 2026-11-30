@@ -32,6 +32,8 @@ acceptance:
   when it has `points`, else its before and after bars. The target is a dashed line. The chart
   answers the pointer like those in the Performance section.
 
+  ![O196's criteria in shoal/demo: two unit tests, then performance criteria, each with its metric's before and after bars and its target](../media/shots/app-criteria.png)
+
 ![F156's criteria in shoal's book: a chip for each kind with how many are met, then each criterion with its test](../media/shots/book-acceptance.png)
 
 The sidebar's Acceptance section lists each criterion with its kind's badge and ✓ met, ✗ not

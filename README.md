@@ -10,11 +10,11 @@ A plan lives in one of two places.
 
 ## On a server: central reef
 
-[![Central reef's app on europa: from the front page into reef's own plan, a node's sidebar and criteria, its changes, the plan's timeline and docs](docs/src/media/clips/central-app.gif)](docs/src/start/join.md)
+[![Central reef's app on europa: a copy of shoal's scans plan zoomed into, a group opened, a node queued from its menu, a node's performance charts and a group's trend, then the plan's timeline](docs/src/media/clips/central-app.gif)](docs/src/start/join.md)
 
 Central reef keeps a team's projects and plans in one service and checks every write against the
 whole plan. The `reef` CLI, Claude Code (through reef's MCP tools) and the web app all read and
-write the same nodes, live. Above is europa, the central reef that holds reef's own plan.
+write the same nodes, live. Above is europa's app on shoal/demo, a copy of shoal's scans plan.
 
 ```sh
 curl --cacert reef-ca.pem -o ~/.local/bin/reef https://your-server:12443/api/v1/client/reef
@@ -33,11 +33,11 @@ reefadm --host your-server deploy
 
 ## In an mdbook
 
-[![shoal's scans plan, exported from europa and built as a book: zoomed into, a group opened, a node's figures, its page](docs/src/media/clips/book-viewer.gif)](docs/src/start/book.md)
+[![shoal's scans plan, exported from europa and built as a book: zoomed into, a group opened, a node's change bars, before and after and sweep, then its page](docs/src/media/clips/book-viewer.gif)](docs/src/start/book.md)
 
 The `mdbook-reef` preprocessor draws a plan inside a book's pages, from node files committed
 with the code, and checks it every time the book builds. Nothing else needs to run. Above is
-shoal's scans plan, 366 nodes exported from europa as a book.
+the same copy of shoal's scans plan, 366 nodes exported from europa as a book.
 
 ```sh
 cargo install --locked mdbook --version 0.5.4

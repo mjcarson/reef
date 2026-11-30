@@ -18,7 +18,7 @@ same in both, and a book's plan imports into central reef and exports back out o
 
 | A plan in a book | Central reef, in europa's app |
 |---|---|
-| ![shoal's scans plan, exported from europa and built as a book](../media/shots/book-plan.png) | ![reef's own plan in central reef's app](../media/shots/app-plan.png) |
+| ![shoal/demo, a copy of shoal's scans plan, exported from europa and built as a book](../media/shots/book-plan.png) | ![The same plan in central reef's app, its queue beside it](../media/shots/app-plan.png) |
 
 ## What you need
 

@@ -22,7 +22,7 @@ performance:
       points: [[1, 1.2, 0.5], [64, 31, 2.4], [1024, 480, 19]]
 ```
 
-![X44's Performance section in shoal's book: each metric on both sides, its change, and whether the ranges overlap](../media/shots/book-perf.png)
+![O168's Performance section in shoal/demo's book: its change bars, better to the right, then each metric before and after with its range](../media/shots/book-perf.png)
 
 The sidebar's Performance section starts folded, with the first two changes in its summary. Open,
 it shows:
@@ -37,6 +37,10 @@ it shows:
   fifty times is drawn on a log scale.
 - **On a group,** each metric that two or more of its members measure (matched by `key`),
   followed across them in plan order. Each point opens its member.
+
+| Sweep lines, O168 | A group's trend, M27's steps |
+|---|---|
+| ![O168's sweeps: a page's peak draw over its partition's bytes, both sides across partition sizes from 4 to 64 MiB](../media/shots/app-sweep.png) | ![m27steps' trend: each metric two of its members measure, followed across I461 and I462 in plan order](../media/shots/app-trend.png) |
 
 The charts answer the pointer the way a dashboard's do:
 

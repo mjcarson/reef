@@ -4,8 +4,9 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
 
 <video src="../../media/clips/central-app.mp4" controls muted loop playsinline poster="../../media/shots/app-plan.png"></video>
 
-*europa's app, signed in as `demo`: the front page, then reef's own plan, C159's panel and its
-criteria, its changes, and the plan's timeline and docs.*
+*europa's app in dark mode, signed in as `demo`, on shoal/demo, a copy of shoal's scans plan
+made for demos: the plan zoomed into, a group opened, O183 queued first from its menu, O168's
+performance charts, M27's steps' trend, then the plan's timeline.*
 
 - **The front page** lists every project, who registered it, how many plans it has and how many
   are active, then its plans: the active ones first, then the rest by their last update. A plan is
@@ -33,7 +34,7 @@ criteria, its changes, and the plan's timeline and docs.*
   panel opens. With the docs in the graph's place, only its panel opens. Click a box to open
   its panel:
 
-  ![reef/central's page: the plan's bar, its queue, and C159's panel open beside the graph](../../media/shots/app-sidebar.png)
+  ![shoal/demo's page: the plan's bar, its queue, and O168's panel open beside the graph at its Performance section](../../media/shots/app-sidebar.png)
 
   - its YAML, which you can edit and save, checked as a put is;
   - **Changes**: the node's captured revisions and their diffs. Each Rust file's changes are
@@ -72,7 +73,13 @@ criteria, its changes, and the plan's timeline and docs.*
   in **Tests**; hover for each test and its run. A run with `-q` names no test, so it changes
   none.
 
-  ![C159's criteria, each with how its test last ran, and the screenshot that shows the last met](../../media/shots/app-criteria.png)
+  The panel's Details tab draws a node's Performance section as a book's sidebar does: its
+  table, change bars, before and after bars and sweeps, and on a group each metric its members
+  share, followed across them ([Performance](../../book/performance.md)).
+
+  | Change bars and before and after, O168 | A group's trend, M27's steps |
+  |---|---|
+  | ![O168's Performance section: its table, its change bars, then each metric before and after](../../media/shots/app-perf.png) | ![m27steps' trend: each metric two of its members measure, followed across them in plan order](../../media/shots/app-trend.png) |
 
   While a run on a node builds or runs, a thin bar along the foot of its box shows how far its
   tests have got, red once one fails, and says how far and when it should end on hover. It
@@ -137,7 +144,7 @@ criteria, its changes, and the plan's timeline and docs.*
   opens the plan's page with that node shown. A page edited, or a fetch that moves the plan's
   branch, shows with no reload. **Graph** there goes back to the plan's graph.
 
-  ![reef/central's docs in the graph's place: its chapters on the left, Goals open](../../media/shots/app-docs.png)
+  ![shoal/demo's docs in the graph's place: its chapters on the left, the scans plan's page open](../../media/shots/app-docs.png)
 - **A plan's timeline**: **Timeline** in the plan's bar shows every write to the plan in the
   graph's place, newest first, as `reef plan log` prints them. Each says when, with the exact
   time on hover, who made it, and whether it wrote the whole plan at once, as an import does,

@@ -1,6 +1,6 @@
 # The sidebar
 
-![X44's sidebar in shoal's book: its status, its group's path, why and what, then its details](../media/shots/book-sidebar.png)
+![O168's sidebar in shoal/demo's book, scrolled to its Performance section: the table, then the change bars and before and after](../media/shots/book-sidebar.png)
 
 Clicking a box opens a sidebar. Each of its sections folds from its header (▾), and the
 header stays pinned to the sidebar's top while you scroll through the section, so a long one

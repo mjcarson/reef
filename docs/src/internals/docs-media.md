@@ -29,11 +29,14 @@ as the poster.
   scene: `RUSTFLAGS`, `CLAUDE*`, `TMUX*` and `REEF_*` are left out, and `[client] update = false`
   keeps a scene's `reef` from replacing itself mid-cast. Cargo borrows the real toolchains and
   registry, installing into the scratch `~/.cargo`.
-- **Writes go to `shoal/tour`,** a plan of its own in shoal's project on europa, following
-  `main`, so shoal's own plan, which follows `ScanSupport`, is never touched. reef's own plan is
-  only read. Plans can't be removed, so once the recordings are made the tour plan is emptied
-  with `reef node rm` and `demo` removed with `reef user rm demo`
-  ([Known limits](../central/limits.md)).
+- **The browser demos show `shoal/demo`,** a copy of shoal's scans plan made for them, so a demo
+  can queue, mark and change nodes as a user would and the real plans never see it. Only what a
+  copy has none of is read from reef's own plan: captured changes, test runs and a long history.
+- **The tutorial's writes go to `shoal/tour`,** a plan of its own the tour's cast makes.
+- **Both follow `main`.** shoal's own plan follows `ScanSupport`, so a checkout of that branch
+  still picks it, and every command against a copy names its plan (`--plan demo`). Plans can't
+  be removed, so once the recordings are made both are emptied with `reef node rm`, their queues
+  cleared, and `demo` removed with `reef user rm demo` ([Known limits](../central/limits.md)).
 - **The deploy scene's host** is a throwaway LXD container, `reef-demo`, reached through an
   `ssh` wrapper in the directory `REEF_DOCS_SSH` names, with a throwaway key. reefadm keeps its
   checkouts and per-CPU builds in the real `~/.local/share/reefadm`, so the deploy builds only
@@ -66,6 +69,26 @@ pane.
 `show.py` prints a cast as plain text, with its length, and names any scratch path or token it
 holds. Read every new cast through it before committing it.
 
+## The demo plan
+
+`shoal/demo` is made from shoal's scans plan by an export and an import, its pages with it,
+from a shallow clone of shoal on `ScanSupport`:
+
+```sh
+reef export reef-book --plan scans               # its nodes and pages, as a book
+mdbook-reef install reef-book --no-skill
+reef plan new demo --branch main
+reef import reef-book --plan demo                # checked first: a doc link main lacks is refused
+reef queue add shoal/demo/O180 --plan demo       # a queue of its own, for the app to show
+```
+
+The import reads each node's doc links against `main`, where three of the scans plan's docs
+aren't yet. Those three links are left out of the copy (I467's, I468's and one of
+m27-exit-again's), and everything else comes over: 366 nodes, 736 pages, their criteria and
+their performance figures. The figures are what the shots and clips show of the charts: O168's
+change bars, before and after bars and sweeps, the trend `m27steps` draws across I461 and I462,
+and the targets under O196's criteria.
+
 ## Screenshots and clips
 
 ```sh
@@ -76,13 +99,15 @@ REEF_DOCS_CREDENTIALS=… ~/.venvs/reef/bin/python clips.py app
 ~/.venvs/reef/bin/python clips.py book http://127.0.0.1:12177/
 ```
 
+- **All are dark.** The app is opened preferring a dark scheme, and a book in mdbook's coal
+  theme with its own sidebar closed.
 - **The app's** are taken signed in as `demo`, its CLI token set as the `reef_sign_in` cookie, on
   `https://europa2:11443` (`REEF_DOCS_URL` names another). A node is reached through the
-  diagram's search, which opens the groups hiding it and its sidebar.
-- **The book's** are of shoal's scans plan exported from europa: `reef export reef-book --plan
-  scans` in a shallow clone of shoal on `ScanSupport`, `mdbook-reef install reef-book
-  --no-skill`, and `mdbook build reef-book` with this checkout's `target/release/mdbook-reef`
-  first on `PATH`, served with `python3 -m http.server`.
+  diagram's search, which opens the groups hiding it and its sidebar. The app's clip makes one
+  write of its own: O183 queued first from its menu, in `shoal/demo`.
+- **The book's** are of `shoal/demo` exported from europa: `reef export demo-book --plan demo`,
+  `mdbook-reef install demo-book --no-skill`, and `mdbook build demo-book` with this checkout's
+  `target/release/mdbook-reef` first on `PATH`, served with `python3 -m http.server`.
 - **Clips** come from Chrome's own screencast, sharper than Playwright's video, with a cursor
   drawn where the mouse is. ffmpeg makes the mp4 at 25 fps and the GIF at 10 fps, 960 pixels
   wide, from a palette of its own frames.

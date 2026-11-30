@@ -1,7 +1,7 @@
-"""Records the docs' browser clips: europa's app, and shoal's plan exported as a book.
+"""Records the docs' browser clips, in dark mode: europa's app on shoal/demo, and shoal/demo exported as a book.
 
     python clips.py app          # europa's app, signed in as demo
-    python clips.py book URL     # the shoal book served at URL
+    python clips.py book URL     # shoal/demo's book served at URL
 
 Frames come from Chrome's own screencast, sharper than Playwright's video, and a drawn cursor shows where
 each click lands. ffmpeg turns them into an H.264 mp4 for the docs and a palette GIF for the README, both
@@ -9,6 +9,7 @@ written to docs/src/media/clips/. The app's clip signs in as shots.py does, by `
 """
 
 import base64
+import re
 import shutil
 import subprocess
 import sys
@@ -170,17 +171,89 @@ def search(page, scope, text):
     """
     box = page.locator(scope + " .reef-search")
     glide(page, box)
+    # what an earlier search left there typed over
+    page.keyboard.press("Control+A")
     page.keyboard.type(text, delay=140)
     page.wait_for_timeout(500)
     page.keyboard.press("Enter")
 
 
+def box_of(scope, page, label):
+    """Finds a box of a diagram by the start of its label.
+
+    Args:
+        scope: The selector of the diagram's `.reef` element
+        page: The page
+        label: The start of the box's label
+
+    Returns:
+        A locator of the box
+    """
+    return page.locator(f"{scope} .reef-node", has=page.locator(".reef-label", has_text=label)).first
+
+
+def zoom_to(page, target, width=170):
+    """Zooms a full-page view into a box with the wheel, a step at a time, until it is at reading size.
+
+    Args:
+        page: The page
+        target: The box, a locator
+        width: The width in pixels it is zoomed to
+    """
+    box = target.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=30)
+    for _ in range(80):
+        box = target.bounding_box()
+        if box["width"] >= width:
+            break
+        page.mouse.wheel(0, -40)
+        page.wait_for_timeout(60)
+    page.wait_for_timeout(1200)
+
+
+def read_down(page, target, top=150):
+    """Scrolls the sidebar with the wheel, as a reader does, until an element in it nears its top.
+
+    Args:
+        page: The page
+        target: The element, a locator inside the sidebar
+        top: How far below the sidebar's top it stops, in pixels
+    """
+    side = page.locator(".reef-side").first.bounding_box()
+    page.mouse.move(side["x"] + side["width"] / 2, side["y"] + side["height"] / 2, steps=20)
+    for _ in range(60):
+        if target.bounding_box()["y"] <= side["y"] + top:
+            break
+        page.mouse.wheel(0, 100)
+        page.wait_for_timeout(70)
+    page.wait_for_timeout(800)
+
+
+def hover_across(page, target, fraction=0.5, steps=40):
+    """Sweeps the cursor across a chart at a height, so its tooltip and crosshair follow.
+
+    Args:
+        page: The page
+        target: The chart, a locator
+        fraction: How far down the chart the sweep runs, from 0 to 1
+        steps: How many moves the sweep takes
+    """
+    box = target.bounding_box()
+    y = box["y"] + box["height"] * fraction
+    page.mouse.move(box["x"] + box["width"] * 0.15, y, steps=20)
+    page.wait_for_timeout(400)
+    page.mouse.move(box["x"] + box["width"] * 0.9, y, steps=steps)
+    page.wait_for_timeout(900)
+
+
 def app(browser):
-    """Records europa's app: the explorer, reef's plan, a node's sidebar, its changes, the timeline and the docs.
+    """Records europa's app on shoal/demo: the plan zoomed into, a node queued from its menu, a node's
+    performance charts, a group's trend, and the write on the plan's timeline.
 
     Args:
         browser: The browser to record in
     """
+    view = shots.PLAN_VIEW
     context = shots.app_context(browser, WIDTH, HEIGHT)
     context.add_init_script(CURSOR)
     page = context.new_page()
@@ -190,31 +263,47 @@ def app(browser):
     cast = Screencast(page, "central-app")
     page.mouse.move(WIDTH / 2, HEIGHT - 80)
     page.wait_for_timeout(1800)
-    # into reef's own plan from the explorer
-    glide(page, page.get_by_role("link", name="central", exact=True))
+    # into the copy of shoal's scans plan from the explorer
+    glide(page, page.locator(".reef-app-plan-head a", has_text=re.compile(r"^demo$")))
     page.wait_for_selector(shots.PLAN_SVG + " .reef-node", timeout=30000)
     page.wait_for_timeout(2500)
-    # a pan across the plan
-    drag(page, (900, 600), (760, 430))
-    page.wait_for_timeout(1200)
-    # to C159 by the search: its group opens and its sidebar shows why and what
-    search(page, shots.PLAN_VIEW, "C159")
-    page.wait_for_timeout(3000)
-    # down the sidebar to its criteria and the screenshot that shows one met
-    side = page.locator(".reef-side").first.bounding_box()
-    page.mouse.move(side["x"] + side["width"] / 2, side["y"] + side["height"] / 2, steps=20)
-    for _ in range(22):
-        page.mouse.wheel(0, 120)
-        page.wait_for_timeout(90)
+    # zoomed into the work found on the way, and the group opened in place
+    found = box_of(view, page, "Found on the way")
+    zoom_to(page, found, 190)
+    glide(page, found.locator(".reef-expand"))
     page.wait_for_timeout(2500)
-    # its changes, outlined by symbol
-    glide(page, page.locator(".reef-side .reef-app-tab", has_text="Changes"))
-    page.wait_for_timeout(3500)
-    # the plan's timeline and its docs
+    # a ready node queued first from its menu: its badge and the queue beside the plan follow
+    search(page, view, "O183")
+    page.wait_for_timeout(1500)
+    glide(page, page.locator(".reef-side .reef-close"))
+    page.wait_for_timeout(800)
+    node = box_of(view, page, "O183 ")
+    box = node.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=25)
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, button="right")
+    page.wait_for_selector(".reef-app-menu", timeout=5000)
+    page.wait_for_timeout(900)
+    glide(page, page.locator(".reef-app-menu [data-act=menu-queue-top]"))
+    page.wait_for_timeout(2500)
+    # a node with figures: its table, change bars, before and after, then its sweeps
+    search(page, view, "O168")
+    page.wait_for_timeout(2000)
+    perf = page.locator(".reef-side details.reef-perf").first
+    read_down(page, perf)
+    charts = page.locator(".reef-side details.reef-perf svg.reef-perf-chart")
+    hover_across(page, charts.nth(0), 0.75)
+    hover_across(page, charts.nth(1), 0.4)
+    read_down(page, page.locator(".reef-side details.reef-perf svg.reef-perf-zoomable").first, 120)
+    hover_across(page, page.locator(".reef-side details.reef-perf svg.reef-perf-zoomable").first, 0.5, 60)
+    # a group's trend: a metric its members share, followed across them in plan order
+    search(page, view, "m27steps")
+    page.wait_for_timeout(1500)
+    trend = page.locator(".reef-side details.reef-perf svg.reef-perf-chart").first
+    read_down(page, trend, 120)
+    hover_across(page, trend, 0.5, 50)
+    # the plan's timeline, the queue's write at its top
     glide(page, page.locator(".reef-app-bar [data-pane=timeline]"))
     page.wait_for_timeout(3500)
-    glide(page, page.locator(".reef-app-bar [data-pane=docs]"))
-    page.wait_for_timeout(3000)
     glide(page, page.locator(".reef-app-bar [data-pane=graph]"))
     page.wait_for_timeout(2000)
     encode(cast.stop(), "central-app")
@@ -222,14 +311,13 @@ def app(browser):
 
 
 def book(browser, root):
-    """Records shoal's plan as a book: the whole plan zoomed into, a group opened, a node's figures, its page.
+    """Records shoal/demo as a book: the whole plan zoomed into, a group opened, a node's figures, its page.
 
     Args:
         browser: The browser to record in
         root: The URL the built book is served at
     """
-    context = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT})
-    context.add_init_script("try { localStorage.setItem('mdbook-sidebar', 'hidden') } catch (e) {}")
+    context = shots.book_context(browser, WIDTH, HEIGHT)
     context.add_init_script(CURSOR)
     page = context.new_page()
     page.goto(root.rstrip("/") + "/future-work/scans/whole-plan.html")
@@ -241,35 +329,29 @@ def book(browser, root):
     cast = Screencast(page, "book-viewer")
     page.wait_for_timeout(1500)
     # zoomed into the middle of the plan, a plain scroll on a full-page view
-    middle = page.locator(".reef .reef-node", has=page.locator(".reef-label", has_text="M24 Scans on one node"))
-    box = middle.first.bounding_box()
-    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=30)
-    # a step at a time until its box is at reading size
-    for _ in range(60):
-        box = middle.first.bounding_box()
-        if box["width"] >= 150:
-            break
-        page.mouse.wheel(0, -40)
-        page.wait_for_timeout(70)
-    page.wait_for_timeout(1500)
+    zoom_to(page, box_of(".reef", page, "M24 Scans on one node"), 150)
     # a pan, then a group opened in place
     drag(page, (700, 560), (700, 380))
     page.wait_for_timeout(1000)
-    group = page.locator(".reef .reef-node", has=page.locator(".reef-label", has_text="After M24, its steps"))
-    glide(page, group.locator(".reef-expand"))
+    glide(page, box_of(".reef", page, "After M24, its steps").locator(".reef-expand"))
     page.wait_for_timeout(2500)
-    # a node's sidebar, its figures and their change
-    search(page, ".reef", "polled-queues")
-    page.wait_for_timeout(2500)
-    side = page.locator(".reef-side").first.bounding_box()
-    page.mouse.move(side["x"] + side["width"] / 2, side["y"] + side["height"] / 2, steps=20)
-    for _ in range(16):
-        page.mouse.wheel(0, 120)
-        page.wait_for_timeout(90)
-    page.wait_for_timeout(2500)
+    # a node's sidebar, down to its Performance section and its charts
+    search(page, ".reef", "O168")
+    page.wait_for_timeout(2000)
+    head = page.locator(".reef-side summary", has_text="Performance").first
+    read_down(page, head, 60)
+    page.wait_for_timeout(1200)
+    charts = page.locator(".reef-side details.reef-perf svg.reef-perf-chart")
+    read_down(page, charts.nth(0), 80)
+    hover_across(page, charts.nth(0), 0.75)
+    hover_across(page, charts.nth(1), 0.4)
+    read_down(page, charts.nth(2), 80)
+    hover_across(page, charts.nth(2), 0.5, 50)
     # back up the sidebar, and to its own page in the book
-    for _ in range(16):
-        page.mouse.wheel(0, -240)
+    side = page.locator(".reef-side").first.bounding_box()
+    page.mouse.move(side["x"] + side["width"] / 2, side["y"] + side["height"] / 2, steps=15)
+    for _ in range(20):
+        page.mouse.wheel(0, -300)
         page.wait_for_timeout(40)
     page.wait_for_timeout(600)
     glide(page, page.locator(".reef-side").get_by_text("Open page", exact=True))
