@@ -3521,6 +3521,78 @@ async fn a_clone_of_a_remote_project_starts_and_captures_its_nodes() -> anyhow::
     Ok(())
 }
 
+/// `reef project hook` makes a remote project a push secret and says where its forge posts:
+/// a delivery signed with what it printed fetches the push, and once `--remove` takes the secret
+/// away, the same delivery is refused, while a local project has no webhook to hook (C78)
+#[tokio::test]
+async fn a_hooked_project_is_fetched_on_a_push() -> anyhow::Result<()> {
+    let cx = Cx::new("hook").await?;
+    // a repo published to a bare remote, registered by its URL
+    let (bare, checkout) = git::published(&cx.ax.dir.join("up"), &[("README.md", "# Up\n")])?;
+    let url = format!("file://{}", bare.display());
+    cx.reef(&cx.ax.dir, &["project", "add", "up", "--url", &url])
+        .await?;
+    // hooked, it prints the webhook's URL as this reef reaches it, and the secret
+    let out = cx
+        .reef(&cx.ax.dir, &["project", "hook", "--project", "up"])
+        .await?;
+    assert!(out.starts_with("`up` has a new push secret:\n"), "{out}");
+    let shown = |label: &str| {
+        out.lines()
+            .find_map(|line| line.trim().strip_prefix(label))
+            .map(|value| value.trim().to_string())
+    };
+    let push = reef_api::paths::push("up");
+    let hook = shown("URL ").expect("the URL is printed");
+    assert!(
+        hook.starts_with("https://") && hook.ends_with(&push),
+        "{out}"
+    );
+    let secret = shown("secret ").expect("the secret is printed");
+    assert!(out.contains("this host's loopback"), "{out}");
+    // a push, and a delivery signed with that secret, fetches it
+    git::write(&checkout, "README.md", "# Up, revised\n")?;
+    git::run(&checkout, &["commit", "-qam", "revised"])?;
+    let tip = git::push(&checkout)?;
+    let body = br#"{"ref":"refs/heads/main"}"#;
+    let signed = || {
+        let signature = common::api_cases::push_signature(&secret, body);
+        Some(("x-hub-signature-256", format!("sha256={signature}")))
+    };
+    let (status, answer) = common::api_cases::deliver(&cx.ax, "up", signed(), body).await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "{answer}");
+    assert_eq!(answer["moved"]["to"], Value::String(tip), "{answer}");
+    // hooked again, it says the old one is replaced
+    let again = cx
+        .reef(&cx.ax.dir, &["project", "hook", "--project", "up"])
+        .await?;
+    assert!(again.contains("replacing the one made before"), "{again}");
+    // removed, nothing it signed is let through, and removing it again finds none
+    let removed = cx
+        .reef(
+            &cx.ax.dir,
+            &["project", "hook", "--remove", "--project", "up"],
+        )
+        .await?;
+    assert_eq!(
+        removed,
+        "`up`'s push secret is removed, so its webhook fetches nothing\n"
+    );
+    let (status, _) = common::api_cases::deliver(&cx.ax, "up", signed(), body).await?;
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    let none = cx
+        .reef(
+            &cx.ax.dir,
+            &["project", "hook", "--remove", "--project", "up"],
+        )
+        .await?;
+    assert_eq!(none, "`up` had no push secret to remove\n");
+    // and a local project is never fetched, so it has no webhook
+    let (_, local) = cx.failing(&cx.ax.repo, &["project", "hook"]).await?;
+    assert!(local.contains("has no push webhook"), "{local}");
+    Ok(())
+}
+
 /// Two nodes started at once in two worktrees are recorded apart: each its own worktree,
 /// branch and start, its own uncommitted work in it, and each worktree on its own node
 #[tokio::test]

@@ -11,6 +11,8 @@
 //! | `DELETE` | [`PROJECT`] |
 //! | `GET ?dir=&remote=` | [`FIND_PROJECT`] |
 //! | `POST` | [`PROJECT_FETCH`] |
+//! | `POST` | [`PROJECT_PUSH`] |
+//! | `PUT`, `DELETE` | [`PUSH_SECRET`] |
 //! | `GET`, `POST` | [`PLANS`] |
 //! | `GET` | [`PLAN_SUMMARIES`] |
 //! | `GET`, `POST` | [`QUEUE`] |
@@ -84,6 +86,14 @@ pub const FIND_PROJECT: &str = "/api/v1/find-project";
 
 /// A remote project's fetch, which `POST` asks for
 pub const PROJECT_FETCH: &str = "/api/v1/projects/{project}/fetch";
+
+/// A remote project's push webhook, which a forge's `POST` asks to fetch it, signed with the
+/// project's push secret rather than by a user's token (C78)
+pub const PROJECT_PUSH: &str = "/api/v1/projects/{project}/push";
+
+/// A remote project's push secret, made anew by `PUT` and removed by `DELETE`, by the user who
+/// registered the project or an admin (C78)
+pub const PUSH_SECRET: &str = "/api/v1/projects/{project}/push-secret";
 
 /// The branches a project's repo has, which its plans can follow, listed by `GET`
 pub const BRANCHES: &str = "/api/v1/projects/{project}/branches";
@@ -422,6 +432,46 @@ pub fn project(project: &str) -> String {
 /// * `project` - The project's name
 pub fn fetch(project: &str) -> String {
     format!("{PROJECTS}/{}/fetch", encode(project))
+}
+
+/// The path of a remote project's push webhook, which a forge posts to
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn push(project: &str) -> String {
+    format!("{PROJECTS}/{}/push", encode(project))
+}
+
+/// Whether a path is a project's push webhook, [`PROJECT_PUSH`] with one segment filled in
+///
+/// # Arguments
+///
+/// * `path` - The request's path
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+///
+/// assert!(paths::is_push(&paths::push("shop")));
+/// assert!(!paths::is_push("/api/v1/projects/shop/plans/push"));
+/// ```
+pub fn is_push(path: &str) -> bool {
+    // one project's segment between the projects and the push
+    path.strip_prefix(PROJECTS)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .and_then(|rest| rest.strip_suffix("/push"))
+        .is_some_and(|project| !project.is_empty() && !project.contains('/'))
+}
+
+/// The path of a remote project's push secret
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn push_secret(project: &str) -> String {
+    format!("{PROJECTS}/{}/push-secret", encode(project))
 }
 
 /// The path of a project's plans
@@ -1159,6 +1209,24 @@ mod tests {
         assert_eq!(
             super::fetch("reef"),
             super::PROJECT_FETCH.replace("{project}", "reef")
+        );
+        // and its push webhook, which the guard knows by its shape, and its push secret
+        let push = super::push("reef");
+        assert_eq!(push, super::PROJECT_PUSH.replace("{project}", "reef"));
+        assert!(super::is_push(&push));
+        assert!(super::is_push(&super::push("a project")));
+        for other in [
+            "/api/v1/projects/push",
+            "/api/v1/projects//push",
+            "/api/v1/projects/a/b/push",
+            "/api/v1/projects/reef/push/",
+            "/api/v1/projects/reef/fetch",
+        ] {
+            assert!(!super::is_push(other), "{other} is a push");
+        }
+        assert_eq!(
+            super::push_secret("reef"),
+            super::PUSH_SECRET.replace("{project}", "reef")
         );
         assert_eq!(
             super::project("reef"),

@@ -52,6 +52,8 @@ libc = "0.2"
 argon2 = "0.6"
 sha2 = "0.11"
 getrandom = "0.4"
+# a push webhook's signature, an HMAC-SHA256 checked in constant time, from the ring rustls uses
+ring = "0.17"
 
 # No debuginfo: a debug build of shoal's engine with it runs to several gigabytes.
 [profile.dev]

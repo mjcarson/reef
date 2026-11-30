@@ -658,6 +658,7 @@ fn kept<B>(fx: &Fx<B>, url: &str, clone: &str) -> KeptRemote {
         commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
         fetched_at: 1,
         branches: Default::default(),
+        push_secret: None,
     }
 }
 

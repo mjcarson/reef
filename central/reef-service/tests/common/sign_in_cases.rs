@@ -6,13 +6,13 @@
 
 use reef_api::user::SIGN_IN_COOKIE;
 use reef_api::{
-    AddedProject, ApiError, Build, Checked, ErrorCode, IssuedToken, Listing, Me, NewProject,
-    NewUser, PasswordChange, PasswordChanged, Project, SignIn, SignedOut, TokenInfo, TokenKind,
-    User, UserAdded, UserRemoved, paths,
+    AddedProject, ApiError, Author, Build, Checked, ErrorCode, IssuedToken, Listing, Me,
+    NewProject, NewUser, PasswordChange, PasswordChanged, Project, PushSecret, SignIn, SignedOut,
+    TokenInfo, TokenKind, User, UserAdded, UserRemoved, Writer, paths,
 };
 use reef_model::{Description, NodeSpec, PlanName};
 use reef_service::service::token_hash;
-use reef_service::{Asker, Backend, Recovered, Served, Unkeepable};
+use reef_service::{Asker, Backend, KeptRemote, Recovered, Served, Unkeepable};
 use reqwest::header::{
     ACCEPT, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE,
     LOCATION, RETRY_AFTER, SET_COOKIE, WWW_AUTHENTICATE,
@@ -1030,6 +1030,102 @@ pub async fn only_an_admin_registers_what_is_on_the_host<B: Backend + 'static>(
         let (status, added): (_, AddedProject) = ada.post(paths::PROJECTS, &new).await?;
         assert_eq!(status, StatusCode::CREATED, "{}: {added:?}", new.name);
     }
+    Ok(())
+}
+
+/// Only the project's registrant or an admin makes or removes its push secret: a user who
+/// didn't register it is refused 403, one signed in as nobody 401, and the user who registered
+/// it, or an admin, makes and removes it (C78)
+///
+/// # Arguments
+///
+/// * `fx` - The fixture to serve
+pub async fn only_its_registrant_or_an_admin_sets_a_push_secret<B: Backend + 'static>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    let ax = fx.api_signing_in().await?;
+    // ada, the first user and an admin, and bob and carol, who aren't
+    first_admin(&ax, "ada").await?;
+    let ada = signed_in(&ax, "ada").await?;
+    let mut users = Vec::new();
+    for name in ["bob", "carol"] {
+        let (status, added): (_, UserAdded) =
+            ada.post(paths::USERS, &new_user(name, false)).await?;
+        let UserAdded::Added(user) = added else {
+            anyhow::bail!("adding `{name}`: {status}");
+        };
+        users.push(user);
+    }
+    let bob = signed_in(&ax, "bob").await?;
+    let carol = signed_in(&ax, "carol").await?;
+    // a remote project bob registered, kept as a registration from a host he may name keeps it
+    let kept = KeptRemote {
+        url: "https://forge.example/bob/shop.git".to_string(),
+        branch: "main".to_string(),
+        clone: ax.dir.join("clones").join("shop.1.git"),
+        commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
+        fetched_at: 1,
+        branches: Default::default(),
+        push_secret: None,
+    };
+    let author = Author::signed(Some(&users[0]), Writer::User);
+    let added = ax
+        .service
+        .store()
+        .add_remote_project("shop", kept, &author)
+        .await?;
+    assert!(matches!(added, AddedProject::Added(_)), "{added:?}");
+    let secret = paths::push_secret("shop");
+    // carol, who didn't register it, may neither make its secret nor remove it
+    for method in [Method::PUT, Method::DELETE] {
+        let (status, error): (_, ApiError) =
+            carol.send::<(), _>(method.clone(), &secret, None).await?;
+        assert_eq!(
+            (status, error.code),
+            (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
+            "{method}: {}",
+            error.message
+        );
+        assert!(
+            error
+                .message
+                .contains("only the user who registered `shop`"),
+            "{}",
+            error.message
+        );
+        // and nor may a caller signed in as nobody
+        let (status, _): (_, ApiError) = ax
+            .client
+            .unsigned()
+            .send::<(), _>(method, &secret, None)
+            .await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    // bob makes it, ada makes it again over his, and bob removes hers
+    let (status, made): (_, PushSecret) = bob.send::<(), _>(Method::PUT, &secret, None).await?;
+    assert_eq!(status, StatusCode::OK, "{made:?}");
+    assert!(
+        matches!(
+            made,
+            PushSecret::Made {
+                replaced: false,
+                ..
+            }
+        ),
+        "{made:?}"
+    );
+    let (status, made): (_, PushSecret) = ada.send::<(), _>(Method::PUT, &secret, None).await?;
+    assert_eq!(status, StatusCode::OK, "{made:?}");
+    assert!(
+        matches!(made, PushSecret::Made { replaced: true, .. }),
+        "{made:?}"
+    );
+    let (status, removed): (_, PushSecret) =
+        bob.send::<(), _>(Method::DELETE, &secret, None).await?;
+    assert_eq!(
+        (status, removed),
+        (StatusCode::OK, PushSecret::Removed { was_set: true })
+    );
     Ok(())
 }
 

@@ -8,6 +8,11 @@
 - **`[remotes] fetch_every`** sets how often every remote project is fetched: `30s`, `5m`, `1h`,
   or `0s` for only when asked. Each fetch is shallow and of one branch, and git gives up after
   5 minutes.
+- **A forge's push webhook** fetches its project within seconds of each push, once the user who
+  registered the project, or an admin, gives it a secret with `reef project hook`
+  ([A push webhook](../projects/register.md#a-push-webhook)). The forge posts to the
+  `[api.tls]` listener, so it must reach that address and trust its certificate. With every
+  forge posting, `fetch_every` can be an hour or more, left on to catch a delivery that failed.
 - **A clone goes with its project.** Clones sit in `[remotes] clones`, named by project and the
   moment each was made, and removing a project deletes its clone
   ([Removing a project](../projects/register.md#removing-a-project)). Nothing else in that

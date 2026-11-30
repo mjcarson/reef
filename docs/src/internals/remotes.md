@@ -29,6 +29,17 @@ URL](../central/projects/register.md#by-its-git-url).
   the first round runs as the server starts. Each branch that moved is a `project-fetched` naming
   the plans that follow it, so only those plans' followers hear of it, and only their pages in the
   app reload.
+- **A push is a fetch too** (C78). `reef project hook` (`PUT …/push-secret`) makes a project a
+  push secret, 32 random bytes as hex, kept in the remote's row beside its tips, as JSON, so old
+  rows read back with none. It is written under the project's fetch lock, and a fetch carries it
+  over, since it writes the record it read. Its forge posts each push to `POST …/push`, the one
+  write route the guard lets through with no token. The service judges the delivery by its
+  `X-Hub-Signature-256` (or Gitea's, Forgejo's or Gogs's bare hex), an HMAC-SHA256 of the raw
+  body that ring checks in constant time, or by GitLab's `X-Gitlab-Token`, compared by its
+  SHA-256. A project that isn't there, is local or keeps no secret gets the same 401 as a bad
+  signature. A signed delivery fetches the project as `reef project fetch` does, in a task of
+  its own, so a forge that hangs up after its 10 s doesn't cut the fetch off. The body is held
+  to axum's 2 MiB.
 - **A link is checked against what was fetched.** A node linking a doc that isn't pushed and
   fetched yet is refused, so push, then `reef project fetch`, before linking a new doc.
 - **A clone of the repo finds the project.** Every `reef` sends the URLs its checkout's remotes

@@ -112,8 +112,8 @@ pub use preference::{Preference, Preferences, Scope, SetPreference, WorkMode};
 pub use project::{
     AddedPlan, AddedProject, BranchFetched, Branched, DocsNamed, Fetched, LiveRun, LiveSession,
     NewPlan, NewProject, NewRemote, NodeCounts, PlanBranch, PlanDocs, PlanInfo, PlanState,
-    PlanSummary, Project, ProjectRemoved, Registered, Remote, RemovedProject, Tip, Updated,
-    Working,
+    PlanSummary, Project, ProjectRemoved, PushSecret, Registered, Remote, RemovedProject, Tip,
+    Updated, Working,
 };
 pub use queue::{Listed, Place, Placed, QueueEdit, QueueListing, Queued, Ranked};
 pub use revision::{

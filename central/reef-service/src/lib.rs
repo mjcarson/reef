@@ -17,7 +17,8 @@
 //! judged by its `origin`. Projects name the repos their plans describe, and `repo`
 //! locates the one a working directory, or a linked worktree, is in. A project registered by its
 //! git URL is a remote one: `remote` checks the URL and keeps a clone of it, and `tree` reads its
-//! docs at the commit last fetched. The `reef` it hands its users is the stamped one its release
+//! docs at the commit last fetched, fetched again when its forge's
+//! push webhook sends a delivery its `push` secret signs. The `reef` it hands its users is the stamped one its release
 //! holds (`served`). Before a pool starts,
 //! `checks` refuses a config shoal would fail on obscurely, naming the fix. Without `embedded`
 //! this is shoal's client half alone and builds on stable.
@@ -35,6 +36,7 @@ pub mod memory;
 pub mod origin;
 #[cfg(feature = "embedded")]
 pub mod pool;
+pub mod push;
 pub mod rank;
 pub mod remote;
 pub mod repo;
@@ -52,7 +54,9 @@ pub use conf::{
 };
 pub use memory::MemoryBackend;
 pub use served::{NoClient, Served};
-pub use service::{Asker, NoUser, NotAllowed, NotSignedIn, Recovered, Service, TooManyTries};
+pub use service::{
+    Asker, NoUser, NotAllowed, NotSignedIn, Recovered, Service, TooManyTries, Unsigned,
+};
 pub use store::{
     AddCapture, AddedProject, BadCursor, CaptureRead, CaptureShas, Captured, Checked, FILE_ROW_MAX,
     FileDiff, FileSummary, Followed, KeptRemote, Listing, NoAttachment, NoNode, NodePut,

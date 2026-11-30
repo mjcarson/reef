@@ -11,10 +11,10 @@ use reef_api::{
     Commented, EditLoop, ErrorCode, Fetched, FileDiff, FollowedThread, HistoryPage, Listing, Loop,
     LoopEdit, LoopEdited, LoopState, MarkThread, Marked, NewPlan, NewProject, NewReply, NewThread,
     NodePut, NodeWrite, PageEdit, PageEdited, PageListing, PageWrite, Pane, Place, PlanInfo,
-    PlanWrite, Project, PutNode, Puts, QueueEdit, QueueListing, Queued, Refusal, ResolveThread,
-    Resolved, Resolves, ResolvingCommit, Revision, Rewrite, Side, StalePut, StartWork, Started,
-    StoredNode, StoredPage, Target, Thread, ThreadState, TrailerOutcome, TrailerRead, WorkRecord,
-    paths,
+    PlanWrite, Project, PushSecret, PutNode, Puts, QueueEdit, QueueListing, Queued, Refusal,
+    ResolveThread, Resolved, Resolves, ResolvingCommit, Revision, Rewrite, Side, StalePut,
+    StartWork, Started, StoredNode, StoredPage, Target, Thread, ThreadState, TrailerOutcome,
+    TrailerRead, WorkRecord, paths,
 };
 use reef_api::{BranchFetched, Branched, DocsNamed, MoveNodes, Moved, PlanBranch, PlanDocs};
 use reef_api::{MarkReview, Review, ReviewState, Reviewed, Writer};
@@ -2104,6 +2104,246 @@ pub async fn a_pushed_doc_change_appears_after_a_fetch<B: Backend + 'static>(
                 branches: Vec::new()
             }
         )
+    );
+    Ok(())
+}
+
+/// The hex of a body's HMAC-SHA256 under a secret, as a forge signs a push with it
+///
+/// # Arguments
+///
+/// * `secret` - The push secret
+/// * `body` - The delivery's body
+pub fn push_signature(secret: &str, body: &[u8]) -> String {
+    // the tag ring makes, two hex digits a byte
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    let tag = ring::hmac::sign(&key, body);
+    tag.as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Sends a delivery to a project's push webhook as a forge does, with no token, and reads its
+/// status and its answer as JSON
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+/// * `project` - The project the delivery's path names
+/// * `header` - The header it is signed in, and its value, or `None` for an unsigned one
+/// * `body` - Its body
+pub async fn deliver<B: Backend + 'static>(
+    ax: &Ax<B>,
+    project: &str,
+    header: Option<(&str, String)>,
+    body: &[u8],
+) -> anyhow::Result<(StatusCode, serde_json::Value)> {
+    // a forge's post, its body JSON, sending no token and no origin
+    let forge = ax.client.unsigned();
+    let mut request = forge
+        .request(reqwest::Method::POST, &paths::push(project))
+        .header("content-type", "application/json")
+        .header("x-github-event", "push")
+        .body(body.to_vec());
+    if let Some((name, value)) = header {
+        request = request.header(name, value);
+    }
+    let response = forge.raw(request).await?;
+    let status = response.status();
+    let text = response.text().await?;
+    let answer = serde_json::from_str(&text)
+        .map_err(|error| anyhow::anyhow!("{status} from a push isn't JSON ({error}): {text}"))?;
+    Ok((status, answer))
+}
+
+/// The commit a remote project's registered branch was last fetched at, as its listing says
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+/// * `project` - The project's name
+async fn fetched_at<B: Backend + 'static>(ax: &Ax<B>, project: &str) -> anyhow::Result<String> {
+    // the project as listed, and the commit its remote names
+    let (_, projects): (_, Vec<Project>) = ax.client.get(paths::PROJECTS).await?;
+    projects
+        .into_iter()
+        .find(|listed| listed.name == project)
+        .and_then(|listed| listed.remote)
+        .map(|remote| remote.commit)
+        .ok_or_else(|| anyhow::anyhow!("`{project}` is listed with no remote"))
+}
+
+/// A webhook signed with the project's secret fetches it, and one signed otherwise is refused:
+/// a delivery with no signature, a wrong one, one for another body, one for a project that isn't
+/// there or is local, and one after the secret was replaced or removed are each the same 401,
+/// and fetch nothing, while GitHub's signature and GitLab's token each fetch the push (C78)
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+pub async fn a_push_signed_with_the_projects_secret_fetches_it<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    // a repo published to a bare remote, registered by its URL
+    let before = "# Design\n\n## Old\n\nThe old words.\n";
+    let (bare, checkout) = git::published(&ax.dir.join("up"), &[("docs/design.md", before)])?;
+    let url = format!("file://{}", bare.display());
+    let new = NewProject::remote("up", url, None);
+    let (status, added): (_, AddedProject) = ax.client.post(paths::PROJECTS, &new).await?;
+    assert_eq!(status, StatusCode::CREATED, "{added:?}");
+    let pushed = git::run(&checkout, &["rev-parse", "HEAD"])?;
+    // with no secret yet, a delivery is refused as any unsigned one is
+    let body = br#"{"ref":"refs/heads/main"}"#.to_vec();
+    let github = |secret: &str, body: &[u8]| {
+        Some((
+            "x-hub-signature-256",
+            format!("sha256={}", push_signature(secret, body)),
+        ))
+    };
+    let (status, _) = deliver(&ax, "up", github("guess", &body), &body).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // a secret made for it, shown once, beside the path its forge posts to
+    let (status, made): (_, PushSecret) = ax
+        .client
+        .send::<(), _>(reqwest::Method::PUT, &paths::push_secret("up"), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{made:?}");
+    let PushSecret::Made {
+        secret,
+        path,
+        replaced,
+    } = made
+    else {
+        anyhow::bail!("making a push secret: {made:?}");
+    };
+    assert_eq!(
+        (path.as_str(), replaced),
+        (paths::push("up").as_str(), false)
+    );
+    // nor does any listing show it
+    let (_, listed): (_, serde_json::Value) = ax.client.get(paths::PROJECTS).await?;
+    assert!(!listed.to_string().contains(&secret), "{listed}");
+    // a change pushed
+    let after = "# Design\n\n## Old\n\nThe new words.\n";
+    git::write(&checkout, "docs/design.md", after)?;
+    git::run(&checkout, &["commit", "-qam", "revised"])?;
+    let tip = git::push(&checkout)?;
+    // every delivery its secret didn't sign is one 401, whatever the project, and fetches nothing
+    let refused = [
+        ("up", None),
+        ("up", github("another secret", &body)),
+        ("up", github(&secret, b"another body")),
+        (
+            "up",
+            Some(("x-hub-signature-256", push_signature(&secret, &body))),
+        ),
+        ("up", Some(("x-gitlab-token", "another secret".to_string()))),
+        ("nowhere", github(&secret, &body)),
+        (ax.plan.project.as_str(), github(&secret, &body)),
+    ];
+    let mut messages = std::collections::BTreeSet::new();
+    for (project, header) in refused {
+        let shown = format!("{project} {header:?}");
+        let (status, answer) = deliver(&ax, project, header, &body).await?;
+        let error: ApiError = serde_json::from_value(answer)?;
+        assert_eq!(
+            (status, error.code),
+            (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
+            "{shown}: {}",
+            error.message
+        );
+        messages.insert(error.message.replace(project, "<project>"));
+    }
+    assert_eq!(
+        messages.len(),
+        1,
+        "the refusals tell projects apart: {messages:?}"
+    );
+    assert_eq!(fetched_at(&ax, "up").await?, pushed);
+    // GitHub's signature of it fetches the push
+    let (status, answer) = deliver(&ax, "up", github(&secret, &body), &body).await?;
+    let moved = Fetched::Moved {
+        from: pushed,
+        to: tip.clone(),
+        branches: Vec::new(),
+    };
+    assert_eq!(
+        (status, serde_json::from_value(answer)?),
+        (StatusCode::OK, moved)
+    );
+    assert_eq!(fetched_at(&ax, "up").await?, tip);
+    // and so does GitLab's token, for the next push
+    git::write(&checkout, "docs/design.md", before)?;
+    git::run(&checkout, &["commit", "-qam", "reverted"])?;
+    let next = git::push(&checkout)?;
+    let gitlab = Some(("x-gitlab-token", secret.clone()));
+    let (status, answer) = deliver(&ax, "up", gitlab.clone(), b"{}").await?;
+    let moved = Fetched::Moved {
+        from: tip,
+        to: next.clone(),
+        branches: Vec::new(),
+    };
+    assert_eq!(
+        (status, serde_json::from_value(answer)?),
+        (StatusCode::OK, moved)
+    );
+    // a secret made again replaces it, so the old one signs nothing
+    let (status, made): (_, PushSecret) = ax
+        .client
+        .send::<(), _>(reqwest::Method::PUT, &paths::push_secret("up"), None)
+        .await?;
+    let PushSecret::Made {
+        secret: renewed,
+        replaced,
+        ..
+    } = made
+    else {
+        anyhow::bail!("making a push secret again: {made:?}");
+    };
+    assert_eq!((status, replaced), (StatusCode::OK, true));
+    assert_ne!(renewed, secret);
+    let (status, _) = deliver(&ax, "up", gitlab, b"{}").await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, answer) = deliver(&ax, "up", github(&renewed, &body), &body).await?;
+    let unchanged = Fetched::Unchanged {
+        commit: next,
+        branches: Vec::new(),
+    };
+    assert_eq!(
+        (status, serde_json::from_value(answer)?),
+        (StatusCode::OK, unchanged)
+    );
+    // removed, nothing signs a delivery, and removing it again says there was none
+    for was_set in [true, false] {
+        let (status, removed): (_, PushSecret) = ax
+            .client
+            .send::<(), _>(reqwest::Method::DELETE, &paths::push_secret("up"), None)
+            .await?;
+        assert_eq!(
+            (status, removed),
+            (StatusCode::OK, PushSecret::Removed { was_set })
+        );
+    }
+    let (status, _) = deliver(&ax, "up", github(&renewed, &body), &body).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // a local project has no webhook, and a project that isn't there no secret
+    let local = paths::push_secret(&ax.plan.project);
+    let (status, answer): (_, PushSecret) = ax
+        .client
+        .send::<(), _>(reqwest::Method::PUT, &local, None)
+        .await?;
+    assert_eq!(
+        (status, answer),
+        (StatusCode::UNPROCESSABLE_ENTITY, PushSecret::Local)
+    );
+    let (status, error): (_, ApiError) = ax
+        .client
+        .send::<(), _>(reqwest::Method::PUT, &paths::push_secret("nowhere"), None)
+        .await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::NOT_FOUND, ErrorCode::NotRegistered)
     );
     Ok(())
 }

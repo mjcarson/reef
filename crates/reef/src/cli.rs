@@ -109,7 +109,7 @@ use clap::{Args, Parser, Subcommand};
 use reef_api::work::on_worktree;
 use reef_api::{
     AddedProject, Attach, BranchFetched, Branched, DocsNamed, Fetched, Pane, PlanInfo, PlanSummary,
-    Project, ProjectRemoved, SessionState, WorkRecord, Writer,
+    Project, ProjectRemoved, PushSecret, SessionState, WorkRecord, Writer,
 };
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
@@ -694,6 +694,16 @@ pub enum ProjectCommand {
     /// Fetch a remote project's branch, so the service reads its docs at its tip
     Fetch {
         /// The project to fetch instead
+        #[command(flatten)]
+        pick: Pick,
+    },
+    /// Make a remote project a new push secret, which its forge's push webhook signs each
+    /// delivery with, so the service fetches it on every push; it replaces any made before
+    Hook {
+        /// Remove its push secret instead, so its webhook fetches nothing
+        #[arg(long)]
+        remove: bool,
+        /// The project to hook instead
         #[command(flatten)]
         pick: Pick,
     },
@@ -1509,6 +1519,9 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         Command::Project(ProjectCommand::Fetch { pick }) => {
             project_fetch(&client, cwd, &pick, out).await
         }
+        Command::Project(ProjectCommand::Hook { remove, pick }) => {
+            project_hook(&client, cwd, remove, &pick, out).await
+        }
         Command::Project(ProjectCommand::Ls) => project_ls(&client, out).await,
         Command::Project(ProjectCommand::Rm { name, yes }) => {
             project_rm(&client, &name, yes, interactive, out).await
@@ -2152,6 +2165,79 @@ async fn project_add_remote<W: Write>(
             anyhow::bail!("the repo {url} fetches from is already registered as `{project}`")
         }
     }
+}
+
+/// Makes a remote project a new push secret and says where its forge posts pushes, or removes
+/// its secret
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, whose project is hooked unless another is named
+/// * `remove` - Whether to remove its secret rather than make one
+/// * `pick` - The project named instead, if one is
+/// * `out` - Where to say what came of it
+async fn project_hook<W: Write>(
+    client: &Client,
+    cwd: &Path,
+    remove: bool,
+    pick: &Pick,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the project, then its secret made or removed by the service
+    let project = picked(client, cwd, pick).await?;
+    let answer = match remove {
+        true => client.remove_push_secret(&project.name).await?,
+        false => client.make_push_secret(&project.name).await?,
+    };
+    match answer {
+        PushSecret::Made {
+            secret,
+            path,
+            replaced,
+        } => {
+            // what to give the forge, and where this reef reaches the webhook
+            let replacing = match replaced {
+                true => ", replacing the one made before, which signs nothing now",
+                false => "",
+            };
+            writeln!(out, "`{}` has a new push secret{replacing}:", project.name)?;
+            writeln!(out)?;
+            writeln!(out, "  URL     {}", client.url_of(&path))?;
+            writeln!(out, "  secret  {secret}")?;
+            writeln!(out)?;
+            writeln!(
+                out,
+                "Add a webhook for push events to its repo on its forge, posting JSON to that URL \
+                 with this secret: GitHub, Gitea, Forgejo, Gogs and Bitbucket sign each delivery \
+                 with it, and GitLab sends it as its token. It is shown this once: run `reef \
+                 project hook` again for a new one."
+            )?;
+            // a forge on another host can't reach this host's loopback
+            if client.is_loopback() {
+                writeln!(
+                    out,
+                    "That URL is this host's loopback: the forge needs the address the service's \
+                     `[api.tls]` listener serves, at the same path."
+                )?;
+            }
+        }
+        PushSecret::Removed { was_set: true } => writeln!(
+            out,
+            "`{}`'s push secret is removed, so its webhook fetches nothing",
+            project.name
+        )?,
+        PushSecret::Removed { was_set: false } => {
+            writeln!(out, "`{}` had no push secret to remove", project.name)?
+        }
+        PushSecret::Local => anyhow::bail!(
+            "project `{}` reads its docs from {} on the service's host as they stand, so it is \
+             never fetched and has no push webhook",
+            project.name,
+            project.repo.display()
+        ),
+    }
+    Ok(())
 }
 
 /// Fetches a remote project's branch, and says whether it moved

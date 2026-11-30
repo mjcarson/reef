@@ -64,6 +64,7 @@ suite!(
     reviews_answer_with_their_status,
     loop_routes_answer_with_their_status,
     a_pushed_doc_change_appears_after_a_fetch,
+    a_push_signed_with_the_projects_secret_fetches_it,
     remote_registrations_answer_with_their_status,
     a_bad_cursor_is_refused,
     a_plans_activity_is_served,

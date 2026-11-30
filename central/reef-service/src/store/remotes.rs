@@ -14,6 +14,9 @@
 //! - **Each branch a plan follows is kept beside the registered one**, as a map in the same
 //!   record, so a row written before plans followed branches reads back with none.
 //! - **A fetch writes over the version read**, so two writers' fetches can't both land.
+//! - **A push secret is kept in the same record** (C78), as it is, since a delivery's HMAC is
+//!   checked with the secret itself. A fetch writes the record read back, so it keeps it, and
+//!   [`KeptRemote::remote`] never shows it.
 //! - **Every row is checked against its full key on read**, so a hash collision is caught rather
 //!   than read as another project's remote.
 
@@ -45,6 +48,10 @@ pub struct KeptRemote {
     /// Each other branch a plan follows, where it was when it was last fetched
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub branches: BTreeMap<String, Tip>,
+    /// The secret its forge's push webhook signs each delivery with, if one was made (C78),
+    /// which no listing shows
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_secret: Option<String>,
 }
 
 impl KeptRemote {
@@ -237,6 +244,41 @@ impl<B: Backend> Store<B> {
             anyhow::bail!(
                 "project `{}`'s remote was written by another process while it was fetched \
                  ({refusal:?})",
+                read.project
+            );
+        }
+        Ok(StoredRemote {
+            project: read.project.clone(),
+            kept,
+            version: read.version + 1,
+        })
+    }
+
+    /// Keeps a remote's new push secret, or none, over the version its remote was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `read` - The remote as it was read
+    /// * `secret` - Its new push secret, or `None` to keep none
+    #[instrument(name = "Store::set_push_secret", skip_all, err(Debug))]
+    pub async fn set_push_secret(
+        &self,
+        read: &StoredRemote,
+        secret: Option<String>,
+    ) -> anyhow::Result<StoredRemote> {
+        // the same remote with its new secret, a version on
+        let mut kept = read.kept.clone();
+        kept.push_secret = secret;
+        let row = remote_row(&read.project, &kept, read.version + 1)?;
+        // only over the version read, so a fetch elsewhere since isn't written over
+        if let Written::Refused(refusal) = self
+            .backend
+            .write_remote(row, Expect::Version(read.version))
+            .await?
+        {
+            anyhow::bail!(
+                "project `{}`'s remote was written by another process while its push secret was \
+                 set ({refusal:?})",
                 read.project
             );
         }

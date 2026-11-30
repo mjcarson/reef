@@ -161,6 +161,7 @@ impl<B: Backend> Service<B> {
             commit,
             fetched_at: now_ms(),
             branches: BTreeMap::new(),
+            push_secret: None,
         };
         let added = match self
             .store
@@ -338,7 +339,10 @@ impl<B: Backend> Service<B> {
     /// # Arguments
     ///
     /// * `project` - The project, as the store lists it
-    async fn kept_remote(&self, project: &Project) -> anyhow::Result<crate::store::StoredRemote> {
+    pub(super) async fn kept_remote(
+        &self,
+        project: &Project,
+    ) -> anyhow::Result<crate::store::StoredRemote> {
         // the row whose clone the project's row names
         self.store
             .remotes()

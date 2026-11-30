@@ -18,8 +18,10 @@ What central reef can't do yet, and the plan's node for each where there is one.
 - **A request in a failover fails.** When a cluster's node is lost, a request that reaches one
   of its tablets fails until they have elected new leaders, about ten seconds at shoal's
   defaults, and reef doesn't retry it for its caller.
-- **No push webhook.** A pushed doc is seen at the next fetch, or after `reef project fetch`
-  (C78).
+- **A push secret is kept as it is.** A forge's signature is checked with the secret itself, so
+  the store keeps it unhashed beside the remote's other fields, and a backup holds it.
+- **A push past 2 MiB is refused.** A delivery whose body is larger is answered 413 and fetches
+  nothing, so its push is seen at the next fetch on the interval.
 - **A removal finds what names its rows.** Removing a project deletes everything found from its
   name, and the history of a node or page that was added and taken out before C119 is found by
   nothing, so it stays. A project registered later under the same name, with a plan of the same

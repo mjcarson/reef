@@ -12,6 +12,9 @@
 //! | `DELETE /api/v1/projects/{project}` | `remove_project` | [`ProjectRemoved`]: 200, 404 if no project has the name, and 401 or 403 unless an admin asks |
 //! | `GET /api/v1/find-project?dir=&remote=` | `find_project` | the [`Project`], or 404 |
 //! | `POST …/projects/{project}/fetch` | `fetch` | [`Fetched`]: 200, 422 if it is a local project, or 502 if its remote can't be fetched |
+//! | `POST …/projects/{project}/push` | `pushed` | [`Fetched`]: 200 for a delivery its push secret signed, from a forge that sends no token, 401 for any other, whatever the project, or 502 if its remote can't be fetched |
+//! | `PUT …/projects/{project}/push-secret` | `make_push_secret` | [`PushSecret`]: 200, 422 if it is a local project, 404 if no project has the name, 401 or 403 unless the user who registered it or an admin asks |
+//! | `DELETE …/projects/{project}/push-secret` | `remove_push_secret` | [`PushSecret`]: as `PUT` answers |
 //! | `GET …/projects/{project}/plans` | `plans` | every [`PlanInfo`] |
 //! | `POST …/projects/{project}/plans` | `add_plan` | [`AddedPlan`]: 201, or 200 if listed |
 //! | `GET …/projects/{project}/plan-summaries` | `plan_summaries` | every [`PlanSummary`], in its listing's order |
@@ -113,6 +116,10 @@
 //!   serves one router on both. A plain-HTTP request on either is redirected to https, and only
 //!   a proxy on this host that speaks nothing else, as `dx serve`'s, is served plain
 //!   ([`Local::Plain`]).
+//! - **A forge's push signs itself** (C78). A project's push webhook is the one write route that
+//!   takes no token: the guard lets it through, and the service judges each delivery by the
+//!   project's push secret ([`push`](crate::push)). The fetch it asks for runs as a task of its
+//!   own, so a forge that hangs up first doesn't cut it off.
 //! - **Writes from another origin are refused.** The guard judges every write a browser sends
 //!   by where it came from ([`origin`](crate::origin)), so a page of another origin can't write
 //!   through a visitor's browser, signed in or not.
@@ -135,7 +142,7 @@ use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
     ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
     MoveNodes, Moved, OpenRun, PasswordChange, PasswordChanged, PlanDocs, PlanSummary, Preferences,
-    ProjectRemoved, RunReport, SetPreference, TestRun, TokenInfo, UserRemoved,
+    ProjectRemoved, PushSecret, RunReport, SetPreference, TestRun, TokenInfo, UserRemoved,
 };
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Change, Checked,
@@ -159,15 +166,16 @@ use tokio::net::TcpListener;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::{Stream, StreamExt};
-use tracing::instrument;
+use tracing::{Instrument, instrument};
 
 use crate::auth::{self, Caller, Peer};
 use crate::backend::Backend;
 use crate::certs::Own;
 use crate::conf::Conf;
+use crate::push;
 use crate::remote::{BadRemote, FetchFailed};
 use crate::service::{
-    NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries,
+    NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries, Unsigned,
 };
 use crate::store::{
     BadCounts, BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, Pending, Unkeepable,
@@ -233,6 +241,11 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(paths::PROJECT, axum::routing::delete(remove_project::<S>))
         .route(paths::FIND_PROJECT, get(find_project::<S>))
         .route(paths::PROJECT_FETCH, axum::routing::post(fetch::<S>))
+        .route(paths::PROJECT_PUSH, axum::routing::post(pushed::<S>))
+        .route(
+            paths::PUSH_SECRET,
+            axum::routing::put(make_push_secret::<S>).delete(remove_push_secret::<S>),
+        )
         .route(paths::PLANS, get(plans::<S>).post(add_plan::<S>))
         .route(paths::PLAN_SUMMARIES, get(plan_summaries::<S>))
         .route(paths::QUEUE, get(queue::<S>).post(edit_queue::<S>))
@@ -657,7 +670,9 @@ impl From<anyhow::Error> for Failure {
             ErrorCode::BadRequest
         } else if error.downcast_ref::<FetchFailed>().is_some() {
             ErrorCode::FetchFailed
-        } else if error.downcast_ref::<NotSignedIn>().is_some() {
+        } else if error.downcast_ref::<NotSignedIn>().is_some()
+            || error.downcast_ref::<Unsigned>().is_some()
+        {
             ErrorCode::Unauthorized
         } else if error.downcast_ref::<NotAllowed>().is_some() {
             ErrorCode::Forbidden
@@ -1257,6 +1272,102 @@ async fn fetch<S: Serves>(
         Fetched::Local => StatusCode::UNPROCESSABLE_ENTITY,
     };
     Ok((status, Json(fetched)))
+}
+
+/// Fetches a remote project for a delivery to its push webhook that its push secret signed:
+/// 200 whether it moved or not, 401 for any other delivery, whatever the project, or 502 if its
+/// remote can't be fetched
+///
+/// The delivery is judged and the project fetched in a task of its own, so a forge that hangs up
+/// before the fetch is done doesn't cut it off.
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+/// * `headers` - The delivery's headers, which say how it was signed
+/// * `body` - The delivery's body, as it was sent
+#[instrument(name = "api::pushed", skip_all, err(Debug))]
+async fn pushed<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+    headers: HeaderMap,
+    body: Result<Bytes, axum::extract::rejection::BytesRejection>,
+) -> Result<(StatusCode, Json<Fetched>), Failure> {
+    // the body whole, under the route's limit, as its signature was made over it
+    let body = body.map_err(|rejection| {
+        let code = match rejection.status() {
+            StatusCode::PAYLOAD_TOO_LARGE => ErrorCode::TooLarge,
+            _ => ErrorCode::BadRequest,
+        };
+        Failure::new(code, rejection.body_text())
+    })?;
+    // judged and fetched in a task the connection's end can't cancel, in this request's span
+    let signature = push::signature(&headers);
+    let project = segments.project;
+    let fetching = tokio::spawn(
+        async move { serves.service().pushed(&project, signature, &body).await }.in_current_span(),
+    );
+    let fetched = fetching.await.map_err(|error| {
+        Failure::new(ErrorCode::Internal, format!("the fetch stopped: {error}"))
+    })??;
+    Ok((StatusCode::OK, Json(fetched)))
+}
+
+/// Makes a remote project a new push secret, replacing any made before: 200, 422 for a local
+/// project, and 401 or 403 unless the user who registered it, or an admin, asks
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The project's name
+#[instrument(name = "api::make_push_secret", skip_all, err(Debug))]
+async fn make_push_secret<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+) -> Result<(StatusCode, Json<PushSecret>), Failure> {
+    // a new secret, if the caller may make one
+    let made = serves
+        .service()
+        .make_push_secret(&segments.project, caller.asker())
+        .await?;
+    Ok((secret_status(&made), Json(made)))
+}
+
+/// Removes a remote project's push secret, so its webhook refuses every delivery: answered as
+/// [`make_push_secret`] is
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The project's name
+#[instrument(name = "api::remove_push_secret", skip_all, err(Debug))]
+async fn remove_push_secret<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+) -> Result<(StatusCode, Json<PushSecret>), Failure> {
+    // no secret, if the caller may take it away
+    let removed = serves
+        .service()
+        .remove_push_secret(&segments.project, caller.asker())
+        .await?;
+    Ok((secret_status(&removed), Json(removed)))
+}
+
+/// The status a push secret's route answers with: 422 for a local project, 200 otherwise
+///
+/// # Arguments
+///
+/// * `answer` - What came of making or removing it
+fn secret_status(answer: &PushSecret) -> StatusCode {
+    match answer {
+        PushSecret::Made { .. } | PushSecret::Removed { .. } => StatusCode::OK,
+        PushSecret::Local => StatusCode::UNPROCESSABLE_ENTITY,
+    }
 }
 
 /// Lists a project's plans, by name

@@ -18,7 +18,9 @@
 //! - **Always on, loopback too.** Nothing in reef's config turns it off, so every write names
 //!   the user who made it.
 //! - **Everything but signing in is guarded** ([`judge`]): the JSON API's reads and writes,
-//!   the change stream, docs, the app's pages and server functions. A page a browser opens is
+//!   the change stream, docs, the app's pages and server functions. A project's push webhook
+//!   is let through, since a forge sends no token, and the service judges each delivery by the
+//!   project's push secret instead (C78). A page a browser opens is
 //!   sent to the sign-in page, and anything else is answered 401.
 //! - **The sign-in page is plain HTML the service serves,** so reef-serve has one too, and it
 //!   runs no script at all. Signing in sets an HttpOnly, SameSite=Strict cookie, `Secure` when
@@ -202,7 +204,8 @@ pub fn judge(named: Named, method: &Method, path: &str, wants_html: bool) -> Ver
 /// Whether a route answers a caller who isn't signed in: the routes that sign a user in or
 /// out, the one that says who is calling, the users' routes, which judge their callers
 /// themselves, the `reef` the service hands its users, which a new machine fetches before it can
-/// sign in, and the app's static files
+/// sign in, a project's push webhook, whose deliveries the service judges by the project's push
+/// secret, and the app's static files
 ///
 /// # Arguments
 ///
@@ -225,6 +228,8 @@ fn is_open(method: &Method, path: &str) -> bool {
         // the app's stylesheet, asciinema's player it plays casts with, its bundle and its
         // assets
         "/reef.css" | "/asciinema-player.min.js" | "/asciinema-player.css" => reads,
+        // a forge's push, signed by the project's secret rather than a user's token
+        _ if paths::is_push(path) => method == Method::POST,
         _ => reads && (path.starts_with("/assets/") || path.starts_with("/wasm/")),
     }
 }
@@ -810,11 +815,26 @@ mod tests {
             (&get, "/reef.css"),
             (&get, "/assets/app-1a2b.wasm"),
             (&get, "/wasm/reef-app.js"),
+            (&post, "/api/v1/projects/shop/push"),
         ] {
             assert_eq!(
                 judge(Named::Nobody, method, path, false),
                 Verdict::Pass,
                 "{path}"
+            );
+        }
+        // a forge's push is let through by its shape alone, and nothing that only looks like it
+        for (method, path) in [
+            (&get, "/api/v1/projects/shop/push"),
+            (&Method::PUT, "/api/v1/projects/shop/push"),
+            (&post, "/api/v1/projects/shop/plans/a/push"),
+            (&post, "/api/v1/projects/shop/push-secret"),
+            (&post, "/api/v1/projects/shop/fetch"),
+        ] {
+            assert_eq!(
+                judge(Named::Nobody, method, path, false),
+                Verdict::Refuse,
+                "{method} {path}"
             );
         }
         // but not by another method

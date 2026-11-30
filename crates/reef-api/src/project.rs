@@ -575,6 +575,29 @@ impl Fetched {
     }
 }
 
+/// What came of making or removing a remote project's push secret, which its forge's push
+/// webhook signs each delivery with (C78)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PushSecret {
+    /// A new secret was made, and every delivery is checked against it from now on
+    Made {
+        /// The secret, which is shown this once
+        secret: String,
+        /// The path of the project's push webhook, under the service's address
+        path: String,
+        /// Whether it replaced a secret made before, which no delivery signs with any more
+        replaced: bool,
+    },
+    /// The secret was removed, so every delivery is refused
+    Removed {
+        /// Whether the project had one to remove
+        was_set: bool,
+    },
+    /// It is a local project, which is never fetched, so it has no push webhook
+    Local,
+}
+
 /// What came of fetching one branch a plan follows, past the one its project was registered by
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fetched", rename_all = "kebab-case")]
@@ -693,7 +716,7 @@ mod tests {
     use super::{
         AddedProject, BranchFetched, Branched, DocsNamed, Fetched, LiveRun, LiveSession,
         NewProject, NodeCounts, PlanBranch, PlanDocs, PlanInfo, PlanState, PlanSummary, Project,
-        Remote, Tip, Updated, Working,
+        PushSecret, Remote, Tip, Updated, Working,
     };
     use crate::session::SessionState;
     use crate::test_run::RunState;
@@ -936,6 +959,32 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(Fetched::Local).unwrap(),
+            json!("local")
+        );
+    }
+
+    /// Each answer about a push secret is pinned, since the CLI matches on it
+    #[test]
+    fn push_secret_is_externally_tagged_in_kebab_case() {
+        // a secret made says it, its webhook's path and whether one was replaced
+        let made = PushSecret::Made {
+            secret: "s".to_string(),
+            path: "/api/v1/projects/reef/push".to_string(),
+            replaced: true,
+        };
+        let value = serde_json::to_value(&made).unwrap();
+        assert_eq!(
+            value,
+            json!({"made": {"secret": "s", "path": "/api/v1/projects/reef/push", "replaced": true}})
+        );
+        assert_eq!(serde_json::from_value::<PushSecret>(value).unwrap(), made);
+        // one removed says whether there was one, and a local project is a bare tag
+        assert_eq!(
+            serde_json::to_value(PushSecret::Removed { was_set: false }).unwrap(),
+            json!({"removed": {"was_set": false}})
+        );
+        assert_eq!(
+            serde_json::to_value(PushSecret::Local).unwrap(),
             json!("local")
         );
     }

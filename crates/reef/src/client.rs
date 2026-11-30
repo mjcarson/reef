@@ -33,8 +33,8 @@ use reef_api::{
 };
 use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached};
 use reef_api::{
-    Build, DocsNamed, MoveNodes, Moved, OpenRun, PlanDocs, PlanSummary, Preferences, RunReport,
-    SetPreference, TestRun,
+    Build, DocsNamed, MoveNodes, Moved, OpenRun, PlanDocs, PlanSummary, Preferences, PushSecret,
+    RunReport, SetPreference, TestRun,
 };
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
@@ -362,6 +362,42 @@ impl Client {
     pub async fn fetch_project(&self, project: &str) -> anyhow::Result<Fetched> {
         let path = paths::fetch(project);
         self.send(self.http.post(self.url(&path)), &path).await
+    }
+
+    /// Makes a remote project a new push secret, replacing any made before, which its forge's
+    /// push webhook signs each delivery with
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    pub async fn make_push_secret(&self, project: &str) -> anyhow::Result<PushSecret> {
+        let path = paths::push_secret(project);
+        self.send(self.http.put(self.url(&path)), &path).await
+    }
+
+    /// Removes a remote project's push secret, so its push webhook refuses every delivery
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    pub async fn remove_push_secret(&self, project: &str) -> anyhow::Result<PushSecret> {
+        let path = paths::push_secret(project);
+        self.send(self.http.delete(self.url(&path)), &path).await
+    }
+
+    /// The URL a route's path has at the service, as this client reaches it
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The route's path, from `reef_api::paths`
+    pub fn url_of(&self, path: &str) -> String {
+        self.url(path)
+    }
+
+    /// Whether this client reaches the service on this host's loopback, as a forge on another
+    /// host can't
+    pub fn is_loopback(&self) -> bool {
+        is_loopback_root(&self.base)
     }
 
     /// Finds the project a directory belongs to, or `None` if no project is registered for it

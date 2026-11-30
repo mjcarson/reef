@@ -53,7 +53,8 @@
 //! - **Each user keeps preferences** ([`preferences`]), their own and overrides for a project or
 //!   a plan, which only they read and set, such as the mode the nodes they take are worked in.
 //! - **A project registers by its git URL too** ([`remotes`]): the service clones one branch of
-//!   it, and fetches it when asked and on the interval reef's config sets.
+//!   it, and fetches it when asked, on the interval reef's config sets, and on each delivery to
+//!   its push webhook that its push secret signed ([`pushes`]).
 //! - **It hands its users `reef`** ([`served`](crate::served)): the stamped client its release
 //!   holds, found once as it opens, which the JSON API serves to anyone and names on every
 //!   answer.
@@ -104,6 +105,7 @@ mod history;
 mod loops;
 mod moving;
 mod preferences;
+mod pushes;
 mod remotes;
 mod removing;
 mod sessions;
@@ -114,6 +116,7 @@ mod users;
 mod work;
 
 pub use history::Filled;
+pub use pushes::Unsigned;
 pub use sessions::{KEPT_ENTRIES, NoSession, ORDERS_WAIT_MAX};
 pub use test_runs::{KEPT_COMMANDS, KEPT_RUNS, NoTestRun};
 pub use throttle::TooManyTries;

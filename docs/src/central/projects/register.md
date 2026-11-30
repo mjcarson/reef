@@ -26,6 +26,8 @@ reef project show                  # from a checkout: the project it belongs to
 
 ## Fetching
 
+- **On a push:** a project whose forge posts its pushes to reef is fetched within seconds of
+  each one ([A push webhook](#a-push-webhook)).
 - **On an interval:** every remote project is fetched every `[remotes] fetch_every`, five
   minutes unless the config says otherwise, and once as the server starts.
 - **On request:** run `reef project fetch` from a checkout, or `reef project fetch --project
@@ -36,6 +38,42 @@ reef project show                  # from a checkout: the project it belongs to
 - **Each branch is fetched on its own.** `reef project fetch` says where each branch a plan
   follows moved to, and one deleted from the remote keeps where it was last fetched.
 - **The app reloads** a plan's page when the branch it follows moves.
+
+### A push webhook
+
+Give the project a push secret, then add a webhook to its repo on the forge that posts each push
+to reef with that secret:
+
+```sh
+reef project hook --project shop          # a new secret, and the URL its forge posts to
+reef project hook --project shop --remove # no secret: every delivery is refused
+```
+
+```text
+`shop` has a new push secret:
+
+  URL     https://reef.example.com:12443/api/v1/projects/shop/push
+  secret  5f0c…e1a9
+```
+
+- **On the forge,** add a webhook for push events that posts JSON to that URL:
+  - **GitHub, Gitea, Forgejo, Gogs and Bitbucket:** put the secret in the webhook's secret. The
+    forge signs each delivery with it.
+  - **GitLab:** put the secret in the webhook's secret token. GitLab sends it with each delivery.
+- **The URL is at the address the forge reaches.** `reef project hook` prints the URL as this
+  `reef` reaches the service. On the server's own host that is its loopback port, so give the
+  forge the address of the `[api.tls]` listener instead, at the same path.
+- **The forge must trust the service's certificate.** For a forge on the internet, serve a
+  certificate from a public CA on `[api.tls]` ([Certificates](../deploy/certificates.md)).
+- **The secret is shown once.** Each `reef project hook` makes a new one, and the one before it
+  stops working, so update the forge's webhook to match.
+- **Who may set it:** the user who registered the project, or an admin.
+- **Every delivery the secret signed fetches the project.** That includes the forge's test ping
+  and pushes to branches no plan follows, so the forge's delivery log shows each fetch's answer.
+  A delivery the secret didn't sign is refused 401, as is one for a project that isn't there, is
+  local, or has no secret, so the webhook says nothing about which projects there are.
+- **The interval still runs** and catches up with any push a delivery missed, so `fetch_every`
+  can be longer once every project's forge posts its pushes.
 
 ## By a directory on the server
 
