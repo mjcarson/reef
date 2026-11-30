@@ -1,0 +1,5 @@
+# Optimizations
+
+```reef
+register = "optimization"
+```

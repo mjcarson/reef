@@ -1,0 +1,5 @@
+# Docs
+
+```reef
+register = "docs"
+```

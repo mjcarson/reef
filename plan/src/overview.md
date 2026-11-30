@@ -4,7 +4,8 @@ title: Centralized reef
 collapsed: false
 nodes:
 - id: X1
-  title: X1 Shoal in reef's build and processes
+  kind: spike
+  title: Shoal in reef's build and processes
   status: done
   docs:
   - design/architecture.md#shoal-in-the-build
@@ -48,7 +49,8 @@ nodes:
     status: met
     metric: dx-restart-s
 - id: X2
-  title: X2 reef's rows in shoal, priced
+  kind: spike
+  title: reef's rows in shoal, priced
   status: done
   docs:
   - design/store.md#rows-and-versions
@@ -125,7 +127,8 @@ nodes:
     status: met
     metric: plan-load-ms
 - id: X3
-  title: X3 Capturing a node's changes
+  kind: spike
+  title: Capturing a node's changes
   status: done
   docs:
   - design/code-and-comments.md#capturing-a-nodes-changes
@@ -188,7 +191,8 @@ nodes:
     status: met
     metric: node-capture-ms
 - id: X4
-  title: X4 The terminal feed loop, tried
+  kind: spike
+  title: The terminal feed loop, tried
   status: done
   docs:
   - design/feed-loop.md#the-terminal-loop
@@ -243,7 +247,8 @@ nodes:
     metric: context-carried-ktok
     at-most: 45.0
 - id: X6
-  title: X6 reef-view inside Dioxus 0.7
+  kind: spike
+  title: reef-view inside Dioxus 0.7
   status: done
   docs:
   - design/app.md#the-viewer-inside-the-app
@@ -280,7 +285,8 @@ nodes:
   - integration: '`dx build` and `cargo xtask wasm` agree on one wasm-bindgen version, or the finding says which pin moves'
     status: met
 - id: C66
-  title: C66 A double-click opens a collapsed group in reef-view
+  kind: issue
+  title: A double-click opens a collapsed group in reef-view
   status: done
   description:
     why: reef-view takes the pointer on a press, so the browser sends the double-click to the diagram's SVG, and a double-click on a collapsed group finds no box and does nothing.
@@ -291,7 +297,8 @@ nodes:
     status: met
     test: spikes/x6-view/check.py
 - id: C100
-  title: C100 A node's menu on the canvas
+  kind: feature
+  title: A node's menu on the canvas
   status: done
   needs:
   - C25
@@ -348,7 +355,8 @@ nodes:
     status: met
     test: central/reef-app/check.py::c100_the_node_menu
 - id: C101
-  title: C101 A semantic Changes view
+  kind: feature
+  title: A semantic Changes view
   status: done
   needs:
   - C33
@@ -425,12 +433,14 @@ nodes:
     metric: capture-diff-ms
     at-most: 50.0
 - id: M14
-  title: M14 Clients that keep up
+  kind: milestone
+  title: Clients that keep up
   docs:
   - ../../docs/src/central/using/updates.md
   nodes:
   - id: C116
-    title: C116 A static reef in every release
+    kind: feature
+    title: A static reef in every release
     status: done
     needs:
     - C115
@@ -462,7 +472,8 @@ nodes:
       status: met
       test: 'by hand: REEF_COMMIT=dc5e68c… REEF_COMMITTED=1795809468 CARGO_PROFILE_RELEASE_STRIP=symbols cargo +stable build --release --locked --target x86_64-unknown-linux-musl -p reef built in 24 s; file says static-pie linked, stripped, ldd says statically linked, and reef version --json printed the commit and time; that binary read europa''s project over HTTPS'
   - id: C117
-    title: C117 Central reef serves its client
+    kind: feature
+    title: Central reef serves its client
     status: done
     needs:
     - C116
@@ -494,7 +505,8 @@ nodes:
       status: met
       test: central/reef-service/src/served.rs::tests::only_a_stamped_client_is_served
   - id: C118
-    title: C118 reef updates itself
+    kind: feature
+    title: reef updates itself
     status: done
     needs:
     - C117
@@ -557,7 +569,8 @@ nodes:
       status: met
       test: 'by hand: two ubuntu:26.04 LXD containers; reefadm --host deploy then upgrade of c1 to a later temp commit; c2''s curl-fetched reef updated itself on its next whoami (update.log), a copy with update = false, an unstamped build and c1''s previous release''s reef stayed put (sha256 unchanged), and a reef mcp running across a swap answered and spawned its updater from the stripped path under strace'
 - id: C138
-  title: C138 A queued node's badge on the canvas
+  kind: feature
+  title: A queued node's badge on the canvas
   status: done
   needs:
   - C25
@@ -597,7 +610,8 @@ nodes:
     status: met
     test: central/reef-app/check.py
 - id: C139
-  title: C139 Done entries hidden from the queue, states as badges
+  kind: feature
+  title: Done entries hidden from the queue, states as badges
   status: done
   needs:
   - C25
@@ -642,13 +656,15 @@ nodes:
     - reef-app-queue-states.png
     - reef-app-queue-states-dark.png
 - id: M16
-  title: M16 A plan's timeline
+  kind: milestone
+  title: A plan's timeline
   description:
     why: The app shows one node's edits at a time, in its sidebar, so what changed across a plan, who changed it and how busy it has been day to day can't be seen without opening node after node.
     what: A plan's page shows a timeline of every change to its nodes, newest first, under a calendar of its activity shaded from blue to bright green by the day or by the hour.
   nodes:
   - id: C140
-    title: C140 A plan's changes, paged
+    kind: feature
+    title: A plan's changes, paged
     status: done
     needs:
     - C119
@@ -674,7 +690,8 @@ nodes:
       status: met
       test: central/reef-service/tests/cli.rs::a_plans_log_pages_back
   - id: C141
-    title: C141 A plan's timeline in the app
+    kind: feature
+    title: A plan's timeline in the app
     status: done
     needs:
     - C140
@@ -712,7 +729,8 @@ nodes:
       status: met
       test: central/reef-app/check.py::c141_older_changes_page_back
   - id: C142
-    title: C142 The activity calendar
+    kind: feature
+    title: The activity calendar
     status: done
     needs:
     - C141
@@ -762,6 +780,7 @@ nodes:
       status: met
       test: central/reef-app/check.py::c142_pressing_a_cell_filters_the_timeline
   - id: C143
+    kind: chore
     title: C143 A plan's activity from before C119
     status: done
     needs:
@@ -789,7 +808,8 @@ nodes:
       status: met
       test: central/reef-service/tests/common/history_cases.rs::a_second_fill_in_adds_no_entry
 - id: C144
-  title: C144 A queue entry's click shows its node
+  kind: feature
+  title: A queue entry's click shows its node
   status: done
   needs:
   - C25
@@ -832,7 +852,8 @@ nodes:
     status: met
     test: central/reef-app/check.py
 - id: M17
-  title: M17 Nodes by kind
+  kind: milestone
+  title: Nodes by kind
   docs:
   - design/architecture.md#a-nodes-kind
   description:
@@ -840,7 +861,8 @@ nodes:
     what: Every node can carry a kind, numbered and named where it is a feature, issue, optimization, spike, question or milestone. The kind is drawn as a scoped badge, filtered from the toolbar, and listed in the plan's registers.
   nodes:
   - id: C145
-    title: C145 A node's kind
+    kind: feature
+    title: A node's kind
     status: done
     docs:
     - design/architecture.md#a-nodes-kind
@@ -869,7 +891,8 @@ nodes:
       status: met
       test: crates/reef/assets/skill/reference.md#kind and crates/mdbook-reef/assets/skill/reference.md#kind, docs/src/book/nodes.md#a-nodes-kind, docs/src/central/projects/nodes.md; mdbook build docs
   - id: C146
-    title: C146 A kind's badge
+    kind: feature
+    title: A kind's badge
     status: done
     needs:
     - C145
@@ -904,7 +927,8 @@ nodes:
       - reef-book-kind-sidebar-light.png
       - reef-book-kind-sidebar-coal.png
   - id: C147
-    title: C147 Kind chips mute the rest
+    kind: feature
+    title: Kind chips mute the rest
     status: done
     needs:
     - C145
@@ -940,7 +964,8 @@ nodes:
       evidence:
       - reef-app-acc-sidebar-chips.png
   - id: C148
-    title: C148 A plan's registers
+    kind: feature
+    title: A plan's registers
     status: done
     needs:
     - C145
@@ -975,7 +1000,9 @@ nodes:
       - reef-app-registers-dark.png
       - reef-app-registers-moved.png
   - id: C149
-    title: C149 reef/central given kinds
+    kind: feature
+    title: reef/central given kinds
+    status: done
     needs:
     - C145
     helps:
@@ -1009,9 +1036,18 @@ nodes:
         the stamped `reef` replaces itself on its next server call.
     acceptance:
     - integration: '`reef check` passes with every node but the root given a kind, and no two nodes of a kind share a number.'
+      status: met
+      test: reef check
     - feature: '`reef export plan --replace` writes each node''s kind to `plan/`, and the plan''s canvas and registers show them.'
+      status: met
+      test: reef export plan --replace; mdbook-reef check plan
+      evidence:
+      - c149-canvas.png
+      - c149-register-feature.png
+      - c149-register-issue.png
   - id: C150
-    title: C150 Kinds read from numbered titles
+    kind: feature
+    title: Kinds read from numbered titles
     status: done
     optional: true
     needs:
@@ -1031,7 +1067,8 @@ nodes:
       status: met
       test: central/reef-service/tests/cli.rs::kinds_are_listed_then_put_from_numbered_titles
 - id: C158
-  title: C158 Scoped queue and comment badges
+  kind: feature
+  title: Scoped queue and comment badges
   status: done
   needs:
   - C138
@@ -1080,7 +1117,8 @@ nodes:
     status: met
     test: central/reef-app/check.py
 - id: C160
-  title: C160 The CLI's own-plan tests read attachments
+  kind: issue
+  title: The CLI's own-plan tests read attachments
   needs:
   - C133
   description:
@@ -1089,7 +1127,8 @@ nodes:
   acceptance:
   - integration: Both tests pass over this repo's own `plan/`, attachments and all
 - id: C165
-  title: C165 The plan page's bar stays one row with many plans
+  kind: issue
+  title: The plan page's bar stays one row with many plans
   docs:
   - design/app.md#the-shell
   description:
