@@ -20,6 +20,11 @@
 //! - **A queued node's box shows its place** (C138). The page shares each of the plan's queued
 //!   nodes' place, as the panel numbers it, as [`QueuePlaces`], a memo over the same reads the
 //!   panel draws, so the canvas's badges follow the queue with no stream of their own.
+//! - **The badge says how near the work is** (C158). Each canvas walks the page's queue in the
+//!   order the loop takes it, with the plan it draws, as a [`QueueSpot`]: the work in progress
+//!   is `active`, the first taken after it `next`, and the rest their place. An entry whose
+//!   needs the queue holds is taken once they are; one whose needs it doesn't hold is
+//!   `waiting`, and a blocked one `blocked`, neither counted.
 //! - **A click on an entry shows its node** (C144). A click anywhere on an entry but its grip
 //!   and its ×, or Enter on a focused one, puts its node in [`Queue::shown`], which the plan
 //!   page's own canvas takes and shows as a docs link's node is shown. The grip and the × keep
@@ -31,8 +36,8 @@ use crate::live::use_queue_changes;
 use dioxus::prelude::*;
 use reef_api::{Listed, Place, Placed, QueueEdit, QueueListing, Queued};
 use reef_model::next::needs_lines;
-use reef_model::queue::{needs_to_queue, queued_as};
-use reef_model::{EntryState, Graph, NodeName, PlanName};
+use reef_model::queue::{leaves, needs_to_queue, queued_as};
+use reef_model::{EntryState, Graph, NodeName, PlanName, QueueEntry, Status, WaitsOn};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -180,47 +185,289 @@ impl Queue {
     }
 }
 
-/// Each of the plan's queued nodes' place in its queue, from 1, by the node's id, which the
-/// canvas badges its box with (C138)
-#[derive(Clone, Copy, PartialEq)]
-pub struct QueuePlaces(pub ReadSignal<HashMap<String, usize>>);
+/// A plan's queue as its page last read it, with the plan whose page it is (C138, C158)
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanQueue {
+    /// The plan whose page it is, whose nodes the canvas badges
+    pub plan: PlanName,
+    /// The queue as it was read, every plan's entries in its order
+    pub listing: QueueListing,
+}
 
-/// Each of a plan's queued nodes' place in a queue's listing, from 1, by the node's id
+/// The plan's queue as its page last read it, which each canvas of that plan spots its queued
+/// nodes from with the plan it draws (C138, C158)
+#[derive(Clone, Copy, PartialEq)]
+pub struct QueuePlaces(pub ReadSignal<Option<PlanQueue>>);
+
+/// Each of the plan's queued nodes' spot in its queue, by the node's id, which a canvas works
+/// out from [`QueuePlaces`] and the plan it draws, and badges each box with (C158)
+#[derive(Clone, Copy, PartialEq)]
+pub struct QueueSpots(pub ReadSignal<HashMap<String, QueueSpot>>);
+
+/// Where a queued node stands in the queue's work not done, as its badge says it (C158)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueSpot {
+    /// Started, so it is being worked on now
+    Active,
+    /// The first the loop takes once the work in progress is done
+    Next,
+    /// Its place in the order the loop takes the queue's work, from 1, the work in progress
+    /// included
+    Place(usize),
+    /// It waits on a need the queue doesn't hold, so the loop never takes it as the queue is
+    Waiting,
+    /// It is blocked, so the loop passes it over
+    Blocked,
+}
+
+impl QueueSpot {
+    /// What its badge's value says: `active`, `next`, its place, `waiting` or `blocked`
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_app::queue::QueueSpot;
+    ///
+    /// assert_eq!(QueueSpot::Next.value(), "next");
+    /// assert_eq!(QueueSpot::Place(3).value(), "3");
+    /// assert_eq!(QueueSpot::Waiting.value(), "waiting");
+    /// ```
+    pub fn value(self) -> String {
+        match self {
+            QueueSpot::Place(place) => place.to_string(),
+            other => other.state().to_string(),
+        }
+    }
+
+    /// The class its badge is coloured by: `active`, `next`, `place`, `waiting` or `blocked`
+    pub fn state(self) -> &'static str {
+        match self {
+            QueueSpot::Active => "active",
+            QueueSpot::Next => "next",
+            QueueSpot::Place(_) => "place",
+            QueueSpot::Waiting => "waiting",
+            QueueSpot::Blocked => "blocked",
+        }
+    }
+
+    /// What its badge's tooltip says
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_app::queue::QueueSpot;
+    ///
+    /// assert_eq!(QueueSpot::Place(3).title(), "3rd of the queue's work not done");
+    /// ```
+    pub fn title(self) -> String {
+        match self {
+            QueueSpot::Active => "Being worked on now".to_string(),
+            QueueSpot::Next => "The loop takes it next".to_string(),
+            QueueSpot::Place(place) => format!("{} of the queue's work not done", ordinal(place)),
+            QueueSpot::Waiting => "Waits on a need the queue doesn't hold".to_string(),
+            QueueSpot::Blocked => "Blocked, so the loop passes it over".to_string(),
+        }
+    }
+}
+
+/// The nodes the queue's work finishes, as a walk of it in the loop's order takes each entry
+struct Finished<'a> {
+    /// The plan drawn, whose groups are known
+    plan: &'a PlanName,
+    /// The plan drawn, built
+    graph: &'a Graph,
+    /// Each node finished so far, named in full
+    nodes: HashSet<NodeName>,
+}
+
+impl Finished<'_> {
+    /// Marks an entry's node finished, and for a group of the plan drawn, every node under it
+    ///
+    /// # Arguments
+    ///
+    /// * `node` - The entry's node
+    fn finish(&mut self, node: &NodeName) {
+        self.nodes.insert(node.clone());
+        // a group queued whole stands for everything under it
+        if node.plan == *self.plan
+            && let Some(i) = self.graph.index_of(&node.id)
+        {
+            for under in self.graph.descendants(i) {
+                if let Ok(name) = self.plan.node(self.graph.node(under).id.clone()) {
+                    self.nodes.insert(name);
+                }
+            }
+        }
+    }
+
+    /// Whether a need of an entry is met once what is finished so far is done: the need itself
+    /// finished, or, for a group of the plan drawn, each of its pieces of work not done
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan the entry is in, which names its needs
+    /// * `need` - The need
+    fn meets(&self, plan: &PlanName, need: &WaitsOn) -> bool {
+        // the need named in full, finished itself
+        let Ok(name) = plan.node(need.id.clone()) else {
+            return false;
+        };
+        if self.nodes.contains(&name) {
+            return true;
+        }
+        // or a group of the plan drawn whose work not done is all finished, as when it was
+        // queued as its members
+        if *plan != *self.plan {
+            return false;
+        }
+        let Some(group) = self
+            .graph
+            .index_of(&need.id)
+            .filter(|&i| self.graph.is_group(i))
+        else {
+            return false;
+        };
+        leaves(self.graph, group)
+            .into_iter()
+            .filter(|&m| self.graph.status(m) != Status::Done)
+            .all(|m| {
+                self.plan
+                    .node(self.graph.node(m).id.clone())
+                    .is_ok_and(|member| self.nodes.contains(&member))
+            })
+    }
+
+    /// Whether the loop could take an entry once what is finished so far is done: it is ready,
+    /// or every need it waits on is met
+    ///
+    /// # Arguments
+    ///
+    /// * `entry` - The entry
+    fn takes(&self, entry: &QueueEntry) -> bool {
+        match &entry.state {
+            EntryState::Ready(_) => true,
+            EntryState::Waiting(needs) => {
+                needs.iter().all(|need| self.meets(&entry.node.plan, need))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Each of a plan's queued nodes' spot in its queue, by the node's id, walking the queue in the
+/// order the loop takes it (C158)
 ///
-/// A place is the entry's number as the panel shows it, counted over the whole listing. A group
-/// queued whole is placed itself, not its members, and an entry of another plan is left out.
+/// The work in progress is active, and is finished first. Then, again and again, the first
+/// entry in the queue's order that the loop could take once what came before is done is taken:
+/// one ready, or one whose needs are each finished by the entries taken before it, a group need
+/// met once its pieces of work not done are. The first taken is next, and the rest are their
+/// place, counted from the work in progress. An entry whose needs the queue never finishes is
+/// waiting, and a blocked one blocked, neither counted. Done and missing entries, and a node
+/// queued again, get no spot. Another plan's entries are counted, by their names alone, but only
+/// the plan's own are kept.
 ///
 /// # Arguments
 ///
-/// * `listing` - The queue as it was read
-/// * `plan` - The plan whose nodes to place
+/// * `queue` - The plan's queue as its page read it
+/// * `graph` - The plan, built
 ///
 /// # Examples
 ///
 /// ```
 /// use reef_api::{Listed, QueueListing};
-/// use reef_app::queue::places;
-/// use reef_model::{EntryState, PlanName, QueueEntry};
+/// use reef_app::queue::{PlanQueue, QueueSpot, places};
+/// use reef_model::{EntryState, Graph, Node, PlanName, QueueEntry, WaitsOn};
 ///
 /// let plan = PlanName::new("reef", "central").unwrap();
-/// let listed = |id: &str| Listed {
+/// let node = |id: &str, needs: &[&str]| Node {
+///     id: id.into(),
+///     needs: needs.iter().map(|n| n.to_string()).collect(),
+///     ..Node::default()
+/// };
+/// let (graph, _) = Graph::build(vec![node("C1", &[]), node("C2", &["C1"]), node("C3", &["C9"]), node("C9", &[])]);
+/// let listed = |id: &str, state: EntryState| Listed {
 ///     rank: id.to_string(),
-///     entry: QueueEntry { node: plan.node(id).unwrap(), title: String::new(), state: EntryState::Done },
+///     entry: QueueEntry { node: plan.node(id).unwrap(), title: String::new(), state },
 ///     placed: None,
 /// };
-/// let listing = QueueListing { plans: vec![plan.clone()], entries: vec![listed("C2"), listed("C1")] };
-/// assert_eq!(places(&listing, &plan).get("C1"), Some(&2));
+/// let waits = |id: &str| EntryState::Waiting(vec![WaitsOn { id: id.into(), ..WaitsOn::default() }]);
+/// // C2 waits on C1, queued after it, and C3 on C9, which isn't queued
+/// let entries = vec![listed("C2", waits("C1")), listed("C3", waits("C9")), listed("C1", EntryState::Ready(vec!["C1".into()]))];
+/// let listing = QueueListing { plans: vec![plan.clone()], entries };
+/// let spots = places(&PlanQueue { plan, listing }, &graph);
+/// assert_eq!(spots["C1"], QueueSpot::Next);
+/// assert_eq!(spots["C2"], QueueSpot::Place(2));
+/// assert_eq!(spots["C3"], QueueSpot::Waiting);
 /// ```
-pub fn places(listing: &QueueListing, plan: &PlanName) -> HashMap<String, usize> {
-    let mut places = HashMap::new();
-    // numbered as the panel numbers them, the plan's own entries alone kept
-    for (k, listed) in listing.entries.iter().enumerate() {
-        if listed.entry.node.plan == *plan {
-            // a node queued twice keeps its first place
-            places.entry(listed.entry.node.id.clone()).or_insert(k + 1);
+pub fn places(queue: &PlanQueue, graph: &Graph) -> HashMap<String, QueueSpot> {
+    // the entries not done, in the queue's order, a node queued again left out
+    let mut seen = HashSet::new();
+    let entries: Vec<&QueueEntry> = queue
+        .listing
+        .entries
+        .iter()
+        .map(|listed| &listed.entry)
+        .filter(|entry| !matches!(entry.state, EntryState::Done | EntryState::Missing))
+        .filter(|entry| seen.insert(entry.node.clone()))
+        .collect();
+    let mut spots: Vec<Option<QueueSpot>> = vec![None; entries.len()];
+    let mut finished = Finished {
+        plan: &queue.plan,
+        graph,
+        nodes: HashSet::new(),
+    };
+    let mut count = 0;
+    // the work in progress is active, and is done before the loop takes anything more
+    for (k, entry) in entries.iter().enumerate() {
+        match entry.state {
+            EntryState::InProgress => {
+                count += 1;
+                spots[k] = Some(QueueSpot::Active);
+                finished.finish(&entry.node);
+            }
+            // a blocked entry is passed over, and never counted
+            EntryState::Blocked => spots[k] = Some(QueueSpot::Blocked),
+            _ => {}
         }
     }
-    places
+    // then the first entry the loop could take, again and again, the first of them next
+    while let Some(k) =
+        (0..entries.len()).find(|&k| spots[k].is_none() && finished.takes(entries[k]))
+    {
+        count += 1;
+        let first = !spots.contains(&Some(QueueSpot::Next));
+        spots[k] = Some(match first {
+            true => QueueSpot::Next,
+            false => QueueSpot::Place(count),
+        });
+        finished.finish(&entries[k].node);
+    }
+    // the plan's own entries, and those never taken waiting on needs the queue doesn't hold
+    entries
+        .iter()
+        .zip(spots)
+        .filter(|(entry, _)| entry.node.plan == queue.plan)
+        .map(|(entry, spot)| (entry.node.id.clone(), spot.unwrap_or(QueueSpot::Waiting)))
+        .collect()
+}
+
+/// Each queued node's spot for a canvas of a plan, from the plan's page's queue, or none for a
+/// canvas of another plan, or with no queue (C158)
+///
+/// # Arguments
+///
+/// * `queue` - The page's queue, if it has read one
+/// * `plan` - The plan the canvas draws, named in full
+/// * `graph` - The plan the canvas draws, built
+pub fn spots_for(
+    queue: Option<&PlanQueue>,
+    plan: Option<&PlanName>,
+    graph: &Graph,
+) -> HashMap<String, QueueSpot> {
+    match (queue, plan) {
+        (Some(queue), Some(plan)) if queue.plan == *plan => places(queue, graph),
+        _ => HashMap::new(),
+    }
 }
 
 /// A place in words, as its badge's tooltip names it: `1st`, `2nd`, `3rd`, `4th`, `11th`
@@ -533,7 +780,7 @@ pub fn queuing(graph: &Graph, i: usize, plan: &PlanName, at: Place) -> Option<Qu
 }
 
 /// Reads a plan's queue, again after each change to the plan or its queue, and shares it with
-/// the page below, and each of its nodes' place with the canvas as [`QueuePlaces`]
+/// the page below, and with each canvas of the plan as [`QueuePlaces`]
 ///
 /// # Arguments
 ///
@@ -556,12 +803,16 @@ pub fn use_queue(project: ReadSignal<String>, plan: ReadSignal<String>) -> Queue
             asking.set(None);
         }
     });
-    // each of the plan's queued nodes' place, which changes only when one of them moves (C138)
+    // the queue with the plan whose page it is, which each canvas of the plan spots its queued
+    // nodes from (C138, C158)
     let placed = use_memo(move || {
-        let name = PlanName::new(project(), plan()).ok();
-        match (&*listing.read(), name) {
-            (Some(Ok(listing)), Some(name)) => places(listing, &name),
-            _ => HashMap::new(),
+        let plan = PlanName::new(project(), plan()).ok()?;
+        match &*listing.read() {
+            Some(Ok(listing)) => Some(PlanQueue {
+                plan,
+                listing: listing.clone(),
+            }),
+            _ => None,
         }
     });
     use_context_provider(|| QueuePlaces(placed.into()));
@@ -880,9 +1131,12 @@ fn details(node: &NodeName, state: &EntryState) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Asking, Drag, Queuing, ordinal, places, queuing, queuing_with_needs};
+    use super::{
+        Asking, Drag, PlanQueue, QueueSpot, Queuing, ordinal, places, queuing, queuing_with_needs,
+        spots_for,
+    };
     use reef_api::{Listed, Place, QueueEdit, QueueListing};
-    use reef_model::{EntryState, Graph, Node, NodeName, PlanName, QueueEntry, Status};
+    use reef_model::{EntryState, Graph, Node, NodeName, PlanName, QueueEntry, Status, WaitsOn};
     use std::collections::{HashMap, HashSet};
 
     /// A drag of an entry from one place to another
@@ -1086,45 +1340,137 @@ mod tests {
         );
     }
 
-    /// Each of a plan's queued nodes is placed by its entry's number in the listing, a group
-    /// queued whole marking the group itself rather than its members, and another plan's
-    /// entries marking nothing
+    /// Each of a plan's queued nodes is spotted by walking the queue in the order the loop takes
+    /// it: the work in progress active and finished first, then the first entry that is ready or
+    /// whose needs the entries before it finish, again and again, the first taken next; a need
+    /// on a group met once its members queued are taken, and one on a member once its group
+    /// queued whole is; an entry waiting on a need the queue doesn't hold waiting, a blocked one
+    /// blocked, neither counted; done, missing and repeated entries left out; and another plan's
+    /// entries counted but not kept
     #[test]
-    fn a_queued_nodes_place_is_found_from_the_entries() {
+    fn a_queued_nodes_spot_is_found_from_the_entries() {
         let (plan, other) = (
             PlanName::new("p", "a").unwrap(),
             PlanName::new("p", "b").unwrap(),
         );
-        // an entry of a plan, as the queue lists it
-        let listed = |plan: &PlanName, id: &str| Listed {
+        // the plan: needs between loose nodes, a group G of a member to do and one done, which
+        // H needs, and a group K whose member M needs
+        let node = |id: &str, parent: Option<&str>, needs: &[&str], status: Option<Status>| Node {
+            id: id.into(),
+            parent: parent.map(Into::into),
+            needs: needs.iter().map(|n| n.to_string()).collect(),
+            status,
+            ..Node::default()
+        };
+        let (graph, problems) = Graph::build(vec![
+            node("D", None, &[], Some(Status::Done)),
+            node("A", None, &[], Some(Status::InProgress)),
+            node("V", None, &["A"], None),
+            node("R", None, &[], None),
+            node("W", None, &["R"], None),
+            node("Z", None, &[], None),
+            node("U", None, &["Z"], None),
+            node("B", None, &[], Some(Status::Blocked)),
+            node("G", None, &[], None),
+            node("g1", Some("G"), &[], None),
+            node("g2", Some("G"), &[], Some(Status::Done)),
+            node("H", None, &["G"], None),
+            node("K", None, &[], None),
+            node("k1", Some("K"), &[], None),
+            node("M", None, &["k1"], None),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        // an entry of a plan in a state, as the queue lists it
+        let listed = |plan: &PlanName, id: &str, state: EntryState| Listed {
             rank: id.to_string(),
             entry: QueueEntry {
                 node: plan.node(id).unwrap(),
                 title: format!("{id} Some work"),
-                state: EntryState::Ready(vec![id.to_string()]),
+                state,
             },
             placed: None,
         };
-        // a node, a group queued whole, another plan's node, then a member queued on its own
+        let ready = |id: &str| EntryState::Ready(vec![id.to_string()]);
+        let waits = |need: &str| {
+            EntryState::Waiting(vec![WaitsOn {
+                id: need.into(),
+                ..WaitsOn::default()
+            }])
+        };
+        // queued ahead of their needs, around the work in progress, another plan's entry, a
+        // member of G queued on its own, K queued whole, a missing entry and R queued again
         let listing = QueueListing {
             plans: vec![plan.clone(), other.clone()],
             entries: vec![
-                listed(&plan, "A"),
-                listed(&plan, "G"),
-                listed(&other, "X"),
-                listed(&plan, "M1"),
+                listed(&plan, "D", EntryState::Done),
+                listed(&plan, "V", waits("A")),
+                listed(&plan, "W", waits("R")),
+                listed(&plan, "A", EntryState::InProgress),
+                listed(&plan, "R", ready("R")),
+                listed(&plan, "U", waits("Z")),
+                listed(&plan, "B", EntryState::Blocked),
+                listed(&other, "X", ready("X")),
+                listed(&plan, "H", waits("G")),
+                listed(&plan, "g1", ready("g1")),
+                listed(&plan, "M", waits("k1")),
+                listed(&plan, "K", ready("k1")),
+                listed(&plan, "Gone", EntryState::Missing),
+                listed(&plan, "R", ready("R")),
             ],
         };
-        let expected: HashMap<String, usize> = [("A", 1), ("G", 2), ("M1", 4)]
-            .into_iter()
-            .map(|(id, place)| (id.to_string(), place))
+        let queue = PlanQueue {
+            plan: plan.clone(),
+            listing,
+        };
+        // A first, then V once A is done, R, W once R is, X, g1, H once g1 is, K, and M once K
+        // is, while U waits on Z, which isn't queued, and B is blocked
+        let expected: HashMap<String, QueueSpot> = [
+            ("A", QueueSpot::Active),
+            ("V", QueueSpot::Next),
+            ("R", QueueSpot::Place(3)),
+            ("W", QueueSpot::Place(4)),
+            ("g1", QueueSpot::Place(6)),
+            ("H", QueueSpot::Place(7)),
+            ("K", QueueSpot::Place(8)),
+            ("M", QueueSpot::Place(9)),
+            ("U", QueueSpot::Waiting),
+            ("B", QueueSpot::Blocked),
+        ]
+        .into_iter()
+        .map(|(id, spot)| (id.to_string(), spot))
+        .collect();
+        assert_eq!(places(&queue, &graph), expected);
+        // a canvas of this plan spots them, and one of another plan, or with no queue, doesn't
+        assert_eq!(spots_for(Some(&queue), Some(&plan), &graph), expected);
+        assert!(spots_for(Some(&queue), Some(&other), &graph).is_empty());
+        assert!(spots_for(None, Some(&plan), &graph).is_empty());
+        // and with nothing in progress, the first ready entry is next
+        let listing = QueueListing {
+            plans: vec![plan.clone()],
+            entries: vec![
+                listed(&plan, "W", waits("R")),
+                listed(&plan, "R", ready("R")),
+                listed(&plan, "Z", ready("Z")),
+            ],
+        };
+        let spots = places(
+            &PlanQueue {
+                plan: plan.clone(),
+                listing,
+            },
+            &graph,
+        );
+        let said: Vec<String> = ["R", "W", "Z"]
+            .iter()
+            .map(|id| spots[*id].value())
             .collect();
-        assert_eq!(places(&listing, &plan), expected);
-        // the other plan's page places its own entry alone, by the same numbers
-        let theirs = places(&listing, &other);
-        assert_eq!(theirs, HashMap::from([("X".to_string(), 3)]));
-        // nothing is placed from an empty queue
-        assert!(places(&QueueListing::default(), &plan).is_empty());
+        assert_eq!(said, ["next", "2", "3"]);
+        // nothing is spotted from an empty queue
+        let empty = PlanQueue {
+            plan: plan.clone(),
+            listing: QueueListing::default(),
+        };
+        assert!(places(&empty, &graph).is_empty());
         // and each place reads in words as its tooltip says it
         let words: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 102, 111]
             .into_iter()

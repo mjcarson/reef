@@ -948,6 +948,55 @@ nodes:
     acceptance:
     - unit: '"Item 346: paced reads…", "O171 A node''s syncs…", "F125. Archive reads in runs" and an id like X17 each give their kind, number and name, and a title with no such prefix gives none.'
     - integration: '`reef node kinds` lists what it would set and changes nothing, and `--apply` puts those kinds, each node''s version moving once.'
+- id: C158
+  title: C158 Scoped queue and comment badges
+  status: done
+  needs:
+  - C138
+  docs:
+  - design/app.md#the-queue-panel
+  description:
+    why: A queued box's badge shows its raw place counted over done entries too, so it says nothing of how near the node is to being worked, and the canvas hides which nodes have comments waiting.
+    what: A box's badges read like GitLab scoped labels, queue active, next, its place in the loop's order, waiting or blocked, beside comments waiting on Claude and Claude's questions waiting on the user.
+    details: |
+      The canvas walks the queue in the order the loop takes it. The work in progress reads
+      `queue | active` and is finished first; then the first entry the loop could take reads
+      `queue | next`, and each taken after it its place (`queue | 3`), counted from the work in
+      progress. An entry is taken once it is ready, or once the entries taken before it finish
+      every need it waits on, a group need once its members not done are, so a node queued
+      ahead of its need comes after it. One waiting on a need the queue doesn't hold reads
+      `queue | waiting`, and a blocked one `queue | blocked`, and neither is counted. Done and
+      missing entries show nothing. The walk needs the plan's groups, so each canvas works the
+      spots out from the page's queue with the graph it draws.
+
+      Beside it, `comments | N` counts the node's open, published threads waiting on Claude, and
+      `questions | N`, in an attention colour, counts those whose last word is Claude's, waiting
+      on the user. A collapsed group's box counts its members' threads too. Each badge is drawn
+      as a GitLab scoped label: the scope white on a filled half, the value on a light half, side
+      by side along the box's top edge, right to left.
+
+      Boxes in a rank sit about 25 px apart and three whole badges are wider than the widest box,
+      so the first browser run had one box's row covering its neighbour's. A row that would run
+      past its box's left edge now draws its comment badges compact, the count alone on the
+      scope's colour with the label in its tooltip, and the queue's badge stays whole.
+  acceptance:
+  - unit: Each queued node's spot is found by walking the queue in the loop's order, in progress as active, the first taken after it as next, the rest by their place, an entry counted once the entries before it finish its needs, and one waiting on a need the queue doesn't hold, or blocked, said so and not counted
+    status: met
+    test: central/reef-app/src/queue.rs::tests::a_queued_nodes_spot_is_found_from_the_entries
+  - unit: A node's open threads are counted as comments waiting on Claude or questions waiting on the user
+    status: met
+    test: central/reef-app/src/side/threads.rs::tests::a_nodes_threads_are_counted_by_who_they_wait_on
+  - unit: A box draws its queue, comments and questions badges as two-tone labels along its top edge, right to left, its comment badges compact when the row is too wide for the box, and a collapsed group counts its members' threads
+    status: met
+    test: central/reef-app/tests/diagram.rs::a_box_draws_its_comment_badges
+  - feature: The queue badge says active, next, a place, waiting or blocked, and follows the queue and a node's start with no reload
+    status: met
+    test: central/reef-app/check.py
+    evidence:
+    - reef-app-scoped-badges.png
+  - feature: A node's comments badge counts threads waiting on Claude, whole where its box has room and compact where it hasn't, and Claude's reply turns it into a questions badge in another colour
+    status: met
+    test: central/reef-app/check.py
 ---
 # Centralized reef
 

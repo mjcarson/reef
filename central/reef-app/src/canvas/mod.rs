@@ -22,7 +22,7 @@ pub use toolbar::Chip;
 
 use crate::activity::MainTimeline;
 use crate::panes::{DocsSide, Main, MainDocs, Panes, Side};
-use crate::queue::Queue;
+use crate::queue::{Queue, QueuePlaces, QueueSpots, spots_for};
 use crate::side::{DiffMode, Sidebar, Tab};
 use dioxus::prelude::*;
 use dom::{El, Measure};
@@ -30,9 +30,9 @@ use float::{DockZone, FloatDrag, Rect, SideSlot};
 use menu::NodeMenu;
 use reef_draw::{Camera, Filter, Scene};
 use reef_layout::Dir;
-use reef_model::{Direction, Graph, Kind, Layout, Payload, ViewSpec};
+use reef_model::{Direction, Graph, Kind, Layout, Payload, PlanName, ViewSpec};
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use toolbar::{Legend, Toolbar};
 
@@ -645,6 +645,20 @@ pub fn Canvas(
         use_signal(move || threads_project).into(),
         use_signal(move || threads_plan).into(),
     );
+    // each queued node's spot, from the page's queue walked with the plan this canvas draws,
+    // none for a canvas of another plan (C158)
+    let queue = try_use_context::<QueuePlaces>();
+    let named = PlanName::new(project.clone(), plan.clone()).ok();
+    let spots = use_memo(move || {
+        let Some(graph) = view.graph() else {
+            return HashMap::new();
+        };
+        match queue {
+            Some(QueuePlaces(queue)) => spots_for(queue.read().as_ref(), named.as_ref(), &graph),
+            None => HashMap::new(),
+        }
+    });
+    use_context_provider(|| QueueSpots(spots.into()));
     // take each payload of this plan as it comes, built into its graph
     use_effect(move || take(view, &payload.read()));
     // fit the view once there is a plan and a stage to fit it in

@@ -5,12 +5,15 @@
 //! run before the SVG's own as the event bubbles. The SVG takes what they said, so it never
 //! looks the target up in the DOM, and nothing stops the event on its way.
 //!
-//! A queued node's box, or its open group's frame, carries a badge with its place in the plan's
+//! A queued node's box, or its open group's frame, carries a badge with its spot in the plan's
 //! queue at its top right (C138), and a node's box a live test run's bar along its foot (C105).
-//! Both are the app's own, read from what the plan's page shares, so a canvas outside it and
-//! reef-view draw neither.
+//! Beside the queue's badge, to its left, a box counts its open comment threads waiting on
+//! Claude and Claude's questions waiting on the user (C158). Each badge is drawn as GitLab draws
+//! a scoped label: its scope on a filled half and its value on a light one. They are the app's
+//! own, read from what the plan's page shares, so a canvas outside it and reef-view draw none.
 
-use crate::queue::{QueuePlaces, ordinal};
+use crate::queue::{QueueSpot, QueueSpots};
+use crate::side::threads::{CommentCounts, ThreadCounts};
 use crate::test_runs::{BoxRun, BoxRuns};
 use dioxus::prelude::*;
 use reef_draw::markup::{HEADER_H, LINE_H, PAD_X, PAD_Y, PILL_H, status_class};
@@ -29,11 +32,23 @@ const RUN_BAR_H: f64 = 3.0;
 /// How far above a box's bottom edge its test run's bar starts, inside its padding
 const RUN_BAR_FOOT: f64 = 5.0;
 
-/// How tall a queued node's badge is
-const QUEUED_H: f64 = 16.0;
+/// How tall a box's scoped badge is
+const BADGE_H: f64 = 16.0;
 
-/// How wide each digit of a queued node's badge is
-const QUEUED_DIGIT_W: f64 = 6.5;
+/// How wide each character of a scoped badge's text is, at its 10px bold
+const BADGE_CHAR_W: f64 = 6.6;
+
+/// The room either side of each half's text in a scoped badge
+const BADGE_PAD: f64 = 5.0;
+
+/// How far apart a box's badges sit
+const BADGE_GAP: f64 = 4.0;
+
+/// How far past its box's right edge a box's row of badges runs
+const BADGE_OVERHANG: f64 = 6.0;
+
+/// How far a scoped badge's value half is inset in its filled border
+const BADGE_INSET: f64 = 1.5;
 
 /// The elements rsx can make, with an SVG `<title>`
 ///
@@ -167,10 +182,11 @@ pub fn Diagram(
     uid: String,
     hits: Hits,
 ) -> Element {
-    // the plan's live test runs by node, and its queued nodes' places, which only a plan's
-    // page has
+    // the plan's live test runs by node, its queued nodes' spots and its nodes' open threads,
+    // which only a plan's page has
     let runs = try_use_context::<BoxRuns>();
-    let queued = try_use_context::<QueuePlaces>();
+    let queued = try_use_context::<QueueSpots>();
+    let comments = try_use_context::<CommentCounts>();
     let Some(Shown(d)) = shown.read().clone() else {
         return rsx! {};
     };
@@ -178,13 +194,29 @@ pub fn Diagram(
         .map(|BoxRuns(runs)| runs.read().clone())
         .unwrap_or_default();
     let queued = queued
-        .map(|QueuePlaces(places)| places.read().clone())
+        .map(|QueueSpots(spots)| spots.read().clone())
         .unwrap_or_default();
-    // an item's place in the queue, by its node's id
-    let place = |i: usize| -> Option<usize> {
-        queued
-            .get(&d.graph.node(d.scene.vis.items[i].node).id)
-            .copied()
+    let comments = comments
+        .map(|CommentCounts(counts)| counts.read().clone())
+        .unwrap_or_default();
+    // an item's badges: its spot in the queue, by its node's id, and its node's open threads,
+    // a collapsed group's members' added so a thread inside it still shows
+    let badges = |i: usize| -> Vec<Badge> {
+        let item = &d.scene.vis.items[i];
+        let spot = queued.get(&d.graph.node(item.node).id).copied();
+        let of = |n: usize| {
+            comments
+                .get(&d.graph.node(n).id)
+                .copied()
+                .unwrap_or_default()
+        };
+        let mut counts = of(item.node);
+        if item.collapsed {
+            for member in d.graph.descendants(item.node) {
+                counts.add(of(member));
+            }
+        }
+        badge_row(spot, counts)
     };
     let sel = *sel.read();
     let lit = lit.read().clone().unwrap_or_default();
@@ -202,11 +234,12 @@ pub fn Diagram(
         .filter(|&i| vis.items[i].open)
         .collect();
     frames.sort_by_key(|&i| depth(i));
-    // each with its place in the queue, if the group itself is queued
-    let frames: Vec<(usize, Option<usize>)> = frames.into_iter().map(|i| (i, place(i))).collect();
+    // each with its badges: its spot in the queue if the group itself is queued, and its own
+    // open threads
+    let frames: Vec<(usize, Vec<Badge>)> = frames.into_iter().map(|i| (i, badges(i))).collect();
     // each box, with the live run on its node, which a collapsed group's own bar leaves out, and
-    // its place in the queue
-    let boxes: Vec<(usize, Option<BoxRun>, Option<usize>)> = (0..vis.items.len())
+    // its badges
+    let boxes: Vec<(usize, Option<BoxRun>, Vec<Badge>)> = (0..vis.items.len())
         .filter(|&i| !vis.items[i].open)
         .map(|i| {
             let item = &vis.items[i];
@@ -214,7 +247,7 @@ pub fn Diagram(
                 true => None,
                 false => runs.get(&d.graph.node(item.node).id).cloned(),
             };
-            (i, run, place(i))
+            (i, run, badges(i))
         })
         .collect();
     // each arrow drawn, highlighted with the selection and lit with the hover
@@ -227,19 +260,19 @@ pub fn Diagram(
         })
         .collect();
     rsx! {
-        for (i, queued) in frames {
+        for (i, badges) in frames {
             Frame {
                 d: Shown(d.clone()),
                 i,
                 lit: lit.contains(&i),
                 hits,
-                queued,
+                badges,
             }
         }
         for (k, hl, lit) in edges {
             Arrow { d: Shown(d.clone()), k, hl, lit, uid: uid.clone() }
         }
-        for (i, run, queued) in boxes {
+        for (i, run, badges) in boxes {
             NodeBox {
                 d: Shown(d.clone()),
                 i,
@@ -247,13 +280,14 @@ pub fn Diagram(
                 lit: lit.contains(&i),
                 hits,
                 run,
-                queued,
+                badges,
             }
         }
     }
 }
 
-/// An open group's frame, header and count, and its place in the queue if it is queued whole
+/// An open group's frame, header and count, and its badges: its spot in the queue if it is
+/// queued whole, and its own open threads
 ///
 /// # Arguments
 ///
@@ -261,9 +295,9 @@ pub fn Diagram(
 /// * `i` - The group's item
 /// * `lit` - Whether the pointer's hover lights it
 /// * `hits` - Where it says it was pressed
-/// * `queued` - Its place in the plan's queue, if the group itself is queued
+/// * `badges` - Its badges, right to left along its head's top edge
 #[component]
-fn Frame(d: Shown, i: usize, lit: bool, hits: Hits, queued: Option<usize>) -> Element {
+fn Frame(d: Shown, i: usize, lit: bool, hits: Hits, badges: Vec<Badge>) -> Element {
     let (g, it, r) = (&d.0.graph, &d.0.scene.vis.items[i], d.0.scene.out.rects[i]);
     let n = g.node(it.node);
     let (done, total) = g.progress(it.node);
@@ -312,41 +346,232 @@ fn Frame(d: Shown, i: usize, lit: bool, hits: Hits, queued: Option<usize>) -> El
                 text_anchor: "end",
                 "{done}/{total}"
             }
-            // on the head's top right corner, outside the head, so a press selects the group
-            if let Some(place) = queued {
-                QueuedBadge { x: r.right(), y: r.y, place }
+            // along the head's top edge from its right corner, outside the head, so a press
+            // selects the group
+            BadgeRow {
+                right: r.right() + BADGE_OVERHANG,
+                y: r.y,
+                room: w + BADGE_OVERHANG,
+                badges,
             }
         }
     }
 }
 
-/// A queued node's place in the plan's queue, as a badge centred on a corner of its box (C138)
-///
-/// It is drawn inside its box, so a press on it lands on the box.
+/// One of a box's badges, as GitLab draws a scoped label: what it badges and what it says
+#[derive(Debug, Clone, PartialEq)]
+struct Badge {
+    /// Its scope, which its class and `data-badge` name too: `queue`, `comments` or `questions`
+    scope: &'static str,
+    /// The class its colour is picked by within its scope
+    state: &'static str,
+    /// What it says on its light half
+    value: String,
+    /// Its tooltip
+    title: String,
+    /// Whether it is drawn compact, its value alone on its scope's colour, for a row too wide
+    /// for its box
+    compact: bool,
+}
+
+impl Badge {
+    /// How wide its scope's half is, none while it is compact
+    fn scope_w(&self) -> f64 {
+        match self.compact {
+            true => 0.0,
+            false => half_width(self.scope),
+        }
+    }
+
+    /// How wide it is, both halves
+    fn width(&self) -> f64 {
+        self.scope_w() + half_width(&self.value)
+    }
+}
+
+/// How wide a row of badges is, the gaps between them included
 ///
 /// # Arguments
 ///
-/// * `x` - The corner's x
-/// * `y` - The corner's y
-/// * `place` - Its place in the queue, from 1
+/// * `badges` - The badges
+fn row_width(badges: &[Badge]) -> f64 {
+    let gaps = badges.len().saturating_sub(1) as f64 * BADGE_GAP;
+    badges.iter().map(Badge::width).sum::<f64>() + gaps
+}
+
+/// A row of badges made to fit its box: if it is wider than the room it has, each comment
+/// badge is drawn compact, its count alone on its scope's colour, and the queue's keeps both
+/// halves (C158)
+///
+/// # Arguments
+///
+/// * `badges` - The badges, right to left
+/// * `room` - How wide the row may be, from its right end to its box's left edge
+fn fitted(mut badges: Vec<Badge>, room: f64) -> Vec<Badge> {
+    // a row that fits is drawn whole
+    if row_width(&badges) <= room {
+        return badges;
+    }
+    // otherwise the comment badges give up their scope's half
+    for badge in badges.iter_mut().filter(|badge| badge.scope != "queue") {
+        badge.compact = true;
+    }
+    badges
+}
+
+/// How wide one half of a scoped badge is, for the text it holds
+///
+/// # Arguments
+///
+/// * `text` - The half's text
+fn half_width(text: &str) -> f64 {
+    text.chars().count() as f64 * BADGE_CHAR_W + 2.0 * BADGE_PAD
+}
+
+/// A box's badges, right to left: its spot in the queue, then its comment threads waiting on
+/// Claude, then those waiting on the user, each only if it has any (C158)
+///
+/// # Arguments
+///
+/// * `spot` - Its spot in the plan's queue, if it is queued
+/// * `counts` - Its open threads, counted by who they wait on
+fn badge_row(spot: Option<QueueSpot>, counts: ThreadCounts) -> Vec<Badge> {
+    let mut row = Vec::with_capacity(3);
+    // the queue's badge is rightmost, on the corner
+    if let Some(spot) = spot {
+        row.push(Badge {
+            scope: "queue",
+            state: spot.state(),
+            value: spot.value(),
+            title: spot.title(),
+            compact: false,
+        });
+    }
+    // then the threads waiting on Claude
+    if counts.comments > 0 {
+        let title = match counts.comments {
+            1 => "1 comment thread waits on Claude".to_string(),
+            n => format!("{n} comment threads wait on Claude"),
+        };
+        row.push(Badge {
+            scope: "comments",
+            state: "count",
+            value: counts.comments.to_string(),
+            title,
+            compact: false,
+        });
+    }
+    // then Claude's questions, waiting on the user
+    if counts.questions > 0 {
+        let title = match counts.questions {
+            1 => "1 thread waits on your answer to Claude".to_string(),
+            n => format!("{n} threads wait on your answer to Claude"),
+        };
+        row.push(Badge {
+            scope: "questions",
+            state: "count",
+            value: counts.questions.to_string(),
+            title,
+            compact: false,
+        });
+    }
+    row
+}
+
+/// A box's badges in a row along its top edge, right to left from a corner, its comment badges
+/// compact if the row is too wide for its box (C158)
+///
+/// It is drawn inside its box, so a press on a badge lands on the box.
+///
+/// # Arguments
+///
+/// * `right` - Where the row's right end is
+/// * `y` - The edge the row is centred on
+/// * `room` - How wide the row may be, from its right end to its box's left edge
+/// * `badges` - The badges, right to left
 #[component]
-fn QueuedBadge(x: f64, y: f64, place: usize) -> Element {
-    // wide enough for its digits, and round for one
-    let digits = place.to_string().len() as f64;
-    let w = (8.0 + digits * QUEUED_DIGIT_W).max(QUEUED_H);
-    let (bx, by, ty) = (x - w / 2.0, y - QUEUED_H / 2.0, y + 3.5);
-    let title = format!("{} in the plan's queue", ordinal(place));
+fn BadgeRow(right: f64, y: f64, room: f64, badges: Vec<Badge>) -> Element {
+    // made to fit its box, so it never reaches a neighbour's
+    let badges = fitted(badges, room);
+    // each badge's right end, the next one left of the last with a gap between
+    let mut placed = Vec::with_capacity(badges.len());
+    let mut x = right;
+    for badge in badges {
+        let w = badge.width();
+        placed.push((x, badge));
+        x -= w + BADGE_GAP;
+    }
     rsx! {
-        g { class: "reef-queued", "data-place": "{place}",
-            svgtitle { "{title}" }
+        for (right, badge) in placed {
+            ScopedBadge { right, y, badge }
+        }
+    }
+}
+
+/// One badge, as GitLab draws a scoped label: its scope white on a filled half, and its value
+/// on a light half inside the same filled border, or compact, its value alone on its scope's
+/// colour (C158)
+///
+/// # Arguments
+///
+/// * `right` - Where its right end is
+/// * `y` - The edge it is centred on
+/// * `badge` - What it badges and says
+#[component]
+fn ScopedBadge(right: f64, y: f64, badge: Badge) -> Element {
+    // the whole pill, from its left end to its right
+    let (w, scope_w) = (badge.width(), badge.scope_w());
+    let (left, top) = (right - w, y - BADGE_H / 2.0);
+    // the light half, inset in the border, its left edge straight and its right end round
+    let (vx, vtop, vbottom) = (
+        left + scope_w,
+        top + BADGE_INSET,
+        top + BADGE_H - BADGE_INSET,
+    );
+    let r = (BADGE_H - 2.0 * BADGE_INSET) / 2.0;
+    let arc_x = right - BADGE_INSET - r;
+    let half = format!(
+        "M{vx:.1},{vtop:.1} H{arc_x:.1} A{r:.1},{r:.1} 0 0 1 {arc_x:.1},{vbottom:.1} H{vx:.1} Z"
+    );
+    // each half's text centred in it, on the edge's line, a compact badge's value in the whole
+    let value_x = match badge.compact {
+        true => left + w / 2.0,
+        false => (vx + right - BADGE_INSET) / 2.0,
+    };
+    let (scope_x, ty) = (left + scope_w / 2.0, y + 3.5);
+    let compact = if badge.compact { " compact" } else { "" };
+    rsx! {
+        g {
+            class: "reef-scoped k-{badge.scope} s-{badge.state}{compact}",
+            "data-badge": "{badge.scope}",
+            "data-value": "{badge.value}",
+            svgtitle { "{badge.title}" }
             rect {
-                x: "{bx:.1}",
-                y: "{by:.1}",
+                class: "reef-scoped-key",
+                x: "{left:.1}",
+                y: "{top:.1}",
                 width: "{w:.1}",
-                height: "{QUEUED_H}",
-                rx: "8",
+                height: "{BADGE_H}",
+                rx: "{BADGE_H / 2.0}",
             }
-            text { x: "{x:.1}", y: "{ty:.1}", text_anchor: "middle", "{place}" }
+            // a compact badge has no light half and no scope
+            if !badge.compact {
+                path { class: "reef-scoped-half", d: half }
+                text {
+                    class: "reef-scoped-scope",
+                    x: "{scope_x:.1}",
+                    y: "{ty:.1}",
+                    text_anchor: "middle",
+                    "{badge.scope}"
+                }
+            }
+            text {
+                class: "reef-scoped-value",
+                x: "{value_x:.1}",
+                y: "{ty:.1}",
+                text_anchor: "middle",
+                "{badge.value}"
+            }
         }
     }
 }
@@ -424,8 +649,8 @@ struct Pill {
 /// * `lit` - Whether the pointer's hover lights it
 /// * `hits` - Where it says it was pressed or moved over
 /// * `run` - The live test run on its node, drawn as a thin bar along its foot, if there is one
-/// * `queued` - Its node's place in the plan's queue, drawn as a badge on its top right corner,
-///   if it is queued
+/// * `badges` - Its badges, its spot in the plan's queue and its open threads, drawn right to
+///   left along its top edge from its top right corner
 #[component]
 fn NodeBox(
     d: Shown,
@@ -434,7 +659,7 @@ fn NodeBox(
     lit: bool,
     hits: Hits,
     run: Option<BoxRun>,
-    queued: Option<usize>,
+    badges: Vec<Badge>,
 ) -> Element {
     let (g, it, r, sz) = (
         &d.0.graph,
@@ -597,9 +822,12 @@ fn NodeBox(
                     }
                 }
             }
-            // last, so it draws over the box's edge
-            if let Some(place) = queued {
-                QueuedBadge { x: w, y: 0.0, place }
+            // last, so they draw over the box's edge
+            BadgeRow {
+                right: w + BADGE_OVERHANG,
+                y: 0.0,
+                room: w + BADGE_OVERHANG,
+                badges,
             }
         }
     }

@@ -77,11 +77,22 @@ Open the server's root in a browser and sign in. The sign-in lasts 30 days on th
   its tabs, and **Copy id** copies its id. Escape, or a click anywhere outside it, closes the
   menu.
 
-  Each queued node's box carries a badge at its top right with its place in the plan's queue,
-  as the queue beside it numbers it; hover for it in words. A group queued whole carries it on
-  its box, or on its frame's head while it is open, and a group queued as its members badges
-  each of them. The badges move as the queue does, from the panel, a menu or `reef queue`,
-  with no reload.
+  Each queued node's box carries a badge at its top right, drawn like a GitLab scoped label,
+  saying how near its work is, in the order the loop takes the queue: **queue | active** while
+  it is in progress, **queue | next** for the first it takes after that, and **queue | 3** for
+  the third. A node that waits on needs is counted once the entries before it in that order
+  finish them, so one queued ahead of its need comes after it. One that waits on a need the
+  queue doesn't hold says **queue | waiting**, and a blocked one **queue | blocked**, and
+  neither is counted. Done entries show nothing. Hover for it in words. A group queued whole carries it on its
+  box, or on its frame's head while it is open, and a group queued as its members badges each
+  of them. The badges move as the queue does, from the panel, a menu or `reef queue`, and as a
+  node starts, with no reload.
+
+  Beside it, a box counts its open comment threads: **comments | 2** for threads waiting on
+  Claude's answer, and **questions | 1**, in orange, for threads where Claude replied last and
+  waits on you. A collapsed group's box counts its members' threads too. Where a box is too
+  narrow for its badges side by side, the comment badges shrink to their coloured count; hover
+  for the label.
 
   The button beside the panel's × detaches it, to float over the page where it was, and the
   graph takes the width it freed. Drag its head to move it, and an edge or a corner to resize

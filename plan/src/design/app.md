@@ -250,13 +250,38 @@ The user orders a project's ready work, and the terminal sets that order first
 - **Each entry says who placed it,** "queued by ada" or "moved by Claude, for ada", from the
   queue's history ([C50](../milestones/m10.md)), and nothing for an entry nobody known placed.
 - **Its place on the canvas** ([C138](../overview.md)). Each queued node's box carries a badge at its
-  top right, across from the done tick, with its place as the panel numbers it, and its tooltip
-  says it in words. A group queued whole carries it on its box collapsed, or on its frame's head
-  open, and a group queued as its members badges each. The canvas reads the places from the
-  queue the page already shares, as a memo by id, so the badges redraw on the panel's own
-  reads, with no stream of their own. A press on a badge lands on what it sits on, a frame's
-  selecting the group rather than collapsing it. Only the app draws it: a book has no queue, so
-  reef-view draws none.
+  top right, across from the done tick, and its tooltip says it in words. A group queued whole
+  carries it on its box collapsed, or on its frame's head open, and a group queued as its
+  members badges each. The canvas reads the spots from the queue the page already shares, as a
+  memo by id, so the badges redraw on the panel's own reads, with no stream of their own. A
+  press on a badge lands on what it sits on, a frame's selecting the group rather than
+  collapsing it. Only the app draws it: a book has no queue, so reef-view draws none.
+- **The badge says how near the work is** ([C158](../overview.md)). The canvas walks the queue in
+  the order the loop takes it: the work in progress reads `queue | active` and is done first,
+  then the first entry the loop could take is `queue | next`, and each after it its place
+  (`queue | 3`), counted from the work in progress. An entry is taken once it is ready, or once
+  the entries taken before it finish every need it waits on, a group need once its members not
+  done are, so a node queued ahead of its need is counted after it. One waiting on a need the
+  queue doesn't hold reads `queue | waiting`, and a blocked one `queue | blocked`, and neither
+  is counted. A done entry the queue still holds shows no badge. The walk needs the plan's
+  groups, which the listing doesn't carry, so each canvas works the spots out from the page's
+  queue with the plan it draws, and a canvas of another plan draws none.
+- **Comments on the canvas** ([C158](../overview.md)). Beside the queue's badge, to its left, a box
+  counts its open, published threads by who they wait on: `comments | N` for those waiting on
+  Claude, and `questions | N`, in an attention colour, for those whose last word is Claude's,
+  waiting on the user. A collapsed group's box adds its members' threads to its own, so a
+  question inside it still shows, and an open group's frame counts only its own. The counts are
+  a memo over the threads the canvas already reads, so they follow the plan's comment stream.
+- **Badges are scoped labels**, as GitLab draws them: the scope white on a half filled with its
+  colour, the value on a light half inside the same filled border, with no `:` between. They sit
+  side by side along a box's top edge, right to left from just past its right corner. The queue's
+  colour says its state (in progress, next, waiting its turn, waiting on a need, blocked), and the two comment scopes have
+  colours of their own, in both themes.
+- **Compact when crowded** ([C158](../overview.md)). Boxes in a rank sit about 25 px apart, and three
+  whole badges are wider than the widest box, so a row that would run past its box's left edge
+  draws its comment badges compact: the count alone on its scope's colour, the label in its
+  tooltip. The queue's badge stays whole. So no row reaches a neighbour's, and a wide box keeps
+  the labels. A badge row can still cover an incoming arrow's head on the box's top edge.
 - **A click on an entry shows its node** ([C144](../overview.md)). A click anywhere on an entry but
   its grip and its ×, or Enter on a focused one, selects its node on the canvas, opening any
   collapsed group hiding it and panning to it, as a docs link naming a node does. The panel is

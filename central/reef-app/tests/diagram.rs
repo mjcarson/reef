@@ -4,13 +4,15 @@
 //! neighbours, arrows left to right, a selection), the Dioxus `Diagram` is rendered natively and
 //! compared with reef-draw's markup for the same scene, which reef-view writes into the page.
 //! Both are parsed, so the comparison is of elements, attributes and text, not of how each
-//! escapes or closes its tags. A live test run's bar on a box and a queued node's badge are the
-//! app's own, and the rest of a diagram that draws them still draws as reef-view does.
+//! escapes or closes its tags. A live test run's bar on a box and a box's scoped badges, its
+//! queue spot and its open threads, are the app's own, and the rest of a diagram that draws them
+//! still draws as reef-view does.
 
 use dioxus::prelude::*;
 use reef_api::RunState;
 use reef_app::canvas::{Diagram, Drawing, Shown, use_hits};
-use reef_app::queue::QueuePlaces;
+use reef_app::queue::{QueueSpot, QueueSpots};
+use reef_app::side::threads::{CommentCounts, ThreadCounts};
 use reef_app::test_runs::{BoxRun, BoxRuns};
 use reef_draw::{Filter, Scene, markup};
 use reef_layout::Dir;
@@ -126,8 +128,8 @@ fn drawing(g: &Rc<Graph>, spec: &ViewSpec, selected: Option<&str>) -> (Rc<Drawin
     (Rc::new(d), sel)
 }
 
-/// Props for the harness: the drawing, the selection, and the live runs on its nodes and their
-/// places in the queue
+/// Props for the harness: the drawing, the selection, and the live runs on its nodes, their
+/// spots in the queue and their open threads
 #[derive(Props, Clone)]
 struct HarnessProps {
     /// What to draw
@@ -136,17 +138,21 @@ struct HarnessProps {
     sel: Option<usize>,
     /// The live test run on each node, by its id, as a plan's page provides them
     runs: HashMap<String, BoxRun>,
-    /// Each queued node's place in the queue, by its id, as a plan's page provides them
-    queued: HashMap<String, usize>,
+    /// Each queued node's spot in the queue, by its id, as a plan's page provides them
+    queued: HashMap<String, QueueSpot>,
+    /// Each node's open threads counted by who they wait on, by its id, as a plan's page
+    /// provides them
+    comments: HashMap<String, ThreadCounts>,
 }
 
 impl PartialEq for HarnessProps {
-    /// The same drawing, selection, runs and places
+    /// The same drawing, selection, runs, spots and counts
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.d, &other.d)
             && self.sel == other.sel
             && self.runs == other.runs
             && self.queued == other.queued
+            && self.comments == other.comments
     }
 }
 
@@ -154,14 +160,16 @@ impl PartialEq for HarnessProps {
 ///
 /// # Arguments
 ///
-/// * `props` - The drawing, the selection, the runs and the places
+/// * `props` - The drawing, the selection, the runs, the spots and the counts
 #[allow(non_snake_case)]
 fn Harness(props: HarnessProps) -> Element {
-    // the runs and places as a plan's page shares them, none for a view with none
+    // the runs, spots and counts as a plan's page shares them, none for a view with none
     let runs = use_signal(|| props.runs.clone());
     use_context_provider(|| BoxRuns(runs.into()));
     let queued = use_signal(|| props.queued.clone());
-    use_context_provider(|| QueuePlaces(queued.into()));
+    use_context_provider(|| QueueSpots(queued.into()));
+    let comments = use_signal(|| props.comments.clone());
+    use_context_provider(|| CommentCounts(comments.into()));
     let d = props.d.clone();
     let shown = use_memo(move || Some(Shown(d.clone())));
     let at = props.sel;
@@ -196,25 +204,43 @@ fn with_runs(d: Rc<Drawing>, sel: Option<usize>, runs: HashMap<String, BoxRun>) 
         sel,
         runs,
         queued: HashMap::new(),
+        comments: HashMap::new(),
     })
 }
 
-/// The Dioxus diagram, rendered natively with some of its nodes queued
+/// The Dioxus diagram, rendered natively with some of its nodes queued and some commented on
 ///
 /// # Arguments
 ///
 /// * `d` - What to draw
-/// * `queued` - Each queued node's place, by its id
-fn with_queued(d: Rc<Drawing>, queued: &[(&str, usize)]) -> String {
+/// * `queued` - Each queued node's spot, by its id
+/// * `comments` - Each node's open threads waiting on Claude and on the user, by its id
+fn with_badges(
+    d: Rc<Drawing>,
+    queued: &[(&str, QueueSpot)],
+    comments: &[(&str, usize, usize)],
+) -> String {
+    // the spots and counts by id, as a plan's page shares them
     let queued = queued
         .iter()
-        .map(|(id, place)| (id.to_string(), *place))
+        .map(|(id, spot)| (id.to_string(), *spot))
+        .collect();
+    let comments = comments
+        .iter()
+        .map(|(id, comments, questions)| {
+            let counts = ThreadCounts {
+                comments: *comments,
+                questions: *questions,
+            };
+            (id.to_string(), counts)
+        })
         .collect();
     render(HarnessProps {
         d,
         sel: None,
         runs: HashMap::new(),
         queued,
+        comments,
     })
 }
 
@@ -420,17 +446,17 @@ fn is_run_bar(class: &str) -> bool {
     class.split_whitespace().next() == Some("reef-run")
 }
 
-/// Whether an element's classes are a queued node's badge
+/// Whether an element's classes are one of a box's scoped badges
 ///
 /// # Arguments
 ///
 /// * `class` - The element's classes
 fn is_badge(class: &str) -> bool {
-    class.split_whitespace().next() == Some("reef-queued")
+    class.split_whitespace().next() == Some("reef-scoped")
 }
 
-/// The trees with each test run's bar and each queued node's badge left out, which reef-view
-/// never draws
+/// The trees with each test run's bar and each box's badges left out, which reef-view never
+/// draws
 ///
 /// # Arguments
 ///
@@ -552,16 +578,40 @@ fn a_box_draws_its_runs_progress() {
     assert!(!drawn.contains("reef-run"), "{drawn}");
 }
 
-/// Each badge in a drawing: the classes of the element holding it, the text of its box's or
-/// frame's label, its number, its `data-place` and its tooltip
+/// One badge found in a drawing, with what holds it and where it is
+#[derive(Debug)]
+struct Found {
+    /// The classes of the box or frame holding it
+    holder: String,
+    /// The text of its box's label or its frame's title
+    label: String,
+    /// Its classes
+    class: String,
+    /// What its `data-badge` names
+    badge: String,
+    /// Its scope's text
+    scope: String,
+    /// Its value's text
+    value: String,
+    /// What its `data-value` says
+    data_value: String,
+    /// Its tooltip
+    title: String,
+    /// Its left end
+    left: f64,
+    /// Its right end
+    right: f64,
+}
+
+/// Each badge in a drawing, in the order drawn
 ///
 /// # Arguments
 ///
 /// * `drawn` - The drawing's markup
-fn badges(drawn: &str) -> Vec<(String, String, String, String, String)> {
+fn badges(drawn: &str) -> Vec<Found> {
     let doc = format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{drawn}</svg>"#);
     let parsed = roxmltree::Document::parse(&doc).expect("the diagram is well formed");
-    // the text of an element's first child of a tag and class
+    // the text of an element's first descendant of a tag and class
     let text_of = |n: roxmltree::Node, tag: &str, class: Option<&str>| -> String {
         n.descendants()
             .find(|k| k.has_tag_name(tag) && class.is_none_or(|c| k.attribute("class") == Some(c)))
@@ -572,6 +622,12 @@ fn badges(drawn: &str) -> Vec<(String, String, String, String, String)> {
                     .collect()
             })
             .unwrap_or_default()
+    };
+    // a number an element's attribute holds
+    let number = |n: Option<roxmltree::Node>, name: &str| -> f64 {
+        n.and_then(|n| n.attribute(name))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| panic!("a badge's key has its {name}"))
     };
     parsed
         .descendants()
@@ -584,23 +640,31 @@ fn badges(drawn: &str) -> Vec<(String, String, String, String, String)> {
                 true => text_of(holder, "text", Some("reef-group-title")),
                 false => text_of(holder, "text", Some("reef-label")),
             };
-            (
-                class,
+            // its ends, from the key that spans it
+            let key = badge
+                .children()
+                .find(|n| n.attribute("class") == Some("reef-scoped-key"));
+            let left = number(key, "x");
+            let attr = |name: &str| badge.attribute(name).unwrap_or_default().to_string();
+            Found {
+                holder: class,
                 label,
-                text_of(badge, "text", None),
-                badge
-                    .attribute("data-place")
-                    .unwrap_or_default()
-                    .to_string(),
-                text_of(badge, "title", None),
-            )
+                class: attr("class"),
+                badge: attr("data-badge"),
+                scope: text_of(badge, "text", Some("reef-scoped-scope")),
+                value: text_of(badge, "text", Some("reef-scoped-value")),
+                data_value: attr("data-value"),
+                title: text_of(badge, "title", None),
+                left,
+                right: left + number(key, "width"),
+            }
         })
         .collect()
 }
 
-/// A queued node's box draws a badge with its place at its top right, a collapsed group queued
-/// whole on its box and an open one on its frame, outside its head, no box not queued draws one,
-/// and the rest draws as reef-view does
+/// A queued node's box draws a scoped badge with its spot at its top right, a collapsed group
+/// queued whole on its box and an open one on its frame, outside its head, no box not queued
+/// draws one, and the rest draws as reef-view does
 #[test]
 fn a_queued_box_draws_its_place() {
     let g = Rc::new(plan());
@@ -623,15 +687,16 @@ fn a_queued_box_draws_its_place() {
             UID,
             None,
         );
-        // x second in the queue and the group g1 queued whole twelfth
-        let drawn = with_queued(d.clone(), &[("x", 2), ("g1", 12)]);
+        // x next in the queue and the group g1 queued whole twelfth of the work not done
+        let queued = [("x", QueueSpot::Next), ("g1", QueueSpot::Place(12))];
+        let drawn = with_badges(d.clone(), &queued, &[]);
         let found = badges(&drawn);
         assert_eq!(found.len(), 2, "{what}: {drawn}");
         // each by its box's label, a frame's after its chevron
         let on = |label: &str| {
             found
                 .iter()
-                .find(|badge| badge.1.contains(label))
+                .find(|badge| badge.label.contains(label))
                 .unwrap_or_else(|| panic!("{what}: no badge on {label}: {found:?}"))
         };
         let (g1, x) = (on("g1 does"), on("x does"));
@@ -640,18 +705,157 @@ fn a_queued_box_draws_its_place() {
             "collapsed" => "reef-node",
             _ => "reef-group",
         };
-        assert!(g1.0.starts_with(group), "{what}: {g1:?}");
+        assert!(g1.holder.starts_with(group), "{what}: {g1:?}");
+        // each a queue badge, saying its spot as its scope and value
+        let said = |b: &Found| {
+            (
+                b.class.clone(),
+                b.badge.clone(),
+                b.scope.clone(),
+                b.value.clone(),
+                b.data_value.clone(),
+                b.title.clone(),
+            )
+        };
         assert_eq!(
-            (g1.2.as_str(), g1.3.as_str(), g1.4.as_str()),
-            ("12", "12", "12th in the plan's queue"),
+            said(g1),
+            (
+                "reef-scoped k-queue s-place".to_string(),
+                "queue".to_string(),
+                "queue".to_string(),
+                "12".to_string(),
+                "12".to_string(),
+                "12th of the queue's work not done".to_string()
+            ),
             "{what}"
         );
-        assert!(x.0.starts_with("reef-node"), "{what}: {x:?}");
+        assert!(x.holder.starts_with("reef-node"), "{what}: {x:?}");
         assert_eq!(
-            (x.2.as_str(), x.3.as_str(), x.4.as_str()),
-            ("2", "2", "2nd in the plan's queue"),
+            said(x),
+            (
+                "reef-scoped k-queue s-next".to_string(),
+                "queue".to_string(),
+                "queue".to_string(),
+                "next".to_string(),
+                "next".to_string(),
+                "The loop takes it next".to_string()
+            ),
             "{what}"
         );
+        // and with the badges left out, the rest is as reef-view draws it
+        assert_eq!(
+            without_runs(parse(&drawn)),
+            parse(&reference),
+            "{what}\n--- dioxus\n{drawn}\n--- markup\n{reference}"
+        );
+    }
+}
+
+/// A box draws its queue spot, its comments waiting on Claude and its questions waiting on the
+/// user as scoped badges, right to left along its top edge from past its right corner, each only
+/// if it has any; a row too wide for its box draws its comment badges compact, inside the box's
+/// left edge; a collapsed group counts its members' threads with its own and an open one's frame
+/// only its own; and the rest draws as reef-view does
+#[test]
+fn a_box_draws_its_comment_badges() {
+    let g = Rc::new(plan());
+    let open = ViewSpec {
+        expand: Expand::Keyword("all".into()),
+        ..ViewSpec::default()
+    };
+    // x active with comments and a question, z with a question alone, and g1's members b and d
+    // with threads of their own
+    let queued = [("x", QueueSpot::Active)];
+    let comments = [("x", 2, 1), ("z", 0, 1), ("b", 1, 0), ("d", 0, 2)];
+    for (what, spec) in [
+        ("collapsed", ViewSpec::default()),
+        ("every group open", open),
+    ] {
+        let (d, _) = drawing(&g, &spec, None);
+        let reference = markup::diagram(
+            &g,
+            &d.scene.vis,
+            &d.scene.out,
+            &d.scene.sizes,
+            d.dir,
+            UID,
+            None,
+        );
+        let drawn = with_badges(d.clone(), &queued, &comments);
+        let found = badges(&drawn);
+        // each box's badges, in the order drawn, as their scopes and values
+        let on = |label: &str| -> Vec<&Found> {
+            found
+                .iter()
+                .filter(|badge| badge.label.contains(label))
+                .collect()
+        };
+        let said = |row: &[&Found]| -> Vec<(String, String)> {
+            row.iter()
+                .map(|b| (b.badge.clone(), b.value.clone()))
+                .collect()
+        };
+        // the scope each badge writes, none for a compact one
+        let scopes =
+            |row: &[&Found]| -> Vec<String> { row.iter().map(|b| b.scope.clone()).collect() };
+        let pairs = |row: &[(&str, &str)]| -> Vec<(String, String)> {
+            row.iter()
+                .map(|(scope, value)| (scope.to_string(), value.to_string()))
+                .collect()
+        };
+        // x's three, right to left: the queue's on the corner, then comments, then questions,
+        // too wide for its box whole, so the comment badges are compact and the queue's isn't
+        let x = on("x does");
+        assert_eq!(
+            said(&x),
+            pairs(&[("queue", "active"), ("comments", "2"), ("questions", "1")]),
+            "{what}"
+        );
+        assert_eq!(
+            x.iter().map(|b| b.class.as_str()).collect::<Vec<_>>(),
+            [
+                "reef-scoped k-queue s-active",
+                "reef-scoped k-comments s-count compact",
+                "reef-scoped k-questions s-count compact"
+            ],
+            "{what}"
+        );
+        assert_eq!(scopes(&x), ["queue", "", ""], "{what}");
+        // and so the row stays inside the box's left edge, which is its own origin
+        assert!(x[2].left >= 0.0, "{what}: {x:?}");
+        assert_eq!(x[1].title, "2 comment threads wait on Claude", "{what}");
+        assert_eq!(
+            x[2].title, "1 thread waits on your answer to Claude",
+            "{what}"
+        );
+        // each left of the last, apart, and the row's right end past the box's right edge
+        for pair in x.windows(2) {
+            assert!(pair[1].right < pair[0].left, "{what}: {pair:?}");
+        }
+        assert!(x[0].right > x[1].right, "{what}: {x:?}");
+        // z's question alone, with no queue or comments badge, whole
+        let z = on("z does");
+        assert_eq!(said(&z), pairs(&[("questions", "1")]), "{what}");
+        assert_eq!(scopes(&z), ["questions"], "{what}");
+        // the group's members' threads show on its box collapsed, and on their own boxes open
+        let (g1, b, dd) = (on("g1 does"), on("b does"), on("d does"));
+        match what {
+            "collapsed" => {
+                assert_eq!(
+                    said(&g1),
+                    pairs(&[("comments", "1"), ("questions", "2")]),
+                    "{what}"
+                );
+                // which fit its box whole
+                assert_eq!(scopes(&g1), ["comments", "questions"], "{what}");
+                assert!(b.is_empty() && dd.is_empty(), "{what}: {found:?}");
+            }
+            _ => {
+                assert!(g1.is_empty(), "{what}: {g1:?}");
+                assert_eq!(said(&b), pairs(&[("comments", "1")]), "{what}");
+                assert_eq!(said(&dd), pairs(&[("questions", "2")]), "{what}");
+            }
+        }
         // and with the badges left out, the rest is as reef-view draws it
         assert_eq!(
             without_runs(parse(&drawn)),

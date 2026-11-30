@@ -21,12 +21,14 @@ const THEME: &str = r#"
 :root { --fg: #333; --bg: #fff; --links: #2b79a2; --muted: #6b6b6b; --line: #ddd; --panel: #f6f6f6;
   --add-bg: #e6ffec; --add-fg: #1a7f37; --del-bg: #ffebe9; --del-fg: #cf222e; --hunk-bg: #ddf4ff;
   --hl-comment: #575757; --hl-keyword: #9d00ec; --hl-string: #008200; --hl-number: #b21e00; --hl-title: #0030f2; --hl-variable: #d70025;
-  --reef-cal-empty: #ebedf0; --reef-cal-1: #9dc9f7; --reef-cal-2: #56b4e1; --reef-cal-3: #00a3b2; --reef-cal-4: #009866; --reef-cal-5: #008819; }
+  --reef-cal-empty: #ebedf0; --reef-cal-1: #9dc9f7; --reef-cal-2: #56b4e1; --reef-cal-3: #00a3b2; --reef-cal-4: #009866; --reef-cal-5: #008819;
+  --reef-comments: #6e49cb; --reef-questions: #d9480f; }
 @media (prefers-color-scheme: dark) {
   :root { --fg: #ddd; --bg: #1f1f23; --links: #6fb3d9; --muted: #9a9a9a; --line: #3a3a40; --panel: #26262b;
     --add-bg: #12301d; --add-fg: #56d364; --del-bg: #3a1618; --del-fg: #f85149; --hunk-bg: #172a3d;
     --hl-comment: #969896; --hl-keyword: #b294bb; --hl-string: #b5bd68; --hl-number: #de935f; --hl-title: #81a2be; --hl-variable: #e58585;
-    --reef-cal-empty: #2d2d33; --reef-cal-1: #2e5297; --reef-cal-2: #007eb0; --reef-cal-3: #00a7af; --reef-cal-4: #0fd18b; --reef-cal-5: #62f870; }
+    --reef-cal-empty: #2d2d33; --reef-cal-1: #2e5297; --reef-cal-2: #007eb0; --reef-cal-3: #00a7af; --reef-cal-4: #0fd18b; --reef-cal-5: #62f870;
+    --reef-comments: #b197fc; --reef-questions: #ff8a4c; }
 }
 html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; color: var(--fg); background: var(--bg); }
 a { color: var(--links); }
@@ -377,8 +379,20 @@ button.reef-app-run-pick:hover { border-color: var(--links); }
 .reef-run-bar { fill: var(--reef-progress); }
 .reef-run.failing .reef-run-bar { fill: var(--reef-blocked); }
 .reef-run.s-building .reef-run-bg { animation: reef-app-run-pulse 1.2s ease-in-out infinite alternate; }
-.reef-queued rect { fill: var(--reef-ready); stroke: var(--reef-box); stroke-width: 1.5px; }
-.reef-queued text { fill: #fff; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.reef-scoped { --scope: var(--reef-muted); --scope-fg: #fff; }
+.reef-scoped.k-queue.s-active { --scope: var(--reef-progress); --scope-fg: #333; }
+.reef-scoped.k-queue.s-next { --scope: var(--reef-ready); }
+.reef-scoped.k-queue.s-waiting { --scope: var(--reef-border); --scope-fg: var(--fg); }
+.reef-scoped.k-queue.s-blocked { --scope: var(--reef-blocked); --scope-fg: #fff; }
+.reef-scoped.k-comments { --scope: var(--reef-comments); }
+.reef-scoped.k-questions { --scope: var(--reef-questions); }
+@media (prefers-color-scheme: dark) { .reef-scoped, .reef-scoped.k-queue.s-active { --scope-fg: var(--bg); } }
+.reef-scoped-key { fill: var(--scope); stroke: var(--reef-box); stroke-width: 1.5px; }
+.reef-scoped-half { fill: var(--reef-box); }
+.reef-scoped text { font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.reef-scoped-scope { fill: var(--scope-fg); }
+.reef-scoped-value { fill: var(--fg); }
+.reef-scoped.compact .reef-scoped-value { fill: var(--scope-fg); }
 .reef-app-pane-link { font-size: 0.9rem; }
 .reef-app-panes .reef-app-mode-pick { font-size: 0.85rem; padding: 0.15rem 0.65rem; }
 .reef-app-mode-pick:disabled { cursor: default; opacity: 0.55; }

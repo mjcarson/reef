@@ -171,14 +171,28 @@ the pages and the JSON API alike.
   65 seconds after each read lands. The Tests tab reads its run whole with `calls::test_run`,
   again only when that run's elapsed time, state or failures change, and the sessions panel
   lists the runs on no node.
-- **A queued node's badge is read from the page's queue** (C138, `queue.rs`). `use_queue`
-  shares `QueuePlaces`, a memo of each of the plan's queued nodes' place by its id, numbered as
-  the panel numbers its entries and a group queued whole by its own id, over the listing the
-  panel draws, so the badges follow its reads with no stream of their own. `Diagram` reads it
-  beside `BoxRuns` and draws a `QueuedBadge` centred on each queued box's top right corner,
-  inside the box's `g`, so a press lands on the box, and on an open group's frame outside its
-  head, so a press selects the group rather than collapsing it. reef-draw's sizes and markup
-  stay as they were, and a canvas outside a plan's page draws none.
+- **A queued node's badge is read from the page's queue** (C138, C158, `queue.rs`). `use_queue`
+  shares `QueuePlaces`, a memo of the listing the panel draws with the page's plan, so the
+  badges follow its reads with no stream of their own. Each `Canvas` turns it into
+  `QueueSpots` with `spots_for` and the graph it draws, none for a canvas of another plan, and
+  `Diagram` reads those. `places` walks the queue in the loop's order: entries in progress are
+  `Active` and finished first, then the first entry that is ready, or whose `WaitsOn` needs
+  are each finished (a group need once its leaves not done are, a member once its group queued
+  whole is), is taken, again and again, the first `Next` and the rest their `Place`. What is
+  never taken is `Waiting`, and a blocked entry `Blocked`.
+- **A box's comment badges are read from the canvas's threads** (C158, `side/threads.rs`).
+  `use_threads` shares `CommentCounts`, a memo of each node's open, published threads by who
+  they wait on: `wants_answer` counts a comment for Claude, and Claude's word last a question
+  for the user. `Diagram` adds a collapsed group's members' counts to its own.
+- **The badges are drawn as scoped labels** (C158, `canvas/diagram.rs`). `badge_row` lists a
+  box's badges right to left, queue, comments, questions, each only if it has one, and
+  `BadgeRow` draws them as `ScopedBadge`s along its top edge from just past its right corner:
+  a filled pill for the scope with a light, inset half for the value, sized by a per-character
+  estimate. A row wider than its box, from its right end to the box's left edge, is `fitted`:
+  its comment badges go `compact`, their count alone on the scope's colour, so it never reaches
+  a neighbour's. They are inside the box's `g`, so a press lands on the box, and on an open group's
+  frame outside its head, so a press selects the group rather than collapsing it. reef-draw's
+  sizes and markup stay as they were, and a canvas outside a plan's page draws none.
 - **A queue entry's click shows its node** (C144, `queue.rs`). The panel sits beside the
   canvas, outside it, so it can't reach the canvas's `View`. A click on an entry, or Enter on
   a focused one, puts the entry's node in `Queue::shown` instead. The plan page's canvas

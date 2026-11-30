@@ -12,12 +12,17 @@
 //! A comment may be written in its node's review instead, as a merge request's review is: it is
 //! pending, tagged so and shown only here, never resolved, until the review is submitted from the
 //! Comments tab, which publishes all of it at once.
+//!
+//! Each node's open threads are counted for the canvas's badges as [`CommentCounts`] (C158): a
+//! thread waiting on Claude is a comment, and one whose last word is Claude's, waiting on the
+//! user, is a question.
 
 use super::when;
 use crate::calls;
 use crate::live::use_work_changes;
 use dioxus::prelude::*;
 use reef_api::{Anchor, Commented, Marked, Side, Target, Thread, ThreadState};
+use std::collections::HashMap;
 
 /// A node's review, as the plan's open reviews were read last
 pub type NodeReview = reef_api::Review;
@@ -79,6 +84,53 @@ impl Threads {
     }
 }
 
+/// How many of a node's open threads wait on each writer, as its badges count them (C158)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ThreadCounts {
+    /// The open threads waiting on Claude: the user wrote the last published comment
+    pub comments: usize,
+    /// The open threads waiting on the user: Claude wrote the last published comment
+    pub questions: usize,
+}
+
+impl ThreadCounts {
+    /// Adds another node's counts to these, as a collapsed group counts its members'
+    ///
+    /// # Arguments
+    ///
+    /// * `other` - The counts to add
+    pub fn add(&mut self, other: ThreadCounts) {
+        self.comments += other.comments;
+        self.questions += other.questions;
+    }
+}
+
+/// Each of the plan's nodes' open threads counted by who they wait on, by the node's id, which
+/// the canvas badges its box with (C158)
+#[derive(Clone, Copy, PartialEq)]
+pub struct CommentCounts(pub ReadSignal<HashMap<String, ThreadCounts>>);
+
+/// Counts each node's open, published threads by who they wait on, by the node's id
+///
+/// A thread pending in a review, or resolved, counts for nothing.
+///
+/// # Arguments
+///
+/// * `threads` - The plan's threads
+pub fn counts(threads: &[Thread]) -> HashMap<String, ThreadCounts> {
+    let mut counts: HashMap<String, ThreadCounts> = HashMap::new();
+    // only the threads still open and published want anything
+    for thread in threads.iter().filter(|thread| thread.is_open_published()) {
+        let count = counts.entry(thread.node.id.clone()).or_default();
+        // the user's word last waits on Claude, and Claude's waits on the user
+        match thread.wants_answer() {
+            true => count.comments += 1,
+            false => count.questions += 1,
+        }
+    }
+    counts
+}
+
 /// Reads a plan's comment threads, again after each change to them, and provides them to
 /// everything inside the caller
 ///
@@ -97,6 +149,12 @@ pub fn use_threads(project: ReadSignal<String>, plan: ReadSignal<String>) -> Thr
         let _ = work();
         calls::plan_reviews(project(), plan()).await
     });
+    // each node's open threads counted for its badges, which changes only when a count moves
+    let counted = use_memo(move || match &*list.read() {
+        Some(Ok(threads)) => counts(threads),
+        _ => HashMap::new(),
+    });
+    use_context_provider(|| CommentCounts(counted.into()));
     let focus = use_signal(|| None::<u32>);
     use_context_provider(|| Threads {
         project,
@@ -543,5 +601,130 @@ pub fn Composer(
                 p { class: "reef-app-error", "{problem}" }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ThreadCounts, counts};
+    use reef_api::{Author, Comment, Target, Thread, ThreadState, Writer};
+    use std::collections::HashMap;
+
+    /// A comment written by the user or by Claude, published or pending in a review
+    ///
+    /// # Arguments
+    ///
+    /// * `number` - Its number
+    /// * `by` - Who wrote it
+    /// * `review` - The review it is pending in, if it is
+    fn said(number: u32, by: Writer, review: Option<u32>) -> Comment {
+        Comment {
+            number,
+            at: u64::from(number),
+            author: Author {
+                by,
+                ..Author::default()
+            },
+            review,
+            body: "Why this way?".to_string(),
+            html: String::new(),
+        }
+    }
+
+    /// A thread on a node, open or resolved, with its comments
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The node's id
+    /// * `number` - Its number
+    /// * `state` - Whether it is open or resolved
+    /// * `comments` - Its comments, the first one first
+    fn thread(id: &str, number: u32, state: ThreadState, comments: Vec<Comment>) -> Thread {
+        Thread {
+            node: format!("p/a/{id}").parse().unwrap(),
+            number,
+            version: 1,
+            target: Target::Node,
+            followed: Vec::new(),
+            outdated: None,
+            state,
+            resolutions: Vec::new(),
+            marks: Vec::new(),
+            pending: comments.first().is_some_and(|first| first.review.is_some()),
+            comments,
+        }
+    }
+
+    /// A node's open threads count as comments while they wait on Claude and as questions while
+    /// Claude's word is last, and resolved or pending threads count for nothing
+    #[test]
+    fn a_nodes_threads_are_counted_by_who_they_wait_on() {
+        let (user, claude) = (Writer::User, Writer::Claude);
+        let threads = vec![
+            // the user's thread waits on Claude
+            thread("A", 1, ThreadState::Open, vec![said(1, user, None)]),
+            // Claude's reply waits on the user
+            thread(
+                "A",
+                2,
+                ThreadState::Open,
+                vec![said(2, user, None), said(3, claude, None)],
+            ),
+            // and the user's answer to it waits on Claude again
+            thread(
+                "B",
+                4,
+                ThreadState::Open,
+                vec![
+                    said(4, user, None),
+                    said(5, claude, None),
+                    said(6, user, None),
+                ],
+            ),
+            // a reply pending in a review leaves Claude's word last
+            thread(
+                "B",
+                7,
+                ThreadState::Open,
+                vec![
+                    said(7, user, None),
+                    said(8, claude, None),
+                    said(9, user, Some(1)),
+                ],
+            ),
+            // a resolved thread, and one pending in a review, count for nothing
+            thread("C", 10, ThreadState::Resolved, vec![said(10, user, None)]),
+            thread("C", 11, ThreadState::Open, vec![said(11, user, Some(2))]),
+        ];
+        let expected = HashMap::from([
+            (
+                "A".to_string(),
+                ThreadCounts {
+                    comments: 1,
+                    questions: 1,
+                },
+            ),
+            (
+                "B".to_string(),
+                ThreadCounts {
+                    comments: 1,
+                    questions: 1,
+                },
+            ),
+        ]);
+        assert_eq!(counts(&threads), expected);
+        // and a group adds its members' counts to its own
+        let mut group = ThreadCounts {
+            comments: 0,
+            questions: 2,
+        };
+        group.add(expected["A"]);
+        assert_eq!(
+            group,
+            ThreadCounts {
+                comments: 1,
+                questions: 3
+            }
+        );
     }
 }

@@ -4579,16 +4579,24 @@ nodes:
 ]
 
 
-def queued_badges(page):
-    """Each queued node's badge on the plan's canvas, by the title of the box or frame it is on: whether it is on a box
-    or a frame, its number and its tooltip."""
+def scoped_badges(page, scope):
+    """Each of a scope's badges on the plan's canvas (C158), by the title of the box or frame it is on: whether it is on
+    a box or a frame, its value and its tooltip, and its scope's text, empty for a compact one, and its classes."""
     return page.evaluate(
-        "(svg) => Object.fromEntries([...document.querySelectorAll(svg + ' .reef-queued')].map(badge => {"
+        "([svg, scope]) => Object.fromEntries([...document.querySelectorAll(svg + ` .reef-scoped[data-badge=${scope}]`)]"
+        ".map(badge => {"
         " const on = badge.parentElement, frame = on.classList.contains('reef-group');"
         " const label = frame ? on.querySelector('.reef-group-title').textContent.replace('\u25be', '').trim()"
         " : on.querySelector('.reef-label').textContent;"
-        " return [label, [frame ? 'frame' : 'box', badge.querySelector('text').textContent,"
-        " badge.querySelector('title').textContent]]; }))", PLAN_SVG)
+        " return [label, [frame ? 'frame' : 'box', badge.querySelector('.reef-scoped-value').textContent,"
+        " badge.querySelector('title').textContent, badge.querySelector('.reef-scoped-scope')?.textContent ?? '',"
+        " badge.getAttribute('class')]]; }))", [PLAN_SVG, scope])
+
+
+def queued_badges(page):
+    """Each queued node's badge on the plan's canvas, by the title of the box or frame it is on: whether it is on a box
+    or a frame, its value and its tooltip."""
+    return {label: found[:3] for label, found in scoped_badges(page, "queue").items()}
 
 
 def badges_become(page, places):
@@ -4611,8 +4619,8 @@ def c138_a_queued_nodes_box_shows_its_place(page):
         put("badges", yaml)
     full = lambda node: f"check/badges/{node}"
     titles = {"B1": "B1 First loose", "B2": "B2 Second loose", "B3": "B3 Third loose", "BG": "BG The pair"}
-    # the badges expected, by node, as their boxes' titles and numbers
-    places = lambda **nodes: {titles[node]: str(place) for node, place in nodes.items()}
+    # the badges expected, by node, as their boxes' titles and values, the first of the work not done saying next
+    places = lambda **nodes: {titles[node]: "next" if place == 1 else str(place) for node, place in nodes.items()}
     box = lambda title: page.locator(PLAN_SVG + " .reef-node", has_text=title)
     seen, waits = {}, {}
     try:
@@ -4656,10 +4664,10 @@ def c138_a_queued_nodes_box_shows_its_place(page):
         seen["waits"] = waits
         check("C138 a queued node's box shows its place in the queue, and follows it from the panel, menu and terminal",
               seen["none queued"] == {}
-              and seen["queued"] == {"B1 First loose": ["box", "1", "1st in the plan's queue"],
-                                     "B2 Second loose": ["box", "2", "2nd in the plan's queue"]}
-              and seen["group collapsed"].get("BG The pair") == ["box", "2", "2nd in the plan's queue"]
-              and seen["group open"].get("BG The pair") == ["frame", "2", "2nd in the plan's queue"]
+              and seen["queued"] == {"B1 First loose": ["box", "next", "The loop takes it next"],
+                                     "B2 Second loose": ["box", "2", "2nd of the queue's work not done"]}
+              and seen["group collapsed"].get("BG The pair") == ["box", "2", "2nd of the queue's work not done"]
+              and seen["group open"].get("BG The pair") == ["frame", "2", "2nd of the queue's work not done"]
               and seen["kept"] == "same page" and all(waits.values()),
               seen)
     finally:
@@ -4709,6 +4717,121 @@ def wait_side_node(page, node, timeout=5000):
 def side_node(page):
     """The id of the node whose tabs the sidebar shows, or None."""
     return page.evaluate("() => document.querySelector('.reef-side .reef-id')?.textContent ?? null")
+
+
+# a plan of loose nodes for C158 to start, queue and comment on: S2 waits on S3, which is queued, S5 on S6, which
+# isn't, and S7 is blocked; each need is put before what needs it
+SCOPED = [
+    node_yaml("S1", "S1 Worked first"),
+    node_yaml("S3", "S3 Ready third"),
+    node_yaml("S2", "S2 Waits on the third", "needs: [S3]\n"),
+    node_yaml("S4", "S4 Left for last"),
+    node_yaml("S6", "S6 Never queued"),
+    node_yaml("S5", "S5 Waits on one not queued", "needs: [S6]\n"),
+    node_yaml("S7", "S7 Stuck", "status: blocked\n"),
+]
+
+
+def badges_say(page, scope, said):
+    """Waits up to 10 s for a scope's badges to say what is given, by their boxes' titles, returning whether they did."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if {label: found[1] for label, found in scoped_badges(page, scope).items()} == said:
+            return True
+        page.wait_for_timeout(100)
+    return False
+
+
+def c158_scoped_badges(page):
+    """C158: a box's queue badge is a scoped label saying active for a node started, next for the first the loop takes
+    after it, and the rest's places in the order the loop takes them, one waiting on a queued need counted after it, one
+    waiting on a need not queued saying waiting and a blocked one blocked, neither counted; a node's comments badge
+    counts its threads waiting on Claude, whole where its box has room and compact where it hasn't, and a reply from
+    Claude turns it into a questions badge of another colour, each live."""
+    reef("plan", "new", "scoped")
+    for yaml in SCOPED:
+        put("scoped", yaml)
+    full = lambda node: f"check/scoped/{node}"
+    titles = {"S1": "S1 Worked first", "S2": "S2 Waits on the third", "S3": "S3 Ready third", "S4": "S4 Left for last",
+              "S5": "S5 Waits on one not queued", "S7": "S7 Stuck"}
+    said = lambda **nodes: {titles[node]: value for node, value in nodes.items()}
+    seen, waits = {}, {}
+    try:
+        page.goto(URL + "/plans/check/scoped")
+        wait_drawn(page)
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        # queued in order: S2 waits on S3 behind it, so S3 goes first; S5 waits on S6, never queued, and S7 is blocked
+        for node in ["S1", "S2", "S3", "S4", "S5", "S7"]:
+            reef("queue", "add", full(node))
+        waits["queued"] = badges_say(page, "queue", said(S1="next", S2="3", S3="2", S4="4", S5="waiting",
+                                                         S7="blocked"))
+        # S1 started: it is active, S3 next, then S2 once S3 is done, and S4
+        reef("start", "S1", "--plan", "scoped")
+        waits["started"] = badges_say(page, "queue", said(S1="active", S2="3", S3="next", S4="4", S5="waiting",
+                                                          S7="blocked"))
+        seen["queue"] = scoped_badges(page, "queue")
+        # a thread on S2, whose box has room for both its badges whole, and one on S4, whose box hasn't, wait on Claude
+        thread = lambda node, body: api("POST", f"/api/v1/projects/check/plans/scoped/nodes/{node}/comments",
+                                        {"target": {"on": "node"}, "body": body})
+        seen["thread"], _ = thread("S2", "Why wait?")
+        status, made = thread("S4", "Why last?")
+        seen["thread"] = [seen["thread"], status]
+        waits["comment"] = badges_say(page, "comments", said(S2="1", S4="1"))
+        seen["comments"] = scoped_badges(page, "comments")
+        # and Claude's reply leaves it waiting on the user, as a question
+        number = made["added"]["thread"]["number"]
+        replies = f"/api/v1/projects/check/plans/scoped/comments/{number}/replies"
+        seen["reply"] = api("POST", replies, {"body": "Should it go first?", "by": "claude"})[0]
+        waits["question"] = badges_say(page, "questions", said(S4="1"))
+        waits["no comments"] = badges_say(page, "comments", said(S2="1"))
+        seen["questions"] = scoped_badges(page, "questions")
+        # the badges' two colours, their scope's fill and their value half's
+        seen["fills"] = page.evaluate(
+            "(svg) => Object.fromEntries([...document.querySelectorAll(svg + ' .reef-scoped')].map(b => {"
+            " const half = b.querySelector('.reef-scoped-half');"
+            " return [b.dataset.badge + ' ' + b.dataset.value, [getComputedStyle(b.querySelector('.reef-scoped-key')).fill,"
+            " half ? getComputedStyle(half).fill : null]]; }))", PLAN_SVG)
+        page.screenshot(path=str(SHOTS / "reef-app-scoped-badges.png"))
+        seen["kept"] = page.evaluate("() => window.__kept")
+        seen["waits"] = waits
+        fills = seen["fills"]
+        # each whole badge's fill differs from its value half's, and the queue's states, the comments and the questions
+        # differ in colour
+        two_tone = all(key != half for key, half in fills.values() if half is not None)
+        names = ["queue active", "queue next", "queue 3", "queue waiting", "queue blocked", "comments 1", "questions 1"]
+        keys = [fills.get(name, [None])[0] for name in names]
+        check("C158 the queue badge says active, next or a place, and the comments badge turns into a question on "
+              "Claude's reply, as two-tone scoped labels",
+              seen["queue"] == {"S1 Worked first": ["box", "active", "Being worked on now", "queue",
+                                                    "reef-scoped k-queue s-active"],
+                                "S2 Waits on the third": ["box", "3", "3rd of the queue's work not done", "queue",
+                                                          "reef-scoped k-queue s-place"],
+                                "S3 Ready third": ["box", "next", "The loop takes it next", "queue",
+                                                   "reef-scoped k-queue s-next"],
+                                "S4 Left for last": ["box", "4", "4th of the queue's work not done", "queue",
+                                                     "reef-scoped k-queue s-place"],
+                                "S5 Waits on one not queued": ["box", "waiting", "Waits on a need the queue doesn't hold",
+                                                               "queue", "reef-scoped k-queue s-waiting"],
+                                "S7 Stuck": ["box", "blocked", "Blocked, so the loop passes it over", "queue",
+                                             "reef-scoped k-queue s-blocked"]}
+              and seen["thread"] == [200, 200] and seen["reply"] == 200
+              and seen["comments"] == {"S2 Waits on the third": ["box", "1", "1 comment thread waits on Claude",
+                                                                 "comments", "reef-scoped k-comments s-count"],
+                                       "S4 Left for last": ["box", "1", "1 comment thread waits on Claude", "",
+                                                            "reef-scoped k-comments s-count compact"]}
+              and seen["questions"] == {"S4 Left for last": ["box", "1", "1 thread waits on your answer to Claude",
+                                                             "", "reef-scoped k-questions s-count compact"]}
+              and two_tone and None not in keys and len(set(keys)) == len(keys)
+              and seen["kept"] == "same page" and all(waits.values()),
+              seen)
+    finally:
+        # its entries taken off again, so no later check sees them, past any not queued
+        def unqueue():
+            listed = reef("queue", "ls", "--all").split()
+            held = [full(node) for node in titles if full(node) in listed]
+            if held:
+                reef("queue", "rm", *held)
+        quietly(unqueue)
 
 
 def c144_a_queue_entrys_click_shows_its_node(page):
@@ -5776,6 +5899,7 @@ def main():
                 c131_a_group_is_queued_as_its_members,
                 c132_a_nodes_needs_are_queued_with_it,
                 c138_a_queued_nodes_box_shows_its_place,
+                c158_scoped_badges,
                 c144_a_queue_entrys_click_shows_its_node,
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
