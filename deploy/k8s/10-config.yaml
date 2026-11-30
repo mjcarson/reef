@@ -1,0 +1,40 @@
+# reef's config, mounted at /etc/reef/config.toml, which the image's $REEF_CONFIG names. The keys
+# are in the book's Configuring page; a misspelt one stops the server, naming it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reef-config
+  namespace: reef
+data:
+  config.toml: |
+    [shoal]
+    data = "/var/lib/reef/shoal"        # on the volume, never tmpfs
+    # The shards, and each one's memory budget. `cores` is fixed by the data once it is written:
+    # choose it before the first start. Each shard wants 30 MiB of locked memory beside its budget.
+    cores = 2
+    memory = "256MiB"
+
+    [api]
+    address = "127.0.0.1:12180"         # loopback only: the pod's own CLI and first admin
+    certs = "/var/lib/reef/certs"       # the CA reef makes and the certificate it signs, kept
+    # The names reef's own certificate covers, beside localhost and the pod's hostname, `reef`.
+    # FILL IN: the name users reach reef by, such as the LoadBalancer's DNS name.
+    names = [
+      "reef.example.com",
+      "reef.reef.svc",
+      "reef.reef.svc.cluster.local",
+    ]
+
+    [api.tls]
+    address = "0.0.0.0:12443"           # other hosts, over HTTPS: the Service's port
+    # A certificate of your own instead of reef's, from the `reef-tls` Secret that
+    # 30-deployment.yaml mounts once uncommented. reef reads it only as it starts.
+    # cert = "/etc/reef-tls/tls.crt"
+    # key = "/etc/reef-tls/tls.key"
+
+    [remotes]
+    clones = "/var/lib/reef/clones"     # never move it once projects are registered
+    fetch_every = "5m"                  # how often every remote project is fetched
+    token_key = "/var/lib/reef/token.key" # seals private remotes' tokens, made on the first start
+    # The only hosts a remote project may be cloned from; unset, any.
+    # hosts = ["github.com"]

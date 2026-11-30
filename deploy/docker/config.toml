@@ -1,0 +1,21 @@
+# The image's config, at /etc/reef/config.toml, which $REEF_CONFIG names. Mount your own over it
+# to change it; the keys are in the book's Configuring page. Everything reef keeps is under
+# /var/lib/reef, the `reef` account's home, which is the image's one volume.
+
+[shoal]
+data = "/var/lib/reef/shoal"        # the store, on the volume: never tmpfs
+cores = 2                           # shards; fixed by the data once written
+memory = "256MiB"                   # each shard's memory budget
+
+[api]
+address = "127.0.0.1:12180"         # HTTPS, loopback only: the container's own CLI and first admin
+certs = "/var/lib/reef/certs"       # the CA reef makes, and the certificate it signs
+# names = ["reef.example.com"]      # names its certificate covers beside the container's hostname
+
+[api.tls]
+address = "0.0.0.0:12443"           # other hosts, over HTTPS: the port to publish
+
+[remotes]
+clones = "/var/lib/reef/clones"     # never move it once projects are registered
+fetch_every = "5m"                  # how often every remote project is fetched
+token_key = "/var/lib/reef/token.key" # seals private remotes' tokens, made on the first start

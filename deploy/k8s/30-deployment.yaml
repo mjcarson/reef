@@ -1,0 +1,110 @@
+# Central reef, all in one: reef-app's server with shoal in its own process, serving the app and
+# the JSON API on 12443. One replica, always: two processes never share a data directory, so
+# `Recreate` stops the old pod before the new one mounts the volume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reef
+  namespace: reef
+  labels:
+    app.kubernetes.io/name: reef
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: reef
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: reef
+      annotations:
+        # A mesh's sidecar reaches the server over loopback, where every caller counts as this
+        # host's own: one that can add the first user, under the one address the sign-in
+        # throttle counts. reef serves TLS itself, so it needs none.
+        sidecar.istio.io/inject: "false"
+    spec:
+      # The name reef's own certificate covers, and stays the same across restarts.
+      hostname: reef
+      # No `REEF_*` or `PORT`-like variables from the namespace's Services: reef-app takes `PORT`
+      # to mean dx runs it, and would serve plain HTTP there.
+      enableServiceLinks: false
+      # The server drains its requests and closes shoal on SIGTERM, in about 3 s.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: reef
+          # FILL IN: where you pushed the image deploy/docker/Dockerfile builds.
+          image: registry.example.com/reef:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: https
+              containerPort: 12443
+              protocol: TCP
+          securityContext:
+            # The entrypoint, reef-run, starts as root to raise the locked-memory limit, which
+            # takes SYS_RESOURCE, and to give a fresh volume's top to `reef`, then drops to
+            # `reef` (uid 10001) with these and every other capability gone.
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "SETGID", "SETPCAP", "SETUID", "SYS_RESOURCE"]
+            # glommio runs on io_uring, which the runtime's default seccomp profile blocks. A
+            # Localhost profile that allows io_uring_setup, io_uring_enter and io_uring_register
+            # beside the default's calls works as well.
+            seccompProfile:
+              type: Unconfined
+          # Every probe asks /api/v1/me over HTTPS, which answers {"required":true} without
+          # signing in. Not a TCP probe: the port is bound before shoal is open.
+          startupProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /api/v1/me
+              port: https
+            periodSeconds: 5
+            failureThreshold: 30        # the first start makes a CA and opens shoal: 150 s
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /api/v1/me
+              port: https
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /api/v1/me
+              port: https
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            # FILL IN: each shard's `memory` budget times `cores`, 30 MiB of locked io buffers
+            # for each shard and one more, and room for git's clones.
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            # No CPU limit: shoal pins a shard to each of `cores` cpus, and a quota throttles
+            # them. If you must set one, make it at least `cores` + 1.
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/reef
+            - name: config
+              mountPath: /etc/reef
+              readOnly: true
+            # A certificate of your own, with `cert` and `key` uncommented in 10-config.yaml.
+            # - name: tls
+            #   mountPath: /etc/reef-tls
+            #   readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: reef-data
+        - name: config
+          configMap:
+            name: reef-config
+        # A `kubernetes.io/tls` Secret, such as cert-manager's, holding tls.crt and tls.key.
+        # - name: tls
+        #   secret:
+        #     secretName: reef-tls

@@ -1,0 +1,53 @@
+# reef's StorageClass on Ceph RBD, through ceph-csi's RBD driver: each volume an RBD image in a
+# pool of its own, mapped on the node by the kernel and formatted ext4.
+#
+# It needs ceph-csi's RBD plugin installed already, its ceph-csi-config naming the cluster's
+# monitors under the same clusterID as below (its Helm chart, ceph-csi-rbd, installs both).
+# On Rook, skip this file: name Rook's own `rook-ceph-block` in 20-pvc.yaml, or copy this class
+# with Rook's provisioner, clusterID and secrets (the book's On Kubernetes page lists them).
+---
+# The Ceph user ceph-csi creates, maps and resizes reef's images as. Made with:
+#   ceph auth get-or-create client.reef mon 'profile rbd' osd 'profile rbd pool=reef' \
+#     mgr 'profile rbd pool=reef'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: csi-rbd-secret
+  # FILL IN: the namespace ceph-csi's RBD plugin runs in.
+  namespace: ceph-csi-rbd
+type: Opaque
+stringData:
+  # FILL IN: the user's name, without its `client.` prefix.
+  userID: reef
+  # FILL IN: the user's key: `ceph auth get-key client.reef`.
+  userKey: AQBexampleexampleexampleexampleexamplexx==
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  # The name 20-pvc.yaml's storageClassName asks for.
+  name: reef-data
+provisioner: rbd.csi.ceph.com
+parameters:
+  # FILL IN: the cluster's fsid, `ceph fsid`, as ceph-csi-config names it.
+  clusterID: 00000000-0000-0000-0000-000000000000
+  # FILL IN: the RBD pool reef's images go in: `ceph osd pool create reef` then
+  # `rbd pool init reef`.
+  pool: reef
+  # The features the node's kernel maps; add exclusive-lock,object-map,fast-diff where its
+  # kernel supports them.
+  imageFeatures: layering
+  csi.storage.k8s.io/fstype: ext4
+  # The Secret above, for each of ceph-csi's three steps.
+  csi.storage.k8s.io/provisioner-secret-name: csi-rbd-secret
+  csi.storage.k8s.io/provisioner-secret-namespace: ceph-csi-rbd
+  csi.storage.k8s.io/controller-expand-secret-name: csi-rbd-secret
+  csi.storage.k8s.io/controller-expand-secret-namespace: ceph-csi-rbd
+  csi.storage.k8s.io/node-stage-secret-name: csi-rbd-secret
+  csi.storage.k8s.io/node-stage-secret-namespace: ceph-csi-rbd
+# The image stays in the pool when its claim is deleted: it holds every plan.
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+# Freed blocks go back to the pool.
+mountOptions:
+  - discard

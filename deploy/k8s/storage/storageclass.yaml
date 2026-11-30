@@ -1,0 +1,24 @@
+# A template StorageClass for reef's volume: fill in your cluster's provisioner, or skip this
+# file and name a class the cluster has already in 20-pvc.yaml. ceph-rbd.yaml beside it is a
+# worked example for Ceph RBD.
+#
+# What reef's volume needs:
+# - A block device with a local filesystem, ext4 or xfs. shoal writes with O_DIRECT, and refuses
+#   a memory-backed filesystem; NFS and other network filesystems don't suit it.
+# - ReadWriteOnce: one pod mounts it at a time.
+# - Kept when its claim is deleted, since it holds every plan.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  # The name 20-pvc.yaml's storageClassName asks for.
+  name: reef-data
+# FILL IN: your CSI driver's provisioner, such as ebs.csi.aws.com, pd.csi.storage.gke.io,
+# disk.csi.azure.com, csi.vsphere.vmware.com or driver.longhorn.io.
+provisioner: example.csi.k8s.io
+# FILL IN: the driver's own parameters: its disk type, and the filesystem to format the volume.
+parameters:
+  csi.storage.k8s.io/fstype: ext4
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+# Provisioned once the pod is scheduled, in that node's zone.
+volumeBindingMode: WaitForFirstConsumer

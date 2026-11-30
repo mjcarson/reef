@@ -1,0 +1,14 @@
+# Central reef's namespace.
+#
+# reef's pod needs two things the Pod Security `baseline` standard refuses: an Unconfined seccomp
+# profile, since shoal's runtime (glommio) runs on io_uring, which the default profiles block, and
+# CAP_SYS_RESOURCE, so its entrypoint can raise the locked-memory limit glommio's io buffers count
+# against. So this namespace is `privileged`, and holds nothing but reef. The container still
+# drops to the unprivileged `reef` account with no capabilities before the server starts.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: reef
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: privileged

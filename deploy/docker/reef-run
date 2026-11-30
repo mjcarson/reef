@@ -1,0 +1,44 @@
+#!/bin/sh
+# reef-run: runs a command as the `reef` account, with its locked memory raised for shoal
+#
+# The image's entrypoint, and how a command is run in a running container:
+#
+#   reef-run                                   # the server, /opt/reef/app/server
+#   reef-run reef user add ada                 # the CLI, as reef, over loopback
+#   reef-run reef-serve recover ada            # with the server stopped
+#
+# shoal's runtime, glommio, registers 30 MiB of io buffers for each shard and 30 more, which
+# count against RLIMIT_MEMLOCK, and refuses to start below 512 KiB. A container gets 8 MiB or
+# less, and Kubernetes can't raise it for a pod, so started as root this raises it to unlimited,
+# as reefadm's unit does with `LimitMEMLOCK=infinity`. That takes CAP_SYS_RESOURCE, or a hard
+# limit raised already, as `docker run --ulimit memlock=-1` does. Then it gives a fresh volume's
+# top to `reef` and runs the command as `reef`, its groups and every capability dropped; the
+# limit stays raised across the drop. Started as anyone else, it runs the command as it is.
+set -eu
+
+# the server, unless told what to run
+if [ "$#" -eq 0 ]; then
+    set -- /opt/reef/app/server
+fi
+
+# only root can raise the limit or change accounts
+if [ "$(id -u)" -ne 0 ]; then
+    exec "$@"
+fi
+
+# unlimited, else as far as the hard limit goes, saying how to raise it the rest of the way
+if ! ulimit -l unlimited 2>/dev/null; then
+    ulimit -l "$(ulimit -H -l)" 2>/dev/null || true
+    echo "reef-run: locked memory stays at $(ulimit -l) KiB: give the container CAP_SYS_RESOURCE," \
+        "or run it with --ulimit memlock=-1, so shoal registers its io buffers" >&2
+fi
+
+# a fresh volume's top belongs to root; what reef makes below it stays as reef made it
+data=/var/lib/reef
+if [ -d "$data" ] && [ "$(stat -c %u "$data")" != "$(id -u reef)" ]; then
+    chmod 0750 "$data"
+    chown reef:reef "$data"
+fi
+
+# and the command, as reef, with no groups beyond its own and no capability left to regain
+exec setpriv --reuid=reef --regid=reef --clear-groups --inh-caps=-all --bounding-set=-all "$@"

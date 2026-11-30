@@ -1,0 +1,20 @@
+# reef's data: the store, the clones of remote projects, its certificates, the key private
+# remotes' tokens are sealed under, and the `reef` account's ~/.ssh and ~/.gitconfig, all under
+# /var/lib/reef. One pod writes it at a time, so it is ReadWriteOnce. Where the CSI driver
+# supports ReadWriteOncePod, use that instead, so not even a second pod on the same node can
+# mount it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: reef-data
+  namespace: reef
+spec:
+  accessModes:
+    - ReadWriteOnce
+  # FILL IN: a block-backed class formatted ext4 or xfs: the one storage/ defines, or one the
+  # cluster has already, such as Rook's `rook-ceph-block`.
+  storageClassName: reef-data
+  resources:
+    requests:
+      # FILL IN: room for the store and every remote project's clone.
+      storage: 20Gi

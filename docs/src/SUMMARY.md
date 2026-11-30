@@ -27,6 +27,8 @@
 - [What central reef is](central/overview.md)
 - [Deploying](central/deploy/index.md)
   - [With reefadm](central/deploy/reefadm.md)
+  - [In a container](central/deploy/container.md)
+    - [On Kubernetes](central/deploy/kubernetes.md)
   - [Building and installing](central/deploy/build.md)
   - [Configuring](central/deploy/config.md)
   - [Certificates](central/deploy/certificates.md)

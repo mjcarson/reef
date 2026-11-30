@@ -13,6 +13,10 @@ The examples use `reef.example.com`, port `12443` for other hosts, the account `
 
 ## Choose what to run
 
+- **A host, or a container.** reefadm and the pages after it install reef on a host with
+  systemd. `deploy/docker/Dockerfile` builds the same release as an image instead, to run under
+  Docker ([In a container](container.md)) or on Kubernetes with `deploy/k8s`'s manifests ([On
+  Kubernetes](kubernetes.md)).
 - **reef-app or reef-serve.** reef-app serves the web app and the JSON API on one port, so
   people can use a browser. reef-serve serves the JSON API alone, for teams that only use the
   CLI and Claude Code. Their config, data and behaviour are otherwise the same, and either can
@@ -29,6 +33,8 @@ The examples use `reef.example.com`, port `12443` for other hosts, the account `
 ## What it needs
 
 - **Linux with systemd**, and **git 2.29** or later on the server, which clones remote projects.
+  The image brings its own git, and needs only a container runtime that allows io_uring and a
+  raised locked-memory limit ([In a container](container.md#run-it)).
 - **Rust:** stable for the CLI, and nightly for the server, whose store is linked in with the
   `embedded` feature. The app also needs the `wasm32-unknown-unknown` target.
 - **dx 0.7.10**, Dioxus's CLI, to build the app: `cargo install dioxus-cli --version 0.7.10 --locked`.

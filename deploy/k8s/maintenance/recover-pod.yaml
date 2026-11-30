@@ -1,0 +1,42 @@
+# A pod that holds reef's volume while the server is stopped, to run `reef-serve recover` in,
+# which restores a lost admin from the store and refuses to while the server holds it. Scale the
+# Deployment to 0 first, apply this, recover, delete it, and scale back to 1: the book's On
+# Kubernetes page has the commands.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reef-recover
+  namespace: reef
+  annotations:
+    sidecar.istio.io/inject: "false"
+spec:
+  enableServiceLinks: false
+  restartPolicy: Never
+  containers:
+    - name: reef
+      # FILL IN: the same image as 30-deployment.yaml's.
+      image: registry.example.com/reef:latest
+      imagePullPolicy: IfNotPresent
+      # Holds the volume and does nothing: `kubectl exec` runs the recovery as `reef`.
+      args: ["sleep", "infinity"]
+      securityContext:
+        runAsUser: 0
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+          add: ["CHOWN", "SETGID", "SETPCAP", "SETUID", "SYS_RESOURCE"]
+        seccompProfile:
+          type: Unconfined
+      volumeMounts:
+        - name: data
+          mountPath: /var/lib/reef
+        - name: config
+          mountPath: /etc/reef
+          readOnly: true
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: reef-data
+    - name: config
+      configMap:
+        name: reef-config

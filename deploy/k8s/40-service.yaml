@@ -1,0 +1,27 @@
+# How other hosts reach reef: HTTPS on 12443, served by reef itself.
+#
+# Never put a TLS-terminating Ingress or a reverse proxy in front: reef reads no X-Forwarded-*
+# header, so every caller would look like the proxy, under one address for the sign-in throttle,
+# and a browser needs TLS end to end for HTTP/2. An Ingress or Gateway that passes TLS through
+# untouched, by SNI, is fine.
+apiVersion: v1
+kind: Service
+metadata:
+  name: reef
+  namespace: reef
+  labels:
+    app.kubernetes.io/name: reef
+spec:
+  # FILL IN: LoadBalancer where the cluster hands out addresses (a cloud's, or MetalLB), else
+  # NodePort, and call reef at a node's address and the node port.
+  type: LoadBalancer
+  # Keeps each caller's own address, which the sign-in throttle counts by, rather than a node's.
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: reef
+  ports:
+    - name: https
+      port: 12443
+      targetPort: https
+      protocol: TCP
+      # nodePort: 31443             # with type NodePort, to choose the port

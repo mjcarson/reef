@@ -1,0 +1,10 @@
+# The image's build context is the repo's root (deploy/docker/Dockerfile). It needs the two
+# workspaces' sources alone: build output, the books, the spikes and git's history stay out.
+**/target
+.git
+.claude
+docs
+plan
+example-book
+spikes
+**/__pycache__
