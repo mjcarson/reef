@@ -1,13 +1,14 @@
-//! The model behind reef planning graphs: what an author writes (`spec`), the plan as one
-//! checked graph (`graph`) built from what a plan keeps (`record`), what it says to do next
-//! (`next`), in the user's order first (`queue`), what a view of it shows (`view`), the
-//! names that hold across projects and plans (`name`), and its docs read as a book
-//! (`chapters`).
+//! The model behind reef planning graphs: what an author writes (`spec`), the kind of work each
+//! node is (`kind`), the plan as one checked graph (`graph`) built from what a plan keeps
+//! (`record`), what it says to do next (`next`), in the user's order first (`queue`), what a
+//! view of it shows (`view`), the names that hold across projects and plans (`name`), and its
+//! docs read as a book (`chapters`).
 
 pub mod accept;
 pub mod attachment;
 pub mod chapters;
 pub mod graph;
+pub mod kind;
 pub mod name;
 pub mod next;
 pub mod perf;
@@ -23,6 +24,7 @@ pub use attachment::{
 };
 pub use chapters::{Book, BookFrom, BookItem, Chapter, ChapterText, Run};
 pub use graph::{Diagnostic, EdgeKind, Graph, Link, Node, PerfDoc, Unmet};
+pub use kind::{NodeKind, Numbered};
 pub use name::{NameError, NodeName, PlanName};
 pub use next::{Next, Ready, Waiting, WaitsOn};
 pub use perf::{Better, Metric, Performance, Value};

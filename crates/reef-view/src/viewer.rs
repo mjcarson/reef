@@ -765,7 +765,7 @@ impl Viewer {
                     r#"<li><a href="javascript:void 0" data-goto="{}"><span class="reef-dot {}"></span>{} <code>{}</code></a></li>"#,
                     markup::esc(&n.id),
                     if g.is_ready(i) { "s-ready" } else { status_dot(g.status(i)) },
-                    markup::esc(&n.title),
+                    markup::esc(&n.kind.listed(&n.title)),
                     markup::esc(&n.id)
                 )
             })

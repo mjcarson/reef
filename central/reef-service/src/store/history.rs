@@ -42,6 +42,7 @@ use crate::schema::{
 /// The keys of a node's spec in the order a spec writes them, which an entry names its edited
 /// keys in; a key a newer spec adds comes after them
 const KEY_ORDER: &[&str] = &[
+    "kind",
     "title",
     "optional",
     "group",

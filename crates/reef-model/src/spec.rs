@@ -39,7 +39,12 @@ impl Status {
 pub struct NodeSpec {
     /// Unique across the book. The only required key.
     pub id: String,
-    /// Shown on the box. Defaults to the file's first heading, then to the id.
+    /// What kind of work it is: a feature, issue, optimization, spike, question or milestone,
+    /// each numbered and named, or a refactor, docs or a chore. Default: generic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::kind::NodeKind>,
+    /// Shown on the box. Defaults to the name its kind gives, then to the file's first heading,
+    /// then to the id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// Where the work stands, as its author says. Default: to do, or for a group, what its
@@ -115,7 +120,44 @@ impl NodeSpec {
     ///
     /// * `yaml` - The frontmatter, as `reef node put` or a store keeps it
     pub fn from_yaml(yaml: &str) -> Result<NodeSpec, SpecError> {
-        serde_yaml_ng::from_str(yaml).map_err(|e| SpecError { line: e.location().map(|l| l.line()), message: e.to_string() })
+        // read the spec, naming the line of anything that doesn't read
+        let mut spec: NodeSpec = serde_yaml_ng::from_str(yaml).map_err(|e| SpecError { line: e.location().map(|l| l.line()), message: e.to_string() })?;
+        // a kind that writes only its defaults is kept in its short form
+        spec.tidy_kinds();
+        Ok(spec)
+    }
+}
+
+impl NodeSpec {
+    /// Drop each written kind's number and name that are only what its node gives it, this
+    /// node's and its members', so each is written back in its short form when both are
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::NodeSpec;
+    ///
+    /// let mut spec = NodeSpec::default();
+    /// spec.id = "C138".into();
+    /// spec.title = Some("C138 Rows".into());
+    /// spec.kind = reef_model::NodeKind::parse("feature").map(|kind| kind.resolve("C138", "C138 Rows"));
+    /// spec.tidy_kinds();
+    /// assert_eq!(spec.kind, reef_model::NodeKind::parse("feature"));
+    /// ```
+    pub fn tidy_kinds(&mut self) {
+        // this node's kind, against its own id and written title
+        if let Some(kind) = &mut self.kind {
+            kind.tidy(&self.id, self.title.as_deref());
+        }
+        // then each member's, against its own
+        for member in &mut self.nodes {
+            member.tidy_kinds();
+        }
+    }
+
+    /// The title this node writes: its `title`, else the name its kind writes
+    pub fn title_or_name(&self) -> Option<&str> {
+        self.title.as_deref().or_else(|| self.kind.as_ref().and_then(crate::kind::NodeKind::name))
     }
 }
 
@@ -307,7 +349,11 @@ pub fn parse_node_file(text: &str) -> Result<Option<(NodeSpec, Frontmatter<'_>)>
         return Ok(None);
     }
     match serde_yaml_ng::from_str::<NodeSpec>(fm.yaml) {
-        Ok(spec) => Ok(Some((spec, fm))),
+        Ok(mut spec) => {
+            // a kind that writes only its defaults is kept in its short form
+            spec.tidy_kinds();
+            Ok(Some((spec, fm)))
+        }
         Err(e) => Err(SpecError {
             line: e.location().map(|l| l.line() + fm.yaml_line - 1),
             message: e.to_string(),
@@ -428,11 +474,11 @@ mod tests {
 
     #[test]
     fn prints_canonical_yaml() {
-        let text = "---\nnodes:\n  - { id: m, body: \"Line one.\\n\\nLine two.\\n\" }\nid: g\ntitle: \"G: a group\"\nstatus: wip\noptional: true\nparent: top\nneeds: a\nhelps: [b]\ndoc: x.md#y\ncollapsed: false\ndescription: { why: Slow., what: Fast. }\ndesign: One way.\nperf:\n  metrics:\n    - { name: n, better: higher, before: 2, after: [4, 3, 5] }\ncriteria:\n  - unit: Answers at once\n  - kind: performance\n    text: Doubles\n    metric: n\n    at-least: 4\n  - feature: { text: Survives, status: met, test: t.rs, evidence: shot.png }\ntags: [ignored]\n---\n";
+        let text = "---\nnodes:\n  - { id: m, body: \"Line one.\\n\\nLine two.\\n\" }\nid: g\ntitle: \"G: a group\"\nkind: { milestone: 7 }\nstatus: wip\noptional: true\nparent: top\nneeds: a\nhelps: [b]\ndoc: x.md#y\ncollapsed: false\ndescription: { why: Slow., what: Fast. }\ndesign: One way.\nperf:\n  metrics:\n    - { name: n, better: higher, before: 2, after: [4, 3, 5] }\ncriteria:\n  - unit: Answers at once\n  - kind: performance\n    text: Doubles\n    metric: n\n    at-least: 4\n  - feature: { text: Survives, status: met, test: t.rs, evidence: shot.png }\ntags: [ignored]\n---\n";
         let (spec, _) = parse_node_file(text).unwrap().unwrap();
         // every key in order under its own name, aliases and unknown keys gone, criteria short
         let yaml = spec.to_yaml();
-        let expected = "id: g\ntitle: 'G: a group'\nstatus: in-progress\noptional: true\ngroup: top\nneeds:\n- a\nhelps:\n- b\ndocs:\n- x.md#y\ncollapsed: false\ndescription:\n  why: Slow.\n  what: Fast.\ndecisions:\n- One way.\nperformance:\n  metrics:\n  - name: n\n    better: higher\n    before: 2.0\n    after:\n    - 4.0\n    - 3.0\n    - 5.0\nacceptance:\n- unit: Answers at once\n- perf: Doubles\n  metric: n\n  at-least: 4.0\n- feature: Survives\n  status: met\n  test: t.rs\n  evidence:\n  - shot.png\nnodes:\n- id: m\n  body: |\n    Line one.\n\n    Line two.\n";
+        let expected = "id: g\nkind:\n  milestone: 7\ntitle: 'G: a group'\nstatus: in-progress\noptional: true\ngroup: top\nneeds:\n- a\nhelps:\n- b\ndocs:\n- x.md#y\ncollapsed: false\ndescription:\n  why: Slow.\n  what: Fast.\ndecisions:\n- One way.\nperformance:\n  metrics:\n  - name: n\n    better: higher\n    before: 2.0\n    after:\n    - 4.0\n    - 3.0\n    - 5.0\nacceptance:\n- unit: Answers at once\n- perf: Doubles\n  metric: n\n  at-least: 4.0\n- feature: Survives\n  status: met\n  test: t.rs\n  evidence:\n  - shot.png\nnodes:\n- id: m\n  body: |\n    Line one.\n\n    Line two.\n";
         assert_eq!(yaml, expected);
         // and it reads back as the same spec
         assert_eq!(NodeSpec::from_yaml(&yaml).unwrap(), spec);

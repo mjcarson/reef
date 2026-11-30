@@ -14,6 +14,7 @@
 //!   or queued ahead of it, in turn and in plan order, which the app offers to queue ahead of it.
 
 use crate::graph::Graph;
+use crate::kind::NodeKind;
 use crate::name::{NodeName, PlanName};
 use crate::next::{Next, WaitsOn, ready, waiting, waits_on};
 use crate::spec::Status;
@@ -39,6 +40,9 @@ pub struct QueueEntry {
     /// The node's title, or empty for one that is missing
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// The node's kind, with its number and name, or generic for one that is missing
+    #[serde(default, skip_serializing_if = "NodeKind::is_generic")]
+    pub kind: NodeKind,
     /// Whether next takes it, and if not why
     pub state: EntryState,
 }
@@ -119,11 +123,13 @@ pub fn entries(plans: &[PlanGraph], queue: &[NodeName]) -> Vec<QueueEntry> {
                 Some((graph, i)) => QueueEntry {
                     node: node.clone(),
                     title: graph.node(i).title.clone(),
+                    kind: graph.node(i).kind.clone(),
                     state: state(graph, i),
                 },
                 None => QueueEntry {
                     node: node.clone(),
                     title: String::new(),
+                    kind: NodeKind::Generic,
                     state: EntryState::Missing,
                 },
             }

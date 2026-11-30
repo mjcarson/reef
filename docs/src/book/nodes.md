@@ -3,7 +3,8 @@
 ```markdown
 ---
 id: m23                        # unique across the book; the only required key
-title: M23 The walk rebuilt    # default: the file's first heading, then the id
+kind: milestone                # what kind of work it is: Milestone 23; see below
+title: The walk rebuilt        # default: its kind's name, the file's first heading, then the id
 status: done                   # todo | in-progress | done | blocked   (default: todo)
 optional: true                 # drawn dashed
 group: scans                   # the group this belongs to (alias: parent)
@@ -24,12 +25,13 @@ performance:                   # how the work changed what was measured (alias: 
     - { name: "inserts a second", better: higher, before: 3523, after: [6837, 6783, 6915] }
 nodes:                         # members with no file of their own
   - id: i346
-    title: "Item 346: paced reads go to their device together"
+    kind: issue                # Issue 346, named by its title
+    title: Paced reads go to their device together
     status: done
     needs: [f125]
     body: Markdown for the sidebar.
 ---
-# M23 The walk rebuilt
+# The walk rebuilt
 
 The body is what the sidebar shows. If this file is in SUMMARY.md, the sidebar also links to it.
 ```
@@ -40,3 +42,40 @@ The body is what the sidebar shows. If this file is in SUMMARY.md, the sidebar a
 - Links in a body and in `docs` are relative to the file, just like ordinary markdown links. A doc
   link's label is the heading it points to.
 - reef strips YAML frontmatter from every chapter, since mdbook would otherwise render it as text.
+
+## A node's kind
+
+`kind` says what kind of work a node is. Six kinds are numbered and named, and four are not:
+
+| Kind | For | Numbered |
+|------|-----|----------|
+| `feature` | Something the plan delivers: a capability its users or callers get | yes |
+| `issue` | A bug or known issue, found and then fixed (also read as `bug` or `fix`) | yes |
+| `optimization` | Making something faster or cheaper without changing what it does | yes |
+| `spike` | An investigation that answers what the plan can't decide without it | yes |
+| `question` | A question the plan decides | yes |
+| `milestone` | A body of work delivered together, most often a group | yes |
+| `refactor` | Changing how the code is laid out, not what it does | no |
+| `docs` | Writing or fixing documentation | no |
+| `chore` | Upkeep: builds, dependencies, tooling | no |
+| `generic` | Work that names no kind. It is the default, so leave `kind` out | no |
+
+```yaml
+kind: feature                  # short: Feature 125 for id F125, named by the title
+kind: { issue: 346, name: Paced reads go out together }   # long: the number, the name, or both
+```
+
+- **The short form takes both from the node.** The number is the id's first run of digits (F125
+  is Feature 125, X4 Spike 4), so nothing is renumbered. The name is the title, with a leading
+  id dropped, so `F125 Archive reads in runs` is named `Archive reads in runs`.
+- **The long form gives either.** A number gives an id with no digits one of its own. A name is
+  the node's title when it writes no `title`. A kind whose number and name are the defaults is
+  written back in the short form.
+- **A numbered node's title is its name alone**, since its kind carries the number. An
+  unnumbered or generic node keeps its title as written.
+- **It is checked.** A kind reef can't read, a numbered kind whose id has no digits and writes
+  no number, and two nodes of one kind with the same number are each a problem. A feature and an
+  issue may share a number.
+- **Text lists name a node by its tag**, then its name: `mdbook-reef next`, `reef next`,
+  `reef queue ls` and the diagram's search list `Feature 125 Archive reads in runs`, and the
+  search finds a node by its tag.

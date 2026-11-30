@@ -39,7 +39,11 @@ If the work has no node, add one.
   otherwise put it in the open group that comes next, or a new group.
 - **`id`:** unique across the whole book. Follow the book's existing scheme (look at sibling
   ids, e.g. `F125`, `O146`, `Item 346` → `I346`).
-- **`title`:** short. Keep any id prefix the book uses (`F125 Archive reads in runs`).
+- **`kind`:** what kind of work it is. `feature`, `issue`, `optimization`, `spike`, `question` and
+  `milestone` are numbered from the id's digits; `refactor`, `docs` and `chore` are not. Leave it
+  out for work that is none of them. [reference.md](reference.md) says what each is for.
+- **`title`:** short. A numbered node's title is its name alone (`Archive reads in runs`), since
+  its kind carries the number. Any other keeps any id prefix the book uses.
 - **`needs`:** only what directly gates it. Skip an arrow a longer path already implies.
   Naming a group means all of it. Never name the node's own group.
 - **`helps` and `optional: true`:** for work that helps but does not gate.

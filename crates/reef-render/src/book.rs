@@ -436,6 +436,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A kind check can't read, a numbered kind with no number to take, and a number two nodes
+    /// of one kind share are each a problem a book's check lists
+    #[test]
+    fn a_books_kinds_are_checked() {
+        let dir = std::env::temp_dir().join(format!("reef-book-kinds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // every node says why and what, so only its kind can be a problem
+        let said = "description: { why: Slow., what: Fast. }";
+        // a kind that isn't one, on the frontmatter's third line
+        std::fs::write(dir.join("a.md"), "---\nid: C1\nkind: epic\n---\n").unwrap();
+        // a feature whose id has no digits, and two features that are both 7
+        std::fs::write(
+            dir.join("b.md"),
+            format!("---\nid: central\nkind: feature\n{said}\n---\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("c.md"),
+            format!("---\nid: M1\nnodes:\n  - {{ id: C7, kind: feature, {said} }}\n  - {{ id: F2, kind: {{ feature: 7 }}, {said} }}\n---\n"),
+        )
+        .unwrap();
+        // and a feature and an issue that share 2, which is fine
+        std::fs::write(
+            dir.join("d.md"),
+            format!("---\nid: I2\nkind: issue\n{said}\n---\n"),
+        )
+        .unwrap();
+        let plan = Plan::load(&dir, &Config::default());
+        let problems: Vec<String> = plan.diags.iter().map(ToString::to_string).collect();
+        assert_eq!(problems.len(), 3, "{problems:#?}");
+        // the unreadable kind at its line, naming the kinds
+        assert!(problems[0].starts_with("a.md:3: "), "{problems:#?}");
+        assert!(
+            problems[0].contains("`epic` is not a kind"),
+            "{problems:#?}"
+        );
+        // the feature with no number, and the second 7 at its member's line
+        assert!(
+            problems[1].starts_with("b.md:1: kind `feature` takes its number"),
+            "{problems:#?}"
+        );
+        assert!(
+            problems[2].starts_with("c.md:5: Feature 7 is `C7`'s too"),
+            "{problems:#?}"
+        );
+        // the nodes that read are in the plan, each with its kind
+        let tag = |id: &str| plan.graph.node(plan.graph.index_of(id).unwrap()).kind.tag();
+        assert_eq!(tag("I2").as_deref(), Some("Issue 2"));
+        assert_eq!(tag("F2").as_deref(), Some("Feature 7"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Only the root's summary is mdbook's: one under a folder is a page a plan's docs may name,
     /// so a book exported with it reads it back
     #[test]

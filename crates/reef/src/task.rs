@@ -2411,7 +2411,7 @@ async fn hand_out<W: Write>(
     if !next.skipped.is_empty() {
         writeln!(out, "\nSkipped in the queue ({}):", next.skipped.len())?;
         for entry in &next.skipped {
-            writeln!(out, "  {}  {}", entry.node, entry.title)?;
+            writeln!(out, "  {}  {}", entry.node, entry.kind.listed(&entry.title))?;
             for why in entry_lines(&entry.state) {
                 writeln!(out, "      {why}")?;
             }
@@ -2624,6 +2624,7 @@ mod tests {
                     title: format!("{id} Some work"),
                     plan: Some(plan.clone()),
                     queued: true,
+                    ..Ready::default()
                 })
                 .collect(),
             plans: vec![plan],

@@ -259,7 +259,8 @@ impl Camera {
 }
 
 /// The nodes a search finds, best first: an exact id, then ids or titles that start with the
-/// text, then ones holding it, each within the view's root before those outside it
+/// text, then ones holding it, each within the view's root before those outside it. A node's
+/// title is matched as a text list prints it too, after its kind's tag (`Feature 138 …`)
 ///
 /// # Arguments
 ///
@@ -279,11 +280,13 @@ pub fn search(g: &Graph, root: Option<usize>, text: &str) -> Vec<usize> {
             let n = g.node(i);
             let id = n.id.to_lowercase();
             let title = n.title.to_lowercase();
+            // the node as a text list names it, its kind's tag first
+            let listed = n.kind.listed(&n.title).to_lowercase();
             let rank = if id == t {
                 0
-            } else if id.starts_with(&t) || title.starts_with(&t) {
+            } else if id.starts_with(&t) || title.starts_with(&t) || listed.starts_with(&t) {
                 1
-            } else if title.contains(&t) || id.contains(&t) {
+            } else if title.contains(&t) || id.contains(&t) || listed.contains(&t) {
                 2
             } else {
                 return None;
@@ -369,6 +372,34 @@ mod tests {
         assert_eq!(ids(search(&g, None, "a")), ["a", "a1", "ba"]);
         assert_eq!(ids(search(&g, g.index_of("g"), "a")), ["a1", "a", "ba"]);
         assert!(search(&g, None, "  ").is_empty());
+    }
+
+    /// Search finds a node by its kind's tag, as a text list names it
+    #[test]
+    fn search_finds_a_kinds_tag() {
+        // a feature, an issue, and a node with no kind
+        let kinded = |id: &str, kind: &str| Node {
+            kind: reef_model::NodeKind::parse(kind)
+                .unwrap()
+                .resolve(id, &format!("{id} title")),
+            ..mk(id, None, &[])
+        };
+        let (g, _) = Graph::build(vec![
+            kinded("C138", "feature"),
+            kinded("I346", "issue"),
+            mk("x", None, &[]),
+        ]);
+        let ids = |hits: Vec<usize>| {
+            hits.into_iter()
+                .map(|i| g.node(i).id.clone())
+                .collect::<Vec<_>>()
+        };
+        // a tag finds its node, from its start or within it
+        assert_eq!(ids(search(&g, None, "feature 138")), ["C138"]);
+        assert_eq!(ids(search(&g, None, "Issue 34")), ["I346"]);
+        assert_eq!(ids(search(&g, None, "346 title")), ["I346"]);
+        // and a kind's name finds every node of that kind
+        assert_eq!(ids(search(&g, None, "feature")), ["C138"]);
     }
 
     /// Lineage follows the arrows both ways from an item, and lights the groups holding it

@@ -9,14 +9,16 @@ id: L
 title: L The launch
 nodes:
   - id: L1
-    title: L1 Sign-up
+    kind: feature
+    title: Sign-up
     description:
       why: Visitors can't make an account, so nobody can try the shop.
       what: A visitor signs up with an email and a password, and is signed in.
     acceptance:
       - integration: A new account can sign in
   - id: L2
-    title: L2 Checkout
+    kind: feature
+    title: Checkout
     needs: [L1]
     docs: [docs/checkout.md]
     description:
@@ -29,12 +31,16 @@ nodes:
 ```sh
 reef node put launch.yaml          # checked against the whole plan, or refused with why
 reef check                         # the plan's problems, if any
-reef next                          # L1 is ready; L2 waits on L1
+reef next                          # Feature 1 Sign-up is ready; Feature 2 Checkout waits on it
 ```
 
 - **Every write is checked.** A put that would add a problem, such as a need that isn't a node,
   a cycle, a doc link to a file or heading that isn't there, or work with no why or what, writes
   nothing and prints check's messages.
+- **A node's kind** says what kind of work it is. L1 is `kind: feature`, so it is Feature 1,
+  numbered from its id and named by its title, which is why the title leaves the id out. The
+  kinds, and how a number and a name are written, are in [A node's
+  kind](../../book/nodes.md#a-nodes-kind).
 - **Doc links lead from the repo's root**, so `docs/checkout.md` is that file in the repo, or a
   page at that path.
 - **To change a node, get it, edit it and put it back:**

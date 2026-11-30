@@ -7,6 +7,7 @@
 //! ([`queue`](crate::queue)), and prints as `Next::of` does when nothing is queued.
 
 use crate::graph::{Graph, Unmet};
+use crate::kind::NodeKind;
 use crate::name::PlanName;
 use crate::queue::{EntryState, QueueEntry};
 use crate::spec::Status;
@@ -39,6 +40,9 @@ pub struct Ready {
     pub id: String,
     /// The node's title
     pub title: String,
+    /// The node's kind, with its number and name
+    #[serde(default, skip_serializing_if = "NodeKind::is_generic")]
+    pub kind: NodeKind,
     /// The plan the node is in, when the report reads a project's plans
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanName>,
@@ -54,6 +58,9 @@ pub struct Waiting {
     pub id: String,
     /// The node's title
     pub title: String,
+    /// The node's kind, with its number and name
+    #[serde(default, skip_serializing_if = "NodeKind::is_generic")]
+    pub kind: NodeKind,
     /// Each need not done yet: its own first, then each of its groups', innermost first
     pub needs: Vec<WaitsOn>,
     /// The plan the node is in, when the report reads a project's plans
@@ -125,6 +132,7 @@ pub(crate) fn ready(graph: &Graph, i: usize, plan: Option<&PlanName>, queued: bo
     Ready {
         id: graph.node(i).id.clone(),
         title: graph.node(i).title.clone(),
+        kind: graph.node(i).kind.clone(),
         plan: plan.cloned(),
         queued,
     }
@@ -147,6 +155,7 @@ pub(crate) fn waiting(
     Waiting {
         id: graph.node(i).id.clone(),
         title: graph.node(i).title.clone(),
+        kind: graph.node(i).kind.clone(),
         needs: unmet.iter().map(|u| waits_on(graph, u)).collect(),
         plan: plan.cloned(),
     }
@@ -169,7 +178,8 @@ pub(crate) fn waits_on(graph: &Graph, unmet: &Unmet) -> WaitsOn {
 impl fmt::Display for Next {
     /// The report: the work ready to start, in the order it is to be taken, then the queue's
     /// entries passed over, then each piece of work that waits, with a line for its own needs
-    /// and one for each of its groups' that are not done
+    /// and one for each of its groups' that are not done. Each node is named by its tag, such
+    /// as `Feature 138`, before its name, or by its title where it has no kind
     ///
     /// # Arguments
     ///
@@ -204,7 +214,10 @@ impl fmt::Display for Next {
         };
         writeln!(f, "Ready to start ({}), {order}:", self.ready.len())?;
         for (name, ready) in ready.iter().zip(&self.ready) {
-            line(f, &format!("  {name:width$}  {}", ready.title))?;
+            line(
+                f,
+                &format!("  {name:width$}  {}", ready.kind.listed(&ready.title)),
+            )?;
         }
         if self.ready.is_empty() {
             writeln!(f, "  nothing")?;
@@ -213,7 +226,10 @@ impl fmt::Display for Next {
         if !self.skipped.is_empty() {
             writeln!(f, "\nSkipped in the queue ({}):", self.skipped.len())?;
             for (name, entry) in skipped.iter().zip(&self.skipped) {
-                line(f, &format!("  {name:width$}  {}", entry.title))?;
+                line(
+                    f,
+                    &format!("  {name:width$}  {}", entry.kind.listed(&entry.title)),
+                )?;
                 for why in entry_lines(&entry.state) {
                     writeln!(f, "  {:width$}    {why}", "")?;
                 }
@@ -222,7 +238,10 @@ impl fmt::Display for Next {
         // then the work that waits, each with what holds it back
         writeln!(f, "\nWaiting ({}):", self.waiting.len())?;
         for (name, waiting) in waiting.iter().zip(&self.waiting) {
-            line(f, &format!("  {name:width$}  {}", waiting.title))?;
+            line(
+                f,
+                &format!("  {name:width$}  {}", waiting.kind.listed(&waiting.title)),
+            )?;
             for needs in needs_lines(&waiting.needs) {
                 writeln!(f, "  {:width$}    {needs}", "")?;
             }
@@ -390,6 +409,46 @@ mod tests {
         let json = serde_json::to_string(&next).unwrap();
         assert!(
             json.contains(r#"{"id":"X1","status":"in-progress","through":"M2"}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Next>(&json).unwrap(), next);
+    }
+
+    /// A node with a kind is named by its tag and name, in the report and through JSON
+    #[test]
+    fn kinds_are_tagged() {
+        use crate::NodeKind;
+        // a numbered kind names its node, and an unnumbered one keeps the title
+        let feature = NodeKind::parse("feature")
+            .unwrap()
+            .resolve("C138", "C138 A badge");
+        let issue = NodeKind::parse("issue")
+            .unwrap()
+            .resolve("C9", "C9 Paced reads");
+        let (g, d) = Graph::build(vec![
+            Node {
+                kind: feature,
+                ..node("C138", "C138 A badge", None, &[], None)
+            },
+            Node {
+                kind: NodeKind::Refactor,
+                ..node("C55", "C55 Split the store", None, &[], None)
+            },
+            Node {
+                kind: issue,
+                ..node("C9", "C9 Paced reads", None, &["C138"], None)
+            },
+        ]);
+        assert!(d.is_empty(), "{d:?}");
+        let next = Next::of(&g, 0);
+        assert_eq!(
+            next.to_string(),
+            "Ready to start (2), in plan order:\n  C138  Feature 138 A badge\n  C55   Refactor C55 Split the store\n\nWaiting (1):\n  C9    Issue 9 Paced reads\n          needs C138 (todo)\n"
+        );
+        // and each kind reads back from JSON as it was
+        let json = serde_json::to_string(&next).unwrap();
+        assert!(
+            json.contains(r#""kind":{"feature":138,"name":"A badge"}"#),
             "{json}"
         );
         assert_eq!(serde_json::from_str::<Next>(&json).unwrap(), next);

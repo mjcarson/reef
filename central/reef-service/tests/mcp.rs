@@ -334,6 +334,60 @@ async fn the_history_tool_prints_node_log() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A node put with a kind through the tools is got back with it, next lists it by its tag, and
+/// the history tool names the key in its place once it is edited
+#[tokio::test]
+async fn a_kind_put_through_the_tools_is_got_back() -> anyhow::Result<()> {
+    // a twin with `reef/central` listed, served on a port of its own
+    let ax = common::Fx::memory("mcp-kind").await?.api().await?;
+    let mut session = Session::open(&ax).await?;
+    // an issue with a name and no title, its number the id's, put through the tools
+    let yaml = "id: I346\nkind: { issue: 346, name: Paced reads go out together }\ndescription:\n  \
+                why: Paced reads go out one at a time.\n  what: They go out together.\n";
+    let (put, failed) = session.call("put", json!({"yaml": yaml})).await?;
+    assert!(!failed, "{put}");
+    // got back with its name, which stands for its title, and the id's number left to the id
+    let (got, failed) = session.call("get", json!({"id": "I346"})).await?;
+    assert!(!failed, "{got}");
+    assert!(
+        got.starts_with(
+            "# version: 1\nid: I346\nkind:\n  issue: null\n  name: Paced reads go out together\ndescription:\n"
+        ),
+        "{got}"
+    );
+    // next lists it by its tag and its name
+    let (next, failed) = session.call("next", json!({})).await?;
+    assert!(!failed, "{next}");
+    assert!(
+        next.contains("I346  Issue 346 Paced reads go out together\n"),
+        "{next}"
+    );
+    // given the name as its title, its kind is written short and put back
+    let short = got.replace(
+        "kind:\n  issue: null\n  name: Paced reads go out together\n",
+        "kind: issue\ntitle: Paced reads go out together\n",
+    );
+    let (put, failed) = session.call("put", json!({"yaml": short})).await?;
+    assert!(!failed, "{put}");
+    let (again, failed) = session.call("get", json!({"id": "I346"})).await?;
+    assert!(!failed, "{again}");
+    assert!(
+        again.starts_with(
+            "# version: 2\nid: I346\nkind: issue\ntitle: Paced reads go out together\n"
+        ),
+        "{again}"
+    );
+    // and the history tool names the kind before the title
+    let (told, failed) = session.call("history", json!({"id": "I346"})).await?;
+    assert!(!failed, "{told}");
+    let newest = told.lines().next().unwrap_or_default();
+    assert!(
+        newest.starts_with("v2 ") && newest.ends_with(": edited kind, title"),
+        "{told}"
+    );
+    Ok(())
+}
+
 /// Exactly the tools that only read say so, the tools say what the CLI does, and a put that
 /// breaks the plan comes back as a tool error with check's message
 #[tokio::test]

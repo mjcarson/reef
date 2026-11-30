@@ -88,8 +88,9 @@ fn Search() -> Element {
             found
                 .into_iter()
                 .map(|i| {
+                    // each named as a text list names it, its kind's tag first
                     let n = g.node(i);
-                    (n.id.clone(), n.title.clone(), status_class(&g, i))
+                    (n.id.clone(), n.kind.listed(&n.title), status_class(&g, i))
                 })
                 .collect::<Vec<_>>()
         })

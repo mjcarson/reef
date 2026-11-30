@@ -2,11 +2,13 @@
 //! (a group's status and progress, and which work is ready to start).
 
 use crate::accept::{AccChart, Criterion, Kind, Met, Resolved};
+use crate::kind::NodeKind;
 use crate::perf::Performance;
 use crate::record::Origin;
 use crate::spec::{Description, NodeSpec, Status};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// A link to a doc, resolved for the page that shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +44,10 @@ fn is_zero(n: &usize) -> bool {
 pub struct Node {
     pub id: String,
     pub title: String,
+    /// What kind of work it is, a numbered kind's number and name filled in from the id and the
+    /// title where they aren't written
+    #[serde(default, skip_serializing_if = "NodeKind::is_generic")]
+    pub kind: NodeKind,
     /// The status the author wrote, if any. See [`Graph::status`] for the effective one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Status>,
@@ -126,15 +132,20 @@ impl Node {
     /// * `body` - Its body as markdown, unless its spec holds one
     /// * `out` - The nodes to add it and its members to
     pub(crate) fn from_spec(spec: NodeSpec, origin: Origin, body: String, out: &mut Vec<Node>) {
-        let NodeSpec { id, title, status, optional, group, needs, helps, docs, collapsed, description, decisions, performance, acceptance, body: inline_body, nodes } = spec;
+        let NodeSpec { id, kind, title, status, optional, group, needs, helps, docs, collapsed, description, decisions, performance, acceptance, body: inline_body, nodes } = spec;
+        // the title written, else the name its kind writes, its body's first heading or its id
         let title = title
+            .or_else(|| kind.as_ref().and_then(NodeKind::name).map(str::to_string))
             .or_else(|| crate::spec::first_heading(&body))
             .unwrap_or_else(|| id.clone());
+        // its kind with the number and name it doesn't write taken from its id and title
+        let kind = kind.map(|kind| kind.resolve(&id, &title)).unwrap_or_default();
         let body = inline_body.unwrap_or(body);
         let parent_id = id.clone();
         out.push(Node {
             id,
             title,
+            kind,
             status,
             optional,
             parent: group,
@@ -244,6 +255,7 @@ impl Graph {
             g.index.insert(node.id.clone(), g.nodes.len());
             g.nodes.push(node);
         }
+        g.check_kinds(&mut diags);
         let n = g.nodes.len();
         g.parent = vec![None; n];
         g.children = vec![Vec::new(); n];
@@ -306,6 +318,46 @@ impl Graph {
         g.resolve_acceptance(&mut diags);
         g.derive();
         (g, diags)
+    }
+
+    /// Check that each numbered kind has a number, and that no two nodes of one kind share one
+    ///
+    /// # Arguments
+    ///
+    /// * `diags` - The problems found so far, to add to
+    fn check_kinds(&self, diags: &mut Vec<Diagnostic>) {
+        // the first node of each kind to hold each number
+        let mut first: HashMap<(&'static str, u32), usize> = HashMap::new();
+        for (i, node) in self.nodes.iter().enumerate() {
+            // only a numbered kind has a number to check
+            if node.kind.numbered().is_none() {
+                continue;
+            }
+            // numbers are counted within each kind
+            let key = node.kind.as_str();
+            match node.kind.number() {
+                // an id with no digits leaves a kind that writes no number without one
+                None => diags.push(diag(
+                    node,
+                    format!("kind `{key}` takes its number from the id's digits, and `{}` has none: write `kind: {{ {key}: <number> }}`", node.id),
+                )),
+                // and a number another node of its kind holds is taken
+                Some(number) => match first.entry((key, number)) {
+                    Entry::Occupied(held) => {
+                        // the later node is told, naming where the first was written
+                        let other = &self.nodes[*held.get()];
+                        let tag = node.kind.tag().unwrap_or_default();
+                        diags.push(diag(
+                            node,
+                            format!("{tag} is `{}`'s too, first defined at {}: no two nodes of a kind share a number", other.id, other.origin),
+                        ));
+                    }
+                    Entry::Vacant(slot) => {
+                        slot.insert(i);
+                    }
+                },
+            }
+        }
     }
 
     /// Detect cycles in the order work can happen in. Each node has a start and a finish: a
@@ -856,6 +908,43 @@ mod tests {
         let (_, d) = Graph::build(vec![n]);
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].to_string(), "t.md:4: performance: metric `x` has neither `before`/`after` nor `points`");
+    }
+
+    /// A numbered kind with no number to take, and a number two nodes of one kind share, are
+    /// each a problem, while nodes of different kinds may share a number
+    #[test]
+    fn kinds_are_checked() {
+        use crate::kind::Numbered;
+        // a node of a numbered kind, resolved as `Node::from_spec` resolves it
+        let kinded = |id: &str, kind: NodeKind, line: usize| Node {
+            kind: kind.resolve(id, id),
+            origin: Origin::File { source: "t.md".into(), line },
+            ..node(id, None, &[], None)
+        };
+        let feature = || NodeKind::Feature(Numbered::default());
+        let (g, d) = Graph::build(vec![
+            // an id with no digits leaves a feature no number
+            kinded("central", feature(), 1),
+            // two features share 1, the second's written
+            kinded("C1", feature(), 2),
+            kinded("F9", NodeKind::Feature(Numbered { number: Some(1), name: None }), 3),
+            // an issue and a refactor may share it
+            kinded("I1", NodeKind::Issue(Numbered::default()), 4),
+            kinded("R1", NodeKind::Refactor, 5),
+            // and a feature with its own number is fine
+            kinded("C2", feature(), 6),
+        ]);
+        let msgs: Vec<String> = d.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            msgs,
+            [
+                "t.md:1: kind `feature` takes its number from the id's digits, and `central` has none: write `kind: { feature: <number> }`",
+                "t.md:3: Feature 1 is `C1`'s too, first defined at t.md:2: no two nodes of a kind share a number",
+            ]
+        );
+        // every node is still in the plan
+        assert_eq!(g.len(), 6);
+        assert_eq!(g.node(g.index_of("I1").unwrap()).kind.tag().as_deref(), Some("Issue 1"));
     }
 
     #[test]

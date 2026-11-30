@@ -158,7 +158,12 @@ If the work has no node, add one.
   otherwise put it in the open group that comes next, or a new group.
 - **`id`:** unique across the whole plan. Follow its existing scheme (look at sibling ids, e.g.
   `C38`, `X4`, `M8`).
-- **`title`:** short. Keep any id prefix the plan uses (`C38 The skill for central reef`).
+- **`kind`:** what kind of work it is. `feature`, `issue`, `optimization`, `spike`, `question` and
+  `milestone` are numbered from the id's digits; `refactor`, `docs` and `chore` are not. Leave it
+  out for work that is none of them. [reference.md](reference.md) says what each is for.
+- **`title`:** short. A numbered node's title is its name alone (`The skill for central reef`),
+  since its kind carries the number. Any other keeps the id prefix the plan uses (a refactor's
+  `C55 The canvas in native Dioxus`).
 - **`needs`:** only what directly gates it. Skip an arrow a longer path already implies.
   Naming a group means all of it. Never name the node's own group.
 - **`helps` and `optional: true`:** for work that helps but does not gate.

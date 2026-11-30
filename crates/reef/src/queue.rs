@@ -256,8 +256,8 @@ pub async fn ls<W: Write>(
 }
 
 /// A queue's listing as `reef queue ls` prints it: a line an entry, its place, its name, its
-/// state and its title, and under it why it waits, or which members next takes for it, and who
-/// queued or moved it there, if that is known
+/// state and its title, after its kind's tag if it has one, and under it why it waits, or which
+/// members next takes for it, and who queued or moved it there, if that is known
 ///
 /// # Arguments
 ///
@@ -267,21 +267,26 @@ pub async fn ls<W: Write>(
 ///
 /// ```
 /// use reef_api::{Listed, QueueListing};
-/// use reef_model::{EntryState, QueueEntry};
+/// use reef_model::{EntryState, NodeKind, QueueEntry};
 ///
+/// let entry = |id: &str, title: &str, kind: NodeKind| Listed {
+///     rank: "a0".into(),
+///     entry: QueueEntry {
+///         node: format!("reef/central/{id}").parse().unwrap(),
+///         title: title.into(),
+///         kind: kind.resolve(id, title),
+///         state: EntryState::Ready(vec![id.into()]),
+///     },
+///     placed: None,
+/// };
 /// let listing = QueueListing {
 ///     plans: vec!["reef/central".parse().unwrap()],
-///     entries: vec![Listed {
-///         rank: "a0".into(),
-///         entry: QueueEntry {
-///             node: "reef/central/C1".parse().unwrap(),
-///             title: "C1 First".into(),
-///             state: EntryState::Ready(vec!["C1".into()]),
-///         },
-///         placed: None,
-///     }],
+///     entries: vec![
+///         entry("C1", "C1 First", NodeKind::Generic),
+///         entry("C2", "Second", NodeKind::parse("feature").unwrap()),
+///     ],
 /// };
-/// assert_eq!(reef::queue::listed(&listing), "1. C1  ready  C1 First\n");
+/// assert_eq!(reef::queue::listed(&listing), "1. C1  ready  C1 First\n2. C2  ready  Feature 2 Second\n");
 /// ```
 pub fn listed(listing: &QueueListing) -> String {
     // with several plans, each entry is named in full
@@ -300,7 +305,12 @@ pub fn listed(listing: &QueueListing) -> String {
             if let Some(placed) = listed.placed.as_ref().and_then(|placed| placed.describe()) {
                 details.push(placed);
             }
-            (name, entry.state.as_str(), entry.title.clone(), details)
+            (
+                name,
+                entry.state.as_str(),
+                entry.kind.listed(&entry.title),
+                details,
+            )
         })
         .collect();
     // each column as wide as its widest cell

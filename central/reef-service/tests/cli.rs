@@ -1060,6 +1060,90 @@ async fn got_node_put_back_and_stale_put_refused() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A node put with a kind through the CLI is got back with it, its history names the key in
+/// its place, `next` lists it by its tag, a kind check can't read or a number its kind holds
+/// already is refused, and an export writes the kind to the node's frontmatter
+#[tokio::test]
+async fn a_kind_is_got_back_logged_in_place_and_exported() -> anyhow::Result<()> {
+    let cx = Cx::new("kind").await?;
+    let repo = cx.ax.repo.clone();
+    // a feature, put with its kind's short form and its name as its title
+    let feature =
+        work("C1", &[]).replace("title: C1 Some work\n", "kind: feature\ntitle: Some work\n");
+    assert_eq!(cx.put("c1.yml", &feature).await?, "put `C1` at version 1\n");
+    // got back with its kind, just after its id
+    let got = cx.reef(&repo, &["node", "get", "C1"]).await?;
+    assert!(
+        got.starts_with("# version: 1\nid: C1\nkind: feature\ntitle: Some work\n"),
+        "{got}"
+    );
+    // made an issue with a number and a name of its own, retitled, and put back
+    let edited = got.replace(
+        "kind: feature\ntitle: Some work\n",
+        "kind: { issue: 346, name: Paced reads go out together }\ntitle: Paced reads\n",
+    );
+    assert_eq!(cx.put("c1.yml", &edited).await?, "put `C1` at version 2\n");
+    let again = cx.reef(&repo, &["node", "get", "C1"]).await?;
+    assert!(
+        again.contains(
+            "\nkind:\n  issue: 346\n  name: Paced reads go out together\ntitle: Paced reads\n"
+        ),
+        "{again}"
+    );
+    // its history names the kind before the title, in the order a spec writes them
+    let log = cx.reef(&repo, &["node", "log", "C1"]).await?;
+    let newest = log.lines().next().unwrap_or_default();
+    assert!(
+        newest.starts_with("v2 ") && newest.ends_with(": edited kind, title"),
+        "{log}"
+    );
+    // next lists it by its tag and its name
+    let next = cx.reef(&repo, &["next"]).await?;
+    assert!(
+        next.contains("C1  Issue 346 Paced reads go out together\n"),
+        "{next}"
+    );
+    // a second issue 346 is refused with check's message
+    let twin = work("C2", &[]).replace("title: C2 Some work\n", "kind: { issue: 346 }\n");
+    let error = cx.put("c2.yml", &twin).await.unwrap_err().to_string();
+    assert!(
+        error.contains("reef/central/C2: Issue 346 is `C1`'s too"),
+        "{error}"
+    );
+    // and so is a kind that isn't one
+    let unknown = work("C3", &[]).replace("title: C3 Some work\n", "kind: epic\n");
+    let error = cx.put("c3.yml", &unknown).await.unwrap_err().to_string();
+    assert!(error.contains("`epic` is not a kind"), "{error}");
+    // neither was written
+    for id in ["C2", "C3"] {
+        let error = cx
+            .reef(&repo, &["node", "get", id])
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not in its plan"), "{id}: {error}");
+    }
+    // exported, the kind is in the node file's frontmatter, and reads back as it was put
+    cx.reef(&repo, &["export", "out"]).await?;
+    let (files, problems) = read_nodes(&repo.join("out/src"), &[]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let c1 = files
+        .iter()
+        .find(|file| file.spec.id == "C1")
+        .expect("C1 is exported");
+    let text = std::fs::read_to_string(repo.join("out/src").join(&c1.rel))?;
+    assert!(
+        text.contains("\nkind:\n  issue: 346\n  name: Paced reads go out together\n"),
+        "{text}"
+    );
+    let kind = c1.spec.kind.as_ref().expect("C1 has a kind");
+    assert_eq!(
+        (kind.as_str(), kind.number(), kind.name()),
+        ("issue", Some(346), Some("Paced reads go out together"))
+    );
+    Ok(())
+}
+
 /// A node's body put as a node file through the CLI is stored, drawn and exported, a put of YAML
 /// alone keeps it, and one put at a stale version is refused, writing nothing
 #[tokio::test]

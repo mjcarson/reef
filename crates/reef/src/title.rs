@@ -95,9 +95,9 @@ pub async fn title_of(client: &Client, pane: &Pane) -> anyhow::Result<Option<Str
     if by.acted.as_ref() == Some(node) {
         return Ok(None);
     }
-    // its title as its plan has it, else its id
+    // its title as its plan has it, else the name its kind writes, else its id
     let stored = client.node(&node.plan, &node.id).await?;
-    let title = stored.spec.title.unwrap_or_else(|| node.id.clone());
+    let title = stored.spec.title_or_name().unwrap_or(&node.id).to_string();
     // whether it is worked for a round of its comments
     let round = task::wanted(client, node).await?.is_some();
     // and its plan's name, where the loop takes from several plans

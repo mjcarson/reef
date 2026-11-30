@@ -841,6 +841,7 @@ nodes:
   nodes:
   - id: C145
     title: C145 A node's kind
+    status: done
     docs:
     - design/architecture.md#a-nodes-kind
     description:
@@ -853,10 +854,20 @@ nodes:
         describe it. The SKILL.md title rule changes: a numbered node's title is its name alone.
     acceptance:
     - unit: '`kind: feature` takes its number from the id''s digits and its name from the title, with a leading id dropped, and `kind: { issue: 346, name: … }` gives both.'
+      status: met
+      test: crates/reef-model/src/kind.rs::tests (the_short_form_takes_the_ids_number_and_the_titles_name, the_long_form_gives_both)
     - unit: A kind reads back as written, in its short form when its number and name are the defaults, and a node with none writes no `kind`.
+      status: met
+      test: crates/reef-model/src/kind.rs::tests::a_kind_reads_back_as_written, spec.rs::tests::prints_canonical_yaml
     - unit: An unknown kind, a numbered kind with no number to take, and two nodes of one kind with the same number are each a problem `check` lists.
+      status: met
+      test: crates/reef-model/src/graph.rs::tests::kinds_are_checked, kind.rs::tests::what_is_not_a_kind_is_refused, crates/reef-render/src/book.rs::tests::a_books_kinds_are_checked
     - integration: A node put with a kind through the CLI and MCP is got back with it, its history names the key in place, and export writes it to the node's frontmatter.
+      status: met
+      test: central/reef-service/tests/cli.rs::a_kind_is_got_back_logged_in_place_and_exported, tests/mcp.rs::a_kind_put_through_the_tools_is_got_back
     - feature: The skill's reference, the book's nodes page and the central nodes page say what each kind is for and how its number and name are written.
+      status: met
+      test: crates/reef/assets/skill/reference.md#kind and crates/mdbook-reef/assets/skill/reference.md#kind, docs/src/book/nodes.md#a-nodes-kind, docs/src/central/projects/nodes.md; mdbook build docs
   - id: C146
     title: C146 A kind's badge
     needs:
@@ -944,6 +955,11 @@ nodes:
 
         Unnumbered kinds keep the id prefix in their titles. A node a session holds is tagged
         once that session ends. It is done by puts, so each node's history shows the change.
+
+        reef/central is held by europa's central reef, and europa's reef-serve and the stamped
+        `reef` here drop `kind` until they run C145's commit. So before the first put, the user
+        pushes the branch and europa is upgraded (`reefadm --host europa2 -y upgrade`), after which
+        the stamped `reef` replaces itself on its next server call.
     acceptance:
     - integration: '`reef check` passes with every node but the root given a kind, and no two nodes of a kind share a number.'
     - feature: '`reef export plan --replace` writes each node''s kind to `plan/`, and the plan''s canvas and registers show them.'

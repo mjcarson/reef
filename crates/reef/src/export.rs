@@ -624,13 +624,14 @@ fn render_pages(
     Ok(out)
 }
 
-/// The title a node file is listed by: its node's title, else its id
+/// The title a node file is listed by: its node's title, else the name its kind writes, else
+/// its id
 ///
 /// # Arguments
 ///
 /// * `spec` - The file's node
 fn node_title(spec: &NodeSpec) -> &str {
-    spec.title.as_deref().unwrap_or(&spec.id)
+    spec.title_or_name().unwrap_or(&spec.id)
 }
 
 /// The title a page is listed by: its first heading, else its file's name

@@ -225,7 +225,7 @@ impl Placed {
 #[cfg(test)]
 mod tests {
     use super::{Listed, Place, QueueEdit, QueueListing, Queued, Ranked};
-    use reef_model::{EntryState, NodeName, QueueEntry};
+    use reef_model::{EntryState, NodeKind, NodeName, QueueEntry};
 
     /// Edits and their outcomes are tagged in kebab-case, and nodes are written in full
     #[test]
@@ -298,6 +298,7 @@ mod tests {
                 entry: QueueEntry {
                     node,
                     title: "C21 Rank strings".to_string(),
+                    kind: NodeKind::Generic,
                     state: EntryState::Done,
                 },
                 placed: None,

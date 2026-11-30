@@ -452,7 +452,7 @@ impl Finished<'_> {
 /// ```
 /// use reef_api::{Listed, QueueListing};
 /// use reef_app::queue::{PlanQueue, QueueSpot, places};
-/// use reef_model::{EntryState, Graph, Node, PlanName, QueueEntry, WaitsOn};
+/// use reef_model::{EntryState, Graph, Node, NodeKind, PlanName, QueueEntry, WaitsOn};
 ///
 /// let plan = PlanName::new("reef", "central").unwrap();
 /// let node = |id: &str, needs: &[&str]| Node {
@@ -463,7 +463,7 @@ impl Finished<'_> {
 /// let (graph, _) = Graph::build(vec![node("C1", &[]), node("C2", &["C1"]), node("C3", &["C9"]), node("C9", &[])]);
 /// let listed = |id: &str, state: EntryState| Listed {
 ///     rank: id.to_string(),
-///     entry: QueueEntry { node: plan.node(id).unwrap(), title: String::new(), state },
+///     entry: QueueEntry { node: plan.node(id).unwrap(), title: String::new(), kind: NodeKind::Generic, state },
 ///     placed: None,
 /// };
 /// let waits = |id: &str| EntryState::Waiting(vec![WaitsOn { id: id.into(), ..WaitsOn::default() }]);
@@ -1252,7 +1252,9 @@ mod tests {
     };
     use dioxus::prelude::Key;
     use reef_api::{Listed, Place, QueueEdit, QueueListing};
-    use reef_model::{EntryState, Graph, Node, NodeName, PlanName, QueueEntry, Status, WaitsOn};
+    use reef_model::{
+        EntryState, Graph, Node, NodeKind, NodeName, PlanName, QueueEntry, Status, WaitsOn,
+    };
     use std::collections::{HashMap, HashSet};
 
     /// A drag of an entry from one place to another
@@ -1325,6 +1327,7 @@ mod tests {
             entry: QueueEntry {
                 node: named(id),
                 title: format!("{id} Some work"),
+                kind: NodeKind::Generic,
                 state,
             },
             placed: None,
@@ -1599,6 +1602,7 @@ mod tests {
             entry: QueueEntry {
                 node: plan.node(id).unwrap(),
                 title: format!("{id} Some work"),
+                kind: NodeKind::Generic,
                 state,
             },
             placed: None,

@@ -1102,7 +1102,7 @@ impl<B: Backend> Service<B> {
         let Some(stored) = self.store.get(plan, id).await? else {
             return Ok(None);
         };
-        let title = stored.spec.title.clone().unwrap_or_else(|| id.to_string());
+        let title = stored.spec.title_or_name().unwrap_or(id).to_string();
         let body = stored.body;
         // its title heads the body, unless the body opens with a heading that says it
         let opens = reef_render::heading_spans(&body)
@@ -1192,8 +1192,9 @@ impl<B: Backend> Service<B> {
                     .filter(|record| record.spec.group.is_none())
                     .min_by(|a, b| (a.order, &a.spec.id).cmp(&(b.order, &b.spec.id)))
                     .map(|record| {
-                        // title the root by its node's title, falling back to its id
-                        let title = record.spec.title.as_deref().unwrap_or(&record.spec.id);
+                        // title the root by its node's title, falling back to the name its
+                        // kind writes, then its id
+                        let title = record.spec.title_or_name().unwrap_or(&record.spec.id);
                         (record.spec.id.as_str(), title)
                     });
                 // read the root node's chapter followed by a chapter for each page

@@ -5,7 +5,8 @@
 ```yaml
 ---
 id: F125                       # unique across the book; the only required key
-title: F125 Archive reads in runs   # default: the file's first heading, then the id
+kind: feature                  # what kind of work it is, numbered from the id: Feature 125; see below
+title: Archive reads in runs   # default: its kind's name, the file's first heading, then the id
 status: in-progress            # todo | in-progress | done | blocked   (default: todo)
 optional: true                 # drawn dashed
 group: m23steps                # the group this belongs to (alias: parent)
@@ -22,12 +23,13 @@ acceptance: [...]              # see below (alias: criteria)
 performance: {...}             # see below (alias: perf)
 nodes:                         # members with no file of their own; same keys, plus body
   - id: I346
-    title: "Item 346: paced reads go to their device together"
+    kind: issue                # Issue 346, named by its title
+    title: Paced reads go to their device together
     status: done
     needs: [F125]
     body: Markdown for the sidebar.
 ---
-# F125 Archive reads in runs
+# Archive reads in runs
 
 The body is what the sidebar shows.
 ```
@@ -40,6 +42,39 @@ The body is what the sidebar shows.
   is a problem.
 - Quote YAML strings that contain `:`, `#`, or start with a symbol.
 - Unknown keys (e.g. `tags:`) are ignored.
+
+## kind
+
+```yaml
+kind: feature                  # its number from the id's digits (F125: Feature 125), its name from the title
+kind: { issue: 346, name: Paced reads go out together }   # either given; a name with no `title` is the title
+kind: refactor                 # an unnumbered kind takes no number or name
+```
+
+| Kind | For | Numbered |
+|------|-----|----------|
+| `feature` | Something the plan delivers: a capability its users or callers get | yes |
+| `issue` (`bug`, `fix`) | A bug or known issue, found and then fixed | yes |
+| `optimization` | Making something faster or cheaper without changing what it does | yes |
+| `spike` | An investigation that answers what the plan can't decide without it | yes |
+| `question` | A question the plan decides | yes |
+| `milestone` | A body of work delivered together, most often a group | yes |
+| `refactor` | Changing how the code is laid out, not what it does | no |
+| `docs` (`doc`) | Writing or fixing documentation | no |
+| `chore` | Upkeep: builds, dependencies, tooling | no |
+| `generic` | Work that names no kind, the default: leave `kind` out | no |
+
+- **A numbered node's title is its name alone** (`Archive reads in runs`), since its kind carries
+  the number. Its name is its title with a leading id dropped (`F125 Archive reads` names it
+  `Archive reads`). An unnumbered or generic node keeps its title as the book writes it.
+- **The number is the id's first run of digits** (F125: 125, X4: 4). An id with none writes its
+  own: `kind: { milestone: 1 }`.
+- **Checked as any key is.** A kind reef can't read, a numbered kind with no number to take, and
+  two nodes of one kind with the same number each fail `mdbook-reef check`. A feature and an
+  issue may share a number.
+- **Text lists print the tag before the name:** `mdbook-reef next` and the diagram's search list
+  `Feature 125 Archive reads in runs`, and search finds a node by its tag.
+- Any kind may go on a group, a milestone's most often.
 
 ## description
 
