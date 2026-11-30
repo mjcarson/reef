@@ -288,6 +288,15 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                 if n.optional {
                     span { class: "reef-badge optional", "optional" }
                 }
+                // its kind's badge before its id, as reef-draw's `kind_html` draws it (C146)
+                if let Some(tag) = n.kind.tag() {
+                    span { class: "reef-kind kind-{n.kind.as_str()}", title: "{tag}",
+                        span { class: "reef-kind-label", "{n.kind.label()}" }
+                        if let Some(number) = n.kind.number() {
+                            span { class: "reef-kind-num", "{number}" }
+                        }
+                    }
+                }
                 code { class: "reef-id", "{n.id}" }
             }
             h2 { "{n.title}" }

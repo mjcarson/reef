@@ -870,6 +870,7 @@ nodes:
       test: crates/reef/assets/skill/reference.md#kind and crates/mdbook-reef/assets/skill/reference.md#kind, docs/src/book/nodes.md#a-nodes-kind, docs/src/central/projects/nodes.md; mdbook build docs
   - id: C146
     title: C146 A kind's badge
+    status: done
     needs:
     - C145
     docs:
@@ -885,8 +886,23 @@ nodes:
         - It leaves the box's top right free for C138's badge.
     acceptance:
     - unit: The markup's box, frame and sidebar draw a numbered kind in two halves, an unnumbered kind as its name alone, and a generic node with no badge, the box sized to hold it.
+      status: met
+      test: crates/reef-draw/src/markup.rs::tests::a_kind_draws_as_a_badge
     - integration: The app's canvas draws the same badges as `markup::diagram` (`central/reef-app/tests/diagram.rs`).
+      status: met
+      test: central/reef-app/tests/diagram.rs::the_plan_draws_kinds_on_boxes_and_frames, every_view_draws_as_reef_view_does
     - feature: Each kind's badge is readable in the light and dark themes, on the canvas and in the sidebar, in the app and in a book.
+      status: met
+      test: central/reef-app/check.py::c146_a_kinds_badge
+      evidence:
+      - reef-app-kinds-light.png
+      - reef-app-kinds-dark.png
+      - reef-app-kind-sidebar-light.png
+      - reef-app-kind-sidebar-dark.png
+      - reef-book-kinds-light.png
+      - reef-book-kinds-coal.png
+      - reef-book-kind-sidebar-light.png
+      - reef-book-kind-sidebar-coal.png
   - id: C147
     title: C147 Kind chips mute the rest
     needs:

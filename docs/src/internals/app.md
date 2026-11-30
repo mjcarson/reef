@@ -193,6 +193,14 @@ the pages and the JSON API alike.
   a neighbour's. They are inside the box's `g`, so a press lands on the box, and on an open group's
   frame outside its head, so a press selects the group rather than collapsing it. reef-draw's
   sizes and markup stay as they were, and a canvas outside a plan's page draws none.
+- **A node's kind is drawn by both viewers alike** (C146, `reef_draw::markup::KindBadge`).
+  `sizes()` measures each box's badge, its name's half and its number's at the pills' font, and
+  keeps it in `BoxSize::kind`, so a box's pill row and an open group's frame are laid out to hold
+  it. `KindBadge::svg` is reef-view's markup, and the app's `KindMark` draws the same elements
+  through the badge's own geometry (`label_x`, `number_x`, `half_path`), so `tests/diagram.rs`
+  compares them as it compares the rest. The sidebar's head mirrors `kind_html`. The colours are
+  reef.css's `--reef-kind-<kind>`, one palette for every theme, the number's half a
+  `color-mix` of the colour into the box.
 - **A queue entry's click shows its node** (C144, `queue.rs`). The panel sits beside the
   canvas, outside it, so it can't reach the canvas's `View`. A click on an entry, or Enter on
   a focused one, puts the entry's node in `Queue::shown` instead. The plan page's canvas

@@ -11,12 +11,18 @@
 //! Claude and Claude's questions waiting on the user (C158). Each badge is drawn as GitLab draws
 //! a scoped label: its scope on a filled half and its value on a light one. They are the app's
 //! own, read from what the plan's page shares, so a canvas outside it and reef-view draw none.
+//!
+//! A node's kind is drawn as reef-view draws it (C146): first in a box's pill row, and between
+//! an open group's chevron and its title, through reef-draw's `KindBadge`, which `sizes()` made
+//! room for, so both viewers place it alike.
 
 use crate::queue::{QueueSpot, QueueSpots};
 use crate::side::threads::{CommentCounts, ThreadCounts};
 use crate::test_runs::{BoxRun, BoxRuns};
 use dioxus::prelude::*;
-use reef_draw::markup::{HEADER_H, LINE_H, PAD_X, PAD_Y, PILL_H, status_class};
+use reef_draw::markup::{
+    CHEV_W, HEADER_H, KIND_GAP, KIND_HEAD_Y, KindBadge, LINE_H, PAD_X, PAD_Y, PILL_H, status_class,
+};
 use reef_draw::{Scene, accept};
 use reef_layout::{Dir, svg_path};
 use reef_model::{EdgeKind, Graph, Status};
@@ -310,6 +316,11 @@ fn Frame(d: Shown, i: usize, lit: bool, hits: Hits, badges: Vec<Badge>) -> Eleme
     let (x, y, w, h) = (r.x, r.y, r.w, r.h);
     let (tx, ty, cx) = (r.x + PAD_X, r.y + 20.0, r.right() - PAD_X);
     let title = format!(" {}", n.title);
+    // a kind's badge sits between the chevron and the title, which is placed past it (C146)
+    let kind = d.0.scene.sizes[i].kind.clone();
+    let (kind_x, kind_y) = (r.x + PAD_X + CHEV_W, r.y + KIND_HEAD_Y);
+    let title_x = kind.as_ref().map(|badge| kind_x + badge.width() + KIND_GAP);
+    let name = n.title.clone();
     rsx! {
         g {
             class: "{class}",
@@ -336,7 +347,14 @@ fn Frame(d: Shown, i: usize, lit: bool, hits: Hits, badges: Vec<Badge>) -> Eleme
                 }
                 text { class: "reef-group-title", x: "{tx:.1}", y: "{ty:.1}",
                     tspan { class: "reef-chev", "▾" }
-                    "{title}"
+                    if let Some(title_x) = title_x {
+                        tspan { x: "{title_x:.1}", "{name}" }
+                    } else {
+                        "{title}"
+                    }
+                }
+                if let Some(badge) = kind {
+                    KindMark { x: kind_x, y: kind_y, badge }
                 }
             }
             text {
@@ -576,6 +594,61 @@ fn ScopedBadge(right: f64, y: f64, badge: Badge) -> Element {
     }
 }
 
+/// A node's kind as a badge, its name filled in its colour beside its number on the colour's
+/// tint, drawn as reef-draw's `KindBadge::svg` draws it for reef-view (C146)
+///
+/// # Arguments
+///
+/// * `x` - Its left edge
+/// * `y` - Its top edge
+/// * `badge` - The kind it badges, measured
+#[component]
+fn KindMark(x: f64, y: f64, badge: KindBadge) -> Element {
+    // the whole pill, round at both ends
+    let (w, rx) = (badge.width(), PILL_H / 2.0);
+    // each half's text centred in it, on the pills' baseline
+    let (label_x, number_x, ty) = (badge.label_x(x), badge.number_x(x), badge.text_y(y));
+    // a numbered kind's tinted half, under its number
+    let half = badge.half_path(x, y);
+    let (class, title, label) = (
+        format!("reef-kind kind-{}", badge.key),
+        badge.title(),
+        badge.label,
+    );
+    rsx! {
+        g { class: "{class}",
+            svgtitle { "{title}" }
+            rect {
+                class: "reef-kind-key",
+                x: "{x:.1}",
+                y: "{y:.1}",
+                width: "{w:.1}",
+                height: "{PILL_H}",
+                rx: "{rx}",
+            }
+            if badge.number.is_some() {
+                path { class: "reef-kind-tint", d: half }
+            }
+            text {
+                class: "reef-kind-label",
+                x: "{label_x:.1}",
+                y: "{ty:.1}",
+                text_anchor: "middle",
+                "{label}"
+            }
+            if let Some(number) = badge.number {
+                text {
+                    class: "reef-kind-num",
+                    x: "{number_x:.1}",
+                    y: "{ty:.1}",
+                    text_anchor: "middle",
+                    "{number}"
+                }
+            }
+        }
+    }
+}
+
 /// An arrow, lit up with the selection or the pointer's hover
 ///
 /// # Arguments
@@ -690,9 +763,13 @@ fn NodeBox(
         .enumerate()
         .map(|(l, line)| (PAD_Y + 12.5 + l as f64 * LINE_H, line.clone()))
         .collect();
-    // the acceptance pills, in a row under the title
+    // the kind's badge first in the row under the title, then the acceptance pills (C146)
     let py = PAD_Y + sz.lines.len() as f64 * LINE_H + 3.0;
+    let kind = sz.kind.clone();
     let mut px = text_x;
+    if let Some(badge) = &kind {
+        px += badge.width() + KIND_GAP;
+    }
     let mut pills = Vec::with_capacity(sz.pills.len());
     for &(k, met, total, pw) in &sz.pills {
         let full = if met == total { " full" } else { "" };
@@ -744,6 +821,9 @@ fn NodeBox(
                 for (y, line) in lines {
                     tspan { x: "{text_x:.1}", y: "{y:.1}", "{line}" }
                 }
+            }
+            if let Some(badge) = kind {
+                KindMark { x: text_x, y: py, badge }
             }
             for pill in pills {
                 g { class: "{pill.class}",

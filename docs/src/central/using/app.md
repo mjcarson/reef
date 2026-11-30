@@ -116,6 +116,11 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   of them. The badges move as the queue does, from the panel, a menu or `reef queue`, and as a
   node starts, with no reload.
 
+  A node's kind is a badge too, first in the row under its box's title, or before an open
+  group's title: its name filled in its colour beside its number (**Feature | 146**), or the
+  name alone for an unnumbered kind, and nothing for a generic node. The panel's head shows it
+  before the node's id. It is drawn as a book draws it.
+
   Beside it, a box counts its open comment threads: **comments | 2** for threads waiting on
   Claude's answer, and **questions | 1**, in orange, for threads where Claude replied last and
   waits on you. A collapsed group's box counts its members' threads too. Where a box is too

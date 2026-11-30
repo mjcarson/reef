@@ -16,7 +16,9 @@ use reef_app::side::threads::{CommentCounts, ThreadCounts};
 use reef_app::test_runs::{BoxRun, BoxRuns};
 use reef_draw::{Filter, Scene, markup};
 use reef_layout::Dir;
-use reef_model::{Criterion, Direction, Expand, Graph, Kind, Met, Node, Status, ViewSpec};
+use reef_model::{
+    Criterion, Direction, Expand, Graph, Kind, Met, Node, NodeKind, Numbered, Status, ViewSpec,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -55,19 +57,37 @@ fn criterion(kind: Kind, met: bool) -> Criterion {
     }
 }
 
+/// A numbered kind's number, its name taken from its node
+///
+/// # Arguments
+///
+/// * `number` - Its number
+fn numbered(number: u32) -> Numbered {
+    Numbered {
+        number: Some(number),
+        name: None,
+    }
+}
+
 /// A plan with most of what a diagram draws: a group in a group, needs and helps, several
-/// arrows into one collapsed group, an optional node, done work, and criteria
+/// arrows into one collapsed group, an optional node, done work, criteria, and kinds, numbered
+/// and not, on boxes beside pills and on a group that is a box collapsed and a frame open
 fn plan() -> Graph {
     let mut a = node("a", Some("g1"), &[]);
     a.status = Some(Status::Done);
     a.acceptance = vec![criterion(Kind::Unit, true), criterion(Kind::Feature, false)];
+    a.kind = NodeKind::Feature(numbered(7));
     let mut b = node("b", Some("g1"), &["a"]);
     b.optional = true;
     b.helps = vec!["d".into()];
+    b.kind = NodeKind::Refactor;
     let mut d = node("d", Some("g2"), &["a"]);
     d.acceptance = vec![criterion(Kind::Integration, true)];
+    d.kind = NodeKind::Question(numbered(4));
+    let mut g1 = node("g1", None, &[]);
+    g1.kind = NodeKind::Milestone(numbered(3));
     let nodes = vec![
-        node("g1", None, &[]),
+        g1,
         a,
         b,
         node("g2", Some("g1"), &[]),
@@ -418,6 +438,70 @@ fn the_plan_draws_pills_merged_arrows_and_ghosts() {
         None,
     );
     assert!(markup(&focus).contains(" ghost"), "ghosts");
+}
+
+/// A node's kind is drawn by the app's canvas as reef-draw's markup draws it: a numbered kind's
+/// name and number and an unnumbered kind's name on boxes, beside their pills, and a group's on
+/// its box collapsed and in its frame's head open (C146)
+#[test]
+fn the_plan_draws_kinds_on_boxes_and_frames() {
+    let g = Rc::new(plan());
+    let views = [
+        ("collapsed", ViewSpec::default()),
+        (
+            "open",
+            ViewSpec {
+                expand: Expand::Keyword("all".into()),
+                ..ViewSpec::default()
+            },
+        ),
+    ];
+    for (what, spec) in &views {
+        let (d, sel) = drawing(&g, spec, None);
+        let reference = markup::diagram(
+            &g,
+            &d.scene.vis,
+            &d.scene.out,
+            &d.scene.sizes,
+            d.dir,
+            UID,
+            sel,
+        );
+        // the group's kind is drawn whether it is a box or a frame
+        assert!(
+            reference.contains(r#"<g class="reef-kind kind-milestone"><title>Milestone 3</title>"#),
+            "{what}: {reference}"
+        );
+        let drawn = native(d, sel);
+        assert_eq!(
+            parse(&drawn),
+            parse(&reference),
+            "{what}\n--- dioxus\n{drawn}\n--- markup\n{reference}"
+        );
+    }
+    // open, every member's kind shows: a numbered one's number and an unnumbered one's name alone
+    let (open, _) = drawing(&g, &views[1].1, None);
+    let reference = markup::diagram(
+        &g,
+        &open.scene.vis,
+        &open.scene.out,
+        &open.scene.sizes,
+        open.dir,
+        UID,
+        None,
+    );
+    for kind in [
+        "<title>Feature 7</title>",
+        "<title>Question 4</title>",
+        "<title>Refactor</title>",
+    ] {
+        assert!(reference.contains(kind), "{kind}: {reference}");
+    }
+    // the open group's title is placed past its badge, which its head holds
+    assert!(
+        reference.contains(r#"<tspan class="reef-chev">▾</tspan><tspan x=""#),
+        "{reference}"
+    );
 }
 
 /// A live run as a box draws it

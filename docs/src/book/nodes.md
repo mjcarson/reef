@@ -79,3 +79,8 @@ kind: { issue: 346, name: Paced reads go out together }   # long: the number, th
 - **Text lists name a node by its tag**, then its name: `mdbook-reef next`, `reef next`,
   `reef queue ls` and the diagram's search list `Feature 125 Archive reads in runs`, and the
   search finds a node by its tag.
+- **The diagram draws it as a badge**, as GitLab draws a scoped label: the kind's name filled in
+  its colour beside its number on a tint of it (**Feature | 125**), or the name alone for an
+  unnumbered kind (**Refactor**). It is first in a box's row of pills, between an open group's
+  arrow and its title, and before the id in the sidebar's head. A generic node has none. Each
+  kind has a colour of its own, the same in every theme, its text readable on light and dark.

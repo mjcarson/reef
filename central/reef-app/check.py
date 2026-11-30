@@ -294,9 +294,10 @@ def wait_drawn(page):
     page.wait_for_selector(".reef.reef-mounted .reef-node", timeout=20000)
 
 
-def book_of(nodes):
-    """Builds a scratch mdbook whose plan is the given node files, returning its plan's page."""
-    book = WORK / "book"
+def book_of(nodes, name="book"):
+    """Builds a scratch mdbook whose plan is the given node files, in the work directory's folder of that name,
+    returning its plan's page."""
+    book = WORK / name
     (book / "src").mkdir(parents=True)
     mdbook_reef = REEF / "target/release/mdbook-reef"
     (book / "book.toml").write_text(
@@ -5139,6 +5140,170 @@ def c139_hide_done_and_state_badges(page):
         quietly(lambda: page.evaluate("() => localStorage.removeItem('reef:queue-hide-done')"), unqueue)
 
 
+# C146's plan: a group open around a node of every kind, a generic node, a milestone collapsed and one open, so
+# a kind's badge shows on a box, a collapsed group's box and an open group's frame
+KINDED = """id: KS
+kind: { milestone: 1 }
+title: "Every kind"
+collapsed: false
+description:
+  why: "Kinds are not drawn."
+  what: "Kinds are drawn."
+nodes:
+  - { id: F1, kind: feature, title: "A feature", status: done, description: { why: "w", what: "w" } }
+  - { id: I2, kind: issue, title: "An issue", needs: [F1], description: { why: "w", what: "w" } }
+  - { id: O3, kind: optimization, title: "An optimization", needs: [F1], description: { why: "w", what: "w" } }
+  - { id: X4, kind: spike, title: "A spike", description: { why: "w", what: "w" } }
+  - { id: Q5, kind: question, title: "A question", needs: [X4], description: { why: "w", what: "w" } }
+  - { id: R6, kind: refactor, title: "R6 A refactor", needs: [X4], description: { why: "w", what: "w" } }
+  - { id: D7, kind: docs, title: "D7 Some docs", needs: [I2], description: { why: "w", what: "w" } }
+  - { id: H8, kind: chore, title: "H8 A chore", needs: [O3], description: { why: "w", what: "w" } }
+  - { id: G9, title: "G9 Generic work", needs: [Q5], description: { why: "w", what: "w" } }
+  - id: M10
+    kind: milestone
+    title: "A milestone collapsed"
+    needs: [R6]
+    description: { why: "w", what: "w" }
+    nodes:
+      - { id: F11, kind: feature, title: "Inside it", description: { why: "w", what: "w" } }
+  - id: M12
+    kind: milestone
+    title: "A milestone open"
+    collapsed: false
+    needs: [D7]
+    description: { why: "w", what: "w" }
+    nodes:
+      - { id: F13, kind: feature, title: "Its member", description: { why: "w", what: "w" } }
+      - { id: I14, kind: issue, title: "Its fix", needs: [F13], description: { why: "w", what: "w" } }
+"""
+
+# The badges C146's plan draws, by where each is and its tooltip
+KINDED_BADGES = sorted([
+    ["frame", "Milestone 1"], ["frame", "Milestone 12"], ["group", "Milestone 10"],
+    ["box", "Feature 1"], ["box", "Issue 2"], ["box", "Optimization 3"], ["box", "Spike 4"], ["box", "Question 5"],
+    ["box", "Refactor"], ["box", "Docs"], ["box", "Chore"], ["box", "Feature 13"], ["box", "Issue 14"],
+])
+
+
+def kind_badges(page, root):
+    """Each kind's badge under a root (C146): where it is (a box, a collapsed group's box, an open group's frame, or
+    the sidebar's head), its tooltip, its kind's class, and the contrast of its name's text on its fill and of its
+    number's text on its tint as WCAG measures it, each painted on a canvas so any CSS colour reads alike."""
+    return page.evaluate("""([root]) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const rgba = (colour) => {
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = '#000';
+            ctx.fillStyle = colour;
+            ctx.fillRect(0, 0, 1, 1);
+            return [...ctx.getImageData(0, 0, 1, 1).data];
+        };
+        const lum = (rgb) => rgb.slice(0, 3).map(v => {
+            v /= 255;
+            return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const contrast = (a, b) => {
+            const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p);
+            return Math.round((hi + 0.05) / (lo + 0.05) * 100) / 100;
+        };
+        return [...document.querySelectorAll(root + ' .reef-kind')].map(badge => {
+            const svg = badge instanceof SVGElement;
+            // an SVG badge's colours are fills, an HTML badge's its backgrounds and text colours
+            const paint = (sel, html) => rgba(getComputedStyle(badge.querySelector(sel))[svg ? 'fill' : html]);
+            const host = svg ? badge.closest('.reef-group, .reef-node') : null;
+            const on = !svg ? 'sidebar' : host.classList.contains('reef-group') ? 'frame'
+                : host.classList.contains('collapsed') ? 'group' : 'box';
+            const label = contrast(paint(svg ? '.reef-kind-key' : '.reef-kind-label', 'backgroundColor'),
+                                   paint('.reef-kind-label', 'color'));
+            const number = badge.querySelector('.reef-kind-num')
+                ? contrast(paint(svg ? '.reef-kind-tint' : '.reef-kind-num', 'backgroundColor'),
+                           paint('.reef-kind-num', 'color'))
+                : null;
+            return { on, title: svg ? badge.querySelector('title').textContent : badge.getAttribute('title'),
+                     kind: [...badge.classList].find(c => c.startsWith('kind-')), label, number,
+                     before_id: !svg && !!badge.nextElementSibling?.classList.contains('reef-id') };
+        });
+    }""", [root])
+
+
+def kinds_read(badges):
+    """Whether every badge reads: its name's text and any number's at least 4.5 times as bright or dark as what
+    they sit on."""
+    return bool(badges) and all(b["label"] >= 4.5 and (b["number"] is None or b["number"] >= 4.5) for b in badges)
+
+
+def placed(badges):
+    """The badges' places and tooltips, sorted, as KINDED_BADGES lists them."""
+    return sorted([b["on"], b["title"]] for b in badges)
+
+
+def search_select(page, view, text):
+    """Selects a node by a search for it in a view, taken with Enter, which opens its sidebar wherever its box is
+    drawn, even under the toolbar."""
+    page.fill(view + " .reef-search", text)
+    page.wait_for_timeout(200)
+    page.press(view + " .reef-search", "Enter")
+
+
+def c146_a_kinds_badge(page):
+    """C146: a node's kind is drawn as a badge, its name filled in its colour beside its number, on its box, on a
+    collapsed group's box and in an open group's frame, the same in the app and in a book, and none on a generic
+    node; the sidebar's head draws it before the id; and every badge reads in the light and dark themes, in the app
+    and in a book."""
+    reef("plan", "new", "kinded")
+    put("kinded", KINDED)
+    seen = {}
+    box = lambda root, title: page.locator(root + " .reef-node", has_text=title).first
+    # the app's canvas and a feature's sidebar, in the light theme and the dark
+    page.goto(URL + "/plans/check/kinded")
+    wait_drawn(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        seen[f"app {theme}"] = kind_badges(page, PLAN_SVG)
+        page.locator(PLAN_VIEW).screenshot(path=str(SHOTS / f"reef-app-kinds-{theme}.png"))
+        search_select(page, PLAN_VIEW, "A feature")
+        page.wait_for_selector(".reef-side .reef-badges .reef-kind")
+        seen[f"app sidebar {theme}"] = kind_badges(page, ".reef-side .reef-badges")
+        page.locator(".reef-side").first.screenshot(path=str(SHOTS / f"reef-app-kind-sidebar-{theme}.png"))
+        page.click(".reef-side .reef-close")
+        page.wait_for_timeout(200)
+    page.emulate_media(color_scheme="light")
+    seen["app generic"] = box(PLAN_SVG, "G9 Generic work").locator(".reef-kind").count()
+    # the same plan in a book, in mdbook's light theme and its coal
+    html = book_of({"kinded": ("Every kind", KINDED, '\n```reef\nlayout = "page"\n```\n')}, name="kinds-book")
+    for theme in ["light", "coal"]:
+        page.goto(f"file://{html}")
+        page.evaluate(f"() => localStorage.setItem('mdbook-theme', '{theme}')")
+        page.reload()
+        wait_drawn(page)
+        seen[f"book {theme}"] = kind_badges(page, ".reef")
+        page.locator(".reef").first.screenshot(path=str(SHOTS / f"reef-book-kinds-{theme}.png"))
+        search_select(page, ".reef", "A feature")
+        page.wait_for_selector(".reef-side .reef-badges .reef-kind")
+        seen[f"book sidebar {theme}"] = kind_badges(page, ".reef-side .reef-badges")
+        page.locator(".reef-side").first.screenshot(path=str(SHOTS / f"reef-book-kind-sidebar-{theme}.png"))
+    seen["book generic"] = box(".reef", "G9 Generic work").locator(".reef-kind").count()
+    quietly(lambda: page.evaluate("() => localStorage.removeItem('mdbook-theme')"))
+    canvases = ["app light", "app dark", "book light", "book coal"]
+    sidebars = ["app sidebar light", "app sidebar dark", "book sidebar light", "book sidebar coal"]
+    check("C146 a kind's badge is on its box, a collapsed group's box and an open group's frame, the same in the "
+          "app and in a book, and a generic node has none",
+          all(placed(seen[k]) == KINDED_BADGES for k in canvases)
+          and seen["app generic"] == 0 and seen["book generic"] == 0,
+          {k: placed(seen[k]) for k in canvases} | {"generic": [seen["app generic"], seen["book generic"]]})
+    check("C146 the sidebar's head draws a node's kind, its name and its number, before its id",
+          all([(b["title"], b["kind"], b["number"] is not None, b["before_id"]) for b in seen[k]]
+              == [("Feature 1", "kind-feature", True, True)] for k in sidebars),
+          {k: seen[k] for k in sidebars})
+    check("C146 every kind's badge reads in the light and dark themes, on the canvas and in the sidebar, in the app "
+          "and in a book",
+          all(kinds_read(seen[k]) for k in canvases + sidebars),
+          {k: [(b["title"], b["label"], b["number"]) for b in seen[k]] for k in canvases + sidebars})
+
+
 def c87_http_lands_on_https(page):
     """C87: a server that names no certificate serves reef's own, made under its `certs`, over HTTPS and HTTP/2, and
     a page asked for over http:// lands there, its path kept."""
@@ -6260,6 +6425,7 @@ def main():
                 c158_scoped_badges,
                 c144_a_queue_entrys_click_shows_its_node,
                 c139_hide_done_and_state_badges,
+                c146_a_kinds_badge,
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,

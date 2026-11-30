@@ -525,6 +525,54 @@ html.coal .reef, html.navy .reef, html.ayu .reef {
 .reef-acc-pill text { fill: var(--reef-k); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .reef-acc-pill.full rect { fill: var(--reef-k); }
 .reef-acc-pill.full text { fill: var(--reef-k-fg); }
+
+/* A node's kind (C146), as GitLab draws a scoped label: its name filled in its colour, beside its
+   number on the colour's tint, the whole framed in the colour. One palette serves every theme:
+   each fill carries white text at 4.5:1 or more, and the tint mixes the colour into the box's own
+   background with the theme's text on it, so both halves read on a light theme and a dark one.
+   Its classes are `kind-*`, since `.k-*` is a criterion's. */
+.reef {
+    --reef-kind-feature: #0969da;
+    --reef-kind-issue: #cf222e;
+    --reef-kind-optimization: #bc4c00;
+    --reef-kind-spike: #8250df;
+    --reef-kind-question: #1b7c83;
+    --reef-kind-milestone: #5856c9;
+    --reef-kind-refactor: #5b6f86;
+    --reef-kind-docs: #bf3989;
+    --reef-kind-chore: #6e7781;
+    --reef-kind-generic: var(--reef-muted);
+    --reef-kind-fg: #ffffff;
+}
+.kind-feature { --reef-kind: var(--reef-kind-feature); }
+.kind-issue { --reef-kind: var(--reef-kind-issue); }
+.kind-optimization { --reef-kind: var(--reef-kind-optimization); }
+.kind-spike { --reef-kind: var(--reef-kind-spike); }
+.kind-question { --reef-kind: var(--reef-kind-question); }
+.kind-milestone { --reef-kind: var(--reef-kind-milestone); }
+.kind-refactor { --reef-kind: var(--reef-kind-refactor); }
+.kind-docs { --reef-kind: var(--reef-kind-docs); }
+.kind-chore { --reef-kind: var(--reef-kind-chore); }
+.kind-generic { --reef-kind: var(--reef-kind-generic); }
+.reef-kind { --reef-kind-tint: color-mix(in srgb, var(--reef-kind) 16%, var(--reef-box, var(--bg, #fff))); }
+/* on a box and a frame's head */
+.reef-kind .reef-kind-key { fill: var(--reef-kind); }
+.reef-kind .reef-kind-tint { fill: var(--reef-kind-tint); }
+.reef-kind text { font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; }
+.reef-kind text.reef-kind-label { fill: var(--reef-kind-fg); }
+.reef-kind text.reef-kind-num { fill: var(--fg); }
+/* in the sidebar's head */
+span.reef-kind {
+    display: inline-flex;
+    border: 1px solid var(--reef-kind);
+    border-radius: 999px;
+    overflow: hidden;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+span.reef-kind .reef-kind-label { padding: 1px 8px; background: var(--reef-kind); color: var(--reef-kind-fg); }
+span.reef-kind .reef-kind-num { padding: 1px 8px; background: var(--reef-kind-tint); color: var(--fg); font-variant-numeric: tabular-nums; }
 .reef-acc-dot {
     display: inline-block;
     width: 10px;
