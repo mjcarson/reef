@@ -203,6 +203,15 @@ the pages and the JSON API alike.
   plan shows nothing. The grip and the × stop their clicks from reaching the entry. A press on
   the grip, or a drag let go, fires its click on the grip, which holds the pointer. The ×
   stops Enter too, so the key presses the button rather than showing the node.
+- **Done entries hidden from the panel** (C139, `queue.rs`). `use_hide_done` reads the Hide
+  done switch from `dom::load(HIDE_DONE_KEY)` in an effect once the page is live, so the
+  server's markup draws it off, and `keep_hide_done` stores each flip. `shown_entries` pairs
+  each entry with its place in the whole queue and leaves out the done ones while the switch is
+  on. The panel numbers each `QueueItem` by that place and hands it the shown entries' order.
+  So `Drag::edit`, whose rows are the shown `li`s, and `key_place` work among the shown entries
+  alone: a drop lands after the shown entry above it, and an arrow key steps over hidden ones.
+  The state badge is CSS alone, a pill whose `--state` fill and `--state-fg` text come from
+  `--reef-*`, with `.reef-app-queue` added to the overlays that define those.
 - **A node's ended runs and its tests' results are read again when a run on it ends** (C108).
   `TestRuns::ended_on` is the ids of the node's runs that ended, a memo key that changes only
   then, not on each report. The Timeline's `node_timeline` merges `Service::node_test_runs`'s

@@ -31,8 +31,11 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   says which. The queue beside it is the plan's own, and a fetch
   reloads it only when the branch it follows moved. Click an entry of the queue, or press Enter
   on one, to show its node: a collapsed group hiding it opens, the graph pans to it, and its
-  panel opens. With the docs in the graph's place, only its panel opens. Click a box to open
-  its panel:
+  panel opens. With the docs in the graph's place, only its panel opens. Each entry's state is
+  a badge in its colour on the graph: ready, waiting, in progress, blocked or done. Switch on
+  **Hide done** in the queue's head to leave the done entries out as they go done. The head
+  says how many it hides, the rest keep their numbers in the whole queue, and the browser
+  remembers the switch. Click a box to open its panel:
 
   ![shoal/demo's page: the plan's bar, its queue, and O168's panel open beside the graph at its Performance section](../../media/shots/app-sidebar.png)
 

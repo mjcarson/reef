@@ -289,6 +289,19 @@ The user orders a project's ready work, and the terminal sets that order first
   canvas takes and shows. A fence drawn in the docs finds the same queue but leaves it be. With
   the docs in the main area the node is only selected, so the docs stay in the diagram's place.
   A press on the grip, a drag let go, and the × show nothing.
+- **Done entries can be hidden** ([C139](../overview.md)). A Hide done switch in the panel's head
+  leaves done entries out of the list as they go done, a group queued whole among them, and the
+  head says how many it hides ("3 done hidden"). It is off at first, and the browser keeps it
+  under `reef:queue-hide-done`, as it keeps the sidebar's width. It only hides: the queue keeps
+  the entries, `reef queue ls` lists them all, and the × still takes one off. Each entry shown
+  keeps its place in the whole queue, so the panel's numbers and `reef queue ls` agree, with a
+  gap where a done entry is hidden. A drag drops after the shown entry it lands below, and the
+  arrow keys step over hidden entries, so a move never lands between two entries out of sight.
+- **An entry's state is a badge** ([C139](../overview.md)): a pill, as the sidebar's status is,
+  filled with the state's colour from the `--reef-*` variables the canvas uses. Ready is the
+  links' blue, waiting the boxes' border grey, in progress amber, blocked and missing red, and
+  done green. Its text is dark or light on each fill, so it reads at 4.5:1 or more in the light
+  and dark themes.
 
 ## The node menu
 

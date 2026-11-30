@@ -29,6 +29,13 @@
 //!   and its ×, or Enter on a focused one, puts its node in [`Queue::shown`], which the plan
 //!   page's own canvas takes and shows as a docs link's node is shown. The grip and the × keep
 //!   their clicks, so a press on the grip, a drag let go and a take-off show nothing.
+//! - **Done entries can be hidden** (C139). A Hide done switch in the panel's head, kept by the
+//!   browser under [`HIDE_DONE_KEY`], leaves done entries out as they go done, and the head says
+//!   how many it hides. Each entry shown keeps its place in the whole queue, so the numbers agree
+//!   with `reef queue ls`, and drags and keys work among the shown entries alone: a drop lands
+//!   after the shown entry it is let go below, and an arrow key steps over hidden ones.
+//! - **An entry's state is a badge** (C139), a pill filled with its state's colour from the
+//!   `--reef-*` variables the canvas uses, its text dark or light so it reads in either theme.
 
 use crate::calls;
 use crate::canvas::dom::{self, El};
@@ -43,6 +50,75 @@ use std::rc::Rc;
 
 /// How far a press must move before it is a drag rather than a click, in CSS pixels
 const MIN_DRAG: f64 = 4.0;
+
+/// The key the browser keeps the queue panel's Hide done switch under (C139)
+pub const HIDE_DONE_KEY: &str = "reef:queue-hide-done";
+
+/// The queue panel's Hide done switch as the browser kept it, read once the page is live, since
+/// the server's markup draws it off (C139)
+pub fn use_hide_done() -> Signal<bool> {
+    // off until the browser says otherwise
+    let mut hide = use_signal(|| false);
+    use_effect(move || {
+        if let Some(kept) = dom::load(HIDE_DONE_KEY) {
+            hide.set(kept == "on");
+        }
+    });
+    hide
+}
+
+/// Keeps the queue panel's Hide done switch for every plan's page to open with (C139)
+///
+/// # Arguments
+///
+/// * `on` - Whether it hides done entries
+pub fn keep_hide_done(on: bool) {
+    dom::store(HIDE_DONE_KEY, if on { "on" } else { "off" });
+}
+
+/// The entries the queue panel shows, in the queue's order, each with its place in the whole
+/// queue from 1: every entry, or with done ones hidden, those not done, a group queued whole
+/// among them (C139)
+///
+/// # Arguments
+///
+/// * `entries` - The queue's entries, in its order
+/// * `hide_done` - Whether to leave done entries out
+pub fn shown_entries(entries: &[Listed], hide_done: bool) -> Vec<(usize, &Listed)> {
+    entries
+        .iter()
+        .enumerate()
+        // each keeps its place in the whole queue, hidden or not
+        .map(|(k, listed)| (k + 1, listed))
+        // and only a done one is left out, while the switch is on
+        .filter(|(_, listed)| !(hide_done && listed.entry.state == EntryState::Done))
+        .collect()
+}
+
+/// Where a key moves a focused entry among the entries shown: a place up or down, or to either
+/// end, or `None` for a key that moves nothing or a move past an end
+///
+/// The entries shown are the queue's own with any done ones hidden left out, so a move steps
+/// over hidden entries and lands beside a shown one, or at an end (C139).
+///
+/// # Arguments
+///
+/// * `key` - The key pressed
+/// * `k` - The entry's place among those shown, from 0
+/// * `order` - The entries shown, in order
+fn key_place(key: &Key, k: usize, order: &[NodeName]) -> Option<Place> {
+    match key {
+        // up to the top from just below it, or just before the one above
+        Key::ArrowUp if k == 1 => Some(Place::Top),
+        Key::ArrowUp if k > 1 => Some(Place::Before(order[k - 1].clone())),
+        // down just after the one below
+        Key::ArrowDown if k + 1 < order.len() => Some(Place::After(order[k + 1].clone())),
+        // or to either end, from anywhere but that end
+        Key::Home if k > 0 => Some(Place::Top),
+        Key::End if k + 1 < order.len() => Some(Place::Bottom),
+        _ => None,
+    }
+}
 
 /// A plan's queue as the page reads it, shared through context with whatever edits it
 #[derive(Clone, Copy)]
@@ -863,7 +939,7 @@ impl Drag {
 }
 
 /// The queue panel: each entry of the plan's queue, its place, its state and why it waits, to
-/// drag into order
+/// drag into order, with a switch that hides the done ones (C139)
 ///
 /// # Arguments
 ///
@@ -873,8 +949,15 @@ impl Drag {
 pub fn QueuePanel(project: ReadSignal<String>, plan: ReadSignal<String>) -> Element {
     let queue = use_context::<Queue>();
     let drag = use_signal(|| None::<Drag>);
+    let mut hide_done = use_hide_done();
+    let hiding = hide_done();
     let problem = queue.problem.read().clone();
     let dragging = drag.read().as_ref().is_some_and(|d| d.moved);
+    // how many done entries the switch hides, as the queue was last read
+    let hidden = match &*queue.listing.read() {
+        Some(Ok(listing)) => listing.entries.len() - shown_entries(&listing.entries, hiding).len(),
+        _ => 0,
+    };
     let body = match &*queue.listing.read() {
         None => rsx! {
             p { class: "reef-app-muted", "Loading…" }
@@ -890,32 +973,63 @@ pub fn QueuePanel(project: ReadSignal<String>, plan: ReadSignal<String>) -> Elem
             }
         },
         Some(Ok(listing)) => {
-            // names in full across several plans, and the order a drag is worked out from
+            // the entries shown, each at its place in the whole queue (C139)
+            let shown = shown_entries(&listing.entries, hiding);
+            // names in full across several plans, and the order a drag or a key is worked out
+            // from, which is the shown entries' alone
             let qualified = listing.plans.len() > 1;
-            let order: Vec<NodeName> = listing
-                .entries
-                .iter()
-                .map(|l| l.entry.node.clone())
-                .collect();
-            rsx! {
-                ol { class: if dragging { "reef-app-queue-list dragging" } else { "reef-app-queue-list" },
-                    for (k , listed) in listing.entries.iter().cloned().enumerate() {
-                        QueueItem {
-                            key: "{listed.entry.node}",
-                            k,
-                            listed,
-                            order: order.clone(),
-                            qualified,
-                            drag,
+            let order: Vec<NodeName> = shown.iter().map(|(_, l)| l.entry.node.clone()).collect();
+            match shown.is_empty() {
+                // every entry is done, and hidden
+                true => rsx! {
+                    p { class: "reef-app-muted reef-app-queue-all-done", "Every entry is done." }
+                },
+                false => rsx! {
+                    ol { class: if dragging { "reef-app-queue-list dragging" } else { "reef-app-queue-list" },
+                        for (k , (place , listed)) in shown.into_iter().enumerate() {
+                            QueueItem {
+                                key: "{listed.entry.node}",
+                                k,
+                                place,
+                                listed: listed.clone(),
+                                order: order.clone(),
+                                qualified,
+                                drag,
+                            }
                         }
                     }
-                }
+                },
             }
         }
     };
+    // what the switch's hover says it does
+    let switch_title = match hiding {
+        true => "Show the done entries again",
+        false => "Leave the done entries out of the list",
+    };
     rsx! {
         aside { class: "reef-app-queue", "aria-label": "The queue of {project}/{plan}",
-            h2 { class: "reef-app-queue-head", "Queue" }
+            div { class: "reef-app-queue-bar",
+                h2 { class: "reef-app-queue-head", "Queue" }
+                button {
+                    class: "reef-app-queue-hide",
+                    role: "switch",
+                    "aria-checked": "{hiding}",
+                    "data-act": "hide-done",
+                    title: switch_title,
+                    onclick: move |_| {
+                        // flipped, and kept for the next page to open with
+                        let on = !hide_done();
+                        hide_done.set(on);
+                        keep_hide_done(on);
+                    },
+                    span { class: "reef-app-switch", "aria-hidden": "true" }
+                    "Hide done"
+                }
+            }
+            if hidden > 0 {
+                p { class: "reef-app-queue-hidden", "{hidden} done hidden" }
+            }
             if let Some(problem) = problem {
                 p { class: "reef-app-error reef-app-queue-problem", "{problem}" }
             }
@@ -929,14 +1043,16 @@ pub fn QueuePanel(project: ReadSignal<String>, plan: ReadSignal<String>) -> Elem
 ///
 /// # Arguments
 ///
-/// * `k` - Its place, from 0
+/// * `k` - Its place among the entries shown, from 0, which drags and keys move it by
+/// * `place` - Its place in the whole queue, from 1, which it is numbered by (C139)
 /// * `listed` - The entry
-/// * `order` - The queue's nodes, in order
+/// * `order` - The nodes of the entries shown, in order
 /// * `qualified` - Whether to name it in full, as across several plans
 /// * `drag` - The drag under way, if any
 #[component]
 fn QueueItem(
     k: usize,
+    place: usize,
     listed: Listed,
     order: Vec<NodeName>,
     qualified: bool,
@@ -972,33 +1088,32 @@ fn QueueItem(
         }
     });
     let class = format!("reef-app-queue-entry{}", marks.unwrap_or(""));
-    // the edits a key makes: a place up or down, to either end, or off
+    // the edits a key makes: a place up or down among those shown, to either end, or off
     let keyed = order.clone();
     let off = node.clone();
     let picked = node.clone();
     let on_key = move |event: KeyboardEvent| {
         let node = keyed[k].clone();
-        let at = match event.key() {
+        let key = event.key();
+        match key {
             // Enter shows its node, as a click on it does (C144)
             Key::Enter => {
                 event.prevent_default();
                 queue.show(node);
-                return;
             }
-            Key::ArrowUp if k == 1 => Place::Top,
-            Key::ArrowUp if k > 1 => Place::Before(keyed[k - 1].clone()),
-            Key::ArrowDown if k + 1 < keyed.len() => Place::After(keyed[k + 1].clone()),
-            Key::Home if k > 0 => Place::Top,
-            Key::End if k + 1 < keyed.len() => Place::Bottom,
+            // Delete takes it off
             Key::Delete => {
                 event.prevent_default();
                 queue.edit(QueueEdit::Remove { node });
-                return;
             }
-            _ => return,
-        };
-        event.prevent_default();
-        queue.edit(QueueEdit::Move { node, at });
+            // and the rest move it, stepping over any entry hidden (C139)
+            _ => {
+                if let Some(at) = key_place(&key, k, &keyed) {
+                    event.prevent_default();
+                    queue.edit(QueueEdit::Move { node, at });
+                }
+            }
+        }
     };
     rsx! {
         li {
@@ -1049,7 +1164,7 @@ fn QueueItem(
                 onpointercancel: move |event| released(queue, grip, drag, event.pointer_id()),
                 "⠿"
             }
-            span { class: "reef-app-queue-place", "{k + 1}." }
+            span { class: "reef-app-queue-place", "{place}." }
             div { class: "reef-app-queue-body",
                 div { class: "reef-app-queue-top",
                     code { class: "reef-app-queue-id", "{name}" }
@@ -1132,9 +1247,10 @@ fn details(node: &NodeName, state: &EntryState) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Asking, Drag, PlanQueue, QueueSpot, Queuing, ordinal, places, queuing, queuing_with_needs,
-        spots_for,
+        Asking, Drag, PlanQueue, QueueSpot, Queuing, key_place, ordinal, places, queuing,
+        queuing_with_needs, shown_entries, spots_for,
     };
+    use dioxus::prelude::Key;
     use reef_api::{Listed, Place, QueueEdit, QueueListing};
     use reef_model::{EntryState, Graph, Node, NodeName, PlanName, QueueEntry, Status, WaitsOn};
     use std::collections::{HashMap, HashSet};
@@ -1195,6 +1311,103 @@ mod tests {
             ..drag(2, 0)
         };
         assert_eq!(still.edit(), None);
+    }
+
+    /// Hiding done entries leaves the rest in order at their places in the whole queue, a group
+    /// queued whole and done hidden too, and a drag or a key among the shown entries lands beside
+    /// a shown entry, after the one it was dropped below, stepping over those hidden (C139)
+    #[test]
+    fn hiding_done_keeps_places_and_moves_land_among_the_shown() {
+        let named = |n: &str| -> NodeName { format!("p/a/{n}").parse().unwrap() };
+        // an entry in a state, as the queue lists it
+        let listed = |id: &str, state: EntryState| Listed {
+            rank: id.to_string(),
+            entry: QueueEntry {
+                node: named(id),
+                title: format!("{id} Some work"),
+                state,
+            },
+            placed: None,
+        };
+        // A, B done, C, D done, the group G queued whole and done, and E
+        let entries = vec![
+            listed("A", EntryState::Ready(vec!["A".into()])),
+            listed("B", EntryState::Done),
+            listed("C", EntryState::Waiting(Vec::new())),
+            listed("D", EntryState::Done),
+            listed("G", EntryState::Done),
+            listed("E", EntryState::InProgress),
+        ];
+        // each entry and its place, as the panel would show them
+        let shown = |hide: bool| -> Vec<(usize, String)> {
+            shown_entries(&entries, hide)
+                .into_iter()
+                .map(|(place, l)| (place, l.entry.node.id.clone()))
+                .collect()
+        };
+        // with the switch off, every entry at its place
+        let all: Vec<(usize, String)> = ["A", "B", "C", "D", "G", "E"]
+            .iter()
+            .enumerate()
+            .map(|(k, id)| (k + 1, id.to_string()))
+            .collect();
+        assert_eq!(shown(false), all);
+        // and with it on, the rest in order at their places in the whole queue
+        assert_eq!(
+            shown(true),
+            vec![(1, "A".into()), (3, "C".into()), (6, "E".into())]
+        );
+        // a drag is worked out among the shown entries alone
+        let order: Vec<NodeName> = ["A", "C", "E"].iter().map(|id| named(id)).collect();
+        let dragged = |from: usize, to: usize| Drag {
+            pointer: 1,
+            from,
+            y0: 0.0,
+            moved: true,
+            to,
+            order: order.clone(),
+        };
+        // E dropped below A lands just after A, ahead of the hidden B
+        assert_eq!(
+            dragged(2, 1).edit(),
+            Some(QueueEdit::Move {
+                node: named("E"),
+                at: Place::After(named("A"))
+            })
+        );
+        // A dropped below E lands after E, and C dropped above A at the top
+        assert_eq!(
+            dragged(0, 2).edit(),
+            Some(QueueEdit::Move {
+                node: named("A"),
+                at: Place::After(named("E"))
+            })
+        );
+        assert_eq!(
+            dragged(1, 0).edit(),
+            Some(QueueEdit::Move {
+                node: named("C"),
+                at: Place::Top
+            })
+        );
+        // a key steps over hidden entries to land beside a shown one, or at an end
+        assert_eq!(
+            key_place(&Key::ArrowDown, 0, &order),
+            Some(Place::After(named("C")))
+        );
+        assert_eq!(
+            key_place(&Key::ArrowUp, 2, &order),
+            Some(Place::Before(named("C")))
+        );
+        assert_eq!(key_place(&Key::ArrowUp, 1, &order), Some(Place::Top));
+        assert_eq!(key_place(&Key::End, 0, &order), Some(Place::Bottom));
+        assert_eq!(key_place(&Key::Home, 2, &order), Some(Place::Top));
+        // and moves nothing past an end, nor for a key that doesn't move
+        assert_eq!(key_place(&Key::ArrowUp, 0, &order), None);
+        assert_eq!(key_place(&Key::ArrowDown, 2, &order), None);
+        assert_eq!(key_place(&Key::Home, 0, &order), None);
+        assert_eq!(key_place(&Key::End, 2, &order), None);
+        assert_eq!(key_place(&Key::Tab, 1, &order), None);
     }
 
     /// A node is queued as itself, a group as its members not done in one edit, and a group all

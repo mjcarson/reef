@@ -4962,6 +4962,183 @@ def c144_a_queue_entrys_click_shows_its_node(page):
         quietly(unqueue)
 
 
+# C139's plan: a node for each state a queue entry shows but missing, once each is set, H3 waiting on H2
+HIDING = [
+    node_yaml("H1", "H1 Done already"),
+    node_yaml("H2", "H2 Ready to go"),
+    node_yaml("H3", "H3 Waits on H2", "needs: [H2]\n"),
+    node_yaml("H4", "H4 Under way"),
+    node_yaml("H5", "H5 Stuck"),
+]
+
+
+def queue_panel(page):
+    """The queue panel as C139 reads it: each entry's name, place and state, in order, whether its Hide done switch
+    is on, and what its head says it hides, if anything."""
+    return page.evaluate("""() => ({
+        entries: [...document.querySelectorAll('.reef-app-queue-entry')].map(e =>
+            [e.dataset.node, e.querySelector('.reef-app-queue-place')?.textContent, e.dataset.state]),
+        hiding: document.querySelector('.reef-app-queue [data-act=hide-done]')?.getAttribute('aria-checked') ?? null,
+        hidden: document.querySelector('.reef-app-queue-hidden')?.textContent ?? null,
+    })""")
+
+
+def panel_becomes(page, nodes, timeout=10000):
+    """Waits for the queue panel's entries to be these nodes, in order, returning whether they became them."""
+    try:
+        page.wait_for_function(
+            "nodes => JSON.stringify([...document.querySelectorAll('.reef-app-queue-entry')].map(e => e.dataset.node))"
+            " === JSON.stringify(nodes)", arg=nodes, timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+def state_badges(page):
+    """Each queue entry's state badge (C139), by its entry's state: its fill and its text's colour as RGBA bytes,
+    painted on a canvas so any CSS colour reads alike, the contrast between them as WCAG measures it, whether its fill
+    is opaque, its corner radius and its text."""
+    return page.evaluate("""() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const rgba = (colour) => {
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = '#000';
+            ctx.fillStyle = colour;
+            ctx.fillRect(0, 0, 1, 1);
+            return [...ctx.getImageData(0, 0, 1, 1).data];
+        };
+        const lum = (rgb) => rgb.slice(0, 3).map(v => {
+            v /= 255;
+            return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const contrast = (a, b) => {
+            const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p);
+            return Math.round((hi + 0.05) / (lo + 0.05) * 100) / 100;
+        };
+        return Object.fromEntries([...document.querySelectorAll('.reef-app-queue-entry')].map(entry => {
+            const badge = entry.querySelector('.reef-app-queue-state');
+            const style = getComputedStyle(badge);
+            const fill = rgba(style.backgroundColor), text = rgba(style.color);
+            return [entry.dataset.state, { fill: fill.join(','), text: text.join(','), contrast: contrast(fill, text),
+                                          opaque: fill[3] === 255, radius: style.borderRadius,
+                                          label: badge.textContent }];
+        }));
+    }""")
+
+
+def badges_read(badges):
+    """Whether a theme's state badges read as C139 asks: one for each state shown, each an opaque pill of a colour of
+    its own, its text at least 4.5 times as bright or dark as its fill."""
+    states = {"ready", "done", "waiting", "in-progress", "blocked"}
+    return (set(badges) == states and len({b["fill"] for b in badges.values()}) == len(states)
+            and all(b["opaque"] and b["contrast"] >= 4.5 and b["radius"] not in ("", "0px")
+                    for b in badges.values()))
+
+
+def c139_hide_done_and_state_badges(page):
+    """C139: the queue panel's Hide done switch leaves done entries out and says how many it hides, each entry shown
+    keeping its place in the whole queue and a key moving it over hidden ones, and is kept across a reload; an entry
+    set done while it is on leaves the list with no reload and comes back when set back; and each entry's state is a
+    badge filled with its state's colour, readable in the light and dark themes."""
+    reef("plan", "new", "hiding")
+    for yaml in HIDING:
+        put("hiding", yaml)
+    full = lambda node: f"check/hiding/{node}"
+    names = lambda *ids: [full(i) for i in ids]
+    # the plan's entries in the project's queue, as `reef queue ls --all` lists them
+    listed = lambda: [line.split()[1] for line in reef("queue", "ls", "--all").splitlines()
+                      if line[:1].isdigit() and line.split()[1].startswith("check/hiding/")]
+    entry = lambda node, place, state: [full(node), place, state]
+    seen, waits = {}, {}
+    try:
+        # queued from the terminal, then each set to the state it shows but ready and waiting
+        for node in ["H2", "H1", "H3", "H4", "H5"]:
+            reef("queue", "add", full(node))
+        reef("status", "H1", "done", "--plan", "hiding")
+        reef("status", "H4", "in-progress", "--plan", "hiding")
+        reef("status", "H5", "blocked", "--plan", "hiding")
+        page.goto(URL + "/plans/check/hiding")
+        wait_drawn(page)
+        waits["all shown"] = panel_becomes(page, names("H2", "H1", "H3", "H4", "H5"))
+        seen["off"] = queue_panel(page)
+        # each state's badge, in the light theme and the dark
+        light = state_badges(page)
+        page.locator(".reef-app-queue").screenshot(path=str(SHOTS / "reef-app-queue-states.png"))
+        page.emulate_media(color_scheme="dark")
+        page.wait_for_timeout(200)
+        dark = state_badges(page)
+        page.locator(".reef-app-queue").screenshot(path=str(SHOTS / "reef-app-queue-states-dark.png"))
+        page.emulate_media(color_scheme="light")
+        # Hide done switched on leaves H1 out, the rest at their places in the whole queue, H1 still queued
+        page.click(".reef-app-queue [data-act=hide-done]")
+        waits["hidden"] = panel_becomes(page, names("H2", "H3", "H4", "H5"))
+        seen["on"] = queue_panel(page)
+        seen["still queued"] = listed()
+        # ArrowDown on H2 steps over the hidden H1, landing just after H3
+        page.locator(f".reef-app-queue-entry[data-node='{full('H2')}']").focus()
+        page.keyboard.press("ArrowDown")
+        waits["key move"] = panel_becomes(page, names("H3", "H2", "H4", "H5"))
+        seen["moved"] = {"panel": queue_panel(page), "ls": listed()}
+        page.screenshot(path=str(SHOTS / "reef-app-queue-hide-done.png"))
+        # kept across a reload
+        page.reload()
+        wait_drawn(page)
+        waits["reloaded"] = panel_becomes(page, names("H3", "H2", "H4", "H5"))
+        seen["reloaded"] = queue_panel(page)
+        # H2 set done from the terminal leaves the list with no reload, and comes back once set back
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        reef("status", "H2", "done", "--plan", "hiding")
+        waits["gone done"] = panel_becomes(page, names("H3", "H4", "H5"))
+        seen["gone done"] = queue_panel(page)
+        reef("status", "H2", "todo", "--plan", "hiding")
+        waits["back"] = panel_becomes(page, names("H3", "H2", "H4", "H5"))
+        seen["back"] = queue_panel(page)
+        seen["kept"] = page.evaluate("() => window.__kept")
+        # and switched off, every entry shows again
+        page.click(".reef-app-queue [data-act=hide-done]")
+        waits["off again"] = panel_becomes(page, names("H1", "H3", "H2", "H4", "H5"))
+        seen["off again"] = queue_panel(page)
+        seen["waits"] = waits
+        check("C139 Hide done leaves done entries out at their places, says how many, moves over them by key, and "
+              "is kept across a reload",
+              seen["off"] == {"entries": [entry("H2", "1.", "ready"), entry("H1", "2.", "done"),
+                                          entry("H3", "3.", "waiting"), entry("H4", "4.", "in-progress"),
+                                          entry("H5", "5.", "blocked")], "hiding": "false", "hidden": None}
+              and seen["on"] == {"entries": [entry("H2", "1.", "ready"), entry("H3", "3.", "waiting"),
+                                             entry("H4", "4.", "in-progress"), entry("H5", "5.", "blocked")],
+                                 "hiding": "true", "hidden": "1 done hidden"}
+              and seen["still queued"] == names("H2", "H1", "H3", "H4", "H5")
+              and seen["moved"]["ls"] == names("H1", "H3", "H2", "H4", "H5")
+              and [e[1] for e in seen["moved"]["panel"]["entries"]] == ["2.", "3.", "4.", "5."]
+              and seen["reloaded"]["hiding"] == "true" and seen["reloaded"]["hidden"] == "1 done hidden"
+              and seen["off again"]["hiding"] == "false" and seen["off again"]["hidden"] is None
+              and len(seen["off again"]["entries"]) == 5
+              and all(waits[k] for k in ["all shown", "hidden", "key move", "reloaded", "off again"]),
+              {k: seen[k] for k in ["off", "on", "still queued", "moved", "reloaded", "off again"]} | {"waits": waits})
+        check("C139 an entry set done while Hide done is on leaves the list with no reload, and comes back when set back",
+              seen["gone done"] == {"entries": [entry("H3", "2.", "ready"), entry("H4", "4.", "in-progress"),
+                                                entry("H5", "5.", "blocked")], "hiding": "true",
+                                    "hidden": "2 done hidden"}
+              and seen["back"] == {"entries": [entry("H3", "2.", "waiting"), entry("H2", "3.", "ready"),
+                                               entry("H4", "4.", "in-progress"), entry("H5", "5.", "blocked")],
+                                   "hiding": "true", "hidden": "1 done hidden"}
+              and seen["kept"] == "same page" and waits["gone done"] and waits["back"],
+              {k: seen[k] for k in ["gone done", "back", "kept"]})
+        check("C139 each entry's state is a badge filled with its state's colour, readable in the light and dark themes",
+              badges_read(light) and badges_read(dark) and light["ready"]["fill"] != dark["ready"]["fill"],
+              {"light": light, "dark": dark})
+    finally:
+        # the switch put back off, and its entries taken off again, so no later check sees them
+        def unqueue():
+            queued = reef("queue", "ls", "--all").split()
+            held = [node for node in names("H1", "H2", "H3", "H4", "H5") if node in queued]
+            if held:
+                reef("queue", "rm", *held)
+        quietly(lambda: page.evaluate("() => localStorage.removeItem('reef:queue-hide-done')"), unqueue)
+
+
 def c87_http_lands_on_https(page):
     """C87: a server that names no certificate serves reef's own, made under its `certs`, over HTTPS and HTTP/2, and
     a page asked for over http:// lands there, its path kept."""
@@ -6082,6 +6259,7 @@ def main():
                 c138_a_queued_nodes_box_shows_its_place,
                 c158_scoped_badges,
                 c144_a_queue_entrys_click_shows_its_node,
+                c139_hide_done_and_state_badges,
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,

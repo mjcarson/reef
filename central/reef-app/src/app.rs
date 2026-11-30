@@ -106,7 +106,16 @@ code { font-size: 0.92em; }
 .reef-app-problems { margin: 0.3rem 0 0.6rem; padding-left: 1.2rem; color: #c0392b; font-size: 0.9rem; }
 .reef-app-newer { white-space: pre-wrap; font-size: 0.8rem; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.5rem; }
 .reef-app-queue { flex: none; width: 15rem; overflow-y: auto; box-sizing: border-box; padding: 0.6rem 0.7rem; border-right: 1px solid var(--line); background: var(--panel); font-size: 0.85rem; }
-.reef-app-queue-head { margin: 0 0 0.5rem; font-size: 0.95rem; }
+.reef-app-queue-bar { display: flex; gap: 0.5rem; align-items: center; margin: 0 0 0.5rem; }
+.reef-app-queue-head { margin: 0; font-size: 0.95rem; }
+.reef-app-queue-hide { margin-left: auto; display: inline-flex; gap: 0.35rem; align-items: center; font: inherit; font-size: 0.75rem; color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; }
+.reef-app-queue-hide:hover, .reef-app-queue-hide[aria-checked="true"] { color: var(--fg); }
+.reef-app-queue-hide:focus-visible { outline: 2px solid var(--links); outline-offset: 2px; border-radius: 4px; }
+.reef-app-switch { position: relative; flex: none; width: 1.7rem; height: 0.95rem; border-radius: 999px; background: var(--line); transition: background 120ms; }
+.reef-app-switch::after { content: ""; position: absolute; top: 0.125rem; left: 0.125rem; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px var(--reef-border); transition: transform 120ms; }
+.reef-app-queue-hide[aria-checked="true"] .reef-app-switch { background: var(--links); }
+.reef-app-queue-hide[aria-checked="true"] .reef-app-switch::after { transform: translateX(0.75rem); }
+.reef-app-queue-hidden, .reef-app-queue-all-done { margin: -0.25rem 0 0.5rem; color: var(--muted); font-size: 0.75rem; }
 .reef-app-queue-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
 .reef-app-queue-list.dragging { user-select: none; cursor: grabbing; }
 .reef-app-queue-entry { display: flex; gap: 0.35rem; align-items: flex-start; padding: 0.35rem 0.3rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); cursor: pointer; }
@@ -120,11 +129,15 @@ code { font-size: 0.92em; }
 .reef-app-queue-body { flex: 1; min-width: 0; }
 .reef-app-queue-top { display: flex; gap: 0.4rem; align-items: baseline; flex-wrap: wrap; }
 .reef-app-queue-id { overflow-wrap: anywhere; }
-.reef-app-queue-state { font-size: 0.75rem; color: var(--muted); }
-.reef-app-queue-state.s-ready { color: var(--reef-ready); }
-.reef-app-queue-state.s-done { color: var(--reef-done); }
-.reef-app-queue-state.s-blocked, .reef-app-queue-state.s-missing { color: var(--reef-blocked); }
-.reef-app-queue-state.s-in-progress { color: var(--reef-progress); }
+.reef-app-queue-state { --state: var(--reef-border); --state-fg: var(--fg); flex: none; font-size: 0.7rem; font-weight: 600; line-height: 1.35; padding: 0 0.45rem; border-radius: 999px; color: var(--state-fg); background: var(--state); white-space: nowrap; }
+.reef-app-queue-state.s-ready { --state: var(--reef-ready); --state-fg: #fff; }
+.reef-app-queue-state.s-in-progress { --state: var(--reef-progress); --state-fg: #333; }
+.reef-app-queue-state.s-blocked, .reef-app-queue-state.s-missing { --state: var(--reef-blocked); --state-fg: #fff; }
+.reef-app-queue-state.s-done { --state: var(--reef-done); --state-fg: #fff; }
+@media (prefers-color-scheme: dark) {
+  .reef-app-queue-state.s-ready, .reef-app-queue-state.s-in-progress { --state-fg: var(--bg); }
+  .reef-app-queue-state.s-waiting { --state-fg: #fff; }
+}
 .reef-app-queue-title { margin-top: 0.1rem; overflow-wrap: anywhere; }
 .reef-app-queue-needs { margin-top: 0.1rem; color: var(--muted); font-size: 0.78rem; }
 .reef-app-queue-placed { margin-top: 0.1rem; color: var(--muted); font-size: 0.72rem; font-style: italic; }
@@ -277,7 +290,7 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-question-needs li { margin: 0.15rem 0; }
 .reef-app-question-id { margin-right: 0.4rem; overflow-wrap: anywhere; }
 .reef-app-question-answers { justify-content: flex-end; flex-wrap: wrap; }
-.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question { --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
+.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue { --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
 .reef-app-sessions-toggle { margin-left: auto; }
 .reef-app-waiting { margin-left: 0.35rem; font-size: 0.75rem; color: var(--links); }
 .reef-app-sessions-toggle.some .reef-app-waiting { font-weight: 600; }

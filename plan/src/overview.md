@@ -598,6 +598,7 @@ nodes:
     test: central/reef-app/check.py
 - id: C139
   title: C139 Done entries hidden from the queue, states as badges
+  status: done
   needs:
   - C25
   docs:
@@ -624,9 +625,22 @@ nodes:
       the fill in the light and dark themes. The entry's `data-state` stays as it is for checks.
   acceptance:
   - unit: Hiding done entries leaves the rest in order at their places in the whole queue, and a move among the shown entries lands after the shown entry it was dropped below
+    status: met
+    test: central/reef-app/src/queue.rs::tests::hiding_done_keeps_places_and_moves_land_among_the_shown
   - feature: The queue panel's Hide done switch leaves done entries out and says how many it hides, and is kept across a reload
+    status: met
+    test: central/reef-app/check.py::c139_hide_done_and_state_badges
+    evidence:
+    - reef-app-queue-hide-done.png
   - feature: A queued node set done while Hide done is on leaves the list without a reload, and comes back when it is set back
+    status: met
+    test: central/reef-app/check.py::c139_hide_done_and_state_badges
   - feature: Each entry's state shows as a badge filled with its state's colour, readable in the light and dark themes
+    status: met
+    test: central/reef-app/check.py::c139_hide_done_and_state_badges
+    evidence:
+    - reef-app-queue-states.png
+    - reef-app-queue-states-dark.png
 - id: M16
   title: M16 A plan's timeline
   description:
