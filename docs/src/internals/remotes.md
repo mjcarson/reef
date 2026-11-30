@@ -40,14 +40,31 @@ URL](../central/projects/register.md#by-its-git-url).
   signature. A signed delivery fetches the project as `reef project fetch` does, in a task of
   its own, so a forge that hangs up after its 10 s doesn't cut the fetch off. The body is held
   to axum's 2 MiB.
+- **A private remote fetches with a personal access token** (C159). `reef project token`
+  (`PUT …/token`, a `NewToken`) or a registration's `remote.token` gives a project one, the
+  registrant's or an admin's to set, as a push secret is. It is checked first with
+  `git ls-remote --heads` outside the fetch lock, so a token that doesn't reach the repo is a 502
+  with git's message, and kept nowhere. Only an https remote, or plain http to a loopback host,
+  takes one. `seal::TokenKey` seals it with ring's ChaCha20-Poly1305 under a random 96-bit nonce,
+  its project and URL (`"{project}\n{url}"`) the associated data, so a sealed token copied into
+  another remote's row opens for none. The key is 32 random bytes as hex in `[remotes] token_key`,
+  made 0600 on the server's first start, outside the store's data, and its id is its SHA-256's
+  first 8 hex digits. The row keeps a `SealedToken`, hex of nonce, ciphertext and tag, with the
+  key's id, the username, and who set it when, beside the push secret, so old rows read back with
+  none; a fetch carries it over, and `Remote` shows who and when alone. Each fetch, branch
+  listing and registration opens it and hands git `GIT_CONFIG_COUNT=3`: `credential.helper` and
+  `http.extraHeader` emptied, then `http.extraHeader=Authorization: Basic <user:token>`, as
+  `actions/checkout` passes one, so no argument holds it. One sealed under a key the service
+  doesn't have, or that doesn't open under the one it names, fails the fetch saying to set it
+  again.
 - **A link is checked against what was fetched.** A node linking a doc that isn't pushed and
   fetched yet is refused, so push, then `reef project fetch`, before linking a new doc.
 - **A clone of the repo finds the project.** Every `reef` sends the URLs its checkout's remotes
   fetch from, users and passwords left out, and the service matches them by host and path,
   whatever their scheme, user, port, trailing `/` or `.git`. A directory in a local project's repo
   on the service's host finds that project first.
-- **Git runs as the service's account.** A private remote is reached through that account's ssh
-  keys or credential helpers. A URL with a password, a user over http(s), or a relative path is
+- **Git runs as the service's account.** A private remote without a token is reached through
+  that account's ssh keys or credential helpers. A URL with a password, a user over http(s), or a relative path is
   refused, as is any transport but file, git, ssh, http and https, since every caller sees a
   project's URL and `ext::` would run a command. Git never prompts, and stops after 5 minutes.
 - **A path on the service's host is an admin's to name,** with sign-in required, and

@@ -17,11 +17,14 @@
 //!   where it was last fetched, and says it failed. The registered branch failing fails the fetch.
 //! - **A branch that moved is a change**, [`Change::ProjectFetched`], naming the plans that read
 //!   their docs there, so only those plans' followers hear of it.
+//! - **A private remote is fetched with its token** (C159), opened from its row for each fetch
+//!   ([`tokens`](super::tokens)). One registered with a token is checked to be one a token may
+//!   be sent to, with a key to seal it under, before anything reaches the network.
 //! - **Every remote project is fetched on an interval**, when the service was given one, by
 //!   [`Service::follow_remotes`], which a server runs beside its routes. A fetch that fails is
 //!   logged and the rest go on.
 
-use reef_api::{AddedProject, BranchFetched, Change, Fetched, PlanInfo, Project, Tip};
+use reef_api::{AddedProject, BranchFetched, Change, Fetched, NewToken, PlanInfo, Project, Tip};
 use reef_model::PlanName;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -32,7 +35,7 @@ use tracing::instrument;
 
 use super::{Asker, Service};
 use crate::backend::Backend;
-use crate::remote::{self, BadRemote};
+use crate::remote::{self, BadRemote, Credential};
 use crate::store::{KeptRemote, NotRegistered};
 
 impl<B: Backend> Service<B> {
@@ -98,6 +101,7 @@ impl<B: Backend> Service<B> {
     /// * `name` - The project's name
     /// * `url` - The URL the service clones and fetches
     /// * `branch` - The branch whose docs it reads, or `None` for the remote's default
+    /// * `token` - The personal access token to fetch it with, if it is private (C159)
     /// * `asker` - Who asks, since a path on this host is an admin's to name once callers sign in
     #[instrument(name = "Service::add_remote_project", skip_all, err(Debug))]
     pub async fn add_remote_project(
@@ -105,6 +109,7 @@ impl<B: Backend> Service<B> {
         name: &str,
         url: &str,
         branch: Option<&str>,
+        token: Option<&NewToken>,
         asker: Asker<'_>,
     ) -> anyhow::Result<AddedProject> {
         // a name and a URL every project keeps to, and somewhere to clone it
@@ -126,6 +131,16 @@ impl<B: Backend> Service<B> {
             )
             .into());
         };
+        // a token that can be sent, to a remote it may go to, with a key to seal it under
+        let credential = match token {
+            Some(token) => {
+                let credential = super::tokens::credential_of(token)?;
+                remote::fits_token(url)?;
+                Some((credential, self.token_key()?))
+            }
+            None => None,
+        };
+        let sending = credential.as_ref().map(|(credential, _)| credential);
         // a taken name or repo is said before anything is cloned, and checked again once it is
         if let Some(taken) = taken(&self.store.projects().await?, name, url) {
             return Ok(taken);
@@ -136,7 +151,7 @@ impl<B: Backend> Service<B> {
                 remote::check_branch(branch).await?;
                 branch.to_string()
             }
-            None => remote::default_branch(url).await?,
+            None => remote::default_branch(url, sending).await?,
         };
         // a clone of its own, at one path however the directory was named
         tokio::fs::create_dir_all(clones).await?;
@@ -146,12 +161,25 @@ impl<B: Backend> Service<B> {
         tokio::fs::create_dir(&clone)
             .await
             .map_err(|error| anyhow::anyhow!("making a clone at {}: {error}", clone.display()))?;
-        let commit = match cloned(&clone, url, &branch).await {
+        let commit = match cloned(&clone, url, &branch, sending).await {
             Ok(commit) => commit,
             Err(error) => {
                 remove(&clone).await;
                 return Err(error);
             }
+        };
+        // its token sealed for it, now that it reached the repo
+        let token = match &credential {
+            Some((credential, key)) => {
+                match super::tokens::sealed(key, name, url, credential, asker) {
+                    Ok(sealed) => Some(sealed),
+                    Err(error) => {
+                        remove(&clone).await;
+                        return Err(error);
+                    }
+                }
+            }
+            None => None,
         };
         // kept, its project last, or the clone taken away again
         let kept = KeptRemote {
@@ -162,6 +190,7 @@ impl<B: Backend> Service<B> {
             fetched_at: now_ms(),
             branches: BTreeMap::new(),
             push_secret: None,
+            token,
         };
         let added = match self
             .store
@@ -209,9 +238,11 @@ impl<B: Backend> Service<B> {
             return Ok(Fetched::Local);
         }
         let read = self.kept_remote(&project).await?;
+        // its token, opened, if it keeps one
+        let credential = self.credential(&read)?;
         // the registered branch's tip, fetched into the clone
         let kept = &read.kept;
-        remote::fetch(&kept.clone, &kept.url, &kept.branch).await?;
+        remote::fetch(&kept.clone, &kept.url, &kept.branch, credential.as_ref()).await?;
         let commit = remote::tip(&kept.clone, &kept.branch).await?;
         // then each other branch a plan follows, one at a time, each tip kept where one was
         let plans = self.store.plans(name).await?;
@@ -226,7 +257,7 @@ impl<B: Backend> Service<B> {
         for branch in followed {
             let before = kept.branches.get(&branch).map(|tip| tip.commit.clone());
             let fetched = async {
-                remote::fetch(&kept.clone, &kept.url, &branch).await?;
+                remote::fetch(&kept.clone, &kept.url, &branch, credential.as_ref()).await?;
                 remote::tip(&kept.clone, &branch).await
             };
             match fetched.await {
@@ -314,9 +345,11 @@ impl<B: Backend> Service<B> {
             .await?
             .ok_or_else(|| NotRegistered(name.to_string()))?;
         let read = self.kept_remote(&project).await?;
+        // its token, opened, if it keeps one
+        let credential = self.credential(&read)?;
         // the branch's tip, fetched into the clone, beside every tip kept already
         let kept = &read.kept;
-        remote::fetch(&kept.clone, &kept.url, branch).await?;
+        remote::fetch(&kept.clone, &kept.url, branch, credential.as_ref()).await?;
         let commit = remote::tip(&kept.clone, branch).await?;
         let at = now_ms();
         let mut tips = kept.branches.clone();
@@ -470,11 +503,17 @@ fn taken(projects: &[Project], name: &str, url: &str) -> Option<AddedProject> {
 /// * `clone` - Where the clone goes, an empty directory
 /// * `url` - The remote's URL, already checked
 /// * `branch` - The branch to fetch
+/// * `credential` - The token to reach it with, or `None` for the service's own account's
 #[instrument(name = "remotes::cloned", skip_all, err(Debug))]
-async fn cloned(clone: &Path, url: &str, branch: &str) -> anyhow::Result<String> {
+async fn cloned(
+    clone: &Path,
+    url: &str,
+    branch: &str,
+    credential: Option<&Credential>,
+) -> anyhow::Result<String> {
     // an empty bare repo, filled as every later fetch fills it
     remote::make(clone, branch).await?;
-    remote::fetch(clone, url, branch).await?;
+    remote::fetch(clone, url, branch, credential).await?;
     remote::tip(clone, branch).await
 }
 
@@ -497,7 +536,7 @@ async fn remove(clone: &Path) {
 }
 
 /// The current time in milliseconds since the epoch
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_millis() as u64)

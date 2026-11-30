@@ -91,6 +91,23 @@ pub struct Remote {
     /// Each other branch a plan follows, where it was when it was last fetched
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub branches: BTreeMap<String, Tip>,
+    /// The personal access token the service fetches it with, if one was set (C159), with
+    /// who set it and when but never the token itself
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<TokenShown>,
+}
+
+/// A remote project's personal access token as the service shows it: who it is sent as, and
+/// who set it when, but never the token (C159)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenShown {
+    /// The username git sends with it
+    pub user: String,
+    /// When it was set, in milliseconds since the Unix epoch
+    pub set_at: u64,
+    /// Who set it
+    #[serde(default, skip_serializing_if = "Author::is_unknown")]
+    pub set_by: Author,
 }
 
 impl Remote {
@@ -116,6 +133,7 @@ impl Remote {
     ///     commit: "a".repeat(40),
     ///     fetched_at: 5,
     ///     branches: Default::default(),
+    ///     token: None,
     /// };
     /// remote.branches.insert("dev".to_string(), Tip { commit: "b".repeat(40), fetched_at: 6 });
     /// assert_eq!(remote.commit_of(None), Some("a".repeat(40).as_str()));
@@ -156,6 +174,8 @@ pub struct Tip {
 /// What came of registering a project
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+// one answer to one registration, never held in bulk, so boxing its project buys nothing
+#[allow(clippy::large_enum_variant)]
 pub enum AddedProject {
     /// It was registered, its repo located
     Added(Project),
@@ -524,8 +544,35 @@ impl NewProject {
             remote: Some(NewRemote {
                 url: url.into(),
                 branch,
+                token: None,
             }),
         }
+    }
+
+    /// The same request, its remote fetched with a personal access token (C159)
+    ///
+    /// A request for a repo on the service's host has no remote to fetch, so it is left as it
+    /// is.
+    ///
+    /// # Arguments
+    ///
+    /// * `token` - The token, and the username to send it as
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::{NewProject, NewToken};
+    ///
+    /// let new = NewProject::remote("shop", "https://example.com/shop.git", None)
+    ///     .token(NewToken::new("glpat-secret", None));
+    /// assert!(new.remote.unwrap().token.is_some());
+    /// ```
+    pub fn token(mut self, token: NewToken) -> NewProject {
+        // only a remote is fetched with one
+        if let Some(remote) = &mut self.remote {
+            remote.token = Some(token);
+        }
+        self
     }
 }
 
@@ -537,6 +584,69 @@ pub struct NewRemote {
     /// The branch whose docs it reads, or `None` for the remote's default
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The personal access token to fetch it with, if it is private (C159)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<NewToken>,
+}
+
+/// A personal access token for a remote project, and the username git sends it as (C159)
+///
+/// Its `Debug` leaves the token out, so a request logged by its fields never shows it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewToken {
+    /// The token, as its forge issued it
+    pub token: String,
+    /// The username to send it as, or `None` for the default, which GitHub and GitLab accept
+    /// with a personal access token; a GitLab deploy token needs its own
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+}
+
+impl NewToken {
+    /// A token to send as a username, or as the default one
+    ///
+    /// # Arguments
+    ///
+    /// * `token` - The token, as its forge issued it
+    /// * `user` - The username to send it as, or `None` for the default
+    pub fn new<T: Into<String>>(token: T, user: Option<String>) -> NewToken {
+        NewToken {
+            token: token.into(),
+            user,
+        }
+    }
+}
+
+impl std::fmt::Debug for NewToken {
+    /// Shows the request with its token left out
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewToken")
+            .field("token", &"…")
+            .field("user", &self.user)
+            .finish()
+    }
+}
+
+/// What came of setting or removing a remote project's personal access token (C159)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TokenSet {
+    /// The token reached the repo and is kept, so every fetch from now on sends it
+    Set {
+        /// Whether it replaced a token set before
+        replaced: bool,
+    },
+    /// The token was removed, so the service fetches the repo as its own account again
+    Removed {
+        /// Whether the project had one to remove
+        was_set: bool,
+    },
+    /// It is a local project, which is never fetched, so it has no token
+    Local,
 }
 
 /// What came of fetching a project's remote
@@ -715,8 +825,8 @@ pub struct AddedPlan {
 mod tests {
     use super::{
         AddedProject, BranchFetched, Branched, DocsNamed, Fetched, LiveRun, LiveSession,
-        NewProject, NodeCounts, PlanBranch, PlanDocs, PlanInfo, PlanState, PlanSummary, Project,
-        PushSecret, Remote, Tip, Updated, Working,
+        NewProject, NewToken, NodeCounts, PlanBranch, PlanDocs, PlanInfo, PlanState, PlanSummary,
+        Project, PushSecret, Remote, Tip, TokenSet, TokenShown, Updated, Working,
     };
     use crate::session::SessionState;
     use crate::test_run::RunState;
@@ -875,6 +985,7 @@ mod tests {
                 commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
                 fetched_at: 5,
                 branches: Default::default(),
+                token: None,
             }),
         };
         let value = serde_json::to_value(&project).unwrap();
@@ -987,6 +1098,71 @@ mod tests {
             serde_json::to_value(PushSecret::Local).unwrap(),
             json!("local")
         );
+    }
+
+    /// Each answer about a token is pinned, a request's token never shows in its `Debug`, and
+    /// a remote shows who set its token but never the token (C159)
+    #[test]
+    fn a_token_is_externally_tagged_and_never_shown() {
+        // a token set says whether it replaced one
+        let set = TokenSet::Set { replaced: true };
+        let value = serde_json::to_value(&set).unwrap();
+        assert_eq!(value, json!({"set": {"replaced": true}}));
+        assert_eq!(serde_json::from_value::<TokenSet>(value).unwrap(), set);
+        // one removed says whether there was one, and a local project is a bare tag
+        assert_eq!(
+            serde_json::to_value(TokenSet::Removed { was_set: true }).unwrap(),
+            json!({"removed": {"was_set": true}})
+        );
+        assert_eq!(
+            serde_json::to_value(TokenSet::Local).unwrap(),
+            json!("local")
+        );
+        // a request carries its token on the wire, and its user only when one is named
+        let new = NewProject::remote("shop", "https://example.com/shop.git", None)
+            .token(NewToken::new("glpat-hunter2", None));
+        assert_eq!(
+            serde_json::to_value(&new).unwrap(),
+            json!({"name": "shop", "remote": {
+                "url": "https://example.com/shop.git",
+                "token": {"token": "glpat-hunter2"},
+            }})
+        );
+        // but never in its Debug, however deep
+        let shown = format!("{new:?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(shown.contains("NewToken"), "{shown}");
+        // a project on the host has no remote for a token to go with
+        let dir = NewProject::dir("shop", "/src/shop").token(NewToken::new("t", None));
+        assert_eq!(dir.remote, None);
+        // a remote shows who set its token, and reads back without one as it was written before
+        let ada = Author {
+            user: Some("ada".to_string()),
+            since: Some(3),
+            ..Author::default()
+        };
+        let remote = Remote {
+            url: "https://example.com/shop.git".to_string(),
+            branch: "main".to_string(),
+            commit: "a".repeat(40),
+            fetched_at: 5,
+            branches: Default::default(),
+            token: Some(TokenShown {
+                user: "x-access-token".to_string(),
+                set_at: 7,
+                set_by: ada,
+            }),
+        };
+        let mut value = serde_json::to_value(&remote).unwrap();
+        assert_eq!(value["token"]["user"], "x-access-token");
+        assert_eq!(value["token"]["set_at"], 7);
+        assert_eq!(value["token"]["set_by"]["user"], "ada");
+        assert_eq!(
+            serde_json::from_value::<Remote>(value.clone()).unwrap(),
+            remote
+        );
+        value.as_object_mut().unwrap().remove("token");
+        assert_eq!(serde_json::from_value::<Remote>(value).unwrap().token, None);
     }
 
     /// A plan's summary is pinned, its state and whether it is active told from its work

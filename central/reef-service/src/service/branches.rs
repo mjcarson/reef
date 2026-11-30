@@ -108,8 +108,13 @@ impl<B: Backend> Service<B> {
         // a project that is registered, remote or local
         let project = self.project_named(project).await?;
         match &project.remote {
-            // the remote's own, asked of it, since its clone keeps only the branches followed
-            Some(remote) => remote::heads(&remote.url).await,
+            // the remote's own, asked of it with its token, since its clone keeps only the
+            // branches followed
+            Some(_) => {
+                let read = self.kept_remote(&project).await?;
+                let credential = self.credential(&read)?;
+                remote::heads(&read.kept.url, credential.as_ref()).await
+            }
             // the repo's own, read off the async threads
             None => {
                 let repo = project.repo.clone();

@@ -3593,6 +3593,141 @@ async fn a_hooked_project_is_fetched_on_a_push() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `reef project add --token-file` registers a private remote with its token, `reef project
+/// token` rotates it from another file, sent as another user, and `--remove` takes it away, so
+/// a fetch is refused; the listing says who set it, and nothing printed holds it (C159)
+#[tokio::test]
+async fn the_cli_registers_a_private_remote_with_a_token_file() -> anyhow::Result<()> {
+    let cx = Cx::new("token").await?;
+    // a private repo on a forge, and its token in a file beside the case, with a line ending
+    let (bare, checkout) = git::published(&cx.ax.dir.join("up"), &[("README.md", "# Up\n")])?;
+    let forge = common::forge::Forge::serve(&bare, "glpat-first").await?;
+    std::fs::write(cx.ax.dir.join("token.txt"), "glpat-first\n")?;
+    // registered with the file, named from the working directory, it says its token is kept
+    let out = cx
+        .reef(
+            &cx.ax.dir,
+            &[
+                "project",
+                "add",
+                "up",
+                "--url",
+                &forge.url,
+                "--token-file",
+                "token.txt",
+            ],
+        )
+        .await?;
+    assert!(
+        out.starts_with(&format!("registered `up` for {}", forge.url)),
+        "{out}"
+    );
+    assert!(
+        out.contains("its token is kept sealed, sent as `x-access-token`"),
+        "{out}"
+    );
+    // the listing says who set it and when
+    let listed = cx.reef(&cx.ax.dir, &["project", "ls"]).await?;
+    assert!(
+        listed.contains(&format!("token set by {TESTER}, ")),
+        "{listed}"
+    );
+    // a `--token-user` with no token to send is refused before anything is sent
+    let (_, error) = cx
+        .failing(
+            &cx.ax.dir,
+            &[
+                "project",
+                "add",
+                "other",
+                "--url",
+                &forge.url,
+                "--token-user",
+                "bot",
+            ],
+        )
+        .await?;
+    assert!(error.contains("`--token-user`"), "{error}");
+    // the forge rotates its token, so a fetch fails, until `reef project token` sets the new one
+    forge.rotate("glpat-second");
+    git::write(&checkout, "README.md", "# Up, revised\n")?;
+    git::run(&checkout, &["commit", "-qam", "revised"])?;
+    git::push(&checkout)?;
+    let (_, error) = cx
+        .failing(&cx.ax.dir, &["project", "fetch", "--project", "up"])
+        .await?;
+    assert!(!error.contains("glpat"), "{error}");
+    std::fs::write(cx.ax.dir.join("rotated.txt"), "glpat-second\n")?;
+    let rotate = [
+        "project",
+        "token",
+        "--token-file",
+        "rotated.txt",
+        "--user",
+        "deploy-bot",
+        "--project",
+        "up",
+    ];
+    let out = cx.reef(&cx.ax.dir, &rotate).await?;
+    assert_eq!(
+        out,
+        format!("`up`'s token is replaced (it reaches `{}`)\n", forge.url)
+    );
+    let fetched = cx
+        .reef(&cx.ax.dir, &["project", "fetch", "--project", "up"])
+        .await?;
+    assert!(!fetched.contains("glpat"), "{fetched}");
+    assert_eq!(forge.users().last().map(String::as_str), Some("deploy-bot"));
+    // a token the forge doesn't take is refused with git's word, and the kept one stays
+    std::fs::write(cx.ax.dir.join("wrong.txt"), "glpat-wrong\n")?;
+    let (_, error) = cx
+        .failing(
+            &cx.ax.dir,
+            &[
+                "project",
+                "token",
+                "--token-file",
+                "wrong.txt",
+                "--project",
+                "up",
+            ],
+        )
+        .await?;
+    assert!(error.contains("doesn't reach"), "{error}");
+    assert!(!error.contains("glpat-wrong"), "{error}");
+    // removed, the fetch is refused, and removing it again finds none
+    let out = cx
+        .reef(
+            &cx.ax.dir,
+            &["project", "token", "--remove", "--project", "up"],
+        )
+        .await?;
+    assert_eq!(
+        out,
+        "`up`'s token is removed, so the service fetches it as its own account\n"
+    );
+    cx.failing(&cx.ax.dir, &["project", "fetch", "--project", "up"])
+        .await?;
+    let out = cx
+        .reef(
+            &cx.ax.dir,
+            &["project", "token", "--remove", "--project", "up"],
+        )
+        .await?;
+    assert_eq!(out, "`up` had no token to remove\n");
+    let listed = cx.reef(&cx.ax.dir, &["project", "ls"]).await?;
+    assert!(!listed.contains("token set"), "{listed}");
+    // and a local project takes none
+    let (_, local) = cx
+        .failing(
+            &cx.ax.repo,
+            &["project", "token", "--token-file", "../token.txt"],
+        )
+        .await?;
+    assert!(local.contains("takes no token"), "{local}");
+    Ok(())
+}
+
 /// Two nodes started at once in two worktrees are recorded apart: each its own worktree,
 /// branch and start, its own uncommitted work in it, and each worktree on its own node
 #[tokio::test]

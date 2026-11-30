@@ -10,6 +10,7 @@ nobody's disk:
 ```sh
 reef project add shop --url git@github.com:acme/shop.git              # its default branch
 reef project add shop --url https://github.com/acme/shop --branch dev # or a branch of your choice
+reef project add shop --url https://github.com/acme/shop --token-file - < shop.token # a private repo
 reef project ls                    # shop  git@github.com:acme/shop.git (`main` at 6376987), registered by ada
 reef project show                  # from a checkout: the project it belongs to
 ```
@@ -20,6 +21,11 @@ reef project show                  # from a checkout: the project it belongs to
   from.
 - **A URL can't carry a user or a password,** nor be relative, nor use any transport but file,
   git, ssh, http and https.
+- **A private repo over https takes a personal access token** with `--token`, asked for on the
+  terminal, or `--token-file PATH`, read from a file's first line, or standard input's for `-`.
+  `--token-user NAME` names the username it is sent as, else `x-access-token`. The user who
+  registered the project, or an admin, sets it again with `reef project token`
+  ([A personal access token](private-repos.md#a-personal-access-token)).
 - **Every checkout finds it.** The CLI sends the URLs its checkout's remotes fetch from, and the
   service matches them by host and path, whatever their scheme, user, port or trailing `.git`.
   So `git@github.com:acme/shop.git` and `https://github.com/acme/shop` are one project.

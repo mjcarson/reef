@@ -9,7 +9,8 @@ use reef_api::{
     HistoryPage, Loop, Marked, Me, PasswordChange, PasswordChanged, PlanInfo, PlanSummary,
     Preferences, Project, ProjectRemoved, QueueEdit, QueueListing, Queued, Review, ReviewState,
     Reviewed, Revision, Session, SessionAct, SessionActed, SetPreference, SignedOut, Target,
-    TestResult, TestRun, Thread, ThreadState, TokenInfo, Transcript, User, UserRemoved,
+    TestResult, TestRun, Thread, ThreadState, TokenInfo, TokenSet, TokenShown, Transcript, User,
+    UserRemoved,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -240,6 +241,84 @@ pub async fn remove_project(name: String) -> Result<ProjectRemoved, ServerFnErro
         .map_err(failed)
 }
 
+/// What came of setting or removing a remote project's token, and its token as it stands after
+/// (C159)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TokenChanged {
+    /// What came of it
+    pub set: TokenSet,
+    /// Who set the token it keeps now, and when, if it keeps one
+    pub token: Option<TokenShown>,
+}
+
+/// Sets a remote project's personal access token once it reaches the repo, which only its
+/// registrant or an admin may (C159)
+///
+/// # Arguments
+///
+/// * `name` - The project's name
+/// * `token` - The token
+/// * `user` - The username to send it as, or `None` or empty for the default
+#[post("/app/projects/token")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::set_project_token", skip_all, err(Debug))
+)]
+pub async fn set_project_token(
+    name: String,
+    token: String,
+    user: Option<String>,
+) -> Result<TokenChanged, ServerFnError> {
+    // set, if the caller may and it reaches the repo, then the token as it stands
+    let service = crate::server::service();
+    let user = user.filter(|user| !user.trim().is_empty());
+    let new = reef_api::NewToken::new(token, user);
+    let set = service
+        .set_token(&name, &new, caller().asker())
+        .await
+        .map_err(failed)?;
+    let token = token_of(&name).await?;
+    Ok(TokenChanged { set, token })
+}
+
+/// Removes a remote project's personal access token, which only its registrant or an admin may
+/// (C159)
+///
+/// # Arguments
+///
+/// * `name` - The project's name
+#[post("/app/projects/token/remove")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::remove_project_token", skip_all, err(Debug))
+)]
+pub async fn remove_project_token(name: String) -> Result<TokenChanged, ServerFnError> {
+    // removed, if the caller may, then the token as it stands
+    let set = crate::server::service()
+        .remove_token(&name, caller().asker())
+        .await
+        .map_err(failed)?;
+    let token = token_of(&name).await?;
+    Ok(TokenChanged { set, token })
+}
+
+/// Who set a project's token, and when, as the service lists the project now
+///
+/// # Arguments
+///
+/// * `name` - The project's name
+#[cfg(feature = "server")]
+#[tracing::instrument(name = "calls::token_of", skip_all, err(Debug))]
+async fn token_of(name: &str) -> Result<Option<TokenShown>, ServerFnError> {
+    // the project as it is listed, and its remote's token
+    let projects = crate::server::service().projects().await.map_err(failed)?;
+    Ok(projects
+        .into_iter()
+        .find(|project| project.name == name)
+        .and_then(|project| project.remote)
+        .and_then(|remote| remote.token))
+}
+
 /// Whether a call failed because the server asks this browser to sign in, and it isn't
 ///
 /// # Arguments
@@ -257,6 +336,9 @@ pub struct ProjectSummaries {
     pub project: Project,
     /// Each of its plans summed up, in its listing's order
     pub plans: Vec<PlanSummary>,
+    /// Whether the caller manages it as its registrant does, setting its token (C159)
+    #[serde(default)]
+    pub manages: bool,
 }
 
 /// Every project with its plans summed up, and the server's clock as it read them
@@ -295,6 +377,7 @@ pub async fn explorer() -> Result<Explored, ServerFnError> {
     let now = now_ms();
     // each project, then its plans summed up in one read of its work
     let service = crate::server::service();
+    let caller = caller();
     let projects = service.projects().await.map_err(failed)?;
     let mut explored = Vec::with_capacity(projects.len());
     for project in projects {
@@ -304,10 +387,19 @@ pub async fn explorer() -> Result<Explored, ServerFnError> {
             Err(error) if error.is::<reef_service::NotRegistered>() => continue,
             Err(error) => return Err(failed(error)),
         };
-        explored.push(ProjectSummaries { project, plans });
+        // and whether the caller may set its token, which only a remote project takes
+        let manages = match project.remote {
+            Some(_) => service.may_manage(&project.name, caller.asker()).await,
+            None => false,
+        };
+        explored.push(ProjectSummaries {
+            project,
+            plans,
+            manages,
+        });
     }
     // and whether the caller may remove one, as the guard found them
-    let admin = caller().user.is_some_and(|user| user.admin);
+    let admin = caller.user.is_some_and(|user| user.admin);
     Ok(Explored {
         projects: explored,
         admin,

@@ -1067,6 +1067,7 @@ pub async fn only_its_registrant_or_an_admin_sets_a_push_secret<B: Backend + 'st
         fetched_at: 1,
         branches: Default::default(),
         push_secret: None,
+        token: None,
     };
     let author = Author::signed(Some(&users[0]), Writer::User);
     let added = ax
@@ -1126,6 +1127,131 @@ pub async fn only_its_registrant_or_an_admin_sets_a_push_secret<B: Backend + 'st
         (status, removed),
         (StatusCode::OK, PushSecret::Removed { was_set: true })
     );
+    Ok(())
+}
+
+/// Only a remote project's registrant or an admin sets or removes its token: another user is
+/// refused, as is a caller signed in as nobody, and the listing says who set it (C159)
+///
+/// # Arguments
+///
+/// * `fx` - The store, its project and plan
+pub async fn only_its_registrant_or_an_admin_sets_a_token<B: Backend + 'static>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{NewToken, TokenSet};
+    let ax = fx.api_signing_in().await?;
+    // ada, the first user and an admin, and bob and carol, who aren't
+    first_admin(&ax, "ada").await?;
+    let ada = signed_in(&ax, "ada").await?;
+    let mut users = Vec::new();
+    for name in ["bob", "carol"] {
+        let (status, added): (_, UserAdded) =
+            ada.post(paths::USERS, &new_user(name, false)).await?;
+        let UserAdded::Added(user) = added else {
+            anyhow::bail!("adding `{name}`: {status}");
+        };
+        users.push(user);
+    }
+    let bob = signed_in(&ax, "bob").await?;
+    let carol = signed_in(&ax, "carol").await?;
+    // a private repo on a forge, which bob registered
+    let (bare, _) = git::published(&ax.dir.join("shop"), &[("README.md", "# Shop\n")])?;
+    let forge = super::forge::Forge::serve(&bare, "glpat-shop").await?;
+    let kept = KeptRemote {
+        url: forge.url.clone(),
+        branch: "main".to_string(),
+        clone: ax.dir.join("clones").join("shop.1.git"),
+        commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
+        fetched_at: 1,
+        branches: Default::default(),
+        push_secret: None,
+        token: None,
+    };
+    let author = Author::signed(Some(&users[0]), Writer::User);
+    let added = ax
+        .service
+        .store()
+        .add_remote_project("shop", kept, &author)
+        .await?;
+    assert!(matches!(added, AddedProject::Added(_)), "{added:?}");
+    let token = paths::project_token("shop");
+    let new = NewToken::new("glpat-shop", None);
+    // carol, who didn't register it, may neither set its token nor remove it
+    for method in [Method::PUT, Method::DELETE] {
+        let body = (method == Method::PUT).then_some(&new);
+        let (status, error): (_, ApiError) = carol.send(method.clone(), &token, body).await?;
+        assert_eq!(
+            (status, error.code),
+            (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
+            "{method}: {}",
+            error.message
+        );
+        assert!(
+            error.message.contains(
+                "only the user who registered `shop`, or an admin of reef, may set its token"
+            ),
+            "{}",
+            error.message
+        );
+        // and nor may a caller signed in as nobody
+        let (status, _): (_, ApiError) = ax.client.unsigned().send(method, &token, body).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    // bob sets it, and the listing says he did
+    let (status, set): (_, TokenSet) = bob.put(&token, &new).await?;
+    assert_eq!(
+        (status, set),
+        (StatusCode::OK, TokenSet::Set { replaced: false })
+    );
+    let set_by = |projects: Vec<Project>| {
+        projects
+            .into_iter()
+            .find(|project| project.name == "shop")
+            .and_then(|project| project.remote?.token)
+            .and_then(|token| token.set_by.user)
+    };
+    let (_, projects): (_, Vec<Project>) = carol.get(paths::PROJECTS).await?;
+    assert_eq!(set_by(projects).as_deref(), Some("bob"));
+    // ada sets it again over his, as an admin may
+    let (status, set): (_, TokenSet) = ada.put(&token, &new).await?;
+    assert_eq!(
+        (status, set),
+        (StatusCode::OK, TokenSet::Set { replaced: true })
+    );
+    let (_, projects): (_, Vec<Project>) = bob.get(paths::PROJECTS).await?;
+    assert_eq!(set_by(projects).as_deref(), Some("ada"));
+    // and bob removes hers
+    let (status, removed): (_, TokenSet) = bob.send::<(), _>(Method::DELETE, &token, None).await?;
+    assert_eq!(
+        (status, removed),
+        (StatusCode::OK, TokenSet::Removed { was_set: true })
+    );
+    // who may set it is who the service says manages it, and nobody else
+    /// The asker a user is, signed in
+    ///
+    /// # Arguments
+    ///
+    /// * `user` - The user
+    fn asker(user: &reef_api::User) -> Asker<'_> {
+        Asker {
+            user: Some(user),
+            ..Asker::default()
+        }
+    }
+    let ada_user = ax
+        .service
+        .store()
+        .users()
+        .await?
+        .into_iter()
+        .find(|stored| stored.user.name == "ada")
+        .map(|stored| stored.user)
+        .expect("ada is a user");
+    assert!(ax.service.may_manage("shop", asker(&ada_user)).await);
+    assert!(ax.service.may_manage("shop", asker(&users[0])).await);
+    assert!(!ax.service.may_manage("shop", asker(&users[1])).await);
+    assert!(!ax.service.may_manage("shop", Asker::default()).await);
     Ok(())
 }
 

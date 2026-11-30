@@ -33,8 +33,8 @@ use reef_api::{
 };
 use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached};
 use reef_api::{
-    Build, DocsNamed, MoveNodes, Moved, OpenRun, PlanDocs, PlanSummary, Preferences, PushSecret,
-    RunReport, SetPreference, TestRun,
+    Build, DocsNamed, MoveNodes, Moved, NewToken, OpenRun, PlanDocs, PlanSummary, Preferences,
+    PushSecret, RunReport, SetPreference, TestRun, TokenSet,
 };
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
@@ -331,14 +331,19 @@ impl Client {
     /// * `name` - The project's name
     /// * `url` - The URL the service fetches from, with no password in it
     /// * `branch` - The branch whose docs it reads, or `None` for the remote's default
+    /// * `token` - The personal access token to fetch it with, if it is private (C159)
     pub async fn add_remote_project(
         &self,
         name: &str,
         url: &str,
         branch: Option<&str>,
+        token: Option<NewToken>,
     ) -> anyhow::Result<AddedProject> {
-        // the service clones it before it answers
-        let new = NewProject::remote(name, url, branch.map(str::to_string));
+        // the service clones it, with its token if it has one, before it answers
+        let mut new = NewProject::remote(name, url, branch.map(str::to_string));
+        if let Some(token) = token {
+            new = new.token(token);
+        }
         let request = self.http.post(self.url(paths::PROJECTS)).json(&new);
         self.send(request, paths::PROJECTS).await
     }
@@ -382,6 +387,30 @@ impl Client {
     /// * `project` - The project's name
     pub async fn remove_push_secret(&self, project: &str) -> anyhow::Result<PushSecret> {
         let path = paths::push_secret(project);
+        self.send(self.http.delete(self.url(&path)), &path).await
+    }
+
+    /// Sets a remote project's personal access token, which the service checks reaches its repo
+    /// before it keeps it, replacing any set before (C159)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `token` - The token, and the username to send it as
+    pub async fn set_token(&self, project: &str, token: &NewToken) -> anyhow::Result<TokenSet> {
+        let path = paths::project_token(project);
+        self.send(self.http.put(self.url(&path)).json(token), &path)
+            .await
+    }
+
+    /// Removes a remote project's personal access token, so the service fetches it as its own
+    /// account again
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    pub async fn remove_token(&self, project: &str) -> anyhow::Result<TokenSet> {
+        let path = paths::project_token(project);
         self.send(self.http.delete(self.url(&path)), &path).await
     }
 

@@ -53,6 +53,8 @@
 //! fetch_every = "5m"
 //! # the hosts a remote may be cloned from; unset or empty, any
 //! hosts = ["github.com", "git.example"]
+//! # the key private remotes' tokens are sealed under, absolute, kept apart from shoal's data
+//! token_key = "/home/me/.local/share/reef/token.key"
 //!
 //! [client]
 //! # the `reef` central reef hands its users, stamped; unset, the release's own `bin/reef`
@@ -231,6 +233,9 @@ pub struct RemoteSettings {
     pub fetch_every: String,
     /// The hosts a remote may be cloned from, or empty for any
     pub hosts: Vec<String>,
+    /// The file holding the key remote projects' tokens are sealed under, or the default beside
+    /// shoal's data (C159)
+    pub token_key: Option<PathBuf>,
 }
 
 /// The `reef` the service hands its users, and whether a client reading this file updates itself
@@ -263,6 +268,7 @@ impl Default for RemoteSettings {
             clones: None,
             fetch_every: "5m".to_string(),
             hosts: Vec::new(),
+            token_key: None,
         }
     }
 }
@@ -430,6 +436,28 @@ impl Conf {
         }
         // else reef's directory in XDG's data home
         Ok(self.data_home("remotes.clones")?.join("clones"))
+    }
+
+    /// The file holding the key remote projects' tokens are sealed under: the one configured,
+    /// else the default (C159)
+    ///
+    /// The default sits beside shoal's data but outside it, so no backup of the store, external
+    /// node or cluster's disk holds it: `$XDG_DATA_HOME/reef/token.key`, else
+    /// `~/.local/share/reef/token.key`. One configured must be absolute.
+    pub fn token_key_path(&self) -> anyhow::Result<PathBuf> {
+        // a configured file wins, if it names one place whatever the service's cwd
+        if let Some(path) = &self.remotes.token_key {
+            if !path.is_absolute() {
+                anyhow::bail!(
+                    "{} is {}, which is not absolute: name the file from the root",
+                    self.key("remotes.token_key"),
+                    path.display()
+                );
+            }
+            return Ok(path.clone());
+        }
+        // else a file in reef's directory in XDG's data home
+        Ok(self.data_home("remotes.token_key")?.join("token.key"))
     }
 
     /// The directory reef keeps its own CA and certificate in: the one configured, else the
@@ -790,6 +818,32 @@ mod tests {
             .clones_dir()
             .expect_err("a relative directory was used");
         assert!(error.to_string().contains("remotes.clones"), "{error}");
+    }
+
+    /// A configured token key is used as it is, must be absolute, and defaults beside shoal's
+    /// data but outside it
+    #[test]
+    fn token_key_must_be_absolute() {
+        // an absolute file wins over the default
+        let conf: Conf =
+            toml::from_str("[remotes]\ntoken_key = \"/etc/reef/token.key\"\n").expect("it parses");
+        assert_eq!(
+            conf.token_key_path().unwrap(),
+            std::path::Path::new("/etc/reef/token.key")
+        );
+        // a relative one would move with the service's working directory, so it is refused
+        let conf: Conf =
+            toml::from_str("[remotes]\ntoken_key = \"token.key\"\n").expect("it parses");
+        let error = conf.token_key_path().expect_err("a relative file was used");
+        assert!(error.to_string().contains("remotes.token_key"), "{error}");
+        // the default sits beside shoal's data directory, never in it
+        let conf = Conf::default();
+        let (Ok(data), Ok(key)) = (conf.data_dir(), conf.token_key_path()) else {
+            return;
+        };
+        assert_eq!(key.parent(), data.parent());
+        assert!(!key.starts_with(&data), "{}", key.display());
+        assert!(key.ends_with("reef/token.key"), "{}", key.display());
     }
 
     /// With nothing configured, clones sit beside shoal's data, under reef's data directory

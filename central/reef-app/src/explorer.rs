@@ -11,9 +11,13 @@
 //! every project once more, since the server read the page before the stream was followed, and a
 //! change between them would be lost. Times are relative, counted from the server's clock as it
 //! read the page and ticking on in the client, with the exact time on hover.
+//!
+//! A remote project's card says who set its personal access token and when (C159), and its
+//! registrant or an admin sets or removes the token from it. Its password field sits in no
+//! `form`, so nothing typed is sent before the page's script runs.
 
 use dioxus::prelude::*;
-use reef_api::{Author, PlanState, PlanSummary, Project, ProjectRemoved};
+use reef_api::{Author, PlanState, PlanSummary, Project, ProjectRemoved, TokenSet, TokenShown};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -90,6 +94,7 @@ pub fn Explorer() -> Element {
                                 now,
                                 changes,
                                 admin: explored.admin,
+                                manages: listing.manages,
                             }
                         }
                     }
@@ -168,6 +173,7 @@ fn tick(mut now: Signal<u64>, start: u64, began: f64, timer: Rc<Cell<Option<i32>
 /// * `now` - The time, which relative times count back from
 /// * `changes` - The changes the page's stream counted, every project's and each one's
 /// * `admin` - Whether the browser's user is an admin, who may remove the project (C79)
+/// * `manages` - Whether they may set its token, as its registrant or an admin (C159)
 #[component]
 fn ProjectCard(
     project: Project,
@@ -176,6 +182,7 @@ fn ProjectCard(
     now: ReadSignal<u64>,
     changes: ExplorerChanges,
     admin: bool,
+    manages: bool,
 ) -> Element {
     // how many of its own changes mean reading its plans again, which moves with nothing else
     let name = project.name.clone();
@@ -236,19 +243,86 @@ fn ProjectCard(
             });
         }
     };
+    // a remote project's token, as the last act on it here left it, else as the page read it
+    let remote = project.remote.is_some();
+    let mut token_now = use_signal(|| None::<Option<TokenShown>>);
+    let token = match token_now() {
+        Some(token) => token,
+        None => project
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.token.clone()),
+    };
+    let token_said = token.as_ref().map(token_line);
+    let has_token = token.is_some();
+    // its registrant's or an admin's token control: the token, who it is sent as, and what came
+    // of setting or removing it
+    let mut editing = use_signal(|| false);
+    let mut typed = use_signal(String::new);
+    let mut sent_as = use_signal(String::new);
+    let mut busy = use_signal(|| false);
+    let mut token_outcome = use_signal(|| None::<(bool, String)>);
+    let set_token = {
+        let name = project.name.clone();
+        move |_| {
+            let name = name.clone();
+            let token = typed.peek().clone();
+            let user = Some(sent_as.peek().clone());
+            busy.set(true);
+            spawn(async move {
+                // git's refusal, if it refused it, else the token as it stands
+                let outcome = match calls::set_project_token(name, token, user).await {
+                    Ok(changed) => {
+                        token_now.set(Some(changed.token));
+                        typed.set(String::new());
+                        token_done(&changed.set)
+                    }
+                    Err(error) => (false, format!("Setting the token failed: {error}")),
+                };
+                token_outcome.set(Some(outcome));
+                busy.set(false);
+            });
+        }
+    };
+    let remove_token = {
+        let name = project.name.clone();
+        move |_| {
+            let name = name.clone();
+            busy.set(true);
+            spawn(async move {
+                // the token gone, if it may be taken away
+                let outcome = match calls::remove_project_token(name).await {
+                    Ok(changed) => {
+                        token_now.set(Some(changed.token));
+                        token_done(&changed.set)
+                    }
+                    Err(error) => (false, format!("Removing the token failed: {error}")),
+                };
+                token_outcome.set(Some(outcome));
+                busy.set(false);
+            });
+        }
+    };
+    let tokens = remote && manages;
+    let empty = typed().trim().is_empty();
     rsx! {
         li { class: "reef-app-project", "data-project": "{project.name}",
             div { class: "reef-app-project-head",
                 h2 { "{project.name}" }
                 span { class: "reef-app-plan-count", "{count}" }
-                if admin {
+                if admin || tokens {
                     div { class: "reef-app-account-acts reef-app-project-acts",
-                        if confirming() {
-                            span { "Remove {project.name}, its {going} and all their history, for good? " }
-                            button { class: "reef-button", "data-act": "confirm-remove", onclick: remove, "Yes, remove" }
-                            button { class: "reef-button", "data-act": "keep", onclick: move |_| confirming.set(false), "Keep" }
-                        } else {
-                            button { class: "reef-button", "data-act": "remove-project", onclick: move |_| confirming.set(true), "Remove" }
+                        if tokens && !confirming() {
+                            button { class: "reef-button", "data-act": "edit-token", onclick: move |_| editing.toggle(), "Token" }
+                        }
+                        if admin {
+                            if confirming() {
+                                span { "Remove {project.name}, its {going} and all their history, for good? " }
+                                button { class: "reef-button", "data-act": "confirm-remove", onclick: remove, "Yes, remove" }
+                                button { class: "reef-button", "data-act": "keep", onclick: move |_| confirming.set(false), "Keep" }
+                            } else {
+                                button { class: "reef-button", "data-act": "remove-project", onclick: move |_| confirming.set(true), "Remove" }
+                            }
                         }
                     }
                 }
@@ -257,6 +331,43 @@ fn ProjectCard(
                 p { class: "reef-app-error reef-app-project-said", "{said}" }
             }
             p { class: "reef-app-repo", "{repo}" }
+            if let Some(said) = token_said {
+                p { class: "reef-app-muted reef-app-token", {said} }
+            }
+            if tokens && editing() {
+                div { class: "reef-app-account-acts reef-app-token-edit",
+                    input {
+                        r#type: "password",
+                        autocomplete: "new-password",
+                        placeholder: "Personal access token",
+                        "aria-label": "Personal access token",
+                        "data-field": "token",
+                        value: "{typed}",
+                        oninput: move |event| typed.set(event.value()),
+                    }
+                    input {
+                        r#type: "text",
+                        autocomplete: "off",
+                        placeholder: "Username, else x-access-token",
+                        "aria-label": "Username to send it as",
+                        "data-field": "token-user",
+                        value: "{sent_as}",
+                        oninput: move |event| sent_as.set(event.value()),
+                    }
+                    button { class: "reef-button", "data-act": "set-token", disabled: empty || busy(), onclick: set_token, "Set" }
+                    if has_token {
+                        button { class: "reef-button", "data-act": "remove-token", disabled: busy(), onclick: remove_token, "Remove" }
+                    }
+                }
+            }
+            if let Some((done, text)) = token_outcome() {
+                p {
+                    class: if done { "reef-app-muted reef-app-project-said" } else { "reef-app-error reef-app-project-said" },
+                    role: "status",
+                    "data-said": "token",
+                    {text}
+                }
+            }
             if let Some(who) = registered {
                 p { class: "reef-app-muted reef-app-registered",
                     "Registered by "
@@ -484,6 +595,39 @@ pub fn ago(now: u64, at: u64) -> String {
             1 => "1 day ago".to_string(),
             days => format!("{days} days ago"),
         },
+    }
+}
+
+/// A remote's token as its card says it: who set it, if anyone known did, and when
+///
+/// # Arguments
+///
+/// * `token` - The token, as the service shows it
+fn token_line(token: &TokenShown) -> String {
+    // who, then the exact time, in UTC
+    match token.set_by.describe() {
+        Some(who) => format!("Token set by {who}, {}", when(token.set_at)),
+        None => format!("Token set {}", when(token.set_at)),
+    }
+}
+
+/// What a card says once its token is set or removed, and whether it went through
+///
+/// # Arguments
+///
+/// * `set` - What came of it
+fn token_done(set: &TokenSet) -> (bool, String) {
+    match set {
+        TokenSet::Set { replaced: false } => (true, "Token set.".to_string()),
+        TokenSet::Set { replaced: true } => {
+            (true, "Token set, replacing the one before.".to_string())
+        }
+        TokenSet::Removed { was_set: true } => (true, "Token removed.".to_string()),
+        TokenSet::Removed { was_set: false } => (true, "There was no token to remove.".to_string()),
+        TokenSet::Local => (
+            false,
+            "A local project is never fetched, so it takes no token.".to_string(),
+        ),
     }
 }
 

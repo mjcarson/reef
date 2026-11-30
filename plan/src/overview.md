@@ -997,6 +997,15 @@ nodes:
   - feature: A node's comments badge counts threads waiting on Claude, whole where its box has room and compact where it hasn't, and Claude's reply turns it into a questions badge in another colour
     status: met
     test: central/reef-app/check.py
+- id: C160
+  title: C160 The CLI's own-plan tests read attachments
+  needs:
+  - C133
+  description:
+    why: Since this repo's export holds attachments (C157's and C158's screenshots), two CLI tests that import `plan/` fail at HEAD; `read_tree` reads every file as UTF-8, and the import's answer now says "and N attachments".
+    what: '`export_replace_writes_this_plan_back_as_it_was` and `imported_pages_outlive_the_book` pass again over a plan whose export holds attachments, comparing files as bytes and reading the import''s answer as it is now.'
+  acceptance:
+  - integration: Both tests pass over this repo's own `plan/`, attachments and all
 ---
 # Centralized reef
 

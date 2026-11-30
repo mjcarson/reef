@@ -23,9 +23,16 @@ key = "/etc/reef/privkey.pem"       # its private key, as PEM; leave both out fo
 clones = "/var/lib/reef/clones"     # absolute; never move it once projects are registered
 fetch_every = "5m"                  # how often every remote project is fetched; "0s" never
 hosts = ["github.com"]              # the only hosts a remote may be cloned from; default any
+token_key = "/var/lib/reef/token.key" # absolute; seals private remotes' tokens, made if missing
 ```
 
 - **A misspelt key stops the server,** naming it, rather than being ignored.
+- **`[remotes] token_key` is a key, not a secret in this file.** The server makes it there on its
+  first start, readable by `reef` alone, and seals each project's personal access token under it
+  ([A personal access token](../projects/private-repos.md#a-personal-access-token)). Unset, it is
+  `token.key` in reef's data directory, beside `shoal`, never in it, so the store's data never
+  holds the key its tokens are sealed under. A file there that doesn't hold a key, or a relative
+  path, stops the server, naming the key. Back it up with the data ([Backups](../admin/backups.md)).
 - **A store on a shoal cluster** names its members with `[shoal] address`, and the user and
   password it signs in with ([A shoal cluster](shoal-cluster.md)). The password stays in a file
   of its own, readable by `reef` alone, so this file still holds no secret.

@@ -45,6 +45,7 @@ macro_rules! suite {
 suite!(
     a_finished_runs_summary_outlives_a_restart,
     remotes_are_fetched_on_their_interval,
+    a_token_sealed_under_another_key_says_to_set_it_again,
     refused_batch_writes_none_of_it,
     fix_gets_through_on_a_broken_plan,
     half_brief_fix_gets_through,

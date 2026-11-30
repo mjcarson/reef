@@ -63,6 +63,9 @@ code { font-size: 0.92em; }
 .reef-app-plan-count { color: var(--muted); font-size: 0.85rem; }
 .reef-app-project-acts { margin-left: auto; font-size: 0.85rem; }
 .reef-app-project-said { margin: 0.2rem 0 0; font-size: 0.85rem; }
+.reef-app-token { margin: -0.4rem 0 0.6rem; font-size: 0.85rem; }
+.reef-app-token-edit { margin: 0 0 0.6rem; font-size: 0.85rem; }
+.reef-app-token-edit input { min-width: 12rem; }
 .reef-app-plans { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
 .reef-app-plan-row { display: grid; gap: 0.15rem; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; background: var(--bg); }
 .reef-app-plan-row.active { border-left-color: var(--reef-progress); }

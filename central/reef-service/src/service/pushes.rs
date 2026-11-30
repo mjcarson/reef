@@ -111,7 +111,7 @@ impl<B: Backend> Service<B> {
             .project(name)
             .await?
             .ok_or_else(|| NotRegistered(name.to_string()))?;
-        self.judge_hook(name, asker).await?;
+        self.judge_registrant(name, asker, "push secret").await?;
         // a local project is never fetched, so it has no webhook to sign
         if project.remote.is_none() {
             return Ok(None);
@@ -125,17 +125,24 @@ impl<B: Backend> Service<B> {
         Ok(Some(before))
     }
 
-    /// Checks the asker may set a project's push secret: the user who registered it, or an admin
+    /// Checks the asker may set what a project's registrant sets, its push secret or its
+    /// token: the user who registered it, or an admin
     ///
     /// # Arguments
     ///
     /// * `name` - The project's name
     /// * `asker` - Who asks
-    #[instrument(name = "Service::judge_hook", skip_all, err(Debug))]
-    async fn judge_hook(&self, name: &str, asker: Asker<'_>) -> anyhow::Result<()> {
+    /// * `what` - What they would set, such as `push secret`, for the message if they may not
+    #[instrument(name = "Service::judge_registrant", skip(self, asker), err(Debug))]
+    pub(super) async fn judge_registrant(
+        &self,
+        name: &str,
+        asker: Asker<'_>,
+        what: &str,
+    ) -> anyhow::Result<()> {
         // nobody signed in must sign in first
         let Some(user) = asker.user else {
-            return Err(NotSignedIn(format!("sign in to set `{name}`'s push secret")).into());
+            return Err(NotSignedIn(format!("sign in to set `{name}`'s {what}")).into());
         };
         // an admin, as the stored rows say, may set any project's
         let users = self.store.users().await?;
@@ -152,8 +159,7 @@ impl<B: Backend> Service<B> {
         match theirs && stored.is_some() {
             true => Ok(()),
             false => Err(NotAllowed(format!(
-                "only the user who registered `{name}`, or an admin of reef, may set its push \
-                 secret"
+                "only the user who registered `{name}`, or an admin of reef, may set its {what}"
             ))
             .into()),
         }

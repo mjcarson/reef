@@ -2,6 +2,8 @@
 //!
 //! ```text
 //! reef [--conf PATH] project add <NAME> [--repo DIR]
+//! reef [--conf PATH] project add <NAME> --url URL [--branch NAME] [--token | --token-file PATH] [--token-user NAME]
+//! reef [--conf PATH] project token [--token-file PATH] [--user NAME] [--remove] [--project NAME]
 //! reef [--conf PATH] project ls
 //! reef [--conf PATH] project show [--project NAME]
 //! reef [--conf PATH] plan new <NAME> [--project NAME]
@@ -108,8 +110,9 @@
 use clap::{Args, Parser, Subcommand};
 use reef_api::work::on_worktree;
 use reef_api::{
-    AddedProject, Attach, BranchFetched, Branched, DocsNamed, Fetched, Pane, PlanInfo, PlanSummary,
-    Project, ProjectRemoved, PushSecret, SessionState, WorkRecord, Writer,
+    AddedProject, Attach, BranchFetched, Branched, DocsNamed, Fetched, NewToken, Pane, PlanInfo,
+    PlanSummary, Project, ProjectRemoved, PushSecret, SessionState, TokenSet, TokenShown,
+    WorkRecord, Writer,
 };
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
@@ -690,6 +693,17 @@ pub enum ProjectCommand {
         /// The branch whose docs the service reads, else the remote's default
         #[arg(long, requires = "url")]
         branch: Option<String>,
+        /// Ask on the terminal for a personal access token to fetch a private repo with, which
+        /// the service keeps sealed and never shows
+        #[arg(long, requires = "url", conflicts_with = "token_file")]
+        token: bool,
+        /// Read the token from a file's first line instead, or standard input's for `-`
+        #[arg(long, value_name = "PATH", requires = "url")]
+        token_file: Option<PathBuf>,
+        /// The username to send the token as, such as a GitLab deploy token's, else
+        /// `x-access-token`, which GitHub and GitLab take with a personal access token
+        #[arg(long, value_name = "NAME", requires = "url")]
+        token_user: Option<String>,
     },
     /// Fetch a remote project's branch, so the service reads its docs at its tip
     Fetch {
@@ -704,6 +718,23 @@ pub enum ProjectCommand {
         #[arg(long)]
         remove: bool,
         /// The project to hook instead
+        #[command(flatten)]
+        pick: Pick,
+    },
+    /// Give a remote project a personal access token to fetch a private repo with, asked for
+    /// on the terminal, which the service checks reaches the repo, keeps sealed and never
+    /// shows; it replaces any set before
+    Token {
+        /// Read the token from a file's first line instead, or standard input's for `-`
+        #[arg(long, value_name = "PATH", conflicts_with = "remove")]
+        token_file: Option<PathBuf>,
+        /// The username to send it as, such as a GitLab deploy token's, else `x-access-token`
+        #[arg(long, value_name = "NAME", conflicts_with = "remove")]
+        user: Option<String>,
+        /// Remove its token instead, so the service fetches it as its own account again
+        #[arg(long)]
+        remove: bool,
+        /// The project to give it to instead
         #[command(flatten)]
         pick: Pick,
     },
@@ -1514,13 +1545,43 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             name,
             url: Some(url),
             branch,
+            token,
+            token_file,
+            token_user,
             ..
-        }) => project_add_remote(&client, &name, &url, branch.as_deref(), out).await,
+        }) => {
+            // a token asked for or read before anything is sent, if one is to be given
+            let token = match (token, token_file) {
+                (false, None) => {
+                    anyhow::ensure!(
+                        token_user.is_none(),
+                        "`--token-user` names who a token is sent as: give one with `--token` or \
+                         `--token-file`"
+                    );
+                    None
+                }
+                (_, file) => Some(read_token(cwd, file.as_deref(), &name, token_user)?),
+            };
+            project_add_remote(&client, &name, &url, branch.as_deref(), token, out).await
+        }
         Command::Project(ProjectCommand::Fetch { pick }) => {
             project_fetch(&client, cwd, &pick, out).await
         }
         Command::Project(ProjectCommand::Hook { remove, pick }) => {
             project_hook(&client, cwd, remove, &pick, out).await
+        }
+        Command::Project(ProjectCommand::Token {
+            token_file,
+            user,
+            remove,
+            pick,
+        }) => {
+            let token = TokenGiven {
+                file: token_file.as_deref(),
+                user,
+                remove,
+            };
+            project_token(&client, cwd, token, &pick, out).await
         }
         Command::Project(ProjectCommand::Ls) => project_ls(&client, out).await,
         Command::Project(ProjectCommand::Rm { name, yes }) => {
@@ -2139,16 +2200,18 @@ async fn project_add<W: Write>(
 /// * `name` - The project's name
 /// * `url` - The URL its repo is fetched from
 /// * `branch` - The branch whose docs the service reads, else the remote's default
+/// * `token` - The personal access token to fetch it with, if it is private
 /// * `out` - Where to print the project registered
 async fn project_add_remote<W: Write>(
     client: &Client,
     name: &str,
     url: &str,
     branch: Option<&str>,
+    token: Option<NewToken>,
     out: &mut W,
 ) -> anyhow::Result<()> {
-    // the service checks the URL, clones it and reads its branch's tip
-    match client.add_remote_project(name, url, branch).await? {
+    // the service checks the URL, clones it with any token, and reads its branch's tip
+    match client.add_remote_project(name, url, branch, token).await? {
         AddedProject::Added(project) => {
             writeln!(
                 out,
@@ -2156,6 +2219,14 @@ async fn project_add_remote<W: Write>(
                 project.name,
                 shown_repo(&project)
             )?;
+            // a token kept says so, never what it is
+            if let Some(token) = project
+                .remote
+                .as_ref()
+                .and_then(|remote| remote.token.as_ref())
+            {
+                writeln!(out, "its token is kept sealed, sent as `{}`", token.user)?;
+            }
             Ok(())
         }
         AddedProject::NameTaken => {
@@ -2236,6 +2307,106 @@ async fn project_hook<W: Write>(
             project.name,
             project.repo.display()
         ),
+    }
+    Ok(())
+}
+
+/// How `reef project token` was told to give a token, or take one away
+pub struct TokenGiven<'a> {
+    /// The file to read the token from, `-` for standard input, or `None` for the terminal
+    pub file: Option<&'a Path>,
+    /// The username to send it as, else the service's default
+    pub user: Option<String>,
+    /// Whether to remove the project's token rather than set one
+    pub remove: bool,
+}
+
+/// Reads a personal access token: a file's first line, standard input's for `-`, else asked
+/// for on the terminal with echo off
+///
+/// # Arguments
+///
+/// * `cwd` - The working directory, which a relative path is read from
+/// * `file` - The file to read it from, `-` for standard input, or `None` for the terminal
+/// * `project` - The project it is for, which the terminal's prompt names
+/// * `user` - The username to send it as, else the service's default
+fn read_token(
+    cwd: &Path,
+    file: Option<&Path>,
+    project: &str,
+    user: Option<String>,
+) -> anyhow::Result<NewToken> {
+    // `-` is standard input, so it is never read as a file in the working directory
+    let file = file.map(|file| match file == Path::new("-") {
+        true => file.to_path_buf(),
+        false => cwd.join(file),
+    });
+    let prompt = format!("personal access token for `{project}`: ");
+    let token = reef_api::prompt::read_password(&prompt, file.as_deref())?;
+    let token = token.trim();
+    anyhow::ensure!(!token.is_empty(), "no token was given for `{project}`");
+    Ok(NewToken::new(token, user))
+}
+
+/// Sets a remote project's personal access token, read from a file or the terminal, or
+/// removes it, and says what came of it
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, whose project gets it unless another is named
+/// * `given` - Where to read the token from and who to send it as, or to remove it
+/// * `pick` - The project named instead, if one is
+/// * `out` - Where to say what came of it
+async fn project_token<W: Write>(
+    client: &Client,
+    cwd: &Path,
+    given: TokenGiven<'_>,
+    pick: &Pick,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the project, which must be fetched to take a token, before one is asked for
+    let project = picked(client, cwd, pick).await?;
+    let local = || {
+        anyhow::anyhow!(
+            "project `{}` reads its docs from {} on the service's host as they stand, so it is \
+             never fetched and takes no token",
+            project.name,
+            project.repo.display()
+        )
+    };
+    if project.remote.is_none() {
+        return Err(local());
+    }
+    // then its token set or removed by the service
+    let answer = match given.remove {
+        true => client.remove_token(&project.name).await?,
+        false => {
+            let token = read_token(cwd, given.file, &project.name, given.user)?;
+            client.set_token(&project.name, &token).await?
+        }
+    };
+    let url = project.shown_repo();
+    match answer {
+        TokenSet::Set { replaced: false } => writeln!(
+            out,
+            "`{}`'s token is set (it reaches `{url}`)",
+            project.name
+        )?,
+        TokenSet::Set { replaced: true } => writeln!(
+            out,
+            "`{}`'s token is replaced (it reaches `{url}`)",
+            project.name
+        )?,
+        TokenSet::Removed { was_set: true } => writeln!(
+            out,
+            "`{}`'s token is removed, so the service fetches it as its own account",
+            project.name
+        )?,
+        TokenSet::Removed { was_set: false } => {
+            writeln!(out, "`{}` had no token to remove", project.name)?
+        }
+        TokenSet::Local => return Err(local()),
     }
     Ok(())
 }
@@ -2361,7 +2532,30 @@ fn project_line(project: &Project) -> String {
         line.push_str(", ");
         line.push_str(&registered);
     }
+    // a private remote's token, by who set it and when, so an expired one can be told
+    if let Some(token) = project
+        .remote
+        .as_ref()
+        .and_then(|remote| remote.token.as_ref())
+    {
+        line.push_str(", ");
+        line.push_str(&token_line(token));
+    }
     line
+}
+
+/// A remote's token as `ls` and `show` print it: who set it, if anyone known did, and the day
+///
+/// # Arguments
+///
+/// * `token` - The token, as the service shows it
+fn token_line(token: &TokenShown) -> String {
+    // the day it was set, in UTC
+    let day = update::day(i64::try_from(token.set_at / 1000).unwrap_or(i64::MAX));
+    match history::by_whom("token set", &token.set_by) {
+        Some(by) => format!("{by}, {day}"),
+        None => format!("token set {day}"),
+    }
 }
 
 /// Lists every registered project and its repo
@@ -3926,6 +4120,7 @@ mod tests {
                 commit: "a".repeat(40),
                 fetched_at: 1,
                 branches: Default::default(),
+                token: None,
             }),
             ..local.clone()
         };
@@ -3934,6 +4129,46 @@ mod tests {
         // and two plans on one branch pick neither
         let twins = [info("reef", "a", Some("b2")), info("reef", "b", Some("b2"))];
         assert_eq!(branch_plan(&local, &twins, &here(Some("b2"), None)), None);
+    }
+
+    /// A remote's token is listed by who set it and the day, and never by anything else of it
+    #[test]
+    fn a_projects_token_is_listed_by_who_set_it_and_when() {
+        // a remote project whose token ada set
+        let mut project = Project {
+            name: "shop".to_string(),
+            repo: "/data/clones/shop.git".into(),
+            remote: Some(Remote {
+                url: "https://example.com/shop.git".to_string(),
+                branch: "main".to_string(),
+                commit: "a".repeat(40),
+                fetched_at: 1,
+                branches: Default::default(),
+                token: Some(reef_api::TokenShown {
+                    user: "x-access-token".to_string(),
+                    set_at: 1_796_000_000_000,
+                    set_by: reef_api::Author {
+                        user: Some("ada".to_string()),
+                        since: Some(1),
+                        ..reef_api::Author::default()
+                    },
+                }),
+            }),
+            registered: None,
+        };
+        let line = super::project_line(&project);
+        assert_eq!(
+            line,
+            "https://example.com/shop.git (`main` at aaaaaaa), token set by ada, 2026-11-30"
+        );
+        // one set by nobody known says the day alone
+        let remote = project.remote.as_mut().unwrap();
+        remote.token.as_mut().unwrap().set_by = reef_api::Author::default();
+        assert!(
+            super::project_line(&project).ends_with(", token set 2026-11-30"),
+            "{}",
+            super::project_line(&project)
+        );
     }
 
     /// A merged branch is followed into the project's own branch, else the checkout's, else the
@@ -3996,6 +4231,7 @@ mod tests {
                 commit: "a".repeat(40),
                 fetched_at: 1,
                 branches: Default::default(),
+                token: None,
             }),
             registered: None,
         };

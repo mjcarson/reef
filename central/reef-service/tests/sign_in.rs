@@ -68,4 +68,5 @@ suite!(
     with_no_client_the_route_says_not_found,
     only_an_admin_removes_a_project,
     only_its_registrant_or_an_admin_sets_a_push_secret,
+    only_its_registrant_or_an_admin_sets_a_token,
 );

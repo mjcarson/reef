@@ -17,6 +17,7 @@ pub mod cluster;
 pub mod comment_cases;
 pub mod decision_cases;
 pub mod faulty;
+pub mod forge;
 pub mod git;
 pub mod history_cases;
 pub mod http;
@@ -230,7 +231,9 @@ impl<B: Backend> Fx<B> {
     /// into the case's own directory
     pub fn serve(self) -> Sx<B> {
         Sx {
-            service: Service::new(self.store).cloning_into(Some(self.dir.join("clones"))),
+            service: Service::new(self.store)
+                .cloning_into(Some(self.dir.join("clones")))
+                .sealing_with(Some(token_key(&self.dir))),
             faults: self.faults,
             plan: self.plan,
             repo: self.repo,
@@ -239,6 +242,19 @@ impl<B: Backend> Fx<B> {
             cluster: self.cluster,
         }
     }
+}
+
+/// The key a case's service seals remote projects' tokens under, kept in the case's own
+/// directory, so a reopened service has the same one (C159)
+///
+/// # Arguments
+///
+/// * `dir` - The case's directory
+pub fn token_key(dir: &Path) -> Arc<reef_service::seal::TokenKey> {
+    // made once, then read back by every service over the case's store
+    let key = reef_service::seal::TokenKey::load_or_make(&dir.join("token.key"))
+        .expect("a case's token key can be made in its own directory");
+    Arc::new(key)
 }
 
 /// Adds a service's first user, an admin, from its own host, as only an admin registers what is
@@ -274,7 +290,9 @@ impl<B: Reopen> Sx<B> {
         let faults = Arc::new(Faults::default());
         let store = Store::new(Faulty::new(backend, faults.clone()));
         Ok(Sx {
-            service: Service::new(store).cloning_into(Some(self.dir.join("clones"))),
+            service: Service::new(store)
+                .cloning_into(Some(self.dir.join("clones")))
+                .sealing_with(Some(token_key(&self.dir))),
             faults,
             plan: self.plan,
             repo: self.repo,

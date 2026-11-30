@@ -9,12 +9,22 @@
 //! URL, which every caller of reef would see listed. Git never asks for one either: it has no
 //! terminal, and is told not to prompt.
 //!
+//! A private remote over https can be given a personal access token of its own instead (C159), a
+//! [`Credential`]. Git gets it as an `Authorization` header set through its environment, as
+//! `actions/checkout` passes one, so no argument `ps` shows holds it, and with the account's own
+//! credential helpers turned off, so none stands in for a wrong token. curl drops the header on a
+//! redirect to another host, and git's trace redacts it. Only the commands that reach the remote
+//! get it: [`default_branch`], [`heads`] and [`fetch`].
+//!
 //! This runs git through the CLI, as [`crate::repo`] does, so its transports and credentials are
 //! git's own. It touches no shoal.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use gix::bstr::{BStr, ByteSlice};
 use gix::url::Scheme;
 use std::ffi::OsStr;
+use std::net::IpAddr;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -31,6 +41,108 @@ const URL_MAX: usize = 2048;
 
 /// The transports git may use for the service, leaving out `ext::` and every remote helper
 const ALLOWED_PROTOCOLS: &str = "file:git:http:https:ssh";
+
+/// The username a token is sent as unless another is named: GitHub takes it with classic and
+/// fine-grained tokens, and GitLab doesn't check the username of a personal or project token
+pub const DEFAULT_TOKEN_USER: &str = "x-access-token";
+
+/// A personal access token git sends a remote, and the username it is sent as (C159)
+///
+/// Its `Debug` leaves the token out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credential {
+    /// The username it is sent as
+    pub user: String,
+    /// The token
+    pub token: String,
+}
+
+impl std::fmt::Debug for Credential {
+    /// Shows the username alone, never the token
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credential")
+            .field("user", &self.user)
+            .field("token", &"…")
+            .finish()
+    }
+}
+
+impl Credential {
+    /// The header git sends it in: HTTP basic auth of its username and token
+    fn header(&self) -> String {
+        // basic auth is the two joined by a colon, as base64
+        let pair = format!("{}:{}", self.user, self.token);
+        format!("Authorization: Basic {}", BASE64.encode(pair))
+    }
+
+    /// The config git reads from its environment to send it: the account's credential helpers
+    /// and extra headers cleared, then the header alone
+    fn config(&self) -> [(&'static str, String); 3] {
+        // an empty value resets each list, so nothing the account set is sent beside it
+        [
+            ("credential.helper", String::new()),
+            ("http.extraHeader", String::new()),
+            ("http.extraHeader", self.header()),
+        ]
+    }
+}
+
+/// Checks a URL a token may be sent to: https, or http to this host alone
+///
+/// A token sent over plain http to another host could be read on the way, and ssh, git and
+/// file remotes take none.
+///
+/// # Arguments
+///
+/// * `url` - The remote's URL, already checked
+///
+/// # Examples
+///
+/// ```
+/// use reef_service::remote::fits_token;
+///
+/// assert!(fits_token("https://github.com/reef/shop.git").is_ok());
+/// assert!(fits_token("http://127.0.0.1:8080/shop.git").is_ok());
+/// assert!(fits_token("http://example.com/shop.git").is_err());
+/// assert!(fits_token("git@github.com:reef/shop.git").is_err());
+/// ```
+pub fn fits_token(url: &str) -> Result<(), BadRemote> {
+    // read as git reads it
+    let parsed = checked(url)?;
+    match parsed.scheme {
+        // https carries it encrypted to any host
+        Scheme::Https => Ok(()),
+        // plain http only to this host, as a forge beside the service is reached
+        Scheme::Http if parsed.host().is_some_and(is_loopback) => Ok(()),
+        Scheme::Http => Err(BadRemote(format!(
+            "{} is plain http to another host, which a token would cross unencrypted: a token is              sent over https",
+            redacted(&parsed)
+        ))),
+        _ => Err(BadRemote(format!(
+            "{} is reached over {}, which takes no token: a token is sent over https",
+            redacted(&parsed),
+            parsed.scheme.as_str()
+        ))),
+    }
+}
+
+/// Whether a URL's host is this host's loopback: `localhost`, or a loopback address
+///
+/// # Arguments
+///
+/// * `host` - The host, as git reads it, an IPv6 address in brackets or not
+fn is_loopback(host: &str) -> bool {
+    // a name, or an address in either form
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || bare
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
 
 /// A URL or branch a project can't be registered by, and why
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,11 +303,13 @@ pub fn key(url: &str) -> Option<String> {
 /// # Arguments
 ///
 /// * `url` - The remote's URL, already checked
+/// * `credential` - The token to reach it with, or `None` for the service's own account's
 #[instrument(name = "remote::default_branch", skip_all, err(Debug))]
-pub async fn default_branch(url: &str) -> anyhow::Result<String> {
+pub async fn default_branch(url: &str, credential: Option<&Credential>) -> anyhow::Result<String> {
     // ask the remote what its HEAD points at
     let what = format!("asking {url} for its default branch");
-    let said = git(None, ["ls-remote", "--symref", "--", url, "HEAD"], &what).await?;
+    let args = ["ls-remote", "--symref", "--", url, "HEAD"];
+    let said = git(None, args, credential, &what).await?;
     // a remote with no symbolic HEAD, such as an empty one, names none
     match symref(&said) {
         Some(branch) => Ok(branch),
@@ -211,11 +325,12 @@ pub async fn default_branch(url: &str) -> anyhow::Result<String> {
 /// # Arguments
 ///
 /// * `url` - The remote's URL, already checked
+/// * `credential` - The token to reach it with, or `None` for the service's own account's
 #[instrument(name = "remote::heads", skip_all, err(Debug))]
-pub async fn heads(url: &str) -> anyhow::Result<Vec<String>> {
+pub async fn heads(url: &str, credential: Option<&Credential>) -> anyhow::Result<Vec<String>> {
     // ask the remote for its branches alone
     let what = format!("asking {url} for its branches");
-    let said = git(None, ["ls-remote", "--heads", "--", url], &what).await?;
+    let said = git(None, ["ls-remote", "--heads", "--", url], credential, &what).await?;
     Ok(heads_in(&said))
 }
 
@@ -261,6 +376,7 @@ pub async fn check_branch(branch: &str) -> anyhow::Result<()> {
     match git(
         None,
         ["check-ref-format", full.as_str()],
+        None,
         "checking a branch",
     )
     .await
@@ -288,7 +404,13 @@ pub async fn make(dir: &Path, branch: &str) -> anyhow::Result<()> {
         initial.as_ref(),
         dir.as_os_str(),
     ];
-    git(None, args, &format!("making a clone at {}", dir.display())).await?;
+    git(
+        None,
+        args,
+        None,
+        &format!("making a clone at {}", dir.display()),
+    )
+    .await?;
     Ok(())
 }
 
@@ -299,8 +421,14 @@ pub async fn make(dir: &Path, branch: &str) -> anyhow::Result<()> {
 /// * `clone` - The clone, made by [`make`]
 /// * `url` - The remote's URL, already checked
 /// * `branch` - The branch to fetch
+/// * `credential` - The token to reach it with, or `None` for the service's own account's
 #[instrument(name = "remote::fetch", skip_all, err(Debug))]
-pub async fn fetch(clone: &Path, url: &str, branch: &str) -> anyhow::Result<()> {
+pub async fn fetch(
+    clone: &Path,
+    url: &str,
+    branch: &str,
+    credential: Option<&Credential>,
+) -> anyhow::Result<()> {
     // the branch over its own ref, whatever it was before, with no hook run and no FETCH_HEAD
     let refspec = format!("+refs/heads/{branch}:refs/heads/{branch}");
     let args = [
@@ -319,6 +447,7 @@ pub async fn fetch(clone: &Path, url: &str, branch: &str) -> anyhow::Result<()> 
     git(
         Some(clone),
         args,
+        credential,
         &format!("fetching `{branch}` from {url}"),
     )
     .await?;
@@ -339,6 +468,7 @@ pub async fn tip(clone: &Path, branch: &str) -> anyhow::Result<String> {
     let said = git(
         Some(clone),
         args,
+        None,
         &format!("reading `{branch}` in its clone"),
     )
     .await?;
@@ -395,8 +525,49 @@ pub async fn remove_clone(clone: &Path, clones: &Path) -> anyhow::Result<bool> {
 ///
 /// * `dir` - The repo to run in, or `None` for a command that needs none
 /// * `args` - Its arguments
+/// * `credential` - The token to send the remote, through git's environment alone, if any
 /// * `what` - What it does, for the message if it fails
-async fn git<I, S>(dir: Option<&Path>, args: I, what: &str) -> Result<String, FetchFailed>
+async fn git<I, S>(
+    dir: Option<&Path>,
+    args: I,
+    credential: Option<&Credential>,
+    what: &str,
+) -> Result<String, FetchFailed>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    // git as it would run, its token in its environment
+    let mut git = command(dir, args, credential);
+    // run it, but not forever
+    let output = match tokio::time::timeout(GIT_TIMEOUT, git.output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(error)) => return Err(FetchFailed(format!("{what}: running git: {error}"))),
+        Err(_) => {
+            return Err(FetchFailed(format!(
+                "{what}: git ran longer than {} s, so it was stopped",
+                GIT_TIMEOUT.as_secs()
+            )));
+        }
+    };
+    // a failure says what git said of it
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(FetchFailed(format!("{what}: {}", said.trim())));
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|_| FetchFailed(format!("{what}: git printed text that isn't utf-8")))
+}
+
+/// The git command [`git`] runs: in the repo named, with no variable that would point it at
+/// another, no prompt, only the transports git runs itself, and a token in its environment
+///
+/// # Arguments
+///
+/// * `dir` - The repo to run in, or `None` for a command that needs none
+/// * `args` - Its arguments
+/// * `credential` - The token to send the remote, if any
+fn command<I, S>(dir: Option<&Path>, args: I, credential: Option<&Credential>) -> Command
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
@@ -418,29 +589,145 @@ where
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // run it, but not forever
-    let output = match tokio::time::timeout(GIT_TIMEOUT, git.output()).await {
-        Ok(Ok(output)) => output,
-        Ok(Err(error)) => return Err(FetchFailed(format!("{what}: running git: {error}"))),
-        Err(_) => {
-            return Err(FetchFailed(format!(
-                "{what}: git ran longer than {} s, so it was stopped",
-                GIT_TIMEOUT.as_secs()
-            )));
+    // a token as config from the environment, which no argument holds, so `ps` never shows it
+    if let Some(credential) = credential {
+        let config = credential.config();
+        git.env("GIT_CONFIG_COUNT", config.len().to_string());
+        for (index, (key, value)) in config.into_iter().enumerate() {
+            git.env(format!("GIT_CONFIG_KEY_{index}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
         }
-    };
-    // a failure says what git said of it
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
-        return Err(FetchFailed(format!("{what}: {}", said.trim())));
     }
-    String::from_utf8(output.stdout)
-        .map_err(|_| FetchFailed(format!("{what}: git printed text that isn't utf-8")))
+    git
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{checked, key, symref};
+    use super::{Credential, FetchFailed, checked, command, fits_token, key, symref};
+    use std::ffi::OsStr;
+
+    /// A token that a test can look for in anything said of it
+    const TOKEN: &str = "glpat-hunter2-secret";
+
+    /// The variables a command sets, by name, its removals left out
+    ///
+    /// # Arguments
+    ///
+    /// * `git` - The command
+    fn envs(git: &tokio::process::Command) -> Vec<(String, String)> {
+        git.as_std()
+            .get_envs()
+            .filter_map(|(key, value)| Some((key, value?)))
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.to_string_lossy().into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// Git gets a token through its environment alone, as a basic auth header with the
+    /// account's helpers cleared, and a command without one sets none of it
+    #[test]
+    fn a_token_goes_to_git_through_its_environment_alone() {
+        // a fetch with a token
+        let credential = Credential {
+            user: "x-access-token".to_string(),
+            token: TOKEN.to_string(),
+        };
+        let args = ["ls-remote", "--heads", "--", "https://example.com/shop.git"];
+        let git = command(None, args, Some(&credential));
+        // its arguments are as they were, with no token in any
+        let argv: Vec<&OsStr> = git.as_std().get_args().collect();
+        assert_eq!(argv, args.map(OsStr::new));
+        // its environment clears the helpers and extra headers, then sends the header
+        let set = envs(&git);
+        let get = |key: &str| {
+            set.iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(get("GIT_CONFIG_COUNT"), Some("3"));
+        assert_eq!(get("GIT_CONFIG_KEY_0"), Some("credential.helper"));
+        assert_eq!(get("GIT_CONFIG_VALUE_0"), Some(""));
+        assert_eq!(get("GIT_CONFIG_KEY_1"), Some("http.extraHeader"));
+        assert_eq!(get("GIT_CONFIG_VALUE_1"), Some(""));
+        assert_eq!(get("GIT_CONFIG_KEY_2"), Some("http.extraHeader"));
+        // basic auth of `x-access-token:<token>`, as base64
+        assert_eq!(
+            get("GIT_CONFIG_VALUE_2"),
+            Some("Authorization: Basic eC1hY2Nlc3MtdG9rZW46Z2xwYXQtaHVudGVyMi1zZWNyZXQ=")
+        );
+        // and still no prompt, and only the transports git runs itself
+        assert_eq!(get("GIT_TERMINAL_PROMPT"), Some("0"));
+        assert!(get("GIT_ALLOW_PROTOCOL").is_some());
+        // a command without one sets no config at all
+        let bare = envs(&command(None, args, None));
+        assert!(
+            bare.iter().all(|(name, _)| !name.starts_with("GIT_CONFIG")),
+            "{bare:?}"
+        );
+        // and a credential's Debug shows its user alone
+        let shown = format!("{credential:?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(shown.contains("x-access-token"), "{shown}");
+    }
+
+    /// A token is sent over https, or plain http to this host alone, and no other remote
+    /// takes one
+    #[test]
+    fn a_token_is_refused_for_ssh_file_and_plain_http_to_another_host() {
+        // https anywhere, and http to this host by any name for it
+        for url in [
+            "https://github.com/reef/shop.git",
+            "https://gitlab.example:8443/reef/shop",
+            "http://127.0.0.1:9418/shop.git",
+            "http://127.1.2.3/shop.git",
+            "http://localhost:8080/shop.git",
+            "http://[::1]:8080/shop.git",
+        ] {
+            assert!(fits_token(url).is_ok(), "{url} was refused");
+        }
+        // plain http elsewhere, ssh in either form, git and a path on the host
+        for url in [
+            "http://example.com/shop.git",
+            "http://10.0.0.5/shop.git",
+            "ssh://git@github.com/reef/shop.git",
+            "git@github.com:reef/shop.git",
+            "git://example.com/shop.git",
+            "file:///srv/shop.git",
+            "/srv/shop.git",
+        ] {
+            let error = fits_token(url).expect_err(url).to_string();
+            assert!(error.contains("https"), "{url}: {error}");
+        }
+        // and a URL git couldn't fetch at all is refused as it always was
+        assert!(fits_token("ext::sh -c touch% /tmp/pwned").is_err());
+    }
+
+    /// A remote that refuses a token says what git said, which never holds the token
+    #[tokio::test]
+    async fn no_failed_fetch_says_its_token() {
+        // a loopback port nothing answers on, asked with a token
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        drop(listener);
+        let url = format!("http://127.0.0.1:{port}/shop.git");
+        let credential = Credential {
+            user: "x-access-token".to_string(),
+            token: TOKEN.to_string(),
+        };
+        let failed = super::heads(&url, Some(&credential))
+            .await
+            .expect_err("nothing answers there");
+        // it failed as a fetch, saying where, and nothing of the token or its header
+        let said = format!("{failed:#} {failed:?}");
+        assert!(failed.downcast_ref::<FetchFailed>().is_some(), "{said}");
+        assert!(said.contains(&url), "{said}");
+        assert!(!said.contains("hunter2"), "{said}");
+        assert!(!said.contains("Basic"), "{said}");
+    }
 
     /// Every spelling of one repo's URL shares a key, and different repos don't
     #[test]

@@ -54,7 +54,9 @@
 //!   a plan, which only they read and set, such as the mode the nodes they take are worked in.
 //! - **A project registers by its git URL too** ([`remotes`]): the service clones one branch of
 //!   it, and fetches it when asked, on the interval reef's config sets, and on each delivery to
-//!   its push webhook that its push secret signed ([`pushes`]).
+//!   its push webhook that its push secret signed ([`pushes`]). A private one fetches with a
+//!   personal access token of its own, kept sealed under a key file the store never holds
+//!   ([`tokens`]).
 //! - **It hands its users `reef`** ([`served`](crate::served)): the stamped client its release
 //!   holds, found once as it opens, which the JSON API serves to anyone and names on every
 //!   answer.
@@ -88,6 +90,7 @@ use crate::backend::Backend;
 use crate::client::{Mode, ShoalBackend};
 use crate::conf::Conf;
 use crate::memory::MemoryBackend;
+use crate::seal::TokenKey;
 use crate::served::{NoClient, Served};
 use crate::store::{
     AddedProject, BranchProposal, Checked, Listing, NodePut, NotListed, NotRegistered, PageEdit,
@@ -112,6 +115,7 @@ mod sessions;
 mod summary;
 mod test_runs;
 mod throttle;
+mod tokens;
 mod users;
 mod work;
 
@@ -159,6 +163,9 @@ pub struct Service<B = ShoalBackend> {
     fetch_every: Option<Duration>,
     /// Each remote project's fetch lock, held while its clone is fetched and its row written
     fetches: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The key remote projects' personal access tokens are sealed under, or `None` if this
+    /// service keeps no tokens (C159)
+    sealing: Option<Arc<TokenKey>>,
     /// The `reef` this service hands its users, or why it hands them none
     client: Result<Served, NoClient>,
 }
@@ -183,9 +190,18 @@ impl Service<ShoalBackend> {
             Err(_) if conf.remotes.clones.is_none() => None,
             Err(error) => return Err(error),
         };
+        // the key tokens are sealed under, made the first time, on the same terms
+        let sealing = match conf.token_key_path() {
+            Ok(path) => Some(Arc::new(TokenKey::load_or_make(&path).map_err(
+                |error| anyhow::anyhow!("{}: {error:#}", conf.key("remotes.token_key")),
+            )?)),
+            Err(_) if conf.remotes.token_key.is_none() => None,
+            Err(error) => return Err(error),
+        };
         Ok(Service::new(store)
             .serving_client(Served::find(conf).await)
             .cloning_into(clones)
+            .sealing_with(sealing)
             .cloning_from(conf.remotes.hosts.clone())
             .fetching_every(conf.fetch_every()?))
     }
@@ -265,6 +281,7 @@ impl<B: Backend> Service<B> {
             hosts: Vec::new(),
             fetch_every: None,
             fetches: Mutex::new(HashMap::new()),
+            sealing: None,
             client: Err(NoClient(
                 "this service was given no client to serve".to_string(),
             )),

@@ -52,8 +52,11 @@ libc = "0.2"
 argon2 = "0.6"
 sha2 = "0.11"
 getrandom = "0.4"
-# a push webhook's signature, an HMAC-SHA256 checked in constant time, from the ring rustls uses
+# a push webhook's signature, an HMAC-SHA256 checked in constant time, from the ring rustls uses,
+# and remote projects' tokens sealed with ChaCha20-Poly1305 from it too
 ring = "0.17"
+# a remote project's token as git's basic auth header
+base64 = "0.22"
 
 # No debuginfo: a debug build of shoal's engine with it runs to several gigabytes.
 [profile.dev]

@@ -15,6 +15,8 @@
 //! | `POST …/projects/{project}/push` | `pushed` | [`Fetched`]: 200 for a delivery its push secret signed, from a forge that sends no token, 401 for any other, whatever the project, or 502 if its remote can't be fetched |
 //! | `PUT …/projects/{project}/push-secret` | `make_push_secret` | [`PushSecret`]: 200, 422 if it is a local project, 404 if no project has the name, 401 or 403 unless the user who registered it or an admin asks |
 //! | `DELETE …/projects/{project}/push-secret` | `remove_push_secret` | [`PushSecret`]: as `PUT` answers |
+//! | `PUT …/projects/{project}/token` | `set_token` | [`TokenSet`]: 200 once a [`NewToken`] reaches the repo and is kept, 422 if it is a local project, 404 if no project has the name, 401 or 403 unless the user who registered it or an admin asks, 400 for a remote a token isn't sent to, or 502 if the remote refuses it |
+//! | `DELETE …/projects/{project}/token` | `remove_token` | [`TokenSet`]: as `PUT` answers |
 //! | `GET …/projects/{project}/plans` | `plans` | every [`PlanInfo`] |
 //! | `POST …/projects/{project}/plans` | `add_plan` | [`AddedPlan`]: 201, or 200 if listed |
 //! | `GET …/projects/{project}/plan-summaries` | `plan_summaries` | every [`PlanSummary`], in its listing's order |
@@ -141,8 +143,9 @@ use axum::{Json, Router};
 use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
     ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
-    MoveNodes, Moved, OpenRun, PasswordChange, PasswordChanged, PlanDocs, PlanSummary, Preferences,
-    ProjectRemoved, PushSecret, RunReport, SetPreference, TestRun, TokenInfo, UserRemoved,
+    MoveNodes, Moved, NewToken, OpenRun, PasswordChange, PasswordChanged, PlanDocs, PlanSummary,
+    Preferences, ProjectRemoved, PushSecret, RunReport, SetPreference, TestRun, TokenInfo,
+    TokenSet, UserRemoved,
 };
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Change, Checked,
@@ -245,6 +248,10 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(
             paths::PUSH_SECRET,
             axum::routing::put(make_push_secret::<S>).delete(remove_push_secret::<S>),
+        )
+        .route(
+            paths::PROJECT_TOKEN,
+            axum::routing::put(set_token::<S>).delete(remove_token::<S>),
         )
         .route(paths::PLANS, get(plans::<S>).post(add_plan::<S>))
         .route(paths::PLAN_SUMMARIES, get(plan_summaries::<S>))
@@ -1167,10 +1174,16 @@ async fn add_project<S: Serves>(
             directory(repo, "repo").await?;
             service.add_project(&new.name, repo, asker).await?
         }
-        // a remote is cloned before it is kept
+        // a remote is cloned before it is kept, with its token if it is private
         (None, Some(remote)) => {
             service
-                .add_remote_project(&new.name, &remote.url, remote.branch.as_deref(), asker)
+                .add_remote_project(
+                    &new.name,
+                    &remote.url,
+                    remote.branch.as_deref(),
+                    remote.token.as_ref(),
+                    asker,
+                )
                 .await?
         }
         _ => {
@@ -1356,6 +1369,65 @@ async fn remove_push_secret<S: Serves>(
         .remove_push_secret(&segments.project, caller.asker())
         .await?;
     Ok((secret_status(&removed), Json(removed)))
+}
+
+/// Sets a remote project's personal access token once it reaches the repo, replacing any set
+/// before: 200, 422 for a local project, 401 or 403 unless the user who registered it, or an
+/// admin, asks, 400 for a remote a token isn't sent to, and 502 if the remote refuses it
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The project's name
+/// * `token` - The token, and the username to send it as
+#[instrument(name = "api::set_token", skip_all, err(Debug))]
+async fn set_token<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(token): Body<NewToken>,
+) -> Result<(StatusCode, Json<TokenSet>), Failure> {
+    // kept, if the caller may set it and it reaches the repo
+    let set = serves
+        .service()
+        .set_token(&segments.project, &token, caller.asker())
+        .await?;
+    Ok((token_status(&set), Json(set)))
+}
+
+/// Removes a remote project's personal access token, so it is fetched as the service's own
+/// account again: answered as [`set_token`] is
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The project's name
+#[instrument(name = "api::remove_token", skip_all, err(Debug))]
+async fn remove_token<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+) -> Result<(StatusCode, Json<TokenSet>), Failure> {
+    // no token, if the caller may take it away
+    let removed = serves
+        .service()
+        .remove_token(&segments.project, caller.asker())
+        .await?;
+    Ok((token_status(&removed), Json(removed)))
+}
+
+/// The status a token's route answers with: 422 for a local project, 200 otherwise
+///
+/// # Arguments
+///
+/// * `answer` - What came of setting or removing it
+fn token_status(answer: &TokenSet) -> StatusCode {
+    match answer {
+        TokenSet::Set { .. } | TokenSet::Removed { .. } => StatusCode::OK,
+        TokenSet::Local => StatusCode::UNPROCESSABLE_ENTITY,
+    }
 }
 
 /// The status a push secret's route answers with: 422 for a local project, 200 otherwise

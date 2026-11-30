@@ -261,7 +261,7 @@ async fn several_branches_fetch_into_one_clone() -> anyhow::Result<()> {
     let url = format!("file://{}", work.display());
     reef_service::remote::make(&clone, &main).await?;
     for branch in [main.as_str(), "b2"] {
-        reef_service::remote::fetch(&clone, &url, branch).await?;
+        reef_service::remote::fetch(&clone, &url, branch, None).await?;
     }
     assert_eq!(reef_service::remote::tip(&clone, &main).await?, main_tip);
     assert_eq!(reef_service::remote::tip(&clone, "b2").await?, b2_tip);
@@ -274,7 +274,7 @@ async fn several_branches_fetch_into_one_clone() -> anyhow::Result<()> {
     assert_eq!(at_b2.read("docs/main.md"), None);
     // a branch the remote hasn't fails, and leaves the others where they were
     assert!(
-        reef_service::remote::fetch(&clone, &url, "nope")
+        reef_service::remote::fetch(&clone, &url, "nope", None)
             .await
             .is_err()
     );

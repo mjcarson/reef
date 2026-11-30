@@ -1473,7 +1473,9 @@ pub async fn remotes_are_fetched_on_their_interval<B: Backend>(sx: Sx<B>) -> any
     let before = "# Design\n\nThe old words.\n";
     let (bare, checkout) = git::published(&sx.dir.join("up"), &[("docs/design.md", before)])?;
     let url = format!("file://{}", bare.display());
-    let added = service.add_remote_project("up", &url, None, asker).await?;
+    let added = service
+        .add_remote_project("up", &url, None, None, asker)
+        .await?;
     assert!(matches!(added, AddedProject::Added(_)), "{added:?}");
     let plan = PlanName::new("up", "main")?;
     assert!(service.add_plan(&plan, &reef_api::NOBODY).await?);
@@ -1526,7 +1528,7 @@ pub async fn remotes_come_from_the_hosts_listed<B: Backend>(sx: Sx<B>) -> anyhow
         "git://git.example.elsewhere.example/up.git",
     ] {
         let refused = service
-            .add_remote_project("up", url, None, Asker::default())
+            .add_remote_project("up", url, None, None, Asker::default())
             .await
             .expect_err(url);
         let bad = refused
@@ -1543,7 +1545,9 @@ pub async fn remotes_come_from_the_hosts_listed<B: Backend>(sx: Sx<B>) -> anyhow
     };
     let (bare, _) = git::published(&sx.dir.join("up"), &[("README.md", "# Up\n")])?;
     let url = format!("file://{}", bare.display());
-    let added = service.add_remote_project("up", &url, None, asker).await?;
+    let added = service
+        .add_remote_project("up", &url, None, None, asker)
+        .await?;
     assert!(matches!(added, AddedProject::Added(_)), "{added:?}");
     Ok(())
 }
@@ -1690,4 +1694,119 @@ fn ended(binary: usize, test: &str, outcome: TestOutcome) -> EndedTest {
         test: test.to_string(),
         outcome,
     }
+}
+
+/// A token sealed under a key the service no longer has fails the fetch, saying to set it again,
+/// as does one whose row was changed; set again, it fetches; and a service with no key takes
+/// no token at all (C159)
+///
+/// # Arguments
+///
+/// * `sx` - The service, its project and plan
+pub async fn a_token_sealed_under_another_key_says_to_set_it_again<B: Reopen>(
+    sx: Sx<B>,
+) -> anyhow::Result<()> {
+    use reef_api::NewToken;
+    use reef_service::remote::{BadRemote, FetchFailed};
+    // a private repo on a forge
+    let (bare, _) = git::published(&sx.dir.join("up"), &[("README.md", "# Up\n")])?;
+    let forge = super::forge::Forge::serve(&bare, "glpat-up").await?;
+    let token = NewToken::new("glpat-up", None);
+    // a service with no key refuses a token before anything is fetched
+    let unsealed = Sx {
+        service: sx.service.sealing_with(None),
+        ..sx
+    };
+    let admin = an_admin(&unsealed.service).await?;
+    let asker = Asker {
+        user: Some(&admin),
+        ..Asker::default()
+    };
+    let refused = unsealed
+        .service
+        .add_remote_project("up", &forge.url, None, Some(&token), asker)
+        .await
+        .expect_err("a service with no key took a token");
+    let bad = refused
+        .downcast_ref::<BadRemote>()
+        .unwrap_or_else(|| panic!("{refused:#}"));
+    assert!(bad.0.contains("`remotes.token_key`"), "{bad}");
+    assert!(forge.users().is_empty(), "the forge was asked anyway");
+    // one with the case's key registers it, and fetches it
+    let sx = Sx {
+        service: unsealed
+            .service
+            .sealing_with(Some(super::token_key(&unsealed.dir))),
+        ..unsealed
+    };
+    let added = sx
+        .service
+        .add_remote_project("up", &forge.url, None, Some(&token), asker)
+        .await?;
+    assert!(matches!(added, AddedProject::Added(_)), "{added:?}");
+    sx.service.fetch("up").await?;
+    let old = super::token_key(&sx.dir).id().to_string();
+    // restarted with the key lost, a new one is made, and the fetch says to set the token again
+    std::fs::remove_file(sx.dir.join("token.key"))?;
+    let sx = sx.reopen().await?;
+    let new = super::token_key(&sx.dir).id().to_string();
+    assert_ne!(new, old);
+    let failed = sx
+        .service
+        .fetch("up")
+        .await
+        .expect_err("a token sealed under a lost key was opened");
+    let said = failed
+        .downcast_ref::<FetchFailed>()
+        .unwrap_or_else(|| panic!("{failed:#}"))
+        .to_string();
+    assert!(
+        said.contains(&format!(
+            "sealed under key {old}, which this service doesn't have"
+        )),
+        "{said}"
+    );
+    assert!(said.contains("`reef project token`"), "{said}");
+    // the admin's user, as the restarted service reads it, sets it again, and it fetches
+    let admin = sx
+        .service
+        .store()
+        .users()
+        .await?
+        .into_iter()
+        .map(|stored| stored.user)
+        .find(|user| user.name == admin.name)
+        .expect("the admin outlives the restart");
+    let asker = Asker {
+        user: Some(&admin),
+        ..Asker::default()
+    };
+    sx.service.set_token("up", &token, asker).await?;
+    sx.service.fetch("up").await?;
+    // a row whose sealed bytes were changed under the same key doesn't open, and says so
+    let read = sx
+        .service
+        .store()
+        .remotes()
+        .await?
+        .remove("up")
+        .expect("its remote is kept");
+    let mut sealed = read.kept.token.clone().expect("its token is kept");
+    assert_eq!(sealed.key, new);
+    let (kept, last) = sealed.sealed.split_at(sealed.sealed.len() - 2);
+    let flipped = if last == "00" { "01" } else { "00" };
+    sealed.sealed = format!("{kept}{flipped}");
+    sx.service.store().set_token(&read, Some(sealed)).await?;
+    let failed = sx
+        .service
+        .fetch("up")
+        .await
+        .expect_err("a changed token was opened");
+    let said = format!("{failed:#}");
+    assert!(
+        said.contains(&format!("doesn't open under key {new}")),
+        "{said}"
+    );
+    assert!(said.contains("`reef project token`"), "{said}");
+    Ok(())
 }

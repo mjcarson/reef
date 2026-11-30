@@ -2,8 +2,8 @@
 //!
 //! The service's own `Conf` (`central/reef-service/src/conf.rs`) refuses keys it doesn't know,
 //! and lives in the central workspace, which reefadm never builds against. This reads the same
-//! file leniently, keeping only what reefadm needs: where the data, the clones and the
-//! certificates are, where the server listens, and whether shoal runs in process. It writes a
+//! file leniently, keeping only what reefadm needs: where the data, the clones, the token key and
+//! the certificates are, where the server listens, and whether shoal runs in process. It writes a
 //! team server's config from deploy's flags, which a later deploy keeps as it is.
 
 use crate::layout::Layout;
@@ -151,6 +151,9 @@ pub struct RemoteKeys {
     /// How often every remote project is fetched
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetch_every: Option<String>,
+    /// The file holding the key remote projects' tokens are sealed under (C159)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_key: Option<PathBuf>,
 }
 
 /// What a team server's config is made from: deploy's flags, with their defaults filled in
@@ -216,6 +219,7 @@ impl Served {
             remotes: RemoteKeys {
                 clones: Some(layout.clones()),
                 fetch_every: Some("5m".to_string()),
+                token_key: Some(layout.data_home.join("token.key")),
             },
         }
     }
@@ -245,6 +249,18 @@ impl Served {
             .clones
             .clone()
             .unwrap_or_else(|| layout.clones())
+    }
+
+    /// The file holding the key remote projects' tokens are sealed under (C159)
+    ///
+    /// # Arguments
+    ///
+    /// * `layout` - The deployment's paths, whose defaults apply
+    pub fn token_key(&self, layout: &Layout) -> PathBuf {
+        self.remotes
+            .token_key
+            .clone()
+            .unwrap_or_else(|| layout.token_key())
     }
 
     /// The certificates' directory
@@ -517,6 +533,11 @@ mod tests {
         assert_eq!(served.tls_port(), Some(12443));
         assert_eq!(served.loopback(), "127.0.0.1:12180");
         assert_eq!(served.data(&team()), Path::new("/var/lib/reef/shoal"));
+        // and the token key beside the store, never in it (C159)
+        assert_eq!(
+            served.token_key(&team()),
+            Path::new("/var/lib/reef/token.key")
+        );
         assert_eq!(
             served.api.ca.as_deref(),
             Some(Path::new("/etc/reef/reef-ca.pem"))
@@ -586,6 +607,11 @@ mod tests {
         let served = Served::read(text, Path::new("c.toml")).unwrap();
         assert_eq!(served.tls_port(), Some(443));
         assert_eq!(served.clones(&team()), Path::new("/var/lib/reef/clones"));
+        // a config written before C159 leaves the token key where the account's service makes it
+        assert_eq!(
+            served.token_key(&team()),
+            Path::new("/var/lib/reef/.local/share/reef/token.key")
+        );
         assert_eq!(served.cores(), 2);
         // and a file that isn't TOML says which it is
         let error = Served::read("[api", Path::new("/etc/reef/config.toml")).unwrap_err();

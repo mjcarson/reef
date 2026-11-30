@@ -20,6 +20,14 @@ What central reef can't do yet, and the plan's node for each where there is one.
   defaults, and reef doesn't retry it for its caller.
 - **A push secret is kept as it is.** A forge's signature is checked with the secret itself, so
   the store keeps it unhashed beside the remote's other fields, and a backup holds it.
+- **A token key can't be rotated.** Every project's personal access token is sealed under
+  `[remotes] token_key`, and a new key opens none of them, so replacing it means setting each
+  token again with `reef project token`.
+- **A token is readable while git runs.** The service hands it to git in its environment, which
+  no other account can read, but the service's own account, and root, can read it from
+  `/proc` while a fetch runs.
+- **A token goes over https alone,** or plain http to the service's own host. A private repo
+  reached over ssh still needs the `reef` account's own key.
 - **A push past 2 MiB is refused.** A delivery whose body is larger is answered 413 and fetches
   nothing, so its push is seen at the next fetch on the interval.
 - **A removal finds what names its rows.** Removing a project deletes everything found from its

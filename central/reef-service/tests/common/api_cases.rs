@@ -3867,3 +3867,346 @@ pub async fn a_subtree_moves_whole_and_groups_with_their_members<B: Backend + 's
     );
     Ok(())
 }
+
+/// The token a private remote's forge takes in the token cases (C159)
+const FORGE_TOKEN: &str = "glpat-hunter2-forge";
+
+/// A remote project registered with a token through the JSON API, returning the project
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+/// * `name` - The project's name
+/// * `url` - The forge's URL for its repo
+/// * `token` - The token
+async fn registered_with<B: Backend + 'static>(
+    ax: &Ax<B>,
+    name: &str,
+    url: &str,
+    token: &str,
+) -> anyhow::Result<Project> {
+    // its URL and its token, its branch the remote's default
+    let new = NewProject::remote(name, url, None).token(reef_api::NewToken::new(token, None));
+    let (status, added): (_, AddedProject) = ax.client.post(paths::PROJECTS, &new).await?;
+    match added {
+        AddedProject::Added(project) if status == StatusCode::CREATED => Ok(project),
+        other => anyhow::bail!("registering `{name}` with a token: {status} {other:?}"),
+    }
+}
+
+/// A private remote is refused without its token, registered and fetched with it, rotated, and
+/// refused again once its token is removed (C159)
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+pub async fn a_private_remote_is_registered_and_fetched_with_its_token<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{NewToken, TokenSet};
+    // a repo published to a bare remote, served by a forge that takes one token
+    let before = "# Design\n\n## Old\n\nThe old words.\n";
+    let (bare, checkout) = git::published(&ax.dir.join("up"), &[("docs/design.md", before)])?;
+    let forge = super::forge::Forge::serve(&bare, FORGE_TOKEN).await?;
+    // without it, the remote refuses the service's git, and nothing is registered
+    let bare_new = NewProject::remote("up", forge.url.clone(), None);
+    let (status, error): (_, ApiError) = ax.client.post(paths::PROJECTS, &bare_new).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::BAD_GATEWAY, ErrorCode::FetchFailed),
+        "{}",
+        error.message
+    );
+    // with it, it is cloned, its token shown by who set it and never what it is
+    let project = registered_with(&ax, "up", &forge.url, FORGE_TOKEN).await?;
+    let remote = project.remote.expect("a remote project names its remote");
+    let shown = remote.token.expect("its token is shown as set");
+    assert_eq!(shown.user, "x-access-token");
+    assert_eq!(shown.set_by.user.as_deref(), Some(TESTER));
+    let pushed = git::run(&checkout, &["rev-parse", "HEAD"])?;
+    assert_eq!(remote.commit, pushed);
+    // its branches are listed with it too
+    let (status, branches): (_, Vec<String>) = ax.client.get(&paths::branches("up")).await?;
+    assert_eq!(
+        (status, branches),
+        (StatusCode::OK, vec!["main".to_string()])
+    );
+    // a pushed doc appears after a fetch, which sends it
+    let plan = PlanName::new("up", "main")?;
+    let request = NewPlan {
+        name: "main".to_string(),
+    };
+    let (_, _): (_, AddedPlan) = ax.client.post(&paths::plans("up"), &request).await?;
+    git::write(
+        &checkout,
+        "docs/design.md",
+        "# Design\n\n## Old\n\nThe new words.\n",
+    )?;
+    git::run(&checkout, &["commit", "-qam", "revised"])?;
+    let tip = git::push(&checkout)?;
+    let (status, fetched): (_, Fetched) = ax.client.post(&paths::fetch("up"), &()).await?;
+    let moved = Fetched::Moved {
+        from: pushed,
+        to: tip.clone(),
+        branches: Vec::new(),
+    };
+    assert_eq!((status, fetched), (StatusCode::OK, moved));
+    let page = format!("{}docs/design.html", paths::docs(&plan));
+    let html = ax.client.open(&page).await?.text().await?;
+    assert!(html.contains("The new words"), "{html}");
+    // the forge rotates its token, so the old one fetches nothing
+    forge.rotate("glpat-rotated");
+    let (status, error): (_, ApiError) = ax.client.post(&paths::fetch("up"), &()).await?;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{}", error.message);
+    // the new one, sent as a deploy token's user, replaces it and fetches again
+    let token = paths::project_token("up");
+    let rotated = NewToken::new("glpat-rotated", Some("deploy-bot".to_string()));
+    let (status, set): (_, TokenSet) = ax.client.put(&token, &rotated).await?;
+    assert_eq!(
+        (status, set),
+        (StatusCode::OK, TokenSet::Set { replaced: true })
+    );
+    let (status, fetched): (_, Fetched) = ax.client.post(&paths::fetch("up"), &()).await?;
+    assert_eq!(status, StatusCode::OK, "{fetched:?}");
+    assert_eq!(forge.users().last().map(String::as_str), Some("deploy-bot"));
+    assert!(forge.users().iter().any(|user| user == "x-access-token"));
+    // removed, the fetch is the service's own account's again, which the forge refuses
+    let (status, removed): (_, TokenSet) = ax
+        .client
+        .send::<(), _>(reqwest::Method::DELETE, &token, None)
+        .await?;
+    assert_eq!(
+        (status, removed),
+        (StatusCode::OK, TokenSet::Removed { was_set: true })
+    );
+    let (status, error): (_, ApiError) = ax.client.post(&paths::fetch("up"), &()).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::BAD_GATEWAY, ErrorCode::FetchFailed),
+        "{}",
+        error.message
+    );
+    // and removing it again finds none
+    let (status, removed): (_, TokenSet) = ax
+        .client
+        .send::<(), _>(reqwest::Method::DELETE, &token, None)
+        .await?;
+    assert_eq!(
+        (status, removed),
+        (StatusCode::OK, TokenSet::Removed { was_set: false })
+    );
+    Ok(())
+}
+
+/// A token's text, or anything it is encoded as, appears in no listing, find-project answer,
+/// change event, error body or the remote's row as the store keeps it (C159)
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+pub async fn a_token_is_never_shown<B: Backend + 'static>(ax: Ax<B>) -> anyhow::Result<()> {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    // the token, and the forms git and a careless log might write it in
+    let forms = [
+        FORGE_TOKEN.to_string(),
+        BASE64.encode(format!("x-access-token:{FORGE_TOKEN}")),
+        FORGE_TOKEN
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+    ];
+    let unseen = |text: &str, said: &str| {
+        for form in &forms {
+            assert!(
+                !text.contains(form.as_str()),
+                "{said} shows the token: {text}"
+            );
+        }
+    };
+    // a forge's repo, registered with its token while every change is followed
+    let (bare, _) = git::published(&ax.dir.join("up"), &[("README.md", "# Up\n")])?;
+    let forge = super::forge::Forge::serve(&bare, FORGE_TOKEN).await?;
+    let mut events = Events::new(ax.client.open(&paths::changes(None, None)).await?);
+    // the registration's own answer
+    let new = NewProject::remote("up", forge.url.clone(), None)
+        .token(reef_api::NewToken::new(FORGE_TOKEN, None));
+    let response = ax
+        .client
+        .raw(
+            ax.client
+                .request(reqwest::Method::POST, paths::PROJECTS)
+                .json(&new),
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    unseen(&response.text().await?, "the registration's answer");
+    // the change it made
+    let event = events.next().await?.expect("the registration was told");
+    assert_eq!(event.event, "project-added");
+    unseen(&event.data, "the change stream");
+    // every listing of it, and the project found by its URL
+    let listed = ax.client.open(paths::PROJECTS).await?.text().await?;
+    assert!(listed.contains("x-access-token"), "{listed}");
+    unseen(&listed, "the project listing");
+    let found = paths::find_project("/nowhere", std::slice::from_ref(&forge.url));
+    let found = ax.client.open(&found).await?.text().await?;
+    assert!(found.contains("\"up\""), "{found}");
+    unseen(&found, "find-project");
+    // the shown token holds who and when alone
+    let value: serde_json::Value = serde_json::from_str(&listed)?;
+    let shown = value
+        .as_array()
+        .and_then(|projects| projects.iter().find(|project| project["name"] == "up"))
+        .map(|project| project["remote"]["token"].clone())
+        .expect("the project is listed with its token");
+    let mut keys: Vec<&str> = shown
+        .as_object()
+        .expect("a token is shown as an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["set_at", "set_by", "user"]);
+    // an error once the forge takes it no more, a fetch's and a set's
+    forge.rotate("glpat-other");
+    for response in [
+        ax.client
+            .raw(
+                ax.client
+                    .request(reqwest::Method::POST, &paths::fetch("up")),
+            )
+            .await?,
+        ax.client
+            .raw(
+                ax.client
+                    .request(reqwest::Method::PUT, &paths::project_token("up"))
+                    .json(&reef_api::NewToken::new(FORGE_TOKEN, None)),
+            )
+            .await?,
+    ] {
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        unseen(&response.text().await?, "a failed fetch");
+    }
+    // and the remote's row, as the store keeps it, holds it only sealed
+    let remotes = ax.service.store().remotes().await?;
+    let kept = &remotes.get("up").expect("its remote is kept").kept;
+    let record = serde_json::to_string(kept)?;
+    assert!(record.contains("\"sealed\""), "{record}");
+    unseen(&record, "the remote's row");
+    unseen(&format!("{kept:?}"), "the remote's Debug");
+    Ok(())
+}
+
+/// A token that doesn't reach its repo is refused with git's message and kept nowhere, one for
+/// a remote it can't be sent to is refused before git runs, and a local project takes none
+/// (C159)
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+pub async fn a_token_that_doesnt_reach_its_repo_is_refused<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{NewToken, TokenSet};
+    let clones = ax.dir.join("clones");
+    let count = |dir: &std::path::Path| std::fs::read_dir(dir).map(|dir| dir.count()).unwrap_or(0);
+    // a forge's repo, which takes one token
+    let (bare, _) = git::published(&ax.dir.join("up"), &[("README.md", "# Up\n")])?;
+    let forge = super::forge::Forge::serve(&bare, FORGE_TOKEN).await?;
+    // a wrong token registers nothing, says what git said, and leaves no clone
+    let wrong = NewProject::remote("up", forge.url.clone(), None)
+        .token(NewToken::new("glpat-wrong-guess", None));
+    let (status, error): (_, ApiError) = ax.client.post(paths::PROJECTS, &wrong).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::BAD_GATEWAY, ErrorCode::FetchFailed),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains(&forge.url), "{}", error.message);
+    assert!(!error.message.contains("wrong-guess"), "{}", error.message);
+    assert_eq!(count(&clones), 0, "a refused registration left a clone");
+    // a token for a remote that takes none, or over plain http to another host, is refused
+    // before anything reaches the network
+    for url in [
+        "ssh://git@forge.invalid/up.git",
+        "git@forge.invalid:up.git",
+        "git://forge.invalid/up.git",
+        "http://forge.invalid/up.git",
+        &format!("file://{}", bare.display()),
+    ] {
+        let new = NewProject::remote("other", url, None).token(NewToken::new(FORGE_TOKEN, None));
+        let (status, error): (_, ApiError) = ax.client.post(paths::PROJECTS, &new).await?;
+        assert_eq!(
+            (status, error.code),
+            (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            "{url}: {}",
+            error.message
+        );
+        assert!(error.message.contains("https"), "{url}: {}", error.message);
+    }
+    // nor is an empty token, or a username basic auth can't carry
+    for token in [
+        NewToken::new("  ", None),
+        NewToken::new("t", Some("a:b".to_string())),
+    ] {
+        let new = NewProject::remote("other", forge.url.clone(), None).token(token);
+        let (status, _): (_, ApiError) = ax.client.post(paths::PROJECTS, &new).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    // registered with the right one, a wrong one put over it is refused and the right one kept
+    registered_with(&ax, "up", &forge.url, FORGE_TOKEN).await?;
+    let token = paths::project_token("up");
+    let (status, error): (_, ApiError) = ax
+        .client
+        .put(&token, &NewToken::new("glpat-wrong-guess", None))
+        .await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::BAD_GATEWAY, ErrorCode::FetchFailed),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("doesn't reach"), "{}", error.message);
+    assert!(!error.message.contains("wrong-guess"), "{}", error.message);
+    let (status, fetched): (_, Fetched) = ax.client.post(&paths::fetch("up"), &()).await?;
+    assert_eq!(status, StatusCode::OK, "{fetched:?}");
+    // a file remote registered without one takes none later either
+    let (other, _) = git::published(&ax.dir.join("file"), &[("README.md", "# File\n")])?;
+    let new = NewProject::remote("file", format!("file://{}", other.display()), None);
+    let (status, _): (_, AddedProject) = ax.client.post(paths::PROJECTS, &new).await?;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, error): (_, ApiError) = ax
+        .client
+        .put(
+            &paths::project_token("file"),
+            &NewToken::new(FORGE_TOKEN, None),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{}", error.message);
+    // a local project is never fetched, and a project that isn't there isn't found
+    let (status, local): (_, TokenSet) = ax
+        .client
+        .put(
+            &paths::project_token("reef"),
+            &NewToken::new(FORGE_TOKEN, None),
+        )
+        .await?;
+    assert_eq!(
+        (status, local),
+        (StatusCode::UNPROCESSABLE_ENTITY, TokenSet::Local)
+    );
+    let (status, error): (_, ApiError) = ax
+        .client
+        .put(
+            &paths::project_token("nope"),
+            &NewToken::new(FORGE_TOKEN, None),
+        )
+        .await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::NOT_FOUND, ErrorCode::NotRegistered)
+    );
+    Ok(())
+}

@@ -17,10 +17,14 @@
 //! - **A push secret is kept in the same record** (C78), as it is, since a delivery's HMAC is
 //!   checked with the secret itself. A fetch writes the record read back, so it keeps it, and
 //!   [`KeptRemote::remote`] never shows it.
+//! - **A personal access token is kept sealed in the same record** (C159), as a
+//!   [`SealedToken`]: the service seals it under a key the store never holds
+//!   ([`crate::seal`]), and [`KeptRemote::remote`] shows who set it and when, never the sealed
+//!   bytes. A fetch keeps it as it keeps the push secret.
 //! - **Every row is checked against its full key on read**, so a hash collision is caught rather
 //!   than read as another project's remote.
 
-use reef_api::{AddedProject, Author, Project, Remote, Tip};
+use reef_api::{AddedProject, Author, Project, Remote, Tip, TokenShown};
 use reef_model::PlanName;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -52,10 +56,58 @@ pub struct KeptRemote {
     /// which no listing shows
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_secret: Option<String>,
+    /// The personal access token the service fetches it with, sealed, if one was set (C159)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<SealedToken>,
+}
+
+/// A remote's personal access token as its row keeps it: sealed under the service's key, which
+/// the store never holds (C159)
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedToken {
+    /// The username git sends it as
+    pub user: String,
+    /// The token, sealed for its project and URL, as hex of the nonce, ciphertext and tag
+    pub sealed: String,
+    /// The id of the key it was sealed under
+    pub key: String,
+    /// When it was set, in milliseconds since the Unix epoch
+    pub set_at: u64,
+    /// Who set it
+    #[serde(default, skip_serializing_if = "Author::is_unknown")]
+    pub set_by: Author,
+}
+
+impl std::fmt::Debug for SealedToken {
+    /// Shows who it is sent as and who set it, leaving the sealed bytes out
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SealedToken")
+            .field("user", &self.user)
+            .field("sealed", &"…")
+            .field("key", &self.key)
+            .field("set_at", &self.set_at)
+            .field("set_by", &self.set_by)
+            .finish()
+    }
+}
+
+impl SealedToken {
+    /// The token as the service shows it: who it is sent as, and who set it when
+    pub fn shown(&self) -> TokenShown {
+        TokenShown {
+            user: self.user.clone(),
+            set_at: self.set_at,
+            set_by: self.set_by.clone(),
+        }
+    }
 }
 
 impl KeptRemote {
-    /// The remote as the service shows it, with its project
+    /// The remote as the service shows it, with its project, its token's sealed bytes left out
     pub fn remote(&self) -> Remote {
         Remote {
             url: self.url.clone(),
@@ -63,6 +115,7 @@ impl KeptRemote {
             commit: self.commit.clone(),
             fetched_at: self.fetched_at,
             branches: self.branches.clone(),
+            token: self.token.as_ref().map(SealedToken::shown),
         }
     }
 }
@@ -229,29 +282,12 @@ impl<B: Backend> Store<B> {
         branches: BTreeMap<String, Tip>,
         at: u64,
     ) -> anyhow::Result<StoredRemote> {
-        // the same remote at its new commits, a version on
+        // the same remote at its new commits, its secret and token as they were
         let mut kept = read.kept.clone();
         kept.commit = commit.to_string();
         kept.fetched_at = at;
         kept.branches = branches;
-        let row = remote_row(&read.project, &kept, read.version + 1)?;
-        // only over the version read, so a fetch elsewhere since isn't written over
-        if let Written::Refused(refusal) = self
-            .backend
-            .write_remote(row, Expect::Version(read.version))
-            .await?
-        {
-            anyhow::bail!(
-                "project `{}`'s remote was written by another process while it was fetched \
-                 ({refusal:?})",
-                read.project
-            );
-        }
-        Ok(StoredRemote {
-            project: read.project.clone(),
-            kept,
-            version: read.version + 1,
-        })
+        self.write_over(read, kept, "it was fetched").await
     }
 
     /// Keeps a remote's new push secret, or none, over the version its remote was read at
@@ -266,19 +302,56 @@ impl<B: Backend> Store<B> {
         read: &StoredRemote,
         secret: Option<String>,
     ) -> anyhow::Result<StoredRemote> {
-        // the same remote with its new secret, a version on
+        // the same remote with its new secret
         let mut kept = read.kept.clone();
         kept.push_secret = secret;
+        self.write_over(read, kept, "its push secret was set").await
+    }
+
+    /// Keeps a remote's new personal access token, sealed, or none, over the version its remote
+    /// was read at (C159)
+    ///
+    /// # Arguments
+    ///
+    /// * `read` - The remote as it was read
+    /// * `token` - Its new token, sealed, or `None` to keep none
+    #[instrument(name = "Store::set_token", skip_all, err(Debug))]
+    pub async fn set_token(
+        &self,
+        read: &StoredRemote,
+        token: Option<SealedToken>,
+    ) -> anyhow::Result<StoredRemote> {
+        // the same remote with its new token
+        let mut kept = read.kept.clone();
+        kept.token = token;
+        self.write_over(read, kept, "its token was set").await
+    }
+
+    /// Writes a remote's record a version on, only over the version it was read at, so a write
+    /// elsewhere since isn't written over
+    ///
+    /// # Arguments
+    ///
+    /// * `read` - The remote as it was read
+    /// * `kept` - What it keeps now
+    /// * `while_` - What was being done, for the message if another write got there first
+    #[instrument(name = "Store::write_over", skip_all, err(Debug))]
+    async fn write_over(
+        &self,
+        read: &StoredRemote,
+        kept: KeptRemote,
+        while_: &str,
+    ) -> anyhow::Result<StoredRemote> {
+        // a version on from the one read
         let row = remote_row(&read.project, &kept, read.version + 1)?;
-        // only over the version read, so a fetch elsewhere since isn't written over
         if let Written::Refused(refusal) = self
             .backend
             .write_remote(row, Expect::Version(read.version))
             .await?
         {
             anyhow::bail!(
-                "project `{}`'s remote was written by another process while its push secret was \
-                 set ({refusal:?})",
+                "project `{}`'s remote was written by another process while {while_} \
+                 ({refusal:?})",
                 read.project
             );
         }

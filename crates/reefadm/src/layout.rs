@@ -197,6 +197,34 @@ impl Layout {
     pub fn certs(&self) -> PathBuf {
         self.data_home.join("certs")
     }
+
+    /// The file holding the key remote projects' tokens are sealed under, when the config names
+    /// none (C159): where the service itself makes it then
+    ///
+    /// A user's service finds its data home as the admin's shell does. A team server's account
+    /// has the data home as its home and no XDG variables, so its service makes the key under
+    /// `.local/share/reef`, which a config written before C159 leaves it to.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reefadm::Env;
+    /// use reefadm::layout::{Layout, Mode};
+    ///
+    /// let env = Env::from_pairs([("HOME", "/home/ada")]);
+    /// let team = Layout::new(Mode::System, &env).unwrap();
+    /// assert_eq!(team.token_key(), std::path::Path::new("/var/lib/reef/.local/share/reef/token.key"));
+    /// let mine = Layout::new(Mode::User, &env).unwrap();
+    /// assert_eq!(mine.token_key(), std::path::Path::new("/home/ada/.local/share/reef/token.key"));
+    /// ```
+    pub fn token_key(&self) -> PathBuf {
+        match self.mode {
+            // the account's own default, under its home
+            Mode::System => self.data_home.join(".local/share/reef/token.key"),
+            // beside the store, as the admin's data home holds it
+            Mode::User => self.data_home.join("token.key"),
+        }
+    }
 }
 
 /// The PATH every command reefadm runs gets: cargo's bin first, where rustup puts cargo and dx

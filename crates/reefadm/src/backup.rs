@@ -1,8 +1,9 @@
-//! A backup: the data, the clones and reef's certificates, copied while the server is stopped
+//! A backup: the data, the clones, the token key and reef's certificates, copied while the
+//! server is stopped
 //!
 //! It is one tarball, `reef-<date>T<time>-<release>.tar.gz`, written under `umask 077` into a
-//! directory only its owner can enter, since it holds password and token hashes, private clones
-//! and reef's CA key. Each path is kept absolute, as the book's Backups page says to restore
+//! directory only its owner can enter, since it holds password and token hashes, private clones,
+//! the key remote projects' tokens are sealed under (C159) and reef's CA key. Each path is kept absolute, as the book's Backups page says to restore
 //! them where they were, since every project keeps its clone's path. A team server's backup holds
 //! the `reef` account's `.ssh` and `.gitconfig` too, if it has them, which reach private remotes.
 //! A manifest inside, `reefadm-backup.toml`, says which release wrote the data, its schema and
@@ -40,10 +41,11 @@ pub struct Manifest {
 /// * `layout` - The deployment's paths
 /// * `served` - reef's config
 fn paths(runner: &mut dyn Runner, layout: &Layout, served: &Served) -> Result<Vec<PathBuf>> {
-    // the store, the clones and reef's own certificates
+    // the store, the clones, the key its tokens are sealed under, and reef's own certificates
     let mut paths = vec![
         served.data(layout),
         served.clones(layout),
+        served.token_key(layout),
         served.certs(layout),
     ];
     // and the account's keys for private remotes, on a team server
@@ -250,24 +252,25 @@ mod tests {
         }
     }
 
-    /// A team server's backup holds its data, clones, certificates and the account's keys, private
+    /// A team server's backup holds its data, clones, token key, certificates and the account's
+    /// keys, private
     #[test]
     fn a_backup_is_private_and_holds_every_path() {
         let layout = Layout::new(Mode::System, &Env::from_pairs([("HOME", "/home/ada")])).unwrap();
         let mut script = Script::default();
-        for path in ["shoal", "clones", "certs", ".ssh"] {
+        for path in ["shoal", "clones", "token.key", "certs", ".ssh"] {
             script.prints(format!("sudo test -e /var/lib/reef/{path}"), "");
         }
+        // a team config, which names the token key beside the store
+        let served = Served {
+            remotes: crate::served::RemoteKeys {
+                token_key: Some("/var/lib/reef/token.key".into()),
+                ..Default::default()
+            },
+            ..Served::default()
+        };
         let now = UNIX_EPOCH + Duration::from_secs(1_795_764_178);
-        let file = take(
-            &mut script,
-            &layout,
-            &Served::default(),
-            &release(),
-            now,
-            None,
-        )
-        .unwrap();
+        let file = take(&mut script, &layout, &served, &release(), now, None).unwrap();
         assert_eq!(
             file,
             Path::new("/var/backups/reef/reef-2026-11-27T072258-abc-20261127072258.tar.gz")
@@ -278,8 +281,8 @@ mod tests {
                 "run: sudo install -d -m 0700 /var/backups/reef",
                 "write: sudo write /var/backups/reef/reefadm-backup.toml (600)",
                 "run: sudo sh -c 'umask 077 && tar -czf /var/backups/reef/reef-2026-11-27T072258-abc-20261127072258.tar.gz \
-                 -C /var/backups/reef reefadm-backup.toml -C / var/lib/reef/shoal var/lib/reef/clones var/lib/reef/certs \
-                 var/lib/reef/.ssh'",
+                 -C /var/backups/reef reefadm-backup.toml -C / var/lib/reef/shoal var/lib/reef/clones \
+                 var/lib/reef/token.key var/lib/reef/certs var/lib/reef/.ssh'",
                 "run: sudo rm -f /var/backups/reef/reefadm-backup.toml",
             ]
         );

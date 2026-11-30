@@ -659,6 +659,7 @@ fn kept<B>(fx: &Fx<B>, url: &str, clone: &str) -> KeptRemote {
         fetched_at: 1,
         branches: Default::default(),
         push_secret: None,
+        token: None,
     }
 }
 

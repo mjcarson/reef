@@ -19,5 +19,8 @@
   directory is ever touched.
 - **Never move `[remotes] clones`.** Each project keeps its clone's path, so a moved directory
   strands them.
-- **Private remotes** are reached through the `reef` account's ssh keys or git credential
-  helpers ([Private repos](../projects/private-repos.md)).
+- **Private remotes** are reached by a personal access token each, which the user who registered
+  the project or an admin sets with `reef project token` or on its card in the app, or through
+  the `reef` account's ssh keys or git credential helpers ([Private repos](../projects/private-repos.md)).
+  A token is sealed under `[remotes] token_key`, which never leaves the server: one lost or
+  replaced makes every token fail its fetch until it is set again, saying so.

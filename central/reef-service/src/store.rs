@@ -77,7 +77,7 @@ pub use counts::BadCounts;
 pub use docs::{DocsProposal, DocsSet, KeptDocs, StoredDocs};
 pub use history::BadCursor;
 pub use moving::{MoveProposal, MoveSet};
-pub use remotes::{KeptRemote, StoredRemote};
+pub use remotes::{KeptRemote, SealedToken, StoredRemote};
 pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
 
 pub use revision::FILE_ROW_MAX;

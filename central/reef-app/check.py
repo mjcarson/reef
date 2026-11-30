@@ -30,6 +30,7 @@ then, with Playwright installed:
 plan's figures are taken on. `--only` runs the checks whose names start with one of those given.
 """
 
+import base64
 import functools
 import http.server
 import json
@@ -110,8 +111,10 @@ def address_of(url):
 
 
 def api_section(url, work):
-    """A config's `[api]`: the server's loopback address, and its own certificates kept in its work directory."""
-    return f'[api]\naddress = "{address_of(url)}"\ncerts = "{work / "certs"}"\n\n'
+    """A config's `[api]`: the server's loopback address, and its own certificates kept in its work directory;
+    then its `[remotes]`, whose token key is kept there too, so no server here makes or reads the user's own (C159)."""
+    return (f'[api]\naddress = "{address_of(url)}"\ncerts = "{work / "certs"}"\n\n'
+            f'[remotes]\ntoken_key = "{work / "token.key"}"\n\n')
 
 
 def check(label, ok, seen):
@@ -5817,6 +5820,184 @@ def c79_an_admin_removes_a_project_from_its_card(page):
     check("C79 a user who isn't an admin sees no Remove on any card", removes == 0, {"removes": removes})
 
 
+class Forge:
+    """A forge for C159 that serves a bare repo over smart HTTP, `git http-backend` as CGI, to a caller whose basic auth
+    carries its one token, with any username, as GitLab takes one; anyone else gets a 401 asking for basic auth."""
+
+    def __init__(self, bare, token):
+        """Serves the bare repo on a loopback port of its own, taking the token given."""
+        self.root = bare.parent
+        self.token = token
+        forge = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            """One request: refused without the token, else answered by git."""
+
+            def log_message(self, *args):
+                """Logs nothing, so the check's output stays its own."""
+
+            def answer(self):
+                """Checks the token, then hands the request to `git http-backend` and its answer back."""
+                # the token, sent with any username, or a request for one
+                given = None
+                sent = self.headers.get("Authorization", "")
+                if sent.startswith("Basic "):
+                    try:
+                        given = base64.b64decode(sent[len("Basic "):]).decode().partition(":")[2]
+                    except ValueError:
+                        given = None
+                if given != forge.token:
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="forge"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                # the request as CGI's variables, every repo under the root exported
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path, _, query = self.path.partition("?")
+                env = dict(os.environ, GIT_PROJECT_ROOT=str(forge.root), GIT_HTTP_EXPORT_ALL="1", PATH_INFO=path,
+                           QUERY_STRING=query, REQUEST_METHOD=self.command,
+                           CONTENT_TYPE=self.headers.get("Content-Type", ""), CONTENT_LENGTH=str(len(body)),
+                           HTTP_CONTENT_ENCODING=self.headers.get("Content-Encoding", ""),
+                           GIT_PROTOCOL=self.headers.get("Git-Protocol", ""), REMOTE_ADDR="127.0.0.1")
+                done = subprocess.run(["git", "http-backend"], input=body, env=env, capture_output=True)
+                # CGI's headers, a blank line, then the body
+                out = done.stdout
+                split = b"\r\n\r\n" if b"\r\n\r\n" in out else b"\n\n"
+                head, _, rest = out.partition(split)
+                status, headers = 200, []
+                for line in head.decode().splitlines():
+                    name, _, value = line.partition(":")
+                    if name.strip().lower() == "status":
+                        status = int(value.split()[0])
+                    elif name.strip():
+                        headers.append((name.strip(), value.strip()))
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(rest)))
+                self.end_headers()
+                self.wfile.write(rest)
+
+            do_GET = answer
+            do_POST = answer
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/{bare.name}"
+
+    def close(self):
+        """Stops serving."""
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def c159_a_registrant_sets_a_projects_token_from_its_card(page):
+    """C159: a remote project's registrant, who isn't an admin, and an admin see a Token control on its card, and another
+    user doesn't; a wrong token shows git's refusal, a right one shows "Token set", and the project fetches with it."""
+    # a private repo on a forge of its own, which takes one token
+    work = WORK / "vault"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    bare = work / "vault.git"
+    run("git", "-c", "init.defaultBranch=main", "init", "-q", "--bare", bare)
+    clone = work / "work"
+    run("git", "-c", "init.defaultBranch=main", "init", "-q", clone)
+    (clone / "README.md").write_text("# Vault\n")
+    run("git", "-C", clone, "add", "README.md")
+    run("git", "-C", clone, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid", "commit", "-q",
+        "-m", "vault")
+    run("git", "-C", clone, "push", "-q", bare, "HEAD:main")
+    forge = Forge(bare, "glpat-vault-first")
+    contexts = []
+    try:
+        # tokenowner, who isn't an admin, and tokenless, who has nothing to do with it, each logged in
+        password = WORK / "c159-password"
+        password.write_text(PASSWORD + "\n")
+        logins = {}
+        for name in ["tokenowner", "tokenless"]:
+            reef("user", "add", name, "--password-file", str(password))
+            kept = WORK / f"{name}-credentials.toml"
+            run(REEF / "target/debug/reef", "--conf", WORK / "reef.toml", "--credentials", kept,
+                "login", "--user", name, "--password-file", str(password), cwd=WORK / "repo")
+            logins[name] = (kept, tomllib.loads(kept.read_text())["servers"][URL]["token"])
+        # tokenowner registers it with its token, from a file
+        secret = work / "token.txt"
+        secret.write_text("glpat-vault-first\n")
+        run(REEF / "target/debug/reef", "--conf", WORK / "reef.toml", "--credentials", logins["tokenowner"][0],
+            "project", "add", "vault", "--url", forge.url, "--token-file", secret, cwd=WORK / "repo")
+        card = ".reef-app-project[data-project='vault']"
+
+        def tab_of(name):
+            """A browser tab of its own signed in as a user, on the front page."""
+            context = page.context.browser.new_context(viewport={"width": 1400, "height": 900},
+                                                       ignore_https_errors=True)
+            contexts.append(context)
+            context.add_cookies([{"name": "reef_sign_in", "value": logins[name][1], "url": URL}])
+            tab = context.new_page()
+            tab.on("pageerror", lambda e: logs.append(f"pageerror: {e}"))
+            tab.goto(URL + "/")
+            tab.wait_for_selector(card)
+            return tab
+
+        # the admin sees the control on the remote project, and none on the local one
+        page.goto(URL + "/")
+        page.wait_for_selector(card)
+        admin_sees = page.query_selector(f"{card} button[data-act=edit-token]") is not None
+        local_has = page.query_selector(".reef-app-project[data-project='check'] button[data-act=edit-token]")
+        # another user sees none, but does see who set it
+        outsider = tab_of("tokenless")
+        outsider_sees = len(outsider.query_selector_all("button[data-act=edit-token]"))
+        outsider_line = outsider.inner_text(f"{card} .reef-app-token")
+        # the registrant opens it once the page's script runs
+        owner = tab_of("tokenowner")
+        shown = owner.inner_text(f"{card} .reef-app-token")
+        opened = False
+        for _ in range(40):
+            owner.click(f"{card} button[data-act=edit-token]")
+            if owner.query_selector(f"{card} [data-field=token]"):
+                opened = True
+                break
+            time.sleep(0.25)
+        # a wrong token says what git said, and leaves the one kept
+        owner.fill(f"{card} [data-field=token]", "glpat-vault-wrong")
+        owner.click(f"{card} button[data-act=set-token]")
+        owner.wait_for_function(
+            "card => document.querySelector(card + ' [data-said=token]')?.textContent.includes('failed')", arg=card,
+            timeout=20000)
+        refused = owner.inner_text(f"{card} [data-said=token]")
+        # the forge rotates it, and the new one, sent as a deploy token's user, is set and kept
+        forge.token = "glpat-vault-second"
+        owner.fill(f"{card} [data-field=token]", "glpat-vault-second")
+        owner.fill(f"{card} [data-field=token-user]", "vault-deploy")
+        owner.click(f"{card} button[data-act=set-token]")
+        owner.wait_for_function(
+            "card => document.querySelector(card + ' [data-said=token]')?.textContent.includes('Token set')",
+            arg=card, timeout=20000)
+        said = owner.inner_text(f"{card} [data-said=token]")
+        after = owner.inner_text(f"{card} .reef-app-token")
+        typed = owner.input_value(f"{card} [data-field=token]")
+        owner.locator(card).screenshot(path=str(SHOTS / "reef-app-project-token.png"))
+        fetched = reef("project", "fetch", "--project", "vault")
+        listed = reef("project", "ls")
+        check("C159 the registrant and an admin see a project's Token control, and another user doesn't",
+              admin_sees and local_has is None and outsider_sees == 0 and opened
+              and outsider_line.startswith("Token set by tokenowner, "),
+              {"admin": admin_sees, "local": local_has is not None, "outsider": outsider_sees,
+               "outsider's line": outsider_line, "opened": opened})
+        check("C159 a wrong token shows git's refusal, and a right one shows Token set and fetches",
+              shown.startswith("Token set by tokenowner, ") and "doesn't reach" in refused
+              and "wrong" not in refused and "Token set" in said and after.startswith("Token set by tokenowner, ")
+              and typed == "" and "glpat" not in fetched + listed and "token set by tokenowner" in listed,
+              {"shown": shown, "refused": refused, "said": said, "after": after, "typed": typed,
+               "fetched": fetched.strip(), "listed": listed.strip()})
+    finally:
+        for context in contexts:
+            context.close()
+        forge.close()
+
+
 def main():
     setup()
     server = start()
@@ -5905,6 +6086,7 @@ def main():
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,
                 c79_an_admin_removes_a_project_from_its_card,
+                c159_a_registrant_sets_a_projects_token_from_its_card,
             ]
             for step in checks:
                 # every check, or those `--only` names

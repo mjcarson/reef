@@ -13,6 +13,7 @@
 //! | `POST` | [`PROJECT_FETCH`] |
 //! | `POST` | [`PROJECT_PUSH`] |
 //! | `PUT`, `DELETE` | [`PUSH_SECRET`] |
+//! | `PUT`, `DELETE` | [`PROJECT_TOKEN`] |
 //! | `GET`, `POST` | [`PLANS`] |
 //! | `GET` | [`PLAN_SUMMARIES`] |
 //! | `GET`, `POST` | [`QUEUE`] |
@@ -94,6 +95,10 @@ pub const PROJECT_PUSH: &str = "/api/v1/projects/{project}/push";
 /// A remote project's push secret, made anew by `PUT` and removed by `DELETE`, by the user who
 /// registered the project or an admin (C78)
 pub const PUSH_SECRET: &str = "/api/v1/projects/{project}/push-secret";
+
+/// A remote project's personal access token, set by `PUT` and removed by `DELETE`, by the user
+/// who registered the project or an admin (C159)
+pub const PROJECT_TOKEN: &str = "/api/v1/projects/{project}/token";
 
 /// The branches a project's repo has, which its plans can follow, listed by `GET`
 pub const BRANCHES: &str = "/api/v1/projects/{project}/branches";
@@ -472,6 +477,15 @@ pub fn is_push(path: &str) -> bool {
 /// * `project` - The project's name
 pub fn push_secret(project: &str) -> String {
     format!("{PROJECTS}/{}/push-secret", encode(project))
+}
+
+/// The path of a remote project's personal access token
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn project_token(project: &str) -> String {
+    format!("{PROJECTS}/{}/token", encode(project))
 }
 
 /// The path of a project's plans
@@ -1227,6 +1241,15 @@ mod tests {
         assert_eq!(
             super::push_secret("reef"),
             super::PUSH_SECRET.replace("{project}", "reef")
+        );
+        // and its personal access token, its name encoded as every segment is
+        assert_eq!(
+            super::project_token("reef"),
+            super::PROJECT_TOKEN.replace("{project}", "reef")
+        );
+        assert_eq!(
+            super::project_token("a shop"),
+            "/api/v1/projects/a%20shop/token"
         );
         assert_eq!(
             super::project("reef"),
