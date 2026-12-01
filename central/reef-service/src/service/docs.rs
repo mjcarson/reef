@@ -21,7 +21,7 @@ use reef_render::registers::WithRegisters;
 use reef_render::{Cached, DocSource, Layered};
 use tracing::instrument;
 
-use super::{Asker, Service, new_problems, page_source};
+use super::{Asker, Service, new_problems, seen_source};
 use crate::backend::Backend;
 use crate::store::{DocsProposal, DocsSet, NotListed, Project};
 use crate::tree::Docs;
@@ -102,8 +102,9 @@ async fn docs_added(project: Project, proposal: DocsProposal) -> anyhow::Result<
     let repo = Docs::of(&project, proposal.branch.as_deref())?;
     // read both books on a blocking thread since the docs may be files on disk or git objects
     let added = tokio::task::spawn_blocking(move || {
-        // lay the plan's pages over its repo and cache each read so both books share them
-        let pages = page_source(proposal.pages);
+        // lay the pages the plan sees over its repo, its project's under its own (C169), and
+        // cache each read so both books share them
+        let pages = seen_source(&proposal.project_pages, &proposal.pages);
         let source = Cached::new(Layered::new(&pages, repo.source()?));
         // keep only the problems the new docs find that the docs named now don't
         let before = book_problems(&source, proposal.from.as_deref());

@@ -37,7 +37,8 @@ use super::note::{NoteHome, Wide};
 use super::{Store, activity, bundles, work::now_ms};
 use crate::backend::Backend;
 use crate::schema::{
-    EditRow, LOOPS_SUBJECT, PROJECT_SUBJECT, QUEUE_SUBJECT, SERVER_PROJECT, USERS_SUBJECT,
+    EVERY_PLAN, EditRow, LOOPS_SUBJECT, PROJECT_SUBJECT, QUEUE_SUBJECT, SERVER_PROJECT,
+    USERS_SUBJECT,
 };
 
 /// The keys of a node's spec in the order a spec writes them, which an entry names its edited
@@ -94,6 +95,17 @@ pub fn node_subject(node: &NodeName) -> String {
 /// * `path` - The page's path
 pub fn page_subject(plan: &PlanName, path: &str) -> String {
     format!("page/{}/{path}", plan.plan)
+}
+
+/// The subject a project's own page's edits are kept under in its project: `page//<path>`, the
+/// plan empty, so its activity is kept under the empty plan's name, as a project's note's is
+/// (C169)
+///
+/// # Arguments
+///
+/// * `path` - The page's path
+pub fn project_page_subject(path: &str) -> String {
+    format!("page/{EVERY_PLAN}/{path}")
 }
 
 /// The subject a note's edits are kept under, which a note removed and added again shares (C167)
@@ -942,6 +954,25 @@ impl<B: Backend> Store<B> {
     ) -> anyhow::Result<HistoryPage> {
         let home = wide.home();
         self.history(&home.project, &note_subject_in(&home, name), query)
+            .await
+    }
+
+    /// Reads a page of a project's own page's history, newest first, a page removed included
+    /// (C169)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `path` - The page's path
+    /// * `query` - Which page of its history to read
+    #[instrument(name = "Store::project_page_history", skip_all, err(Debug))]
+    pub async fn project_page_history(
+        &self,
+        project: &str,
+        path: &str,
+        query: &HistoryQuery,
+    ) -> anyhow::Result<HistoryPage> {
+        self.history(project, &project_page_subject(path), query)
             .await
     }
 

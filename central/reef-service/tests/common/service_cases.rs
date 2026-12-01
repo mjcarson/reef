@@ -2316,3 +2316,346 @@ pub async fn a_token_sealed_under_another_key_says_to_set_it_again<B: Reopen>(
     assert!(said.contains("`reef project token`"), "{said}");
     Ok(())
 }
+
+/// A project's page with a why and a what of its own under its `Rows` heading (C169)
+const PROJECT_PAGE: &str = "# The project's page\n\n## Rows\n\n### Context\n\nProject pages are shared.\n\n### What it does\n\nEvery plan reads them.\n";
+
+/// Writes or takes out one of the project's own pages, judged from every plan of it (C169)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan, whose project the page is the project's
+/// * `edit` - The page to write or take out, with the version its writer read
+async fn edit_project_page<B: Backend>(sx: &Sx<B>, edit: PageEdit) -> anyhow::Result<PageEdited> {
+    sx.service
+        .edit_project_page(&sx.plan.project, edit, &reef_api::NOBODY)
+        .await
+}
+
+/// Puts one of the project's own pages, failing unless it is written (C169)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan, whose project the page is the project's
+/// * `path` - The page's path
+/// * `text` - Its markdown
+/// * `read` - The version its writer read, or `None` for a new page
+async fn put_project_page<B: Backend>(
+    sx: &Sx<B>,
+    path: &str,
+    text: &str,
+    read: Option<u64>,
+) -> anyhow::Result<u64> {
+    let edit = PageEdit::Put {
+        page: PageWrite::new(path, text),
+        read,
+    };
+    match edit_project_page(sx, edit).await? {
+        PageEdited::Applied {
+            version: Some(version),
+        } => Ok(version),
+        other => anyhow::bail!("the project's page wasn't put: {other:?}"),
+    }
+}
+
+/// The problems a refused page edit gives, as check prints them
+///
+/// # Arguments
+///
+/// * `edited` - What came of the edit
+fn page_refused(edited: PageEdited) -> Vec<String> {
+    match edited {
+        PageEdited::Refused(problems) => problems.iter().map(ToString::to_string).collect(),
+        other => panic!("the edit wasn't refused: {other:?}"),
+    }
+}
+
+/// A plan reads its own pages over its project's, over its repo's files: a plan's page hides
+/// the project's at its path in that plan alone, and the project's hides the repo's file in
+/// every plan (C169)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn project_pages_lie_between_a_plans_pages_and_the_repo<B: Backend>(
+    sx: Sx<B>,
+) -> anyhow::Result<()> {
+    let side = PlanName::new(sx.plan.project.as_str(), "side")?;
+    sx.service.add_plan(&side, &reef_api::NOBODY).await?;
+    // the repo's doc, the project's page at its path, and one the repo hasn't
+    doc(&sx.repo, "docs/design.md", DESIGN)?;
+    put_project_page(&sx, "docs/design.md", PROJECT_PAGE, None).await?;
+    put_project_page(&sx, "design/k.md", PROJECT_PAGE, None).await?;
+    // and the plan's own page at the second's path, which the side plan hasn't
+    put_page(&sx, "design/k.md", PAGE, None).await?;
+    // the project's page hides the repo's doc under every plan
+    for plan in [&sx.plan, &side] {
+        let page = sx
+            .service
+            .doc_page(plan, "docs/design.html")
+            .await?
+            .expect("the project's page is served");
+        assert!(page.contains("Project pages are shared."), "{plan}: {page}");
+        assert!(!page.contains("Rows are slow."), "{plan}: {page}");
+        let text = sx.service.chapter(plan, "docs/design.md").await?;
+        let text = text.expect("the project's page's chapter");
+        assert!(
+            html_of(&text).contains("Project pages are shared."),
+            "{text:?}"
+        );
+    }
+    // while the plan's own page hides the project's in that plan alone
+    let own = sx.service.doc_page(&sx.plan, "design/k.html").await?;
+    let own = own.expect("the plan's page is served");
+    assert!(own.contains("Pages are kept."), "{own}");
+    assert!(!own.contains("Project pages are shared."), "{own}");
+    let theirs = sx.service.doc_page(&side, "design/k.html").await?;
+    let theirs = theirs.expect("the project's page is served");
+    assert!(theirs.contains("Project pages are shared."), "{theirs}");
+    // and a node is briefed from the page its plan sees at the path
+    let a = linking(work("A", 0), &["design/k.md#rows", "docs/design.md#rows"]);
+    sx.service
+        .put(&sx.plan, new(vec![a.clone()]), &reef_api::NOBODY)
+        .await?;
+    sx.service
+        .put(&side, new(vec![a]), &reef_api::NOBODY)
+        .await?;
+    let payload = sx.service.payload(&sx.plan).await?;
+    assert!(
+        payload.nodes[0].why.contains("Pages are kept."),
+        "{payload:?}"
+    );
+    let payload = sx.service.payload(&side).await?;
+    let why = &payload.nodes[0].why;
+    assert!(why.contains("Project pages are shared."), "{why}");
+    // and neither plan's check finds a problem, nor do the project's pages count as their own
+    assert_eq!(sx.service.check(&sx.plan).await?, Vec::<Diagnostic>::new());
+    assert_eq!(sx.service.check(&side).await?, Vec::<Diagnostic>::new());
+    let own: Vec<String> = sx
+        .service
+        .pages(&side)
+        .await?
+        .pages
+        .into_iter()
+        .map(|page| page.path)
+        .collect();
+    assert!(own.is_empty(), "{own:?}");
+    let project = sx.service.project_pages(&sx.plan.project).await?;
+    assert_eq!(project.len(), 2);
+    Ok(())
+}
+
+/// A project's page edit is judged from every plan of the project: a node's doc link to it, or
+/// to a heading of it, passes check, and taking either out is refused with each plan's
+/// problems, unless the plan's own page hides it; an applied edit is a change to every plan
+/// (C169)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn project_pages_are_checked_from_every_plan<B: Backend>(
+    sx: Sx<B>,
+) -> anyhow::Result<()> {
+    let side = PlanName::new(sx.plan.project.as_str(), "side")?;
+    sx.service.add_plan(&side, &reef_api::NOBODY).await?;
+    // the project's page, which a put tells each plan of
+    let mut changes = sx.service.changes();
+    put_project_page(&sx, "design/k.md", PROJECT_PAGE, None).await?;
+    for plan in [&sx.plan, &side] {
+        let heard = tokio::time::timeout(Duration::from_secs(5), changes.recv()).await??;
+        assert_eq!(
+            heard,
+            Change::PagesPut {
+                plan: plan.clone(),
+                pages: vec![PutPage {
+                    path: "design/k.md".to_string(),
+                    version: 1
+                }],
+                removed: Vec::new(),
+            }
+        );
+    }
+    // a node of the plan links a heading of it, which check passes
+    let a = linking(work("A", 0), &["design/k.md#rows"]);
+    let answer = sx
+        .service
+        .put(&sx.plan, new(vec![a]), &reef_api::NOBODY)
+        .await?;
+    assert_eq!(answer, Checked::Applied { versions: vec![1] });
+    assert_eq!(sx.service.check(&sx.plan).await?, Vec::<Diagnostic>::new());
+    // while the side plan's own page hides it, and its node links a heading of its own page
+    put_page_in(
+        &sx,
+        &side,
+        "design/k.md",
+        "# Side\n\n## Cols\n\n### Context\n\nIts own.\n\n### What it does\n\nKept apart.\n",
+    )
+    .await?;
+    let b = linking(work("B", 0), &["design/k.md#cols"]);
+    let answer = sx
+        .service
+        .put(&side, new(vec![b]), &reef_api::NOBODY)
+        .await?;
+    assert_eq!(answer, Checked::Applied { versions: vec![1] });
+    // so taking out the heading is refused, with the plan's problem alone, naming its node
+    let headless = PageEdit::Put {
+        page: PageWrite::new("design/k.md", "# The project's page\n\nNo rows.\n"),
+        read: Some(1),
+    };
+    let refused = page_refused(edit_project_page(&sx, headless).await?);
+    assert_eq!(
+        refused[0],
+        "reef/central/A: doc `design/k.md#rows`: design/k.md has no heading with the id `rows`"
+    );
+    // the rest the brief it took from that heading, all of them the plan's node's
+    assert!(
+        refused
+            .iter()
+            .all(|problem| problem.starts_with("reef/central/A: ")),
+        "{refused:?}"
+    );
+    // and so is taking out the page, which leaves the side plan's own as it was
+    let remove = PageEdit::Remove {
+        path: "design/k.md".to_string(),
+        read: 1,
+    };
+    let refused = page_refused(edit_project_page(&sx, remove.clone()).await?);
+    assert!(
+        refused[0].starts_with("reef/central/A: doc `design/k.md#rows`"),
+        "{refused:?}"
+    );
+    assert!(
+        refused
+            .iter()
+            .all(|problem| problem.starts_with("reef/central/A: ")),
+        "{refused:?}"
+    );
+    let kept = sx
+        .service
+        .project_page(&sx.plan.project, "design/k.md")
+        .await?;
+    assert_eq!(kept.map(|page| page.version), Some(1));
+    // an edit keeping the heading lands
+    let kept_rows = format!("{PROJECT_PAGE}\nMore.\n");
+    assert_eq!(
+        put_project_page(&sx, "design/k.md", &kept_rows, Some(1)).await?,
+        2
+    );
+    // and once the plan's node is gone, the page can go, its edit told to every plan
+    let gone = Puts {
+        puts: Vec::new(),
+        removes: vec![NodeRemove::new("A", 1)],
+    };
+    let answer = sx.service.batch(&sx.plan, gone, &reef_api::NOBODY).await?;
+    assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
+    let mut changes = sx.service.changes();
+    let remove = PageEdit::Remove {
+        path: "design/k.md".to_string(),
+        read: 2,
+    };
+    let answer = edit_project_page(&sx, remove).await?;
+    assert_eq!(answer, PageEdited::Applied { version: None });
+    for plan in [&sx.plan, &side] {
+        let heard = tokio::time::timeout(Duration::from_secs(5), changes.recv()).await??;
+        assert_eq!(
+            heard,
+            Change::PagesPut {
+                plan: plan.clone(),
+                pages: Vec::new(),
+                removed: vec!["design/k.md".to_string()],
+            }
+        );
+    }
+    assert_eq!(sx.service.check(&side).await?, Vec::<Diagnostic>::new());
+    // while a project not registered keeps none
+    assert!(sx.service.project_pages("nowhere").await.is_err());
+    Ok(())
+}
+
+/// Puts a page into a plan other than the case's own, failing unless it is written
+///
+/// # Arguments
+///
+/// * `sx` - The service
+/// * `plan` - The plan to put it in
+/// * `path` - The page's path
+/// * `text` - Its markdown
+async fn put_page_in<B: Backend>(
+    sx: &Sx<B>,
+    plan: &PlanName,
+    path: &str,
+    text: &str,
+) -> anyhow::Result<()> {
+    let edit = PageEdit::Put {
+        page: PageWrite::new(path, text),
+        read: None,
+    };
+    match sx.service.edit_page(plan, edit, &reef_api::NOBODY).await? {
+        PageEdited::Applied { .. } => Ok(()),
+        other => anyhow::bail!("the page wasn't put: {other:?}"),
+    }
+}
+
+/// A plan's book shows a project's page wherever the summary it names lists it, its chapter
+/// read from the project's page, and taking the page out is refused while the summary lists it
+/// (C169)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn a_plans_book_shows_the_project_pages_its_summary_lists<B: Backend>(
+    sx: Sx<B>,
+) -> anyhow::Result<()> {
+    // the project's page, and the plan's summary listing it beside a page of the plan's own
+    put_project_page(&sx, "design/k.md", PROJECT_PAGE, None).await?;
+    put_page(&sx, "design/own.md", PAGE, None).await?;
+    let summary = "# Summary\n\n- [Own](../design/own.md)\n- [Knowledge](../design/k.md)\n";
+    put_page(&sx, "book/SUMMARY.md", summary, None).await?;
+    let asker = Asker {
+        local: true,
+        ..Asker::default()
+    };
+    let named = sx
+        .service
+        .set_plan_docs(&sx.plan, Some("book/SUMMARY.md".to_string()), &asker)
+        .await?;
+    assert!(
+        matches!(named, reef_api::DocsNamed::Applied { .. }),
+        "{named:?}"
+    );
+    // the book lists it where the summary does, and its chapter reads the project's page
+    let book = sx.service.read(&sx.plan).await?;
+    assert_eq!(
+        outline(&book),
+        ["Own design/own.md", "Knowledge design/k.md"]
+    );
+    let text = sx.service.chapter(&sx.plan, "design/k.md").await?;
+    let text = text.expect("the project's page's chapter");
+    assert_eq!(text.title, "The project's page");
+    assert!(
+        html_of(&text).contains("Project pages are shared."),
+        "{text:?}"
+    );
+    assert_eq!(sx.service.check(&sx.plan).await?, Vec::<Diagnostic>::new());
+    // so the page can't be taken out while the summary lists it
+    let remove = PageEdit::Remove {
+        path: "design/k.md".to_string(),
+        read: 1,
+    };
+    let refused = page_refused(edit_project_page(&sx, remove).await?);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].starts_with("reef/central: "), "{refused:?}");
+    assert!(refused[0].contains("design/k.md"), "{refused:?}");
+    // while a plan naming no docs lists its own pages alone, though it reads the project's
+    let side = PlanName::new(sx.plan.project.as_str(), "side")?;
+    sx.service.add_plan(&side, &reef_api::NOBODY).await?;
+    let book = sx.service.read(&side).await?;
+    assert!(
+        !outline(&book)
+            .iter()
+            .any(|item| item.contains("design/k.md")),
+        "{book:?}"
+    );
+    assert!(sx.service.chapter(&side, "design/k.md").await?.is_some());
+    Ok(())
+}

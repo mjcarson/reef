@@ -12,9 +12,13 @@
 //! A note kept wider than one plan, its project's or a user's own, outlives every plan, so only
 //! its links to notes are judged, and only against the notes of its own scope. Its links to
 //! nodes and pages are kept as they are written, as a link to a file of the repo is.
+//!
+//! A project's own pages, which every plan of it reads, outlive every plan in the same way, so
+//! only their links to notes are judged, against the project's notes, and a page names no
+//! attachment (C169).
 
 use crate::docs::Renderer;
-use crate::links::note_links;
+use crate::links::{attachment_links, note_links};
 use crate::source::{DocSource, doc_body};
 use reef_model::{Diagnostic, Graph, NOTE_TYPES, NoteLink, NoteSpec, NoteType, check_note_name};
 use std::collections::BTreeSet;
@@ -181,6 +185,67 @@ pub fn scope_note_problems(notes: &[NoteSpec], kept: &str) -> Vec<Diagnostic> {
             }
         }
     })
+}
+
+/// The problems of a project's own pages, each page's in path order (C169)
+///
+/// A project's page outlives every plan, as a project's note does, so only its links to notes
+/// are judged, each against the project's notes, and its links to nodes and pages are kept as
+/// written. A page names no attachment, which only a node's own text can.
+///
+/// # Arguments
+///
+/// * `pages` - The project's pages, each by its path, with its markdown as written
+/// * `notes` - The name of each of the project's notes
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::notes::project_page_problems;
+/// use std::collections::BTreeSet;
+///
+/// let notes = BTreeSet::from(["a-trap".to_string()]);
+/// let pages = [("design/k.md", "[t](note:a-trap), [n](node:C9) and [g](note:gone).\n")];
+/// let problems = project_page_problems(pages, &notes);
+/// assert_eq!(problems.len(), 1);
+/// assert_eq!(
+///     problems[0].to_string(),
+///     "page `design/k.md`: the link `note:gone` names `gone`, which is not a note of the project"
+/// );
+/// ```
+pub fn project_page_problems<'a, I>(pages: I, notes: &BTreeSet<String>) -> Vec<Diagnostic>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)>,
+{
+    // the pages in path order, so the problems are said in the same order each time
+    let mut pages: Vec<(&str, &str)> = pages.into_iter().collect();
+    pages.sort_unstable_by_key(|(path, _)| *path);
+    let mut diags = Vec::new();
+    for (path, text) in pages {
+        // each problem is said as the page's, which holds still across writes
+        let mut said = |message: String| {
+            diags.push(Diagnostic {
+                source: format!("page `{path}`"),
+                line: None,
+                message,
+            });
+        };
+        // each link to a note naming one of the project's
+        for name in note_links(doc_body(text)) {
+            if !notes.contains(&name) {
+                said(format!(
+                    "the link `note:{name}` names `{name}`, which is not a note of the project"
+                ));
+            }
+        }
+        // and no attachment, which only a node's own text can name
+        for name in attachment_links(doc_body(text)) {
+            said(format!(
+                "the link `attach:{name}` names an attachment, which only a node's own text can"
+            ));
+        }
+    }
+    diags
 }
 
 /// The problems of each note in name order: its own, a name it can't take, a type, a description,
@@ -455,6 +520,31 @@ mod tests {
         assert_eq!(
             twice[0].to_string(),
             "note `twice`: its name is taken by another note of yours"
+        );
+    }
+
+    /// A project's page judges only its links to notes, against the project's, and names no
+    /// attachment (C169)
+    #[test]
+    fn a_project_page_judges_only_its_links_to_notes() {
+        // the project keeps one note
+        let notes = BTreeSet::from(["beside".to_string()]);
+        // a page linking a node, a page, a heading and a file, none of which is judged, a note of
+        // the project, one of no scope and an attachment, after its frontmatter
+        let linking = "---\ntitle: k\n---\n[n](node:C9) [p](gone.md) [h](design.md#cols) \
+                       [f](src/gone.rs) [b](note:beside) [x](note:nobody) ![s](attach:shot.png)\n";
+        // and a page with nothing to judge, listed first so the order is the paths'
+        let pages = [("z/linking.md", linking), ("a/plain.md", "# Plain\n")];
+        let problems: Vec<String> = project_page_problems(pages, &notes)
+            .into_iter()
+            .map(|problem| problem.to_string())
+            .collect();
+        assert_eq!(
+            problems,
+            [
+                "page `z/linking.md`: the link `note:nobody` names `nobody`, which is not a note of the project",
+                "page `z/linking.md`: the link `attach:shot.png` names an attachment, which only a node's own text can",
+            ]
         );
     }
 }

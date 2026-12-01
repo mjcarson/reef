@@ -752,6 +752,108 @@ pub async fn page_routes_answer_with_their_status<B: Backend + 'static>(
     Ok(())
 }
 
+/// The project's page routes list, get and edit a project's own pages and read a page's
+/// history, each edit's outcome said by its status, and a plan serves the project's page as its
+/// own doc where it keeps none at the path (C169)
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+pub async fn project_page_routes_answer_with_their_status<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    use reef_api::PagesOf;
+    let project = PagesOf::Project(&ax.plan.project);
+    let pages = paths::pages_of(project);
+    // a page is a doc without a node's frontmatter
+    let text = SECTIONED.trim_start_matches("---\nid: D1\n---\n");
+    // a project's pages start empty
+    let (status, listing): (_, PageListing) = ax.client.get(&pages).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(listing.pages.is_empty(), "{listing:?}");
+    // a new page is put, at version 1, read back by its path, and kept apart from the plan's
+    let put = |text: &str, read: Option<u64>| PageEdit::Put {
+        page: PageWrite::new("design/rows.md", text),
+        read,
+    };
+    let (status, edited): (_, PageEdited) = ax.client.post(&pages, &put(text, None)).await?;
+    assert_eq!(
+        (status, edited),
+        (StatusCode::OK, PageEdited::Applied { version: Some(1) })
+    );
+    let (status, page): (_, StoredPage) = ax
+        .client
+        .get(&paths::page_of(project, "design/rows.md"))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((page.text.as_str(), page.version), (text, 1));
+    let (_, own): (_, PageListing) = ax.client.get(&paths::pages(&ax.plan)).await?;
+    assert!(own.pages.is_empty(), "{own:?}");
+    // a node of the plan links its heading, and the plan serves the page as its doc
+    let mut node = work("D1", &[], 0);
+    node.spec.docs = vec!["design/rows.md#rows".to_string()];
+    let (status, _): (_, Checked) = ax
+        .client
+        .post(&paths::nodes(&ax.plan), &one(node, None))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let docs = paths::docs(&ax.plan);
+    let response = ax.client.open(&format!("{docs}design/rows.html")).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = response.text().await?;
+    assert!(html.contains("<h2 id=\"rows\">Rows</h2>"), "{html}");
+    // a stale edit is a conflict, and one that breaks the plan's node's link unprocessable
+    let (status, edited): (_, PageEdited) = ax.client.post(&pages, &put("# Rows\n", None)).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        matches!(
+            edited,
+            PageEdited::Stale {
+                refusal: Refusal::Exists,
+                ..
+            }
+        ),
+        "{edited:?}"
+    );
+    let remove = PageEdit::Remove {
+        path: "design/rows.md".to_string(),
+        read: 1,
+    };
+    let (status, edited): (_, PageEdited) = ax.client.post(&pages, &remove).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(matches!(edited, PageEdited::Refused(_)), "{edited:?}");
+    // its history holds the put
+    let history = paths::history_page(&paths::page_history_of(project, "design/rows.md"), None);
+    let (status, told): (_, HistoryPage) = ax.client.get(&history).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(told.edits.len(), 1);
+    // a page it doesn't keep is not found, and a project no one registered keeps none
+    let nowhere = PagesOf::Project("nowhere");
+    let cases = [
+        (paths::page_of(project, "gone.md"), ErrorCode::NotFound),
+        (paths::pages_of(nowhere), ErrorCode::NotRegistered),
+    ];
+    for (path, code) in cases {
+        let (status, error): (_, ApiError) = ax.client.get(&path).await?;
+        assert_eq!(
+            (status.as_u16(), error.code),
+            (code.status(), code),
+            "{path}"
+        );
+    }
+    // and a path no page can have is a bad request
+    let bad = PageEdit::Put {
+        page: PageWrite::new("../out.md", "# Out\n"),
+        read: None,
+    };
+    let (status, error): (_, ApiError) = ax.client.post(&pages, &bad).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::BAD_REQUEST, ErrorCode::BadRequest)
+    );
+    Ok(())
+}
+
 /// The note routes list, get and edit a plan's notes and read a note's history, each edit's
 /// outcome said by its status (C167)
 ///

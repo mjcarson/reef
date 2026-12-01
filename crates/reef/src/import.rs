@@ -15,6 +15,10 @@
 //! - **The book's pages are the plan's.** Every markdown file in the book's `src` that isn't a
 //!   node file or a note's is kept with the plan as a page, at its path from `src`: the book's
 //!   `design/app.md` is the plan's page `design/app.md`, so the book can go once it is imported.
+//! - **A project's page left as it is.** A file at the path of one of the project's own pages,
+//!   whose text once its links are rewritten is the project's page's, is the project's page an
+//!   export wrote because a summary lists it, so it is left out, and the plan reads the project's
+//!   (C169). One that differs is the plan's own, and hides the project's.
 //! - **The book's notes are the plan's.** Each note's file under `src/notes/`, as export writes
 //!   it, is one of the plan's notes, in the same write as its nodes and pages, so notes that link
 //!   each other or the nodes it adds are judged together (C167).
@@ -37,7 +41,7 @@
 //! the default sections.
 
 use reef_api::{
-    Detached, NodeWrite, PLAN_PAGES_MAX_BYTES, PageWrite, PlanWrite, Project, Rewrite,
+    Detached, NodeWrite, PLAN_PAGES_MAX_BYTES, PageWrite, PagesOf, PlanWrite, Project, Rewrite,
     check_page_path, lift,
 };
 use reef_model::PlanName;
@@ -658,6 +662,8 @@ pub async fn import<W: Write>(
     let links = BookLinks::new(prefix, pages_of(&opened.src, &files)?).with_nodes(heads);
     let rows = writes(files, &links, &plan)?;
     let pages = page_writes(&opened.src, &links)?;
+    // less each still as its project keeps it, which the plan reads under its own anyway
+    let (pages, unchanged) = without_project_pages(client, &plan, pages).await?;
     // and its notes, each of which must read as one
     let (notes, unread) = book_notes(&opened.src);
     if !unread.is_empty() {
@@ -674,7 +680,7 @@ pub async fn import<W: Write>(
     // when asked
     let had = (
         client.list(&plan).await?.nodes.len(),
-        client.pages(&plan).await?.pages.len(),
+        client.pages(PagesOf::Plan(&plan)).await?.pages.len(),
     );
     if had != (0, 0) && !replace {
         anyhow::bail!(
@@ -709,7 +715,7 @@ pub async fn import<W: Write>(
             let attachments = put_attachments(client, &plan, &opened.src).await?;
             writeln!(
                 out,
-                "imported {count}{}{} from {} into `{plan}` at revision {}",
+                "imported {count}{}{} from {} into `{plan}` at revision {}{}",
                 match attachments {
                     0 => String::new(),
                     attachments => format!(" and {}", counted(attachments, "attachment")),
@@ -719,7 +725,14 @@ pub async fn import<W: Write>(
                     noted => format!(" and {}", counted(noted, "note")),
                 },
                 book.display(),
-                done.revision
+                done.revision,
+                match unchanged {
+                    0 => String::new(),
+                    unchanged => format!(
+                        ", leaving out {} the project keeps as the book has it",
+                        counted(unchanged, "page")
+                    ),
+                }
             )?;
             Ok(())
         }
@@ -741,6 +754,42 @@ pub async fn import<W: Write>(
             )
         }
     }
+}
+
+/// A book's pages less each one that is still as its project keeps it at its path, and how many
+/// were left out (C169)
+///
+/// An export writes a project's page a summary lists beside the plan's own, so one still as the
+/// project keeps it is the project's, which the plan reads under its own without keeping a copy.
+/// A service older than a project's pages keeps none, so every page is the plan's.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan the import writes
+/// * `pages` - The book's pages, their links leading where they will from the plan
+async fn without_project_pages(
+    client: &Client,
+    plan: &PlanName,
+    pages: Vec<PageWrite>,
+) -> anyhow::Result<(Vec<PageWrite>, usize)> {
+    // the project's own pages, by path, from a service that keeps them
+    let Some(project) = client.project_pages(&plan.project).await? else {
+        return Ok((pages, 0));
+    };
+    let kept: HashMap<String, String> = project
+        .pages
+        .into_iter()
+        .map(|page| (page.path, page.text))
+        .collect();
+    // each page whose text is the project's at its path left out
+    let count = pages.len();
+    let own: Vec<PageWrite> = pages
+        .into_iter()
+        .filter(|page| kept.get(&page.path) != Some(&page.text))
+        .collect();
+    let unchanged = count - own.len();
+    Ok((own, unchanged))
 }
 
 /// Puts a book's attachments into the plan its import wrote, each from its node's folder under

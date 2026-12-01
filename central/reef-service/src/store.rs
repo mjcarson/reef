@@ -54,6 +54,9 @@
 //! - **Preferences set for everyone in their project's partition** ([`everyone`]): a row for the
 //!   project's every plan and one for each plan, each keeping every preference an admin set
 //!   there, written under the registrations' lock over the version read (C151).
+//! - **A project's own pages under the empty plan name** ([`project_page`]): read by every plan
+//!   of it under its own, and each edit judged from every plan of it under each one's write lock
+//!   (C169).
 
 mod activity;
 mod attachment;
@@ -68,6 +71,7 @@ mod history;
 mod loops;
 mod moving;
 mod note;
+mod project_page;
 mod remotes;
 mod removing;
 mod revision;
@@ -83,6 +87,7 @@ pub use docs::{DocsProposal, DocsSet, KeptDocs, StoredDocs};
 pub use history::BadCursor;
 pub use moving::{MoveProposal, MoveSet};
 pub use note::{NOTE_MAX_BYTES, NoteHome, PLAN_NOTES_MAX_BYTES, Wide, check_note};
+pub use project_page::PROJECT_PAGES_REVISION;
 pub use remotes::{KeptRemote, SealedToken, StoredRemote};
 pub use removing::PlanRemoval;
 pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
@@ -167,6 +172,12 @@ pub struct Proposal {
     /// Its project's notes' names as the write would leave them, or `None` for a write that
     /// leaves them as they stand
     pub project_notes_after: Option<BTreeSet<String>>,
+    /// Its project's own pages, by path, which lie under its own and over its repo's files, read
+    /// under the same lock (C169)
+    pub project_pages: Vec<PageWrite>,
+    /// Its project's pages as the write would leave them, or `None` for a write that leaves them
+    /// as they stand
+    pub project_pages_after: Option<Vec<PageWrite>>,
 }
 
 /// What came of a put
@@ -712,16 +723,20 @@ impl<B: Backend> Store<B> {
         Ok(pages.into_iter().next())
     }
 
-    /// Reads a plan's nodes and its pages as they stand at one moment
+    /// Reads a plan's nodes and its pages as they stand at one moment, with its project's own
+    /// pages, which lie under them (C169)
     ///
-    /// Both are read under one hold of the plan's read lock, from one read of its row, so no
-    /// write lands between them.
+    /// All are read under one hold of the plan's read lock, from one read of its row, so no
+    /// write lands between them: an edit of the project's pages holds every plan's write lock.
     ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
     #[instrument(name = "Store::snapshot", skip_all, err(Debug))]
-    pub async fn snapshot(&self, plan: &PlanName) -> anyhow::Result<(Listing, PageListing)> {
+    pub async fn snapshot(
+        &self,
+        plan: &PlanName,
+    ) -> anyhow::Result<(Listing, PageListing, Vec<StoredPage>)> {
         // never while a write is retiring the revisions this reads
         let _read = self.reading(plan).await;
         let row = self.plan_row(plan).await?;
@@ -730,6 +745,8 @@ impl<B: Backend> Store<B> {
         listed_order(&mut nodes);
         // and every page of the pages' current revision
         let pages = self.page_revision(plan, row.pages_current, None).await?;
+        // and its project's own pages, by path
+        let project_pages = self.project_pages(&plan.project).await?;
         Ok((
             Listing {
                 revision: row.current,
@@ -739,6 +756,7 @@ impl<B: Backend> Store<B> {
                 revision: row.pages_current,
                 pages,
             },
+            project_pages,
         ))
     }
 
@@ -1006,6 +1024,9 @@ impl<B: Backend> Store<B> {
             // and its project's, which its links may name too (C168)
             project_notes: self.project_note_names(&plan.project).await?,
             project_notes_after: None,
+            // and its project's pages, under its own, which its links may lead to (C169)
+            project_pages: self.project_page_writes(&plan.project).await?,
+            project_pages_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -1295,6 +1316,8 @@ impl<B: Backend> Store<B> {
             notes_after: None,
             project_notes: self.project_note_names(&plan.project).await?,
             project_notes_after: None,
+            project_pages: self.project_page_writes(&plan.project).await?,
+            project_pages_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -1477,6 +1500,8 @@ impl<B: Backend> Store<B> {
             notes_after: None,
             project_notes: self.project_note_names(&plan.project).await?,
             project_notes_after: None,
+            project_pages: self.project_page_writes(&plan.project).await?,
+            project_pages_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {

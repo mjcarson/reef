@@ -127,13 +127,27 @@ later plans ([C169](../overview.md)).
 
 ### Design choices
 
-- **Kept as a plan's pages are,** in revisions, under the empty plan name.
+- **Kept as a plan's pages are, under the empty plan name.** A page row each, in the page
+  table's partition for the empty plan at revision 0, which no plan's revision is. A project
+  has no plan row, so each edit is written in place over the version read, as a plan's page
+  edit is. No table was added, and no schema pin moved.
 - **Layered under the plan's.** A plan reads its own pages, over its project's, over its
-  repo's files at its branch, so a plan's page at a path hides the project's.
-- **Checked from every plan.** A project page's edit is checked against each plan of the
-  project, so taking out a page or heading that any plan's node links is refused.
-- **`reef page --scope project`** lists, reads, puts and removes them, as `reef note` names a
-  note's scope.
+  repo's files at its branch, so a plan's page at a path hides the project's. A node's doc
+  link, a summary's chapter and the Docs pane all read the page the plan sees.
+- **Checked from every plan.** A put can take out a heading as a removal takes out a page, so
+  every edit holds the projects' lock and every plan's write lock, and is judged against each
+  plan as it stands. Taking out a page or heading that any plan's node, page, note or summary
+  links is refused, naming the plan, unless the plan's own page at the path hides it.
+- **A project's page judges only its links to notes,** against the project's notes, so a project
+  note one links can't be taken out. Its links to nodes and pages are kept as written, as a
+  wider note's are, so a page promoted from a plan outlives it.
+- **`reef page --scope plan|project`** lists, reads, puts and removes them, as `reef note` names a
+  note's scope. Without it, `ls` and `get` read every page the plan sees, the project's marked,
+  and `get` prints a `<!-- scope: project -->` line that a put without `--scope` reads back.
+- **Exported where a summary lists them.** Export writes a project's page that the plan's book,
+  or with `--replace` the book's own summary, lists, so the book holds every chapter it lists.
+  Import leaves out a file still as the project keeps it, so an export imported back adds
+  nothing, and keeps one edited in the book as the plan's own.
 
 ## Promotion
 

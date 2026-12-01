@@ -13,10 +13,10 @@
 //! reef [--conf PATH] node get <ID> [--md] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] node rm <ID>... [--project NAME] [--plan NAME]
 //! reef [--conf PATH] node capture [ID] [--project NAME] [--plan NAME]
-//! reef [--conf PATH] page ls [--project NAME] [--plan NAME]
-//! reef [--conf PATH] page get <PATH> [--project NAME] [--plan NAME]
-//! reef [--conf PATH] page put <PATH> [FILE] [--project NAME] [--plan NAME]
-//! reef [--conf PATH] page rm <PATH> [--project NAME] [--plan NAME]
+//! reef [--conf PATH] page ls [--scope S] [--project NAME] [--plan NAME]
+//! reef [--conf PATH] page get <PATH> [--scope S] [--project NAME] [--plan NAME]
+//! reef [--conf PATH] page put <PATH> [FILE] [--scope S] [--project NAME] [--plan NAME]
+//! reef [--conf PATH] page rm <PATH> [--scope S] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] start [--plan NAME] [--pane KEY] [--session ID] [--width N] [--no-open] [--project NAME]
 //! reef [--conf PATH] take [NODE] [--here] [--base BRANCH] [--restart] [--pane KEY] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] stop [--pane KEY]
@@ -115,7 +115,7 @@ use reef_api::{
     PlanRemoved, PlanSummary, Project, ProjectRemoved, PushSecret, SessionState, TokenSet,
     TokenShown, WorkRecord, Writer,
 };
-use reef_api::{NOTE_SCOPES, NoteScope};
+use reef_api::{NOTE_SCOPES, NoteScope, PAGE_SCOPES, PageScope};
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
 use std::ffi::OsString;
@@ -1300,27 +1300,41 @@ pub enum CommentCommand {
     },
 }
 
-/// What can be done with a plan's own pages
+/// What can be done with a plan's own pages, or its project's (C169)
 #[derive(Debug, Subcommand)]
 pub enum PageCommand {
-    /// List the plan's pages by path, each at its version
+    /// List pages by path, each at its version
+    ///
+    /// Without `--scope`, every page the plan sees: its own, and its project's that its own
+    /// don't hide, each of those marked `project`.
     Ls {
         /// The plan whose pages to list, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// Only the plan's own pages, or only its project's
+        #[command(flatten)]
+        scope: PageScopeFlag,
     },
     /// Print a page's markdown, after the `<!-- version: -->` line a put of it keeps
+    ///
+    /// Without `--scope`, the plan's own page, else its project's, which a
+    /// `<!-- scope: project -->` line after the version marks.
     Get {
         /// The page's path, as a doc link names it
         path: String,
         /// The plan it is in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// Only the plan's own page, or only its project's
+        #[command(flatten)]
+        scope: PageScopeFlag,
     },
-    /// Put a page's markdown, unless it is stale or breaks the plan
+    /// Put a page's markdown, unless it is stale or breaks the plan, or any plan of the project
     ///
     /// Markdown whose first line is the `<!-- version: -->` line `get` printed changes the page
-    /// got; markdown without one is a new page. A page hides the repo's file at its path.
+    /// got; markdown without one is a new page. A page hides the repo's file at its path, and a
+    /// plan's page its project's. Without `--scope`, it goes where its `<!-- scope: -->` line
+    /// says, else to the plan.
     Put {
         /// The page's path, as a doc link names it
         path: String,
@@ -1330,14 +1344,20 @@ pub enum PageCommand {
         /// The plan to put it in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// Put it in the plan, or in its project for every plan of it
+        #[command(flatten)]
+        scope: PageScopeFlag,
     },
-    /// Take a page out of the plan, unless a node's doc link still names it
+    /// Take a page out of the plan, or its project, unless a node's doc link still names it
     Rm {
         /// The page's path
         path: String,
         /// The plan it is in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// Take it out of the plan, the default, or out of its project
+        #[command(flatten)]
+        scope: PageScopeFlag,
     },
     /// Print a page's history: who edited it and when, newest first, 200 edits at a time
     Log {
@@ -1346,10 +1366,30 @@ pub enum PageCommand {
         /// The plan it is in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// The plan's own page's history, the default, or its project's
+        #[command(flatten)]
+        scope: PageScopeFlag,
         /// How far back to print
         #[command(flatten)]
         paging: Paging,
     },
+}
+
+/// The one scope a page command names (C169)
+#[derive(Debug, Clone, Default, Args)]
+pub struct PageScopeFlag {
+    /// Where the page is kept: `plan`, or its `project`, which every plan of it reads under its
+    /// own pages
+    #[arg(long, value_name = "SCOPE", value_parser = page_scope_parser())]
+    pub scope: Option<PageScope>,
+}
+
+/// Takes a scope reef keeps pages in, by its name
+fn page_scope_parser() -> impl clap::builder::TypedValueParser<Value = PageScope> {
+    use clap::builder::TypedValueParser;
+    // only a scope's own name, so each one clap takes reads
+    clap::builder::PossibleValuesParser::new(PAGE_SCOPES)
+        .map(|scope: String| PageScope::parse(&scope).expect("clap took only a scope's name"))
 }
 
 /// What can be done with notes: a plan's (C167), its project's or your own (C168)
@@ -1596,6 +1636,31 @@ async fn picked_notes(
     })
 }
 
+/// Whose pages a page command picked, picking only what its scope needs (C169)
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, whose project and plan are picked unless named
+/// * `pick` - The project and plan named on the command line, if any
+/// * `scope` - The one scope named, or `None` for every page the plan sees
+async fn picked_pages(
+    client: &Client,
+    cwd: &Path,
+    pick: &PlanPick,
+    scope: Option<PageScope>,
+) -> anyhow::Result<page::Picked> {
+    Ok(match scope {
+        // the plan's, for every page it sees or its own alone
+        None => page::Picked::Under(picked_plan(client, cwd, pick).await?),
+        Some(PageScope::Plan) => page::Picked::Plan(picked_plan(client, cwd, pick).await?),
+        // and the project's, whichever plan
+        Some(PageScope::Project) => {
+            page::Picked::Project(picked(client, cwd, &pick.project).await?.name)
+        }
+    })
+}
+
 /// A project named on the command line, else the working directory's
 #[derive(Debug, Clone, Default, Args)]
 pub struct Pick {
@@ -1816,28 +1881,43 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let older = paging.older.as_deref();
             history::node(&client, &plan.node(id)?, older, paging.all, out).await
         }
-        Command::Page(PageCommand::Ls { pick }) => {
-            let plan = picked_plan(&client, cwd, &pick).await?;
-            page::ls(&client, &plan, out).await
+        Command::Page(PageCommand::Ls { pick, scope }) => {
+            // every page the plan sees, or one scope's alone
+            let picked = picked_pages(&client, cwd, &pick, scope.scope).await?;
+            page::ls(&client, &picked, out).await
         }
-        Command::Page(PageCommand::Get { path, pick }) => {
-            let plan = picked_plan(&client, cwd, &pick).await?;
-            page::get(&client, &plan, &path, out).await
+        Command::Page(PageCommand::Get { path, pick, scope }) => {
+            let picked = picked_pages(&client, cwd, &pick, scope.scope).await?;
+            page::get(&client, &picked, &path, out).await
         }
-        Command::Page(PageCommand::Put { path, file, pick }) => {
-            // the markdown first, so a file that can't be read asks nothing of the service
+        Command::Page(PageCommand::Put {
+            path,
+            file,
+            pick,
+            scope,
+        }) => {
+            // the markdown first, so a file that can't be read asks nothing of the service, and
+            // it goes where the flag says, else where its scope line says, else to the plan
             let text = node::read_input(cwd, file.as_deref())?;
-            let plan = picked_plan(&client, cwd, &pick).await?;
-            page::put(&client, &plan, &path, &text, cwd, out).await
+            let scope = page::put_scope(scope.scope, &text)?;
+            let picked = picked_pages(&client, cwd, &pick, Some(scope)).await?;
+            page::put(&client, picked.of(), &path, &text, cwd, out).await
         }
-        Command::Page(PageCommand::Rm { path, pick }) => {
-            let plan = picked_plan(&client, cwd, &pick).await?;
-            page::rm(&client, &plan, &path, out).await
+        Command::Page(PageCommand::Rm { path, pick, scope }) => {
+            let scope = scope.scope.unwrap_or_default();
+            let picked = picked_pages(&client, cwd, &pick, Some(scope)).await?;
+            page::rm(&client, picked.of(), &path, out).await
         }
-        Command::Page(PageCommand::Log { path, pick, paging }) => {
-            let plan = picked_plan(&client, cwd, &pick).await?;
+        Command::Page(PageCommand::Log {
+            path,
+            pick,
+            scope,
+            paging,
+        }) => {
+            let scope = scope.scope.unwrap_or_default();
+            let picked = picked_pages(&client, cwd, &pick, Some(scope)).await?;
             let older = paging.older.as_deref();
-            history::page(&client, &plan, &path, older, paging.all, out).await
+            history::page(&client, picked.of(), &path, older, paging.all, out).await
         }
         Command::Note(NoteCommand::Ls {
             note_type,

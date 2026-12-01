@@ -454,6 +454,14 @@ async fn fill<B: Backend + 'static>(ax: &Ax<B>) -> anyhow::Result<Filled> {
     let (status, noted): (_, reef_api::NoteEdited) =
         ax.client.post(&paths::notes_of(project), &note).await?;
     assert_eq!(status, StatusCode::OK, "{noted:?}");
+    // and a page of the project's, which every plan of it reads under its own (C169)
+    let page = PageEdit::Put {
+        page: PageWrite::new("design/shared.md", "# Shared\n"),
+        read: None,
+    };
+    let pages = paths::pages_of(reef_api::PagesOf::Project("reef"));
+    let (status, edited): (_, PageEdited) = ax.client.post(&pages, &page).await?;
+    assert_eq!(status, StatusCode::OK, "{edited:?}");
     let docs = PlanDocs {
         docs: Some("docs/".to_string()),
     };
@@ -592,8 +600,14 @@ pub async fn a_removed_project_takes_every_row_with_it<B: Backend + 'static>(
         assert!(backend.notes("reef", &plan.plan, None).await?.is_empty());
         assert!(backend.activity(plan, None, 10).await?.is_empty(), "{plan}");
     }
-    // the project's own notes and their activity among them (C168)
+    // the project's own notes and pages and their activity among them (C168, C169)
     assert!(backend.notes("reef", "", None).await?.is_empty());
+    let project_pages = RevisionKey {
+        project: "reef".to_string(),
+        plan: String::new(),
+        revision: reef_service::PROJECT_PAGES_REVISION,
+    };
+    assert!(backend.pages(&project_pages, None).await?.is_empty());
     let every_plan = PlanName {
         project: "reef".to_string(),
         plan: String::new(),
@@ -607,6 +621,7 @@ pub async fn a_removed_project_takes_every_row_with_it<B: Backend + 'static>(
         "page/central/docs/intro.md",
         "note/central/a-trap",
         "note//a-trap",
+        "page//design/shared.md",
         "plan/central",
         "plan/side",
         "queue/central",
@@ -903,10 +918,24 @@ pub async fn a_removed_plan_takes_every_row_with_it<B: Backend + 'static>(
     assert!(backend.activity(central, None, 10).await?.is_empty());
     assert!(!backend.comments("reef", "side", None).await?.is_empty());
     assert!(!backend.activity(side, None, 10).await?.is_empty());
-    // the project's own notes among those that stay, with their history (C168)
+    // the project's own notes and pages among those that stay, with their history (C168,
+    // C169)
     assert_eq!(backend.notes("reef", "", None).await?.len(), 1);
     assert_eq!(
         backend.edits("reef", "note//a-trap", None, 10).await?.len(),
+        1
+    );
+    let project_pages = RevisionKey {
+        project: "reef".to_string(),
+        plan: String::new(),
+        revision: reef_service::PROJECT_PAGES_REVISION,
+    };
+    assert_eq!(backend.pages(&project_pages, None).await?.len(), 1);
+    assert_eq!(
+        backend
+            .edits("reef", "page//design/shared.md", None, 10)
+            .await?
+            .len(),
         1
     );
     for subject in [

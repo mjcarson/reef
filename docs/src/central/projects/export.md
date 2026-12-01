@@ -18,6 +18,13 @@ A kind gone takes its chapter with it, and a plan page at that path is written i
 `reef import` leaves out a register's chapter as export writes it, so the plan gets no page
 for it, and keeps one written over as the page that replaces it.
 
+A project's page the plan reads is written beside the plan's own wherever a summary of the
+plan's lists it: a chapter of the book the plan names as its docs, or, with `--replace`, a line
+of the book's own `SUMMARY.md`. So the book holds every chapter it lists, and export says how
+many of its pages are the project's ([Project pages](pages.md#project-pages)). `reef import`
+leaves out a file that is still as the project keeps it, so the plan reads the project's page
+rather than a copy, and keeps one edited in the book as its own, hiding the project's.
+
 Each note is written to `src/notes/<name>.md`, its keys as frontmatter and its body after, and
 listed in no summary, so mdbook leaves it be while grep on a checkout finds it
 ([Notes](../using/notes.md)). Only the plan's own notes are written: its project's and yours

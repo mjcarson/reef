@@ -5,7 +5,7 @@
 | `ProjectRow` | the constant `"projects"` | name | the repo's path |
 | `PlanRow` | project | plan name | `current`, `pending` and `retired` revisions, the pages' `pages_current` and `pages_retired`, and a `version` |
 | `NodeRow` | (project, plan, revision) | id | a `version`, status, group, written order, the spec as JSON, the body |
-| `PageRow` | (project, plan, revision) | path | a `version`, and the page's markdown |
+| `PageRow` | (project, plan, revision), or (project, the empty plan, 0) for a project's own pages (C169) | path | a `version`, and the page's markdown |
 | `QueueRow` | project | rank | the plan and id of the node queued, and the `seq` it was written at |
 | `WorkRow` | project | `plan/id` | a `version`, and the node's work record as JSON: its worktree, branch, base branch, start, start tree, fork and pin, who started it, and each capture's SHAs and who sent it |
 | `RevisionRow` | (project, `plan/id`) | number, padded | a `version`, and the revision as JSON: its SHAs, conflicts, files without their hunks, and who sent its capture |
@@ -16,9 +16,9 @@
 | `UserRow` | the constant `"users"` | name | a `version`, and the user as JSON: their password's argon2id hash, whether they are an admin, when they were added and by whom, and every preference they set (C136), none for a row kept before |
 | `TokenRow` | the constant `"tokens"` | the token's SHA-256 | a `version`, and what it signs in as JSON: its user, kind, label, and when it was issued and expires |
 | `RemoteRow` | the constant `"remotes"` | the project's name | a `version`, and the remote as JSON: its URL, branch, clone's path and the commit last fetched, and each other branch a plan follows with its commit last fetched |
-| `EditRow` | (project, subject: `node/<plan>/<id>`, `page/<plan>/<path>`, `note/<plan>/<name>` (the plan empty for a project's note, and the user's name, under the empty project, for a user's own), `plan/<plan>`, `queue`, `project` or `loops`; or the empty project's `users`, which keeps each act on a user, each project or plan removed and each preference set for everyone) | `u64::MAX` less the edit's stamp, padded, then the store's random number | the edit or act as JSON: who made it, when, the version it left and what it changed |
+| `EditRow` | (project, subject: `node/<plan>/<id>`, `page/<plan>/<path>`, `note/<plan>/<name>` (the plan empty for a project's page or note, and the user's name, under the empty project, for a user's own), `plan/<plan>`, `queue`, `project` or `loops`; or the empty project's `users`, which keeps each act on a user, each project or plan removed and each preference set for everyone) | `u64::MAX` less the edit's stamp, padded, then the store's random number | the edit or act as JSON: who made it, when, the version it left and what it changed |
 | `PlanBranchRow` | project | plan name | a `version`, and what the plan follows as JSON: its branch, or none for its project's own |
-| `ActivityRow` | (project, plan), or a `NoteRow`'s pair for a project's or a user's own notes | the write's `EditRow` key | one write to the plan's nodes, pages or notes as JSON: who made it, when, whether it wrote the whole plan, the nodes, pages and notes it touched, and the nodes it took to done |
+| `ActivityRow` | (project, plan), or a `NoteRow`'s pair for a project's or a user's own notes, a project's own pages' beside them | the write's `EditRow` key | one write to the plan's nodes, pages or notes as JSON: who made it, when, whether it wrote the whole plan, the nodes, pages and notes it touched, and the nodes it took to done |
 | `PlanDocsRow` | project | plan name | a `version`, and the docs the plan names as JSON: a folder or a summary, or none for its root node and pages |
 | `AttachmentRow` | (project, `plan/id`) | name | a `version`, and the attachment as JSON: its kind, size, SHA-256, the path of its object, who attached it and when |
 | `TestRunRow` | (project, `plan/id`) | the run's id | a test run that ended on the node as JSON, as a listing gives it: its command, host, checkout, times, state, binaries, and each failure's name without its output (C108) |

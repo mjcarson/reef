@@ -24,7 +24,7 @@
 
 use reef_api::{Author, NoteEdit, NoteEdited, NoteScope, PageWrite, Refusal, StoredNote};
 use reef_model::{Diagnostic, NoteSpec, PlanName, check_note_name};
-use reef_render::notes::scope_note_problems;
+use reef_render::notes::{project_page_problems, scope_note_problems};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use tracing::instrument;
@@ -262,7 +262,7 @@ fn notes_after(before: &[NoteSpec], edit: &NoteEdit) -> Vec<NoteSpec> {
 ///
 /// * `before` - The problems found before a write
 /// * `after` - The problems found after it
-fn added_problems(before: &[Diagnostic], after: Vec<Diagnostic>) -> Vec<Diagnostic> {
+pub(super) fn added_problems(before: &[Diagnostic], after: Vec<Diagnostic>) -> Vec<Diagnostic> {
     // each problem found before, as many times as it was found
     let mut stood: HashMap<String, usize> = HashMap::new();
     for problem in before {
@@ -281,13 +281,14 @@ fn added_problems(before: &[Diagnostic], after: Vec<Diagnostic>) -> Vec<Diagnost
         .collect()
 }
 
-/// A plan's problem as a wider note's removal says it: led by the plan unless it names it
+/// A plan's problem as a wider note's removal or a project page's edit says it: led by the plan
+/// unless it names it
 ///
 /// # Arguments
 ///
 /// * `plan` - The plan it was found in
 /// * `problem` - The problem
-fn in_plan(plan: &PlanName, problem: Diagnostic) -> Diagnostic {
+pub(super) fn in_plan(plan: &PlanName, problem: Diagnostic) -> Diagnostic {
     // a node's problem names it by its full name, its plan with it
     if problem.source.starts_with(&format!("{plan}/")) {
         return problem;
@@ -508,6 +509,9 @@ impl<B: Backend> Store<B> {
             // and its project's notes, which its links may name too (C168)
             project_notes: self.project_note_names(&plan.project).await?,
             project_notes_after: None,
+            // and its project's pages, under its own, whose headings its links may name (C169)
+            project_pages: self.project_page_writes(&plan.project).await?,
+            project_pages_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -526,9 +530,10 @@ impl<B: Backend> Store<B> {
     /// the projects' lock, so no other edit of the project's notes lands meanwhile. Its removal
     /// holds every plan's write lock too, and hands `check` each plan as it stands with the
     /// project's notes' names as they stand and as the removal would leave them, so taking out a
-    /// note any plan's node, page or note links is refused with that plan's problems. A user's
-    /// note's edit holds the users' lock, and is refused for a user who is no longer there, so
-    /// none is left for a new user of the same name.
+    /// note any plan's node, page or note links is refused with that plan's problems, as is one
+    /// the project's own pages link (C169). A user's note's edit holds the users' lock, and is
+    /// refused for a user who is no longer there, so none is left for a new user of the same
+    /// name.
     ///
     /// The check runs under each plan's write lock, so it must not read or write a plan through
     /// the store, or it waits forever.
@@ -599,16 +604,29 @@ impl<B: Backend> Store<B> {
             &scope_note_problems(&before, wide.kept()),
             scope_note_problems(&after, wide.kept()),
         );
-        // and a project's note taken out judged against every plan, each as it stands
+        // and a project's note taken out judged against the project's pages and every plan, each
+        // as it stands
         if removing {
             let names_before: BTreeSet<String> =
                 before.iter().map(|note| note.name.clone()).collect();
             let names_after: BTreeSet<String> =
                 after.iter().map(|note| note.name.clone()).collect();
+            // the project's own pages, whose links to notes name the project's (C169)
+            if let Wide::Project(project) = wide {
+                let pages = self.project_page_writes(project).await?;
+                let texts = || {
+                    pages
+                        .iter()
+                        .map(|page| (page.path.as_str(), page.text.as_str()))
+                };
+                problems.extend(added_problems(
+                    &project_page_problems(texts(), &names_before),
+                    project_page_problems(texts(), &names_after),
+                ));
+            }
             for plan in &plans {
-                let proposal = self
-                    .standing(plan, names_before.clone(), names_after.clone())
-                    .await?;
+                let mut proposal = self.standing(plan).await?;
+                proposal.project_notes_after = Some(names_after.clone());
                 let found = check(proposal).await?;
                 problems.extend(found.into_iter().map(|problem| in_plan(plan, problem)));
             }
@@ -624,22 +642,17 @@ impl<B: Backend> Store<B> {
         edited
     }
 
-    /// A plan as it stands, as a check judges a project's note's removal against it: its nodes,
-    /// pages and notes as they are, beside its project's notes' names before and after
+    /// A plan as it stands, as a check judges an edit of its project's notes or pages against
+    /// it: its nodes, pages and notes as they are, beside its project's notes and pages, every
+    /// side left as it stands for the caller to set the one its edit changes
     ///
-    /// The caller holds the plan's write lock.
+    /// The caller holds the plan's write lock, and the projects' lock, so its project's notes and
+    /// pages are those the edit is judged beside.
     ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
-    /// * `before` - The project's notes' names as they stand
-    /// * `after` - The project's notes' names as the removal would leave them
-    async fn standing(
-        &self,
-        plan: &PlanName,
-        before: BTreeSet<String>,
-        after: BTreeSet<String>,
-    ) -> anyhow::Result<Proposal> {
+    pub(super) async fn standing(&self, plan: &PlanName) -> anyhow::Result<Proposal> {
         // pruned of whatever a killed write left, as any write of it is first
         let row = self.plan_row(plan).await?;
         let (row, _) = self.recover(plan, row).await?;
@@ -659,8 +672,10 @@ impl<B: Backend> Store<B> {
             attachments: KnownAttachments::new(),
             notes: self.note_specs(plan).await?,
             notes_after: None,
-            project_notes: before,
-            project_notes_after: Some(after),
+            project_notes: self.project_note_names(&plan.project).await?,
+            project_notes_after: None,
+            project_pages: self.project_page_writes(&plan.project).await?,
+            project_pages_after: None,
         })
     }
 

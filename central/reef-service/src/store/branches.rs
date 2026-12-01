@@ -69,6 +69,8 @@ pub struct BranchProposal {
     pub notes: Vec<NoteSpec>,
     /// The name of each of its project's notes, which its links may name too (C168)
     pub project_notes: BTreeSet<String>,
+    /// Its project's own pages, by path, which lie under its own at either branch (C169)
+    pub project_pages: Vec<PageWrite>,
 }
 
 /// What came of a change to a plan's branch that the store judged
@@ -221,6 +223,7 @@ impl<B: Backend> Store<B> {
             docs: self.plan_docs(plan).await?,
             notes: self.note_specs(plan).await?,
             project_notes: self.project_note_names(&plan.project).await?,
+            project_pages: self.project_page_writes(&plan.project).await?,
         };
         // judged at both branches, and nothing written if the new one adds a problem
         let problems = check(proposal).await?;

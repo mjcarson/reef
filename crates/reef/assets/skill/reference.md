@@ -273,9 +273,12 @@ reef attachment rm C38 run.cast      # remove one its node's text and evidence n
 reef check                           # the plan's problems, exit 1 on any
 reef take C38 --here                 # record the node's start in this checkout, and mark it in progress
 reef work                            # the node this worktree is on, and what it started from
-reef page ls                         # the plan's own pages, each at its version
+reef page ls                         # the pages the plan sees, each at its version: its own, the project's marked
+reef page ls --scope project         # only one scope's: plan or project
 reef page get design/feed-loop.md    # a page's markdown, after its `<!-- version: N -->` line
 reef page put design/feed-loop.md feed-loop.md   # put it back, keeping that line
+reef page put design/knowledge.md knowledge.md --scope project   # kept for every plan of the project
+reef page rm design/knowledge.md --scope project  # taken out, unless a plan links it
 reef note ls                         # every note the plan reads under its type: its own, the project's, yours
 reef note ls --type gotcha           # only one type's
 reef note ls --scope project         # only one scope's: plan, project or mine

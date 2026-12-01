@@ -15,7 +15,7 @@
 //! `reef plan log` prints a plan's writes (C140), each a line of when and who, then a line for
 //! each node and page it wrote, saying what it changed of it as `reef node log` says it.
 
-use reef_api::{ActivityPage, Author, HistoryPage, Logged, NotesOf, Wrote};
+use reef_api::{ActivityPage, Author, HistoryPage, Logged, NotesOf, PagesOf, Wrote};
 use reef_model::{NodeName, PlanName};
 use std::future::Future;
 use std::io::Write;
@@ -315,26 +315,26 @@ pub async fn node<W: Write>(
     show(&page, &format!("no edit of `{node}` is kept"), out)
 }
 
-/// Prints one of a plan's own pages' history, newest first
+/// Prints one of a plan's own pages' history, or of its project's, newest first (C169)
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan's full name
+/// * `of` - Whose pages
 /// * `path` - The page's path
 /// * `older` - The cursor a page named, to print the page older than it, or `None` for the newest
 /// * `all` - Whether to print every page from there on
 /// * `out` - Where to print it
 pub async fn page<W: Write>(
     client: &Client,
-    plan: &PlanName,
+    of: PagesOf<'_>,
     path: &str,
     older: Option<&str>,
     all: bool,
     out: &mut W,
 ) -> anyhow::Result<()> {
     let page = pages(older, all, |older| async move {
-        client.page_history(plan, path, older.as_deref()).await
+        client.page_history(of, path, older.as_deref()).await
     })
     .await?;
     show(&page, &format!("no edit of page `{path}` is kept"), out)

@@ -74,6 +74,17 @@ reef test -p reef-service --features embedded --test store -- --include-ignored 
   holds the users' lock, and is refused for a user who is gone, so none is left behind for a
   new user of the same name. Removing a plan leaves its project's notes; removing the project,
   or the user, takes theirs.
+- **A project's own pages are page rows under the empty plan name** (`Store::project_pages`,
+  `Store::edit_project_page_checked`, C169), at revision 0, which no plan's revision is, since a
+  project has no plan row. Each edit is one row's conditional write over the version read, kept
+  under `page//<path>` and in the activity under the empty plan's name. Every checked write of a
+  plan reads them under the plan's write lock, beside its own pages (`Proposal::project_pages`),
+  so a doc link may lead to one, and `Store::snapshot` reads them with the plan's. An edit holds
+  the projects' lock and every plan's write lock, and is judged against each plan as it stands
+  with the project's pages before and after, so one that takes out a page or heading any plan
+  links is refused. Its links to notes are judged against the project's notes, and a project
+  note's removal against them too. Removing a plan leaves them; removing the project takes
+  them, with every page's history its partition and activity name.
 - **A project's queue is one row an entry** (`Store::edit_queue`), sorted by a rank string
   (`rank`), so an edit writes one row. A move writes its new row, then deletes its old one; of a
   node's two rows the later write wins, and the next edit prunes the other. A rank grown past 32

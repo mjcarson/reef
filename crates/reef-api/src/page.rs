@@ -9,10 +9,123 @@
 //! against a page that has moved on is refused as stale, an answer and not a failure. An edit
 //! that would add a problem to the plan is refused with check's messages. Either refusal writes
 //! nothing.
+//!
+//! A project keeps pages of its own too, which every plan of it reads (C169). A plan reads its
+//! own pages over its project's, over its repo's files, so a plan's page hides the project's at
+//! its path, and the project's hides the repo's file.
 
 use crate::node::Refusal;
-use reef_model::Diagnostic;
+use reef_model::{Diagnostic, PlanName};
 use serde::{Deserialize, Serialize};
+
+/// Where a page is kept, nearest first, so the nearer of two scopes sorts first (C169)
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum PageScope {
+    /// With one plan, which alone reads it
+    #[default]
+    Plan,
+    /// With a project, which every plan of it reads under its own pages
+    Project,
+}
+
+/// Every scope a page is kept in, nearest first, as `--scope` takes them
+pub const PAGE_SCOPES: [&str; 2] = ["plan", "project"];
+
+impl PageScope {
+    /// The scope as `--scope` and a page's scope line name it
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::PageScope;
+    ///
+    /// assert_eq!(PageScope::Project.as_str(), "project");
+    /// ```
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PageScope::Plan => "plan",
+            PageScope::Project => "project",
+        }
+    }
+
+    /// Reads a scope as `--scope` and a page's scope line name it, or `None` for one that isn't
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The scope's name
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::PageScope;
+    ///
+    /// assert_eq!(PageScope::parse("project"), Some(PageScope::Project));
+    /// assert_eq!(PageScope::parse("mine"), None);
+    /// ```
+    pub fn parse(text: &str) -> Option<PageScope> {
+        match text.trim() {
+            "plan" => Some(PageScope::Plan),
+            "project" => Some(PageScope::Project),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for PageScope {
+    /// Writes the scope as `--scope` names it
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Whose pages a request reads or writes: one plan's own, or its project's (C169)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PagesOf<'a> {
+    /// A plan's own
+    Plan(&'a PlanName),
+    /// A project's, which every plan of it reads under its own
+    Project(&'a str),
+}
+
+impl PagesOf<'_> {
+    /// The scope the pages it names are kept in
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::{PageScope, PagesOf};
+    ///
+    /// assert_eq!(PagesOf::Project("reef").scope(), PageScope::Project);
+    /// ```
+    pub fn scope(&self) -> PageScope {
+        match self {
+            PagesOf::Plan(_) => PageScope::Plan,
+            PagesOf::Project(_) => PageScope::Project,
+        }
+    }
+}
+
+impl std::fmt::Display for PagesOf<'_> {
+    /// Says whose the pages are, as a message names them: `` `reef/central` `` or `` project
+    /// `reef` ``
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PagesOf::Plan(plan) => write!(f, "`{plan}`"),
+            PagesOf::Project(project) => write!(f, "project `{project}`"),
+        }
+    }
+}
 
 /// The most text a plan's pages may hold together, in bytes
 ///

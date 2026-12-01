@@ -3079,6 +3079,249 @@ async fn export_refuses() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `--scope project` puts, lists, gets, logs and takes out a project's own pages, which every
+/// plan reads under its own: a project's page got names its scope so a put of it lands back
+/// there, and a plan's page put over one says it hides it (C169)
+#[tokio::test]
+async fn page_scopes_from_the_command_line() -> anyhow::Result<()> {
+    let cx = Cx::new("page-scopes").await?;
+    let repo = cx.ax.repo.clone();
+    // a page of the project's, and one of the plan's own
+    write_files(
+        &repo,
+        &[
+            ("scratch/k.md", "# Knowledge\n\n## Rows\n\nShared.\n"),
+            ("scratch/own.md", "# Own\n"),
+        ],
+    )?;
+    let put = cx
+        .reef(
+            &repo,
+            &[
+                "page",
+                "put",
+                "design/k.md",
+                "scratch/k.md",
+                "--scope",
+                "project",
+            ],
+        )
+        .await?;
+    assert_eq!(put, "put page `design/k.md` at version 1 of the project\n");
+    let put = cx
+        .reef(&repo, &["page", "put", "own.md", "scratch/own.md"])
+        .await?;
+    assert_eq!(put, "put page `own.md` at version 1\n");
+    // the plan sees both, the project's marked, while a scope lists its own alone
+    let ls = cx.reef(&repo, &["page", "ls"]).await?;
+    assert_eq!(ls, "design/k.md (version 1, project)\nown.md (version 1)\n");
+    let cases = [
+        ("plan", "own.md (version 1)\n"),
+        ("project", "design/k.md (version 1)\n"),
+    ];
+    for (scope, listed) in cases {
+        let ls = cx.reef(&repo, &["page", "ls", "--scope", scope]).await?;
+        assert_eq!(ls, listed, "{scope}");
+    }
+    // the project's page got names its scope after its version
+    let got = cx.reef(&repo, &["page", "get", "design/k.md"]).await?;
+    assert_eq!(
+        got,
+        "<!-- version: 1 -->\n<!-- scope: project -->\n# Knowledge\n\n## Rows\n\nShared.\n"
+    );
+    // so a put of it, with no flag, lands back in the project, without the scope's line
+    write_files(&repo, &[("scratch/k2.md", &format!("{got}\nMore.\n"))])?;
+    let put = cx
+        .reef(&repo, &["page", "put", "design/k.md", "scratch/k2.md"])
+        .await?;
+    assert_eq!(put, "put page `design/k.md` at version 2 of the project\n");
+    let got = cx
+        .reef(&repo, &["page", "get", "design/k.md", "--scope", "project"])
+        .await?;
+    assert_eq!(
+        got,
+        "<!-- version: 2 -->\n<!-- scope: project -->\n# Knowledge\n\n## Rows\n\nShared.\n\nMore.\n"
+    );
+    // and a flag that says otherwise is refused
+    let (_, error) = cx
+        .failing(
+            &repo,
+            &[
+                "page",
+                "put",
+                "design/k.md",
+                "scratch/k2.md",
+                "--scope",
+                "plan",
+            ],
+        )
+        .await?;
+    assert!(
+        error.contains("`--scope plan` names another scope"),
+        "{error}"
+    );
+    // a removal with no flag takes out the plan's own, so it says where the page is
+    let (_, error) = cx.failing(&repo, &["page", "rm", "design/k.md"]).await?;
+    assert!(
+        error.contains("the one it reads is the project's, which `--scope project` names"),
+        "{error}"
+    );
+    // a node links its heading, so the project can't take that out
+    let linked =
+        "id: A\ntitle: A Some work\ndocs: [design/k.md#rows]\ndescription: { why: W, what: X }\n";
+    cx.put("a.yml", linked).await?;
+    let (_, error) = cx
+        .failing(&repo, &["page", "rm", "design/k.md", "--scope", "project"])
+        .await?;
+    assert!(
+        error.starts_with(
+            "the removal was refused, since it would add these problems to project `reef`:"
+        ),
+        "{error}"
+    );
+    assert!(
+        error.contains("reef/central/A: doc `design/k.md#rows`"),
+        "{error}"
+    );
+    // its history is the project's page's own
+    let log = cx
+        .reef(&repo, &["page", "log", "design/k.md", "--scope", "project"])
+        .await?;
+    assert_eq!(log.lines().count(), 2, "{log}");
+    let log = cx.reef(&repo, &["page", "log", "design/k.md"]).await?;
+    assert_eq!(log, "no edit of page `design/k.md` is kept\n");
+    // a plan's own page over it says it hides it, and is the one the plan then sees
+    write_files(
+        &repo,
+        &[("scratch/hide.md", "# Hidden\n\n## Rows\n\nThe plan's.\n")],
+    )?;
+    let put = cx
+        .reef(&repo, &["page", "put", "design/k.md", "scratch/hide.md"])
+        .await?;
+    assert_eq!(
+        put,
+        "put page `design/k.md` at version 1\nnote: the page hides project `reef`'s page at its \
+         path, which `reef/central` read before\n"
+    );
+    let ls = cx.reef(&repo, &["page", "ls"]).await?;
+    assert_eq!(ls, "design/k.md (version 1)\nown.md (version 1)\n");
+    let got = cx.reef(&repo, &["page", "get", "design/k.md"]).await?;
+    assert_eq!(
+        got,
+        "<!-- version: 1 -->\n# Hidden\n\n## Rows\n\nThe plan's.\n"
+    );
+    // so the project's page can go, the plan's hiding it, and the project keeps none
+    let rm = cx
+        .reef(&repo, &["page", "rm", "design/k.md", "--scope", "project"])
+        .await?;
+    assert_eq!(rm, "removed page `design/k.md` of the project\n");
+    let ls = cx
+        .reef(&repo, &["page", "ls", "--scope", "project"])
+        .await?;
+    assert_eq!(ls, "project `reef` keeps no pages\n");
+    Ok(())
+}
+
+/// An export writes each of the project's pages a summary of the plan's lists, the plan's book
+/// or the book's own over `--replace`, and none it doesn't, and an import of the book leaves
+/// out each still as the project keeps it, so it adds nothing to the plan (C169)
+#[tokio::test]
+async fn export_writes_the_project_pages_a_summary_lists() -> anyhow::Result<()> {
+    let cx = Cx::new("project-pages-export").await?;
+    let repo = cx.ax.repo.clone();
+    // two of the project's pages, the plan's summary listing the first, and a node linking it
+    write_files(
+        &repo,
+        &[
+            ("scratch/k.md", "# Knowledge\n\n## Rows\n\nShared.\n"),
+            ("scratch/u.md", "# Unlisted\n"),
+            (
+                "scratch/summary.md",
+                "# Summary\n\n- [Knowledge](../design/k.md)\n",
+            ),
+        ],
+    )?;
+    for (path, file) in [
+        ("design/k.md", "scratch/k.md"),
+        ("design/unlisted.md", "scratch/u.md"),
+    ] {
+        cx.reef(&repo, &["page", "put", path, file, "--scope", "project"])
+            .await?;
+    }
+    cx.reef(
+        &repo,
+        &["page", "put", "book/SUMMARY.md", "scratch/summary.md"],
+    )
+    .await?;
+    cx.reef(&repo, &["plan", "docs", "central", "book/SUMMARY.md"])
+        .await?;
+    let linked =
+        "id: A\ntitle: A Some work\ndocs: [design/k.md#rows]\ndescription: { why: W, what: X }\n";
+    cx.put("a.yml", linked).await?;
+    // a new book holds the page the plan's book lists, said as the project's, and not the other
+    let out = cx.reef(&repo, &["export", "out"]).await?;
+    assert!(
+        out.starts_with("exported 1 node and 2 pages (1 the project's) of `reef/central`"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("out/src/design/k.md"))?,
+        "# Knowledge\n\n## Rows\n\nShared.\n"
+    );
+    assert!(!repo.join("out/src/design/unlisted.md").exists());
+    // imported back, the project's page is left out, so the plan keeps its own page alone
+    let out = cx.reef(&repo, &["import", "out", "--replace"]).await?;
+    assert!(
+        out.contains("leaving out 1 page the project keeps as the book has it"),
+        "{out}"
+    );
+    // a whole plan's write carrying its version on, and its text as it was
+    let ls = cx.reef(&repo, &["page", "ls", "--scope", "plan"]).await?;
+    assert_eq!(ls, "book/SUMMARY.md (version 2)\n");
+    let got = cx.reef(&repo, &["page", "get", "book/SUMMARY.md"]).await?;
+    assert_eq!(
+        got,
+        "<!-- version: 2 -->\n# Summary\n\n- [Knowledge](../design/k.md)\n"
+    );
+    assert_eq!(
+        cx.reef(&repo, &["check"]).await?,
+        "`reef/central` has no problems\n"
+    );
+    // over the book, a page its own summary lists is written too, and its line kept
+    let summary = repo.join("out/src/SUMMARY.md");
+    let listed = std::fs::read_to_string(&summary)?;
+    std::fs::write(
+        &summary,
+        format!("{listed}- [Unlisted](design/unlisted.md)\n"),
+    )?;
+    let out = cx.reef(&repo, &["export", "out", "--replace"]).await?;
+    assert!(out.contains("3 pages (2 the project's)"), "{out}");
+    assert!(repo.join("out/src/design/unlisted.md").is_file());
+    assert!(
+        std::fs::read_to_string(&summary)?.contains("[Unlisted](design/unlisted.md)"),
+        "{out}"
+    );
+    // and exported again, nothing changes
+    let out = cx.reef(&repo, &["export", "out", "--replace"]).await?;
+    assert!(out.contains("0 files written"), "{out}");
+    // while a page edited in the book is the plan's own once imported, hiding the project's
+    std::fs::write(
+        repo.join("out/src/design/unlisted.md"),
+        "# Unlisted, edited\n",
+    )?;
+    let out = cx.reef(&repo, &["import", "out", "--replace"]).await?;
+    assert!(
+        out.contains("leaving out 1 page the project keeps as the book has it"),
+        "{out}"
+    );
+    let ls = cx.reef(&repo, &["page", "ls", "--scope", "plan"]).await?;
+    assert_eq!(
+        ls,
+        "book/SUMMARY.md (version 3)\ndesign/unlisted.md (version 1)\n"
+    );
+    Ok(())
+}
+
 /// A plan's pages are listed, got, put and removed by version, each edit checked against the
 /// plan, and a page put over a file of the repo says so
 #[tokio::test]

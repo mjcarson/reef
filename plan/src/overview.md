@@ -1443,15 +1443,24 @@ nodes:
   - id: C169
     kind: feature
     title: Project pages
+    status: done
     docs:
     - design/knowledge.md#project-pages
     description:
       why: A plan's design pages are its own, so once its branch merges, the design it wrote is out of reach for every later plan unless copied by hand.
-      what: A project keeps pages of its own, read under every plan's pages and over the repo's files, and put and listed with `reef page --project`.
+      what: A project keeps pages of its own, read under every plan's pages and over the repo's files, and put and listed with `reef page --scope project`.
     acceptance:
     - integration: A plan's page at a path lies over the project's page there, which lies over the repo's file
+      status: met
+      test: central/reef-service/tests/common/service_cases.rs::project_pages_lie_between_a_plans_pages_and_the_repo
     - integration: A node's doc link to a project page passes check, and taking that page out is refused
+      status: met
+      test: central/reef-service/tests/common/service_cases.rs::project_pages_are_checked_from_every_plan
     - feature: The Docs pane and export show a project page wherever a plan's summary lists it
+      status: met
+      test: central/reef-app/check.py::c169_a_project_page_shows_where_a_summary_lists_it, central/reef-service/tests/cli.rs::export_writes_the_project_pages_a_summary_lists
+      evidence:
+      - reef-app-c169-edited.png
   - id: C170
     kind: feature
     title: A project's knowledge indexed

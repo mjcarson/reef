@@ -29,6 +29,10 @@
 //! | `POST …/projects/{project}/notes` | `edit_wide_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, as a removal is that any plan links, 400 for a name that isn't kebab-case |
 //! | `GET …/projects/{project}/notes/{name}` | `wide_note` | the [`StoredNote`], or 404 |
 //! | `GET …/projects/{project}/notes/{name}/history?older=&limit=` | `wide_note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
+//! | `GET …/projects/{project}/pages` | `project_pages` | its own pages, which every plan of it reads under its own: a [`PageListing`] (C169) |
+//! | `POST …/projects/{project}/pages` | `edit_project_page` | [`PageEdited`]: 200, 409 if stale, 422 if refused, by the project or any plan of it |
+//! | `GET …/projects/{project}/pages/{*path}` | `project_page` | the [`StoredPage`], or 404 |
+//! | `GET …/projects/{project}/page-history/{*path}?older=&limit=` | `project_page_history` | a page of the page's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}` | `plans` | its [`PlanInfo`], or 404 |
 //! | `DELETE …/plans/{plan}` | `remove_plan` | [`PlanRemoved`]: 200, 404 if its project lists no plan of the name, 409 if a loop over every plan holds one of its nodes, and 401 or 403 unless an admin asks |
 //! | `GET …/plans/{plan}/nodes` | `list` | its [`Listing`] |
@@ -197,7 +201,8 @@ use crate::service::{
     NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries, Unsigned, WideOf,
 };
 use crate::store::{
-    BadCounts, BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, Pending, Unkeepable,
+    BadCounts, BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, PROJECT_PAGES_REVISION,
+    Pending, Unkeepable,
 };
 use crate::tls::{self, TlsListener};
 use crate::tree::NotFetched;
@@ -318,6 +323,14 @@ pub fn router<S: Serves>(serves: S) -> Router {
         )
         .route(paths::PROJECT_NOTE, get(project_note::<S>))
         .route(paths::PROJECT_NOTE_HISTORY, get(project_note_history::<S>))
+        .route(
+            paths::PROJECT_PAGES,
+            get(project_pages::<S>)
+                .post(edit_project_page::<S>)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(paths::PROJECT_PAGE, get(project_page::<S>))
+        .route(paths::PROJECT_PAGE_HISTORY, get(project_page_history::<S>))
         .route(
             paths::MY_NOTES,
             get(my_notes::<S>)
@@ -1010,6 +1023,15 @@ struct PageSegments {
     project: String,
     /// The plan's name within its project
     plan: String,
+    /// The page's path
+    path: String,
+}
+
+/// The segments of a route to one of a project's own pages (C169)
+#[derive(Deserialize)]
+struct ProjectPageSegments {
+    /// The project's name
+    project: String,
     /// The page's path
     path: String,
 }
@@ -2515,6 +2537,104 @@ async fn page_history<S: Serves>(
     let history = serves
         .service()
         .page_history(&plan, &segments.path, &query)
+        .await?;
+    Ok(Json(history))
+}
+
+/// Lists a project's own pages, which every plan of it reads under its own, by path (C169)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+#[instrument(name = "api::project_pages", skip_all, err(Debug))]
+async fn project_pages<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+) -> Result<Json<PageListing>, Failure> {
+    // every page as it stands, each at the version an edit of it names, at the one revision a
+    // project's pages are kept at
+    let pages = serves.service().project_pages(&segments.project).await?;
+    Ok(Json(PageListing {
+        revision: PROJECT_PAGES_REVISION,
+        pages,
+    }))
+}
+
+/// Writes or takes out one of a project's own pages: 200 if written, 409 if stale, 422 if
+/// refused, by the project or any plan of it (C169)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the write names as its author
+/// * `segments` - The project's name
+/// * `edit` - The page to write or take out, with the version its writer read
+#[instrument(name = "api::edit_project_page", skip_all, err(Debug))]
+async fn edit_project_page<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(edit): Body<PageEdit>,
+) -> Result<(StatusCode, Json<PageEdited>), Failure> {
+    // checked against the project and every plan of it, under each plan's write lock
+    let edited = serves
+        .service()
+        .edit_project_page(&segments.project, edit, &caller.author())
+        .await?;
+    let status = match edited {
+        PageEdited::Applied { .. } => StatusCode::OK,
+        PageEdited::Stale { .. } => StatusCode::CONFLICT,
+        PageEdited::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    Ok((status, Json(edited)))
+}
+
+/// Gets one of a project's own pages, at the version an edit of it names (C169)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name, and the page's path
+#[instrument(name = "api::project_page", skip_all, err(Debug))]
+async fn project_page<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectPageSegments>,
+) -> Result<Json<StoredPage>, Failure> {
+    // the page as it stands, or a 404 naming it
+    let read = serves
+        .service()
+        .project_page(&segments.project, &segments.path)
+        .await?;
+    read.map(Json).ok_or_else(|| {
+        Failure::new(
+            ErrorCode::NotFound,
+            format!(
+                "no page `{}` in project `{}`",
+                segments.path, segments.project
+            ),
+        )
+    })
+}
+
+/// Reads one of a project's own pages' history: who edited it, what the edit did and when,
+/// newest first, a page taken out included (C169)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name, and the page's path
+/// * `query` - Which page of the history to read: the newest, or the one older than a cursor
+#[instrument(name = "api::project_page_history", skip_all, err(Debug))]
+async fn project_page_history<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectPageSegments>,
+    Params(query): Params<HistoryQuery>,
+) -> Result<Json<HistoryPage>, Failure> {
+    // none for a page never edited
+    let history = serves
+        .service()
+        .project_page_history(&segments.project, &segments.path, &query)
         .await?;
     Ok(Json(history))
 }

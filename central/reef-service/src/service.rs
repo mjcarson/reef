@@ -23,6 +23,10 @@
 //!   so every read of one moment sees one commit.
 //! - **A page edit is checked as a node write is.** Taking out a page a node links to, or a
 //!   heading a link names, adds a problem, and is refused.
+//! - **A project's own pages lie under each plan's** ([`pages`], C169). A plan reads its own
+//!   pages over its project's, over the repo's files, so its checks, views and book read the
+//!   page it sees at each path, while only its own pages' links are judged as the plan's. An
+//!   edit of a project's page is judged from every plan of the project.
 //! - **A plan's docs are a book** ([`docs`]). A plan names a folder or a summary, read over its
 //!   pages and its repo as chapters, and every check reads it, so a write that takes a chapter
 //!   away is refused and `check` lists one a fetch or the working tree took. A plan that names
@@ -112,6 +116,7 @@ mod history;
 mod loops;
 mod moving;
 mod notes;
+mod pages;
 mod preferences;
 mod pushes;
 mod remotes;
@@ -714,8 +719,14 @@ impl<B: Backend> Service<B> {
     /// * `plan` - The plan's full name
     #[instrument(name = "Service::check", skip_all, err(Debug))]
     pub async fn check(&self, plan: &PlanName) -> anyhow::Result<Vec<Diagnostic>> {
-        // read the plan's nodes and pages as they stand now and the repo its docs come from
-        let (records, pages, docs) = self.snapshot(plan).await?;
+        // read the plan's nodes and pages as they stand now, its project's pages under them, and
+        // the repo its docs come from
+        let Snapshot {
+            records,
+            own,
+            seen,
+            docs,
+        } = self.snapshot(plan).await?;
         // get the folder or summary the plan names so its book is checked too
         let named = self.store.plan_docs(plan).await?;
         // and the attachments of each node that names any, so what each names is checked
@@ -746,10 +757,11 @@ impl<B: Backend> Service<B> {
         // build it off the async threads, since its docs are files or git's objects
         let problems = tokio::task::spawn_blocking(move || {
             let notes = PlanNotes::new(&notes, &wider);
-            let renderer = Renderer::new(Layered::new(&pages, docs.source()?), sections)
+            // its docs read over the pages it sees, while only its own pages' links are judged
+            let renderer = Renderer::new(Layered::new(&seen, docs.source()?), sections)
                 .with_attachments(attachments)
                 .with_notes(notes.names());
-            anyhow::Ok(checked(&renderer, records, &pages, Some(notes), named.as_deref()).1)
+            anyhow::Ok(checked(&renderer, records, &own, Some(notes), named.as_deref()).1)
         })
         .await??;
         Ok(problems)
@@ -957,7 +969,9 @@ impl<B: Backend> Service<B> {
         // read each plan's nodes and pages, where its docs are read, and the docs it names
         let mut read = Vec::with_capacity(plans.len());
         for plan in &plans {
-            let (records, pages, _) = self.snapshot(plan).await?;
+            let Snapshot {
+                records, own, seen, ..
+            } = self.snapshot(plan).await?;
             let branch = branches
                 .get(&plan.plan)
                 .and_then(|stored| stored.kept.branch.as_deref());
@@ -966,7 +980,7 @@ impl<B: Backend> Service<B> {
             let book = named
                 .get(&plan.plan)
                 .and_then(|stored| stored.kept.docs.clone());
-            read.push((plan.clone(), records, pages, docs, book));
+            read.push((plan.clone(), records, own, seen, docs, book));
         }
         // and the queue's entries of those plans, in its order
         let queue: Vec<NodeName> = self
@@ -983,22 +997,22 @@ impl<B: Backend> Service<B> {
         let next = tokio::task::spawn_blocking(move || {
             // each distinct source opened once, before any plan borrows one
             let mut sources: Vec<(Docs, Cached<_>)> = Vec::new();
-            for (_, _, _, docs, _) in &read {
+            for (_, _, _, _, docs, _) in &read {
                 if !sources.iter().any(|(opened, _)| opened == docs) {
                     sources.push((docs.clone(), Cached::new(docs.source()?)));
                 }
             }
             let graphs: Vec<PlanGraph> = read
                 .into_iter()
-                .map(|(name, records, pages, docs, book)| {
+                .map(|(name, records, own, seen, docs, book)| {
                     // the source its branch was opened as, which is always there
                     let repo = sources
                         .iter()
                         .find_map(|(opened, repo)| (*opened == docs).then_some(repo))
                         .expect("every plan's source was opened");
-                    let renderer = Renderer::new(Layered::new(&pages, repo), sections.clone());
+                    let renderer = Renderer::new(Layered::new(&seen, repo), sections.clone());
                     let (graph, problems) =
-                        checked(&renderer, records, &pages, None, book.as_deref());
+                        checked(&renderer, records, &own, None, book.as_deref());
                     PlanGraph {
                         name,
                         graph,
@@ -1024,12 +1038,17 @@ impl<B: Backend> Service<B> {
     /// * `plan` - The plan's full name
     #[instrument(name = "Service::payload", skip_all, err(Debug))]
     pub async fn payload(&self, plan: &PlanName) -> anyhow::Result<Payload> {
-        // the plan and its pages as they stand, and the repo under them
-        let (records, pages, docs) = self.snapshot(plan).await?;
+        // the plan and the pages it sees as they stand, and the repo under them
+        let Snapshot {
+            records,
+            seen,
+            docs,
+            ..
+        } = self.snapshot(plan).await?;
         let sections = self.sections.clone();
         // build and render it off the async threads, since its docs are files or git's objects
         let payload = tokio::task::spawn_blocking(move || {
-            let renderer = Renderer::new(Layered::new(pages, docs.source()?), sections);
+            let renderer = Renderer::new(Layered::new(seen, docs.source()?), sections);
             let (graph, _) = build(&renderer, records);
             // a stored node has no page of its own
             anyhow::Ok(renderer.payload(&graph, |_| None))
@@ -1149,12 +1168,17 @@ impl<B: Backend> Service<B> {
     /// * `plan` - The plan's full name
     #[instrument(name = "Service::built", skip_all, err(Debug))]
     async fn built(&self, plan: &PlanName) -> anyhow::Result<Graph> {
-        // the plan and its pages as they stand, and the repo under them
-        let (records, pages, docs) = self.snapshot(plan).await?;
+        // the plan and the pages it sees as they stand, and the repo under them
+        let Snapshot {
+            records,
+            seen,
+            docs,
+            ..
+        } = self.snapshot(plan).await?;
         let sections = self.sections.clone();
         // build it off the async threads, since its docs are files or git's objects
         let graph = tokio::task::spawn_blocking(move || {
-            let renderer = Renderer::new(Layered::new(pages, docs.source()?), sections);
+            let renderer = Renderer::new(Layered::new(seen, docs.source()?), sections);
             anyhow::Ok(build(&renderer, records).0)
         })
         .await??;
@@ -1203,8 +1227,9 @@ impl<B: Backend> Service<B> {
         Ok(Some(ChapterText { title, ..chapter }))
     }
 
-    /// The plan's pages at some paths, read alone rather than with the rest, and where its other
-    /// docs are read from, for a plan its project lists
+    /// The pages a plan sees at some paths, read alone rather than with the rest, and where its
+    /// other docs are read from, for a plan its project lists: its own page at each path, else
+    /// its project's (C169)
     ///
     /// # Arguments
     ///
@@ -1222,7 +1247,7 @@ impl<B: Backend> Service<B> {
         if !plans.iter().any(|info| info.name == *plan) {
             return Err(NotListed(plan.clone()).into());
         }
-        // each page the plan keeps at one of the paths
+        // each page the plan keeps at one of the paths, else the one its project keeps there
         let mut pages = MemSource::new();
         for md in paths {
             // a path no page can have, such as one that climbs out, is left to the repo to refuse
@@ -1230,6 +1255,8 @@ impl<B: Backend> Service<B> {
                 continue;
             }
             if let Some(stored) = self.store.page(plan, &md).await? {
+                pages.insert(stored.path, stored.text);
+            } else if let Some(stored) = self.store.project_page(&plan.project, &md).await? {
                 pages.insert(stored.path, stored.text);
             }
         }
@@ -1258,17 +1285,24 @@ impl<B: Backend> Service<B> {
             .into_iter()
             .find(|info| info.name == *plan)
             .ok_or_else(|| NotListed(plan.clone()))?;
-        // read the plan's nodes and pages as they stand now and the repo its docs come from
-        let (records, pages, docs) = self.snapshot(plan).await?;
+        // read the plan's nodes and pages as they stand now, its project's pages under them, and
+        // the repo its docs come from
+        let Snapshot {
+            records,
+            own,
+            seen,
+            docs,
+        } = self.snapshot(plan).await?;
         // the kinds its nodes have that have registers, which end its book (C148)
         let nodes = nodes_from_records(records.clone());
         let kinds = registers::kinds_of(nodes.iter().map(|node| &node.kind));
         // read the book on a blocking thread since its docs may be files on disk or git objects
         let mut book = tokio::task::spawn_blocking(move || match info.docs {
-            // read the folder or summary the plan names with its pages laid over its repo's files,
-            // and its register chapters under them
+            // read the folder or summary the plan names with the pages it sees laid over its
+            // repo's files, its project's under its own, so a project's page its summary lists is
+            // a chapter (C169), and its register chapters under them
             Some(named) => {
-                let source = WithRegisters::new(Layered::new(&pages, docs.source()?));
+                let source = WithRegisters::new(Layered::new(&seen, docs.source()?));
                 let mut book = read_book(&source, &named).0;
                 registers::append_part(&mut book, &kinds, &source);
                 anyhow::Ok(book)
@@ -1288,15 +1322,16 @@ impl<B: Backend> Service<B> {
                     });
                 // a page that replaces a register is listed with the registers, not the pages
                 let replaces = |path: &str| kinds.iter().any(|kind| registers::path(kind) == path);
-                let listed = pages
+                let listed = own
                     .iter()
                     .filter(|(path, _)| !replaces(path))
                     .fold(MemSource::new(), |listed, (path, text)| {
                         listed.with(path, text)
                     });
-                // read the root node's chapter, a chapter for each page, then the registers
+                // read the root node's chapter, a chapter for each of its own pages, then the
+                // registers, any page it sees replacing one
                 let mut book = plan_book(root, &listed);
-                registers::append_part(&mut book, &kinds, &WithRegisters::new(&pages));
+                registers::append_part(&mut book, &kinds, &WithRegisters::new(&seen));
                 anyhow::Ok(book)
             }
         })
@@ -1311,20 +1346,28 @@ impl<B: Backend> Service<B> {
         Ok(book)
     }
 
-    /// Reads a plan's records and its pages as they stand at one moment, and where its other
-    /// docs are read from
+    /// Reads a plan's records and its pages as they stand at one moment, with its project's
+    /// pages under its own, and where its other docs are read from
     ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
     #[instrument(name = "Service::snapshot", skip_all, err(Debug))]
-    async fn snapshot(&self, plan: &PlanName) -> anyhow::Result<(Vec<Record>, MemSource, Docs)> {
+    async fn snapshot(&self, plan: &PlanName) -> anyhow::Result<Snapshot> {
         // the repo first, so a plan of an unknown project says so
         let docs = self.docs(plan).await?;
-        let (listing, pages) = self.store.snapshot(plan).await?;
+        let (listing, pages, project_pages) = self.store.snapshot(plan).await?;
         let records = listing.records(plan)?;
-        let pages = page_source(pages.pages.into_iter().map(PageWrite::from).collect());
-        Ok((records, pages, docs))
+        // its own pages, and those it sees: its project's with its own laid over them (C169)
+        let own: Vec<PageWrite> = pages.pages.into_iter().map(PageWrite::from).collect();
+        let project: Vec<PageWrite> = project_pages.into_iter().map(PageWrite::from).collect();
+        let seen = seen_source(&project, &own);
+        Ok(Snapshot {
+            records,
+            own: page_source(own),
+            seen,
+            docs,
+        })
     }
 
     /// Where a plan's docs are read from, at the branch it follows: for a remote project its
@@ -1449,54 +1492,52 @@ async fn added(
         notes_after,
         project_notes,
         project_notes_after,
+        project_pages,
+        project_pages_after,
         ..
     } = proposal;
     // its docs are files or git's objects, so build both sides off the async threads
     let added = tokio::task::spawn_blocking(move || {
         let repo = Cached::new(docs.source()?);
-        let pages = page_source(pages);
+        // its own pages, whose links are judged, and those it sees, its project's under its own
+        let seen = seen_source(&project_pages, &pages);
+        let own = page_source(pages.clone());
         let stood_notes = PlanNotes::new(&notes, &project_notes);
-        let (before, after) = match (pages_after, notes_after, project_notes_after) {
+        let sides = (
+            pages_after,
+            notes_after,
+            project_notes_after,
+            project_pages_after,
+        );
+        let (before, after) = match sides {
             // the same docs and notes on both sides, each doc read once
-            (None, None, None) => {
-                let renderer = Renderer::new(Layered::new(&pages, &repo), sections)
+            (None, None, None, None) => {
+                let renderer = Renderer::new(Layered::new(&seen, &repo), sections)
                     .with_attachments(attachments)
                     .with_notes(stood_notes.names());
                 (
-                    checked(
-                        &renderer,
-                        before,
-                        &pages,
-                        Some(stood_notes),
-                        named.as_deref(),
-                    )
-                    .1,
-                    checked(
-                        &renderer,
-                        after,
-                        &pages,
-                        Some(stood_notes),
-                        named.as_deref(),
-                    )
-                    .1,
+                    checked(&renderer, before, &own, Some(stood_notes), named.as_deref()).1,
+                    checked(&renderer, after, &own, Some(stood_notes), named.as_deref()).1,
                 )
             }
             // each side over its own pages and notes, the repo read once for both
-            (pages_after, notes_after, project_notes_after) => {
-                let pages_after = pages_after.map(page_source);
-                let left_pages = pages_after.as_ref().unwrap_or(&pages);
+            (pages_after, notes_after, project_notes_after, project_pages_after) => {
+                let left_own_pages = pages_after.unwrap_or_else(|| pages.clone());
+                let left_project = project_pages_after.unwrap_or_else(|| project_pages.clone());
+                let left_seen = seen_source(&left_project, &left_own_pages);
+                let left_own = page_source(left_own_pages);
                 let notes_after = notes_after.unwrap_or_else(|| notes.clone());
                 let project_after = project_notes_after.unwrap_or_else(|| project_notes.clone());
                 let left_notes = PlanNotes::new(&notes_after, &project_after);
-                let stood = Renderer::new(Layered::new(&pages, &repo), sections.clone())
+                let stood = Renderer::new(Layered::new(&seen, &repo), sections.clone())
                     .with_attachments(attachments.clone())
                     .with_notes(stood_notes.names());
-                let left = Renderer::new(Layered::new(left_pages, &repo), sections)
+                let left = Renderer::new(Layered::new(&left_seen, &repo), sections)
                     .with_attachments(attachments)
                     .with_notes(left_notes.names());
                 (
-                    checked(&stood, before, &pages, Some(stood_notes), named.as_deref()).1,
-                    checked(&left, after, left_pages, Some(left_notes), named.as_deref()).1,
+                    checked(&stood, before, &own, Some(stood_notes), named.as_deref()).1,
+                    checked(&left, after, &left_own, Some(left_notes), named.as_deref()).1,
                 )
             }
         };
@@ -1516,6 +1557,34 @@ fn page_source(pages: Vec<PageWrite>) -> MemSource {
         .into_iter()
         .map(|page| (page.path, page.text))
         .collect()
+}
+
+/// The pages a plan sees as a source of docs: its project's, with its own laid over them, so its
+/// page at a path hides its project's there (C169)
+///
+/// # Arguments
+///
+/// * `project` - Its project's own pages
+/// * `own` - The plan's own pages
+fn seen_source(project: &[PageWrite], own: &[PageWrite]) -> MemSource {
+    // the project's first, so the plan's own replace them at the same paths
+    let mut seen = MemSource::new();
+    for page in project.iter().chain(own) {
+        seen.insert(page.path.clone(), page.text.clone());
+    }
+    seen
+}
+
+/// A plan as it stood at one moment, as its views and its check read it (C169)
+struct Snapshot {
+    /// Its records, in written order
+    records: Vec<Record>,
+    /// Its own pages, whose links its check judges
+    own: MemSource,
+    /// The pages it sees: its project's, with its own laid over them
+    seen: MemSource,
+    /// Where its other docs are read from
+    docs: Docs,
 }
 
 /// A payload with its links put under the path its plan's docs are served from, and its
@@ -1624,17 +1693,20 @@ pub(crate) async fn added_across(
         docs: named,
         notes,
         project_notes,
+        project_pages,
         ..
     } = proposal;
     // both sides are files or git's objects, so build them off the async threads
     let added = tokio::task::spawn_blocking(move || {
+        // its own pages, whose links are judged, and those it sees, its project's under its own
+        let seen = seen_source(&project_pages, &pages);
         let pages = page_source(pages);
         let notes = PlanNotes::new(&notes, &project_notes);
         // the plan as it reads now, if its docs open there
         let before = match from.source() {
             Ok(source) => {
                 let renderer =
-                    Renderer::new(Layered::new(&pages, Cached::new(source)), sections.clone())
+                    Renderer::new(Layered::new(&seen, Cached::new(source)), sections.clone())
                         .with_notes(notes.names());
                 checked(
                     &renderer,
@@ -1648,7 +1720,7 @@ pub(crate) async fn added_across(
             Err(_) => Vec::new(),
         };
         // and as it would read at the new branch
-        let renderer = Renderer::new(Layered::new(&pages, Cached::new(to.source()?)), sections)
+        let renderer = Renderer::new(Layered::new(&seen, Cached::new(to.source()?)), sections)
             .with_notes(notes.names());
         let after = checked(&renderer, records, &pages, Some(notes), named.as_deref()).1;
         anyhow::Ok(new_problems(&before, after))

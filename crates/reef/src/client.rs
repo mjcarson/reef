@@ -31,7 +31,7 @@ use reef_api::{
     SignedOut, StartWork, Started, StoredNode, StoredPage, Thread, TokenInfo, Transcript, User,
     UserAdded, UserRemoved, WRITER_HEADER, WorkRecord, Writer, paths,
 };
-use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached};
+use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached, PagesOf};
 use reef_api::{
     Build, DocsNamed, MoveNodes, Moved, NewToken, OpenRun, PlanDocs, PlanSummary, Preferences,
     PushSecret, RunReport, SetPreference, TestRun, TokenSet,
@@ -618,39 +618,53 @@ impl Client {
         self.send(request, &path).await
     }
 
-    /// Lists a plan's own pages, by path, each at the version an edit of it names
+    /// Lists a plan's own pages or its project's, by path, each at the version an edit of it
+    /// names (C169)
     ///
     /// # Arguments
     ///
-    /// * `plan` - The plan's full name
-    pub async fn pages(&self, plan: &PlanName) -> anyhow::Result<PageListing> {
-        let path = paths::pages(plan);
+    /// * `of` - Whose pages
+    pub async fn pages(&self, of: PagesOf<'_>) -> anyhow::Result<PageListing> {
+        let path = paths::pages_of(of);
         self.send(self.http.get(self.url(&path)), &path).await
     }
 
-    /// Gets one of a plan's own pages, at the version an edit of it names
-    ///
-    /// A page the plan doesn't keep comes back as a `not-found` error naming it.
+    /// Lists a project's own pages, by path, or `None` from a service older than them, which has
+    /// no route for them (C169)
     ///
     /// # Arguments
     ///
-    /// * `plan` - The plan's full name
+    /// * `project` - The project's name
+    pub async fn project_pages(&self, project: &str) -> anyhow::Result<Option<PageListing>> {
+        self.get_if_served(&paths::pages_of(PagesOf::Project(project)))
+            .await
+    }
+
+    /// Gets one of a plan's own pages or its project's, at the version an edit of it names
+    /// (C169)
+    ///
+    /// A page they don't keep comes back as a `not-found` error naming it.
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose pages
     /// * `page` - The page's path
-    pub async fn page(&self, plan: &PlanName, page: &str) -> anyhow::Result<StoredPage> {
-        let path = paths::page(plan, page);
+    pub async fn page(&self, of: PagesOf<'_>, page: &str) -> anyhow::Result<StoredPage> {
+        let path = paths::page_of(of, page);
         self.send(self.http.get(self.url(&path)), &path).await
     }
 
-    /// Writes or takes out one of a plan's own pages, checked against the whole plan
+    /// Writes or takes out one of a plan's own pages, checked against the whole plan, or one of
+    /// its project's, checked against every plan of it (C169)
     ///
     /// A stale or refused edit is an answer, not an error, and writes nothing.
     ///
     /// # Arguments
     ///
-    /// * `plan` - The plan's full name
+    /// * `of` - Whose pages
     /// * `edit` - The page to write or take out, with the version its writer read
-    pub async fn edit_page(&self, plan: &PlanName, edit: &PageEdit) -> anyhow::Result<PageEdited> {
-        let path = paths::pages(plan);
+    pub async fn edit_page(&self, of: PagesOf<'_>, edit: &PageEdit) -> anyhow::Result<PageEdited> {
+        let path = paths::pages_of(of);
         let request = self.http.post(self.url(&path)).json(edit);
         self.send(request, &path).await
     }
@@ -973,20 +987,20 @@ impl Client {
         self.send(self.http.get(self.url(&path)), &path).await
     }
 
-    /// Reads a page of one of a plan's own pages' history, newest first
+    /// Reads a page of one of a plan's own pages' history or its project's, newest first (C169)
     ///
     /// # Arguments
     ///
-    /// * `plan` - The plan's full name
+    /// * `of` - Whose pages
     /// * `path` - The page's path
     /// * `older` - The cursor a page named, to read the one older than it, or `None` for the newest
     pub async fn page_history(
         &self,
-        plan: &PlanName,
+        of: PagesOf<'_>,
         path: &str,
         older: Option<&str>,
     ) -> anyhow::Result<HistoryPage> {
-        let path = paths::history_page(&paths::page_history(plan, path), older);
+        let path = paths::history_page(&paths::page_history_of(of, path), older);
         self.send(self.http.get(self.url(&path)), &path).await
     }
 

@@ -10,7 +10,7 @@
 //!   those its activity names, and its notes those its partition holds and those its activity
 //!   names (C167). A project's own notes, which every plan of it reads, are found the same way
 //!   from their own partition under the empty plan's name, so a plan's removal leaves them and
-//!   the project's takes them (C168).
+//!   the project's takes them (C168), and so are its own pages (C169).
 //! - **What names a row goes after the rows it names.** A node's and a page's own rows go first,
 //!   then the rows their names were found in, then the plans' rows, and for a project the clone,
 //!   the remote's row and the project's row last of all. So a removal killed partway leaves the
@@ -40,7 +40,10 @@ use super::note::NoteHome;
 use super::{BUNDLE_ROWS, Store, history};
 use crate::backend::{Backend, RowKey};
 use crate::remote;
-use crate::schema::{LOOPS_SUBJECT, PROJECT_SUBJECT, PlanRow, QUEUE_SUBJECT, QueueRow, WorkRow};
+use crate::schema::{
+    EVERY_PLAN, LOOPS_SUBJECT, PROJECT_SUBJECT, PlanRow, QUEUE_SUBJECT, QueueRow, SERVER_PROJECT,
+    WorkRow,
+};
 
 /// How many of a plan's activity entries are read at a time while its nodes and pages are found
 const ACTIVITY_PAGE: usize = 500;
@@ -218,9 +221,8 @@ impl<B: Backend> Store<B> {
             .filter(|held| held.project == name)
             .collect();
         let found = self.find(name, &plans, &rows, &held, None).await?;
-        // the project's own notes, which every plan read (C168)
-        let (notes_history, notes_naming) =
-            self.wide_note_keys(&NoteHome::of_project(name)).await?;
+        // the project's own notes and pages, which every plan read (C168, C169)
+        let (notes_history, notes_naming) = self.wide_keys(&NoteHome::of_project(name)).await?;
         // first the rows found only through a node's, a page's or a note's name, and every edit
         let mut gone = self.named_rows(name, &found).await?;
         gone.extend(notes_history);
@@ -243,6 +245,8 @@ impl<B: Backend> Store<B> {
         );
         naming.extend(self.settings_rows(name, None).await?);
         self.delete_all(naming).await?;
+        // and its own pages, which no row key names (C169)
+        self.drop_project_pages(name).await?;
         self.drop_entries_and_revisions(&plans, &rows, &found)
             .await?;
         // then its loops, and every user's overrides for it or its plans
@@ -830,22 +834,30 @@ impl<B: Backend> Store<B> {
     }
 
     /// The keys of every row a scope wider than one plan keeps of its notes, a project's or a
-    /// user's own: each note's history, then the rows that name the notes, their own and the
-    /// scope's activity (C168)
+    /// user's own, and of a project's own pages: each note's and page's history, then the rows
+    /// that name the notes, their own and the scope's activity (C168, C169)
     ///
-    /// A note is found from the scope's partition and from the activity its edits were kept in,
-    /// so the history of one taken out earlier is found as well.
+    /// A note or a page is found from the scope's partition and from the activity its edits were
+    /// kept in, so the history of one taken out earlier is found as well. A project's page rows
+    /// themselves go with [`Store::drop_project_pages`], since no row key names a page.
     ///
     /// # Arguments
     ///
     /// * `home` - Where the scope's notes are kept
-    #[instrument(name = "Store::wide_note_keys", skip_all, fields(home = %home), err(Debug))]
-    pub(super) async fn wide_note_keys(
+    #[instrument(name = "Store::wide_keys", skip_all, fields(home = %home), err(Debug))]
+    pub(super) async fn wide_keys(
         &self,
         home: &NoteHome,
     ) -> anyhow::Result<(Vec<RowKey>, Vec<RowKey>)> {
         let mut names = BTreeSet::new();
+        let mut pages = BTreeSet::new();
         let mut naming = Vec::new();
+        // a project's own pages, which only a project's scope keeps
+        if home.plan == EVERY_PLAN && home.project != SERVER_PROJECT {
+            for page in self.project_pages(&home.project).await? {
+                pages.insert(page.path);
+            }
+        }
         // the notes it keeps
         for row in self.note_rows(home, None).await? {
             names.insert(row.name.clone());
@@ -866,6 +878,7 @@ impl<B: Backend> Store<B> {
             older = page.last().map(|(key, _)| key.clone());
             for (key, entry) in page {
                 names.extend(entry.notes);
+                pages.extend(entry.pages);
                 naming.push(RowKey::Activity {
                     project: home.project.clone(),
                     plan: home.plan.clone(),
@@ -876,10 +889,14 @@ impl<B: Backend> Store<B> {
                 break;
             }
         }
-        // each note's history, which goes first
+        // each note's and page's history, which goes first
         let mut gone = Vec::new();
         for name in &names {
             let subject = history::note_subject_in(home, name);
+            self.edit_rows(&home.project, &subject, &mut gone).await?;
+        }
+        for path in &pages {
+            let subject = history::project_page_subject(path);
             self.edit_rows(&home.project, &subject, &mut gone).await?;
         }
         Ok((gone, naming))

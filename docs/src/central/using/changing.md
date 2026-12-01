@@ -9,7 +9,7 @@ reef accept L2                     # its criteria, numbered
 reef accept L2 1 met --test tests/checkout.rs::paid_order_shows
 reef accept L2 2 met --attach paid.png   # attached, and named as the criterion's evidence
 reef check                         # the plan's problems
-reef page get design/checkout.md   # the plan's own pages
+reef page get design/checkout.md   # the page the plan sees: its own, else its project's
 reef node log L2                   # who made each edit of it, what it changed and when
 reef node log L2 --all             # every edit, not only the newest 200
 reef page log design/checkout.md   # the same for a page

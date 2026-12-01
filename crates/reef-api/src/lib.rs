@@ -109,8 +109,8 @@ pub use node::{
 pub use note::{NOTE_SCOPES, NoteEdit, NoteEdited, NoteListing, NoteScope, NotesOf, StoredNote};
 pub use outline::{Group, Item, ItemChange, ItemKind, Outline, Owner, Segment, Span};
 pub use page::{
-    PLAN_PAGES_MAX_BYTES, PageEdit, PageEdited, PageListing, PageWrite, StoredPage, WRITE_BODY_MAX,
-    check_page_path,
+    PAGE_SCOPES, PLAN_PAGES_MAX_BYTES, PageEdit, PageEdited, PageListing, PageScope, PageWrite,
+    PagesOf, StoredPage, WRITE_BODY_MAX, check_page_path,
 };
 pub use preference::{Preference, Preferences, Scope, SetPreference, WorkMode};
 pub use project::{

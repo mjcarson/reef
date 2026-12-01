@@ -188,7 +188,7 @@ pub async fn node_batch_leaves_pages_in_place<B: Reopen>(fx: Fx<B>) -> anyhow::R
     let nodes = RevisionKey::new(&fx.plan, row.current);
     assert!(fx.store.backend().pages(&nodes, None).await?.is_empty());
     // and a snapshot reads the nodes of the one beside the pages of the other
-    let (listing, listed) = fx.store.snapshot(&fx.plan).await?;
+    let (listing, listed, _) = fx.store.snapshot(&fx.plan).await?;
     assert_eq!(listing.revision, row.current);
     assert_eq!(listed.revision, first.revision);
     assert_eq!(listing.nodes.len(), 4);
@@ -548,5 +548,319 @@ pub async fn page_write_refused_in_place_is_an_error<B: Reopen>(fx: Fx<B>) -> an
         "{error:#}"
     );
     assert!(fx.store.page(&fx.plan, "a.md").await?.is_none());
+    Ok(())
+}
+
+/// Puts one of a project's own pages, judging no plan, and says what came of it
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan, whose project the page is put in
+/// * `path` - The page's path
+/// * `text` - Its markdown
+/// * `read` - The version its writer read, or `None` for a new page
+async fn put_project<B: Backend>(
+    fx: &Fx<B>,
+    path: &str,
+    text: &str,
+    read: Option<u64>,
+) -> anyhow::Result<PageEdited> {
+    let edit = PageEdit::Put {
+        page: PageWrite::new(path, text),
+        read,
+    };
+    fx.store
+        .edit_project_page_checked(&fx.plan.project, edit, &reef_api::NOBODY, no_problems)
+        .await
+}
+
+/// Each of a project's own pages, its path, text and version
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan, whose project's pages to list
+async fn project_pages<B: Backend>(fx: &Fx<B>) -> anyhow::Result<Vec<(String, String, u64)>> {
+    let pages = fx.store.project_pages(&fx.plan.project).await?;
+    Ok(pages
+        .into_iter()
+        .map(|page| (page.path, page.text, page.version))
+        .collect())
+}
+
+/// A project's page is kept in its project, written in place by version, read beside every
+/// plan's own pages, judged from each plan of the project, kept in its own history, and read
+/// back after a restart (C169)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn project_pages_are_kept_under_the_project<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let side = reef_model::PlanName::new(fx.plan.project.as_str(), "side")?;
+    fx.store.add_plan(&side, &reef_api::NOBODY).await?;
+    // a new page at version 1, then a change to it at version 2
+    let put1 = put_project(&fx, "design/k.md", "# Knowledge\n", None).await?;
+    assert_eq!(put1, PageEdited::Applied { version: Some(1) });
+    let put2 = put_project(&fx, "design/k.md", "# Knowledge\n\n## Rows\n", Some(1)).await?;
+    assert_eq!(put2, PageEdited::Applied { version: Some(2) });
+    let kept = || {
+        vec![(
+            "design/k.md".to_string(),
+            "# Knowledge\n\n## Rows\n".to_string(),
+            2,
+        )]
+    };
+    assert_eq!(project_pages(&fx).await?, kept());
+    // kept under the empty plan's name at its own revision, and no plan's own
+    let key = RevisionKey {
+        project: fx.plan.project.clone(),
+        plan: String::new(),
+        revision: reef_service::PROJECT_PAGES_REVISION,
+    };
+    assert_eq!(fx.store.backend().pages(&key, None).await?.len(), 1);
+    for plan in [&fx.plan, &side] {
+        assert!(fx.store.pages(plan).await?.pages.is_empty(), "{plan}");
+        // while a snapshot of either plan reads it beside the plan's own
+        let (_, own, project) = fx.store.snapshot(plan).await?;
+        assert!(own.pages.is_empty());
+        assert_eq!(project.len(), 1, "{plan}");
+    }
+    // a stale edit is refused, saying how, and writes nothing
+    let stale = |refusal: Refusal| PageEdited::Stale {
+        path: "design/k.md".to_string(),
+        refusal,
+    };
+    let exists = put_project(&fx, "design/k.md", "# Again\n", None).await?;
+    assert_eq!(exists, stale(Refusal::Exists));
+    let moved = put_project(&fx, "design/k.md", "# Again\n", Some(1)).await?;
+    assert_eq!(moved, stale(Refusal::Moved));
+    let missing = put_project(&fx, "gone.md", "# Gone\n", Some(1)).await?;
+    assert!(
+        matches!(
+            missing,
+            PageEdited::Stale {
+                refusal: Refusal::Missing,
+                ..
+            }
+        ),
+        "{missing:?}"
+    );
+    assert_eq!(project_pages(&fx).await?, kept());
+    // each plan of the project judges an edit, each with the pages before and after
+    let judged = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = judged.clone();
+    let check = move |proposal: Proposal| {
+        let seen = seen.clone();
+        async move {
+            let paths = |pages: &[PageWrite]| -> Vec<String> {
+                pages.iter().map(|page| page.path.clone()).collect()
+            };
+            let after = proposal.project_pages_after.as_deref().unwrap_or_default();
+            seen.lock()
+                .unwrap()
+                .push((paths(&proposal.project_pages), paths(after)));
+            // and the plan's problem refuses it, said as the plan's
+            Ok(vec![reef_model::Diagnostic {
+                source: "page `design/k.md`".to_string(),
+                line: None,
+                message: "a problem".to_string(),
+            }])
+        }
+    };
+    let edit = PageEdit::Put {
+        page: PageWrite::new("design/x.md", "# X\n"),
+        read: None,
+    };
+    let refused = fx
+        .store
+        .edit_project_page_checked(&fx.plan.project, edit, &reef_api::NOBODY, check)
+        .await?;
+    let PageEdited::Refused(problems) = refused else {
+        panic!("{refused:?}");
+    };
+    let said: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        said,
+        [
+            "reef/central: page `design/k.md`: a problem",
+            "reef/side: page `design/k.md`: a problem"
+        ]
+    );
+    let before = vec!["design/k.md".to_string()];
+    let after = vec!["design/k.md".to_string(), "design/x.md".to_string()];
+    assert_eq!(
+        *judged.lock().unwrap(),
+        [(before.clone(), after.clone()), (before, after)]
+    );
+    assert_eq!(project_pages(&fx).await?, kept());
+    // its history is its own, under the project
+    let query = reef_api::HistoryQuery::default();
+    let told = fx
+        .store
+        .project_page_history(&fx.plan.project, "design/k.md", &query)
+        .await?;
+    assert_eq!(told.edits.len(), 2);
+    assert_eq!(told.edits[1].edits, [reef_api::Edited::Added]);
+    assert!(
+        fx.store
+            .page_history(&fx.plan, "design/k.md", &query)
+            .await?
+            .edits
+            .is_empty()
+    );
+    // read back the same after a restart
+    let fx = fx.reopen().await?;
+    assert_eq!(project_pages(&fx).await?, kept());
+    let page = fx
+        .store
+        .project_page(&fx.plan.project, "design/k.md")
+        .await?
+        .expect("the page was put");
+    assert_eq!(page.version, 2);
+    // and taken out at the version read
+    let remove = PageEdit::Remove {
+        path: "design/k.md".to_string(),
+        read: 2,
+    };
+    let removed = fx
+        .store
+        .edit_project_page_checked(&fx.plan.project, remove, &reef_api::NOBODY, no_problems)
+        .await?;
+    assert_eq!(removed, PageEdited::Applied { version: None });
+    assert!(project_pages(&fx).await?.is_empty());
+    assert!(
+        fx.store
+            .project_page(&fx.plan.project, "design/k.md")
+            .await?
+            .is_none()
+    );
+    // while a path no page can have names none, and is refused, as is a project not registered
+    assert!(fx.store.project_page("reef", "../x.md").await?.is_none());
+    let error = put_project(&fx, "../x.md", "# X\n", None)
+        .await
+        .unwrap_err();
+    assert!(error.downcast_ref::<Unkeepable>().is_some(), "{error:#}");
+    let edit = PageEdit::Put {
+        page: PageWrite::new("a.md", "# A\n"),
+        read: None,
+    };
+    let error = fx
+        .store
+        .edit_project_page_checked("nowhere", edit, &reef_api::NOBODY, no_problems)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .downcast_ref::<reef_service::NotRegistered>()
+            .is_some(),
+        "{error:#}"
+    );
+    Ok(())
+}
+
+/// A project's page's links to notes name the project's, so a link to a note it lacks is
+/// refused, and taking out a note one links is refused too (C169)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_project_pages_links_to_notes_are_judged_in_the_project<B: Reopen>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    // a page linking a note the project lacks is refused, saying so
+    let linking = "# K\n\nSee [the trap](note:a-trap) and [C9](node:C9).\n";
+    let refused = put_project(&fx, "design/k.md", linking, None).await?;
+    let PageEdited::Refused(problems) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            "page `design/k.md`: the link `note:a-trap` names `a-trap`, which is not a note of the project"
+        ]
+    );
+    // while once the project keeps the note it lands, its link to a node never judged
+    let note = reef_model::NoteSpec {
+        name: "a-trap".to_string(),
+        note_type: "gotcha".to_string(),
+        description: "A trap".to_string(),
+        ..reef_model::NoteSpec::default()
+    };
+    let project = reef_service::store::Wide::Project(&fx.plan.project);
+    let put = reef_api::NoteEdit::Put { note, read: None };
+    fx.store
+        .edit_wide_note_checked(project, put, &reef_api::NOBODY, no_problems)
+        .await?;
+    let landed = put_project(&fx, "design/k.md", linking, None).await?;
+    assert_eq!(landed, PageEdited::Applied { version: Some(1) });
+    // and the note can't be taken out while the page links it
+    let remove = reef_api::NoteEdit::Remove {
+        name: "a-trap".to_string(),
+        read: 1,
+    };
+    let refused = fx
+        .store
+        .edit_wide_note_checked(project, remove, &reef_api::NOBODY, no_problems)
+        .await?;
+    let reef_api::NoteEdited::Refused(problems) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        problems[0].to_string(),
+        "page `design/k.md`: the link `note:a-trap` names `a-trap`, which is not a note of the project"
+    );
+    Ok(())
+}
+
+/// Removing a plan leaves its project's pages, which its other plans still read, and removing
+/// the project takes them, their histories and their activity, a page taken out earlier
+/// included (C169)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn removing_a_plan_leaves_its_projects_pages_and_removing_the_project_takes_them<
+    B: Reopen,
+>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    let side = reef_model::PlanName::new(fx.plan.project.as_str(), "side")?;
+    fx.store.add_plan(&side, &reef_api::NOBODY).await?;
+    // a project's page, and one taken out of it
+    put_project(&fx, "a.md", "# A\n", None).await?;
+    put_project(&fx, "b-gone.md", "# Gone\n", None).await?;
+    let remove = PageEdit::Remove {
+        path: "b-gone.md".to_string(),
+        read: 1,
+    };
+    fx.store
+        .edit_project_page_checked(&fx.plan.project, remove, &reef_api::NOBODY, no_problems)
+        .await?;
+    // removing a plan leaves the project's page, which its other plan still reads
+    fx.store.remove_plan(&fx.plan).await?;
+    let key = RevisionKey {
+        project: "reef".to_string(),
+        plan: String::new(),
+        revision: reef_service::PROJECT_PAGES_REVISION,
+    };
+    let backend = fx.store.backend();
+    assert_eq!(backend.pages(&key, None).await?.len(), 1);
+    let (_, _, project) = fx.store.snapshot(&side).await?;
+    assert_eq!(project.len(), 1);
+    for subject in ["page//a.md", "page//b-gone.md"] {
+        let edits = backend.edits("reef", subject, None, 10).await?;
+        assert!(!edits.is_empty(), "{subject}");
+    }
+    // while removing the project takes the rows, each page's history and their activity
+    fx.store.remove_project("reef", None).await?;
+    assert!(backend.pages(&key, None).await?.is_empty());
+    for subject in ["page//a.md", "page//b-gone.md"] {
+        let edits = backend.edits("reef", subject, None, 10).await?;
+        assert!(edits.is_empty(), "{subject}: {edits:?}");
+    }
+    let every_plan = reef_model::PlanName {
+        project: "reef".to_string(),
+        plan: String::new(),
+    };
+    assert!(backend.activity(&every_plan, None, 10).await?.is_empty());
     Ok(())
 }

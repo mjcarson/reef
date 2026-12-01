@@ -1,94 +1,236 @@
-//! reef's page commands: a plan's own markdown pages listed, got, put and removed through the
-//! JSON API
+//! reef's page commands: a plan's own markdown pages, or its project's (C169), listed, got, put
+//! and removed through the JSON API
 //!
 //! ```text
-//! reef page ls                  # list the plan's pages, each at its version
-//! reef page get <PATH>          # print a page's markdown, after the version it was read at
-//! reef page put <PATH> [FILE]   # put a page's markdown, from FILE or standard input
-//! reef page rm <PATH>           # take a page out of the plan
+//! reef page ls [--scope S]                  # list the pages, each at its version
+//! reef page get <PATH> [--scope S]          # print a page's markdown, after the version it was read at
+//! reef page put <PATH> [FILE] [--scope S]   # put a page's markdown, from FILE or standard input
+//! reef page rm <PATH> [--scope S]           # take a page out
+//! reef page log <PATH> [--scope S]          # print a page's history, newest first
 //! ```
 //!
 //! A page is named by its path, as a node's doc link names it: a plan's pages lie over its
-//! repo's files, and a page hides the repo's file at its path.
+//! project's, which lie over its repo's files, and a page hides what is under it at its path.
 //!
+//! - **Two scopes.** A page is kept with its plan, or with its project for every plan of it.
+//!   `--scope plan|project` names one. Without it, `ls` and `get` read every page the plan sees,
+//!   its own and its project's that its own don't hide, each of the project's marked, while
+//!   `put`, `rm` and `log` take the plan's own.
 //! - **The version rides in a comment.** `get` prints `<!-- version: N -->` on the line before
 //!   the markdown, which markdown renders as nothing. `put` reads that first line back as the
 //!   version its writer read, and leaves it out of the page, so a put made after another
 //!   writer's is refused as stale. Markdown without it is a new page, and is refused as stale
 //!   if the path is taken.
+//! - **So does a project's page's scope.** `get` prints `<!-- scope: project -->` after the
+//!   version, and `put` with no `--scope` puts the page back where it was read.
 //! - **Every edit is checked.** A page that a node's doc link names, or whose heading one
-//!   names, can't be taken out or lose that heading while the link stands.
+//!   names, can't be taken out or lose that heading while the link stands. A project's page is
+//!   checked against every plan of the project, and its links to notes against the project's.
 //!
-//! An edit that is stale, or that would add a problem to the plan, writes nothing and fails with
-//! what was wrong.
+//! An edit that is stale, or that would add a problem, writes nothing and fails with what was
+//! wrong.
 
-use reef_api::{PageEdit, PageEdited, PageWrite, Refusal, StoredPage, check_page_path};
+use reef_api::{
+    ErrorCode, PageEdit, PageEdited, PageScope, PageWrite, PagesOf, Refusal, StoredPage,
+    check_page_path,
+};
 use reef_model::PlanName;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::client::Client;
+use crate::client::{Client, is_code};
 use crate::git::Checkout;
 
 /// What opens the comment `get` prints a page's version in
 const VERSION_OPEN: &str = "<!-- version:";
 
-/// What closes it
+/// What opens the comment `get` prints a project's page's scope in, after its version (C169)
+const SCOPE_OPEN: &str = "<!-- scope:";
+
+/// What closes either
 const VERSION_CLOSE: &str = "-->";
 
-/// Lists a plan's pages by path, each at the version an edit of it names
+/// Whose pages a page command picked (C169)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picked {
+    /// Every page a plan sees: its own, then its project's that its own don't hide
+    Under(PlanName),
+    /// A plan's own alone
+    Plan(PlanName),
+    /// A project's own, which every plan of it sees under its own
+    Project(String),
+}
+
+impl Picked {
+    /// The one scope's pages a write or a history names: a plan's own for every page it sees
+    pub fn of(&self) -> PagesOf<'_> {
+        match self {
+            Picked::Under(plan) | Picked::Plan(plan) => PagesOf::Plan(plan),
+            Picked::Project(project) => PagesOf::Project(project),
+        }
+    }
+}
+
+/// The `--scope` a command with this scope takes, as a hint names it, empty for a plan's own
+///
+/// # Arguments
+///
+/// * `scope` - The page's scope
+fn scope_flag(scope: PageScope) -> String {
+    match scope {
+        PageScope::Plan => String::new(),
+        scope => format!(" --scope {scope}"),
+    }
+}
+
+/// Lists pages by path, each at the version an edit of it names: every page a plan sees, each
+/// of its project's marked, or one scope's alone
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan whose pages to list
+/// * `picked` - Whose pages to list
 /// * `out` - Where to print them
-pub async fn ls<W: Write>(client: &Client, plan: &PlanName, out: &mut W) -> anyhow::Result<()> {
-    // every page as it stands, by path
-    let listing = client.pages(plan).await?;
-    if listing.pages.is_empty() {
-        writeln!(out, "`{plan}` keeps no pages")?;
+pub async fn ls<W: Write>(client: &Client, picked: &Picked, out: &mut W) -> anyhow::Result<()> {
+    // each page as it stands, with the scope it is kept in
+    let mut listed: Vec<(StoredPage, PageScope)> = client
+        .pages(picked.of())
+        .await?
+        .pages
+        .into_iter()
+        .map(|page| (page, picked.of().scope()))
+        .collect();
+    // and for every page a plan sees, its project's that its own don't hide, from a service that
+    // keeps them
+    if let Picked::Under(plan) = picked
+        && let Some(project) = client.project_pages(&plan.project).await?
+    {
+        let hidden: Vec<String> = listed.iter().map(|(page, _)| page.path.clone()).collect();
+        listed.extend(
+            project
+                .pages
+                .into_iter()
+                .filter(|page| !hidden.contains(&page.path))
+                .map(|page| (page, PageScope::Project)),
+        );
+        listed.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
+    }
+    if listed.is_empty() {
+        writeln!(out, "{} keeps no pages", picked.of())?;
         return Ok(());
     }
-    for page in &listing.pages {
-        writeln!(out, "{} (version {})", page.path, page.version)?;
+    // a page marked with its scope where it isn't the one listed
+    for (page, scope) in &listed {
+        match (picked, scope) {
+            (Picked::Under(_), PageScope::Project) => {
+                writeln!(out, "{} (version {}, project)", page.path, page.version)?
+            }
+            _ => writeln!(out, "{} (version {})", page.path, page.version)?,
+        }
     }
     Ok(())
 }
 
-/// Prints a page's markdown, after the version it was read at
+/// Reads the page a command picked at a path: the plan's own, else for every page it sees its
+/// project's, with the scope it is kept in
+///
+/// A page neither keeps fails with the plan's own error, which names it.
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan the page is in
+/// * `picked` - Whose pages to read
+/// * `path` - The page's path
+async fn read(
+    client: &Client,
+    picked: &Picked,
+    path: &str,
+) -> anyhow::Result<(StoredPage, PageScope)> {
+    match client.page(picked.of(), path).await {
+        Ok(page) => Ok((page, picked.of().scope())),
+        // a plan's page that isn't there may be its project's, which it sees
+        Err(error) if is_code(&error, ErrorCode::NotFound) => {
+            let Picked::Under(plan) = picked else {
+                return Err(error);
+            };
+            match client.page(PagesOf::Project(&plan.project), path).await {
+                Ok(page) => Ok((page, PageScope::Project)),
+                // and a page neither keeps is the plan's to say
+                Err(_) => Err(error),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Prints a page's markdown, after the version it was read at, and the scope it is kept in for
+/// a project's page
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `picked` - Whose pages to read
 /// * `path` - The page's path
 /// * `out` - Where to print it
 pub async fn get<W: Write>(
     client: &Client,
-    plan: &PlanName,
+    picked: &Picked,
     path: &str,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the page as it stands, or the service's error naming it
-    let page = client.page(plan, path).await?;
-    out.write_all(printed(&page).as_bytes())?;
+    let (page, scope) = read(client, picked, path).await?;
+    out.write_all(printed_in(&page, scope).as_bytes())?;
     Ok(())
 }
 
-/// Puts a page's markdown, unless it is stale or breaks the plan
+/// The scope a put writes to: the one `--scope` names, else the one the page's scope line
+/// names, else its plan's own
+///
+/// # Arguments
+///
+/// * `flag` - The scope `--scope` names, if it was given
+/// * `text` - The markdown, as `get` printed it or as written by hand
+///
+/// # Examples
+///
+/// ```
+/// use reef::page::put_scope;
+/// use reef_api::PageScope;
+///
+/// let got = "<!-- version: 2 -->\n<!-- scope: project -->\n# K\n";
+/// assert_eq!(put_scope(None, got).unwrap(), PageScope::Project);
+/// assert_eq!(put_scope(None, "# K\n").unwrap(), PageScope::Plan);
+/// assert!(put_scope(Some(PageScope::Plan), got).is_err());
+/// ```
+pub fn put_scope(flag: Option<PageScope>, text: &str) -> anyhow::Result<PageScope> {
+    // the scope line comes after the version line, if either is there
+    let (_, rest) = read_version(text)?;
+    let (file, _) = read_scope(rest)?;
+    match (flag, file) {
+        // a flag and a page that disagree are a mistake, not a choice
+        (Some(flag), Some(file)) if flag != file => anyhow::bail!(
+            "`--scope {flag}` names another scope than the page's `{SCOPE_OPEN} {file} \
+             {VERSION_CLOSE}` line: drop one of them"
+        ),
+        (flag, file) => Ok(flag.or(file).unwrap_or_default()),
+    }
+}
+
+/// Puts a page's markdown, unless it is stale or breaks the plan, or for a project's page the
+/// project or any plan of it
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan to put it in
+/// * `of` - Whose pages to put it in
 /// * `path` - The page's path
-/// * `text` - The markdown, after the version line `get` printed, if it was got
+/// * `text` - The markdown, after the version and scope lines `get` printed, if it was got
 /// * `cwd` - The working directory, which may be in a clone of a remote project's repo
 /// * `out` - Where to print the page written, at its new version
 pub async fn put<W: Write>(
     client: &Client,
-    plan: &PlanName,
+    of: PagesOf<'_>,
     path: &str,
     text: &str,
     cwd: &Path,
@@ -96,40 +238,67 @@ pub async fn put<W: Write>(
 ) -> anyhow::Result<()> {
     // a path no page can have is refused before anything is sent
     check_page_path(path).map_err(|why| anyhow::anyhow!("{why}"))?;
-    // the version its writer read, and the markdown without the line that says it
-    let (read, text) = read_version(text)?;
+    // the version its writer read, and the markdown without the lines that say it and its scope
+    let (read, rest) = read_version(text)?;
+    let (_, text) = read_scope(rest)?;
     let edit = PageEdit::Put {
         page: PageWrite::new(path, text),
         read,
     };
-    // checked against the whole plan
-    let edited = client.edit_page(plan, &edit).await?;
-    let version = settled(edited, plan, path, "put")?;
+    // checked against the whole plan, or every plan of the project
+    let edited = client.edit_page(of, &edit).await?;
+    let version = settled(edited, of, path, "put")?;
     writeln!(
         out,
-        "put page `{path}` at version {}",
-        version.unwrap_or_default()
+        "put page `{path}` at version {}{}",
+        version.unwrap_or_default(),
+        scope_said(of)
     )?;
-    // a page hides the repo's file at its path, which is worth knowing when there is one
+    // a plan's page hides its project's at its path, which is worth knowing when there is one
+    let project = match of {
+        PagesOf::Plan(plan) => {
+            let under = client.page(PagesOf::Project(&plan.project), path).await;
+            if under.is_ok() {
+                writeln!(
+                    out,
+                    "note: the page hides project `{}`'s page at its path, which `{plan}` read \
+                     before",
+                    plan.project
+                )?;
+            }
+            plan.project.as_str()
+        }
+        PagesOf::Project(project) => project,
+    };
+    // and either hides the repo's file at its path, which is worth knowing when there is one
     let projects = client.projects().await?;
-    let repo = match projects
-        .into_iter()
-        .find(|project| project.name == plan.project)
-    {
+    let repo = match projects.into_iter().find(|found| found.name == project) {
         // a local project's repo is on this host
-        Some(project) if project.remote.is_none() => Some(project.repo),
+        Some(found) if found.remote.is_none() => Some(found.repo),
         // a remote project's is the clone of it here, if this is one
-        Some(project) => clone_here(client, cwd, &project.name).await?,
+        Some(found) => clone_here(client, cwd, &found.name).await?,
         None => None,
     };
     if repo.is_some_and(|repo| repo.join(path).is_file()) {
         writeln!(
             out,
-            "note: the page hides the file `{path}` in `{}`'s repo, which its links led to",
-            plan.project
+            "note: the page hides the file `{path}` in `{project}`'s repo, which its links led to"
         )?;
     }
     Ok(())
+}
+
+/// What a put's or a removal's line says after the page's path: nothing for a plan's own, and
+/// whose it is for a project's
+///
+/// # Arguments
+///
+/// * `of` - Whose pages
+fn scope_said(of: PagesOf<'_>) -> &'static str {
+    match of {
+        PagesOf::Plan(_) => "",
+        PagesOf::Project(_) => " of the project",
+    }
 }
 
 /// The root of the checkout a directory is in, if it is a clone of a remote project's repo
@@ -151,34 +320,54 @@ async fn clone_here(client: &Client, cwd: &Path, project: &str) -> anyhow::Resul
         .then(|| checkout.root().to_path_buf()))
 }
 
-/// Takes a page out of a plan, unless it has moved on or that breaks the plan
+/// Takes a page out of a plan, or out of its project, unless it has moved on or that breaks the
+/// plan, or any plan of the project
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan to take it out of
+/// * `of` - Whose pages to take it out of
 /// * `path` - The page's path
 /// * `out` - Where to print the page taken out
 pub async fn rm<W: Write>(
     client: &Client,
-    plan: &PlanName,
+    of: PagesOf<'_>,
     path: &str,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the page at the version it stands at, so one that moves on before the removal is kept
-    let page = client.page(plan, path).await?;
+    let page = match client.page(of, path).await {
+        Ok(page) => page,
+        // a plan's page that isn't there may be the project's it reads, which a flag names
+        Err(error) if is_code(&error, ErrorCode::NotFound) => {
+            if let PagesOf::Plan(plan) = of
+                && client
+                    .page(PagesOf::Project(&plan.project), path)
+                    .await
+                    .is_ok()
+            {
+                anyhow::bail!(
+                    "`{plan}` keeps no page `{path}` of its own: the one it reads is the \
+                     project's, which `--scope project` names"
+                );
+            }
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
     let edit = PageEdit::Remove {
         path: path.to_string(),
         read: page.version,
     };
-    // checked against the whole plan
-    let edited = client.edit_page(plan, &edit).await?;
-    settled(edited, plan, path, "removal")?;
-    writeln!(out, "removed page `{path}`")?;
+    // checked against the whole plan, or every plan of the project
+    let edited = client.edit_page(of, &edit).await?;
+    settled(edited, of, path, "removal")?;
+    writeln!(out, "removed page `{path}`{}", scope_said(of))?;
     Ok(())
 }
 
-/// A page as `get` prints it: the version it was read at, as a comment, then its markdown
+/// A plan's own page as `get` prints it: the version it was read at, as a comment, then its
+/// markdown
 ///
 /// # Arguments
 ///
@@ -194,11 +383,81 @@ pub async fn rm<W: Write>(
 /// assert_eq!(printed(&page), "<!-- version: 3 -->\n# Plan\n");
 /// ```
 pub fn printed(page: &StoredPage) -> String {
-    // the version first, as a comment markdown renders as nothing, then the page as written
-    format!(
-        "{VERSION_OPEN} {} {VERSION_CLOSE}\n{}",
-        page.version, page.text
-    )
+    printed_in(page, PageScope::Plan)
+}
+
+/// A page as `get` prints it: the version it was read at, as a comment, then for a project's
+/// page its scope, as another, then its markdown (C169)
+///
+/// # Arguments
+///
+/// * `page` - The page as it was read
+/// * `scope` - Where it is kept
+///
+/// # Examples
+///
+/// ```
+/// use reef::page::printed_in;
+/// use reef_api::{PageScope, StoredPage};
+///
+/// let page = StoredPage { path: "k.md".into(), text: "# K\n".into(), version: 3 };
+/// assert_eq!(
+///     printed_in(&page, PageScope::Project),
+///     "<!-- version: 3 -->\n<!-- scope: project -->\n# K\n"
+/// );
+/// ```
+pub fn printed_in(page: &StoredPage, scope: PageScope) -> String {
+    // the version first, as a comment markdown renders as nothing
+    let mut printed = format!("{VERSION_OPEN} {} {VERSION_CLOSE}\n", page.version);
+    // then a project's page's scope, so a put with no `--scope` puts it back there
+    if scope != PageScope::Plan {
+        printed.push_str(&format!("{SCOPE_OPEN} {scope} {VERSION_CLOSE}\n"));
+    }
+    // then the page as written
+    printed.push_str(&page.text);
+    printed
+}
+
+/// Reads the scope a page was got from, from the first line of the markdown after its version
+/// line, and the markdown after it, or `None` and the whole markdown where that line isn't the
+/// scope's (C169)
+///
+/// # Arguments
+///
+/// * `text` - The markdown after the version line, if it had one
+///
+/// # Examples
+///
+/// ```
+/// use reef::page::read_scope;
+/// use reef_api::PageScope;
+///
+/// assert_eq!(
+///     read_scope("<!-- scope: project -->\n# K\n").unwrap(),
+///     (Some(PageScope::Project), "# K\n")
+/// );
+/// assert_eq!(read_scope("# K\n").unwrap(), (None, "# K\n"));
+/// ```
+pub fn read_scope(text: &str) -> anyhow::Result<(Option<PageScope>, &str)> {
+    // the first line, and the markdown after it
+    let (first, rest) = match text.split_once('\n') {
+        Some((first, rest)) => (first, rest),
+        None => (text, ""),
+    };
+    // a first line that isn't the scope's comment is the page's own
+    let Some(value) = first
+        .trim()
+        .strip_prefix(SCOPE_OPEN)
+        .and_then(|value| value.strip_suffix(VERSION_CLOSE))
+    else {
+        return Ok((None, text));
+    };
+    // a scope reef keeps pages in
+    let value = value.trim();
+    let scope = PageScope::parse(value).ok_or_else(|| {
+        anyhow::anyhow!("`{SCOPE_OPEN} … {VERSION_CLOSE}` takes `plan` or `project`, not `{value}`")
+    })?;
+    Ok((Some(scope), rest))
 }
 
 /// Reads the version a page was got at from its first line, and the markdown after it, or
@@ -248,12 +507,12 @@ pub fn read_version(text: &str) -> anyhow::Result<(Option<u64>, &str)> {
 /// # Arguments
 ///
 /// * `edited` - What came of the edit
-/// * `plan` - The plan it was made to
+/// * `of` - Whose pages it was made to
 /// * `path` - The page's path
 /// * `action` - What the edit was, such as `put`, for the message
 fn settled(
     edited: PageEdited,
-    plan: &PlanName,
+    of: PagesOf<'_>,
     path: &str,
     action: &str,
 ) -> anyhow::Result<Option<u64>> {
@@ -261,10 +520,11 @@ fn settled(
         PageEdited::Applied { version } => Ok(version),
         // the page wasn't as its writer read it, and what reads it again
         PageEdited::Stale { refusal, .. } => {
+            let flag = scope_flag(of.scope());
             let hint = match refusal {
-                Refusal::Moved => format!("`reef page get {path}` prints it as it stands"),
+                Refusal::Moved => format!("`reef page get {path}{flag}` prints it as it stands"),
                 Refusal::Exists => format!(
-                    "to change it, put what `reef page get {path}` prints, keeping its \
+                    "to change it, put what `reef page get {path}{flag}` prints, keeping its \
                      `{VERSION_OPEN} … {VERSION_CLOSE}` line"
                 ),
                 Refusal::Missing => format!(
@@ -272,8 +532,8 @@ fn settled(
                 ),
             };
             anyhow::bail!(
-                "the {action} was refused, since page `{path}` of `{plan}` is not as it was \
-                 read: {refusal}: {hint}"
+                "the {action} was refused, since page `{path}` of {of} is not as it was read: \
+                 {refusal}: {hint}"
             )
         }
         // check's own messages, one a line
@@ -283,7 +543,7 @@ fn settled(
                 .map(|problem| format!("  {problem}"))
                 .collect();
             anyhow::bail!(
-                "the {action} was refused, since it would add these problems to `{plan}`:\n{}",
+                "the {action} was refused, since it would add these problems to {of}:\n{}",
                 lines.join("\n")
             )
         }
@@ -292,8 +552,8 @@ fn settled(
 
 #[cfg(test)]
 mod tests {
-    use super::{printed, read_version, settled};
-    use reef_api::{PageEdited, Refusal, StoredPage};
+    use super::{printed, printed_in, put_scope, read_scope, read_version, settled};
+    use reef_api::{PageEdited, PageScope, PagesOf, Refusal, StoredPage};
     use reef_model::{Diagnostic, PlanName};
 
     /// What `get` prints, `put` reads back: the version, and the same markdown
@@ -327,13 +587,16 @@ mod tests {
         let plan = PlanName::new("reef", "central").unwrap();
         // an applied put says the version the page is now at
         let applied = PageEdited::Applied { version: Some(2) };
-        assert_eq!(settled(applied, &plan, "a.md", "put").unwrap(), Some(2));
+        assert_eq!(
+            settled(applied, PagesOf::Plan(&plan), "a.md", "put").unwrap(),
+            Some(2)
+        );
         // a stale one says how to read the page again
         let stale = PageEdited::Stale {
             path: "a.md".to_string(),
             refusal: Refusal::Moved,
         };
-        let error = settled(stale, &plan, "a.md", "put")
+        let error = settled(stale, PagesOf::Plan(&plan), "a.md", "put")
             .unwrap_err()
             .to_string();
         assert_eq!(
@@ -347,7 +610,7 @@ mod tests {
             line: None,
             message: "doc `a.md` not found (looked for a.md)".to_string(),
         }]);
-        let error = settled(refused, &plan, "a.md", "removal")
+        let error = settled(refused, PagesOf::Plan(&plan), "a.md", "removal")
             .unwrap_err()
             .to_string();
         assert!(
@@ -359,6 +622,73 @@ mod tests {
         assert!(
             error.ends_with("doc `a.md` not found (looked for a.md)"),
             "{error}"
+        );
+    }
+
+    /// A project's page prints its scope after its version, and both read back (C169)
+    #[test]
+    fn a_project_page_prints_its_scope() {
+        // a project's page, its markdown opening with a comment of its own
+        let page = StoredPage {
+            path: "design/k.md".to_string(),
+            text: "<!-- the doc -->\n# K\n".to_string(),
+            version: 4,
+        };
+        let text = printed_in(&page, PageScope::Project);
+        assert_eq!(
+            text,
+            "<!-- version: 4 -->\n<!-- scope: project -->\n<!-- the doc -->\n# K\n"
+        );
+        // the version, then the scope, then the page as written, its own comment left alone
+        let (read, rest) = read_version(&text).unwrap();
+        assert_eq!(read, Some(4));
+        let (scope, rest) = read_scope(rest).unwrap();
+        assert_eq!(scope, Some(PageScope::Project));
+        assert_eq!(rest, "<!-- the doc -->\n# K\n");
+        // a plan's own page prints no scope, so a put of it stays the plan's
+        assert_eq!(
+            printed(&page),
+            "<!-- version: 4 -->\n<!-- the doc -->\n# K\n"
+        );
+        assert_eq!(put_scope(None, &printed(&page)).unwrap(), PageScope::Plan);
+        // the scope line puts a page back where it was got, and a flag that agrees is no matter
+        assert_eq!(put_scope(None, &text).unwrap(), PageScope::Project);
+        assert_eq!(
+            put_scope(Some(PageScope::Project), &text).unwrap(),
+            PageScope::Project
+        );
+        // while one that disagrees is refused, naming both
+        let error = put_scope(Some(PageScope::Plan), &text)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`--scope plan`"), "{error}");
+        // a scope line alone names a new page's scope
+        assert_eq!(
+            put_scope(None, "<!-- scope: project -->\n# K\n").unwrap(),
+            PageScope::Project
+        );
+        // and a scope reef keeps no pages in is refused
+        let error = read_scope("<!-- scope: mine -->\n")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not `mine`"), "{error}");
+    }
+
+    /// A project's page's refusal names the project, and its hint the flag (C169)
+    #[test]
+    fn a_project_pages_edits_settle_naming_the_project() {
+        let stale = PageEdited::Stale {
+            path: "k.md".to_string(),
+            refusal: Refusal::Moved,
+        };
+        let error = settled(stale, PagesOf::Project("reef"), "k.md", "put")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "the put was refused, since page `k.md` of project `reef` is not as it was read: it \
+             changed since it was read: `reef page get k.md --scope project` prints it as it \
+             stands"
         );
     }
 }

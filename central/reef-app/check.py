@@ -4003,6 +4003,93 @@ def c166_a_picture_in_text_expands_in_the_app_and_a_book(page):
            "viewer's evidence": evidence, "after Escape": evidence_closed, "node's page": on_page,
            "page after Escape": page_closed})
 
+# C169's project page, the plan's own page beside it, and the summary the plan names, which lists both
+C169_KNOWLEDGE = """# The project's knowledge
+
+## Rows
+
+### Context
+
+Every plan of the project reads this page.
+
+### What it does
+
+It outlives the plan that wrote it.
+"""
+C169_OWN = "# The plan's own\n\nKept by `shared` alone.\n"
+C169_SUMMARY = "# Summary\n\n- [The plan's own](own.md)\n- [Knowledge](knowledge.md)\n"
+
+
+def c169_page_put(path, text, *flags):
+    """Puts a page of C169's plan, `shared`, from a file of its own, or the project's with `--scope project`."""
+    source = WORK / ("c169-" + path.replace("/", "-"))
+    source.write_text(text)
+    return reef("page", "put", path, str(source), "--plan", "shared", *flags)
+
+
+def c169_a_project_page_shows_where_a_summary_lists_it(page):
+    """C169: a project's own page shows in a plan's Docs pane where the summary the plan names lists it, read from the
+    project, which the plan keeps no copy of, and an edit of it from the terminal shows without a reload; an export of
+    the plan writes it into the book, which mdbook builds."""
+    # the project's page, and the plan's own page and summary listing it, which the plan names as its docs
+    reef("plan", "new", "shared")
+    c169_page_put("c169/knowledge.md", C169_KNOWLEDGE, "--scope", "project")
+    c169_page_put("c169/own.md", C169_OWN)
+    c169_page_put("c169/SUMMARY.md", C169_SUMMARY)
+    reef("plan", "docs", "shared", "c169/SUMMARY.md")
+    # and a node briefed from a heading of the project's page
+    put("shared", 'id: SH1\ntitle: "SH1 Read from the project"\ndocs: [c169/knowledge.md#rows]\n')
+    own = reef("page", "ls", "--plan", "shared", "--scope", "plan")
+    seen = reef("page", "ls", "--plan", "shared")
+    # the Docs pane lists it where the summary does, and opens it as its chapter
+    page.goto(URL + "/plans/check/shared/docs/c169/knowledge.md")
+    wait_heading(page, "The project's knowledge")
+    state = docs_state(page)
+    text = lambda: page.evaluate("() => document.querySelector('.reef-app-book-main')?.textContent ?? ''")
+    shown = text()
+    page.screenshot(path=str(SHOTS / "reef-app-c169-docs.png"))
+    # an edit of the project's page from the terminal, put back where it was got, shows without a reload
+    page.evaluate("() => { window.__kept = 'same page'; }")
+    got = reef("page", "get", "c169/knowledge.md", "--plan", "shared")
+    edited = WORK / "c169-edited.md"
+    edited.write_text(got + "\nEdited for every plan.\n")
+    put_back = reef("page", "put", "c169/knowledge.md", str(edited), "--plan", "shared")
+    try:
+        page.wait_for_function("() => document.querySelector('.reef-app-book-main')?.textContent"
+                               ".includes('Edited for every plan.')", timeout=10000)
+    except Exception:
+        pass
+    followed = text()
+    kept = page.evaluate("() => window.__kept")
+    page.screenshot(path=str(SHOTS / "reef-app-c169-edited.png"))
+    # the bar's chapters, without the numbers mdbook gives them
+    listed = [line.split(". ", 1)[-1] for line in state["listed"]]
+    seen_edit = "Edited for every plan." in followed
+    check("C169 a project's page shows in a plan's Docs pane where its summary lists it, and follows an edit",
+          "The project's knowledge" in (state["heading"] or "")
+          and listed == ["The plan's own", "Knowledge"]
+          and state["active"] is not None and "Knowledge" in state["active"]
+          and "Every plan of the project reads this page." in shown
+          and own.splitlines() == ["c169/SUMMARY.md (version 1)", "c169/own.md (version 1)"]
+          and "c169/knowledge.md (version 1, project)" in seen.splitlines()
+          and put_back.strip() == "put page `c169/knowledge.md` at version 2 of the project"
+          and seen_edit and kept == "same page",
+          {"state": state, "plan's own": own, "plan sees": seen, "put back": put_back, "edit shown": seen_edit,
+           "no reload": kept})
+    # exported, the book holds the project's page its summary lists, which mdbook builds as a page
+    book = exported_book("shared", "shared-book")
+    written = book / "src/c169/knowledge.md"
+    built = book / "book/c169/knowledge.html"
+    html = built.read_text() if built.exists() else ""
+    text = written.read_text() if written.is_file() else ""
+    titled = any(title in html for title in ("The project's knowledge", "The project&#39;s knowledge",
+                                              "The project&#x27;s knowledge", "The project’s knowledge"))
+    check("C169 an export writes the project's page the plan's summary lists, and mdbook builds it",
+          "Edited for every plan." in text and "Every plan of the project reads this page." in html and titled,
+          {"written": text, "built": built.is_file(), "titled": titled,
+           "read in the built page": "Every plan of the project reads this page." in html})
+
+
 # what the plan page's bar measures: whether its controls sit in one row, its height, its Sessions button's and Sign
 # out's, and whether the button's count and waiting count sit on one line (C165)
 BAR_MEASURE = """() => {
@@ -7327,6 +7414,7 @@ def main():
                 c133_an_exported_book_shows_them,
                 c166_a_criterions_picture_expands_in_a_pop_up,
                 c166_a_picture_in_text_expands_in_the_app_and_a_book,
+                c169_a_project_page_shows_where_a_summary_lists_it,
                 c165_the_bar_stays_one_row_with_many_plans,
                 c79_an_admin_removes_a_project_from_its_card,
                 c164_an_admin_removes_a_plan_from_its_row,

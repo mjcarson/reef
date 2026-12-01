@@ -322,7 +322,7 @@ impl<B: Backend> Store<B> {
         // their own notes first, each one's history then the rows that name it, so a removal
         // killed partway leaves the user to be removed again, and a new user of the same name
         // never meets one (C168)
-        let (notes_history, notes_naming) = self.wide_note_keys(&NoteHome::of_user(name)).await?;
+        let (notes_history, notes_naming) = self.wide_keys(&NoteHome::of_user(name)).await?;
         self.delete_all(notes_history).await?;
         self.delete_all(notes_naming).await?;
         // the row as it was read, deleted only at its version

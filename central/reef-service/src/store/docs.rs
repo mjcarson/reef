@@ -54,6 +54,9 @@ pub struct DocsProposal {
     pub records: Vec<Record>,
     /// The plan's pages, by path
     pub pages: Vec<PageWrite>,
+    /// Its project's own pages, by path, which lie under its own, read under the same lock
+    /// (C169)
+    pub project_pages: Vec<PageWrite>,
     /// The branch it follows, read under the same lock, whose docs the check reads, or `None`
     /// for its project's own
     pub branch: Option<String>,
@@ -208,6 +211,7 @@ impl<B: Backend> Store<B> {
         let proposal = DocsProposal {
             records: records(plan, nodes.into_iter().map(NodeWrite::from).collect())?,
             pages: pages.into_iter().map(PageWrite::from).collect(),
+            project_pages: self.project_page_writes(&plan.project).await?,
             branch: self.plan_branch(plan).await?,
             from: from.clone(),
             to: docs.clone(),

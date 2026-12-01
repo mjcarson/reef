@@ -42,6 +42,10 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST /api/v1/projects/{project}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, as taking out one any plan links does, 400 for a name that isn't kebab-case |
 | `GET /api/v1/projects/{project}/notes/{name}` | the `StoredNote`, or 404 |
 | `GET /api/v1/projects/{project}/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's edits, newest first |
+| `GET /api/v1/projects/{project}/pages` | its own pages, which every plan of it reads under its own: a `PageListing` at revision 0 (C169) |
+| `POST /api/v1/projects/{project}/pages` `PageEdit` | `PageEdited`: 200, 409 if stale, 422 if it would add a problem to the project or any plan of it |
+| `GET /api/v1/projects/{project}/pages/{*path}` | the `StoredPage`, or 404 |
+| `GET /api/v1/projects/{project}/page-history/{*path}?older=&limit=` | a `HistoryPage` of the page's edits, newest first |
 | `GET …/plans/{plan}/activity?older=&limit=` | an `ActivityPage` of the plan's writes, newest first, 200 at a time: each a `Wrote` of when, who, and a `Touched` for each node and page it wrote, saying what it changed of it |
 | `GET …/plans/{plan}/activity/counts?by=&tz=&from=&to=` | `ActivityCounts` of the plan's node changes, an `ActivityCell` a day (`by=day`, the default) or an hour (`by=hour`) of a window of days in an IANA time zone (`tz`, UTC by default), each with its span; `from` and `to` are local `YYYY-MM-DD`, by default the 53 weeks from a Sunday, or the 28 days, ending today; 400 for a zone reef doesn't know, a day that isn't one, or a window backwards or past 1,100 days by day or 100 by hour |
 | `GET …/plans/{plan}/attachments` | every `Attachment` of its nodes, by node in written order, then by name: an `AttachmentListing` |

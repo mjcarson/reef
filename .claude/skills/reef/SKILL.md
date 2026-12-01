@@ -56,7 +56,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Start its code here | | `reef take <ID> --here` |
   | Run its tests, followed by central | | `reef test [ARGS]` |
   | Fetch a remote project's docs | | `reef project fetch` |
-  | Read or change a page | | `reef page ls`, `reef page get <PATH>`, `reef page put <PATH> <FILE>` |
+  | Read or change a page | | `reef page ls`, `reef page get <PATH>`, `reef page put <PATH> <FILE> [--scope project]` |
   | Read the plan's notes, its project's and yours | `mcp__reef__notes` | `reef note ls`, `reef note get <NAME>` |
   | Put or remove a note | `mcp__reef__note` | `reef note put <FILE> [--scope project\|mine]`, `reef note rm <NAME>` |
   | See the user's order | | `reef queue ls` |
@@ -170,7 +170,8 @@ If the work has no node, add one.
   Naming a group means all of it. Never name the node's own group.
 - **`helps` and `optional: true`:** for work that helps but does not gate.
 - **`docs`:** a page's path from the repo's root, such as `design/feed-loop.md#the-skill`.
-  The plan's own pages (`reef page ls`) lie over the repo's files at their paths. Add a
+  The plan's own pages lie over its project's, which every plan reads (`--scope project`), and
+  both over the repo's files at their paths (`reef page ls` lists the two). Add a
   `#heading` anchor only if the page holds more than this work, and only one that exists. The
   sidebar shows that section, and takes the design choices from its "Design choices" section,
   or write `decisions`.

@@ -38,6 +38,9 @@
 //! | `GET`, `POST` | [`PROJECT_NOTES`] |
 //! | `GET` | [`PROJECT_NOTE`] |
 //! | `GET ?older=&limit=` | [`PROJECT_NOTE_HISTORY`] |
+//! | `GET`, `POST` | [`PROJECT_PAGES`] |
+//! | `GET` | [`PROJECT_PAGE`] |
+//! | `GET ?older=&limit=` | [`PROJECT_PAGE_HISTORY`] |
 //! | `GET`, `POST` | [`MY_NOTES`] |
 //! | `GET` | [`MY_NOTE`] |
 //! | `GET ?older=&limit=` | [`MY_NOTE_HISTORY`] |
@@ -80,6 +83,7 @@
 //! | `POST` | [`SIGN_OUT`] |
 
 use crate::note::NotesOf;
+use crate::page::PagesOf;
 use reef_model::{NodeName, PlanName};
 
 /// What every route's path starts with
@@ -221,6 +225,18 @@ pub const PROJECT_NOTE: &str = "/api/v1/projects/{project}/notes/{name}";
 
 /// One of a project's notes' history, by its name, a page at a time ([`history_page`])
 pub const PROJECT_NOTE_HISTORY: &str = "/api/v1/projects/{project}/notes/{name}/history";
+
+/// A project's pages, which every plan of it reads under its own: listed by `GET`, edited a page
+/// at a time by `POST` (C169)
+pub const PROJECT_PAGES: &str = "/api/v1/projects/{project}/pages";
+
+/// One of a project's pages, by its path: `design/knowledge.md`
+pub const PROJECT_PAGE: &str = "/api/v1/projects/{project}/pages/{*path}";
+
+/// One of a project's pages' history, by its path, a page at a time ([`history_page`])
+///
+/// It sits beside the pages, not under one, since a page's path is the route's last part.
+pub const PROJECT_PAGE_HISTORY: &str = "/api/v1/projects/{project}/page-history/{*path}";
 
 /// The caller's own notes, which they read under every plan of every project: listed by `GET`,
 /// edited a note at a time by `POST`, so nobody reads or writes another user's (C168)
@@ -1037,6 +1053,87 @@ pub fn page_history(plan: &PlanName, path: &str) -> String {
     format!("{}/page-history/{}", self::plan(plan), parts.join("/"))
 }
 
+/// The path of a plan's own pages or its project's, which lists them and takes an edit of one
+/// (C169)
+///
+/// # Arguments
+///
+/// * `of` - Whose pages
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{PagesOf, paths};
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(paths::pages_of(PagesOf::Plan(&plan)), "/api/v1/projects/reef/plans/central/pages");
+/// assert_eq!(paths::pages_of(PagesOf::Project("reef")), "/api/v1/projects/reef/pages");
+/// ```
+pub fn pages_of(of: PagesOf<'_>) -> String {
+    match of {
+        PagesOf::Plan(plan) => pages(plan),
+        PagesOf::Project(project) => format!("{PROJECTS}/{}/pages", encode(project)),
+    }
+}
+
+/// The path of one of a plan's own pages or its project's (C169)
+///
+/// Each part of the page's path is encoded on its own, and they stay apart.
+///
+/// # Arguments
+///
+/// * `of` - Whose pages
+/// * `path` - The page's path
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{PagesOf, paths};
+///
+/// assert_eq!(
+///     paths::page_of(PagesOf::Project("reef"), "design/the app.md"),
+///     "/api/v1/projects/reef/pages/design/the%20app.md"
+/// );
+/// ```
+pub fn page_of(of: PagesOf<'_>, path: &str) -> String {
+    // each part is encoded, and the slashes between them kept
+    let parts: Vec<String> = path.split('/').map(encode).collect();
+    format!("{}/{}", pages_of(of), parts.join("/"))
+}
+
+/// The path of one of a plan's own pages' history or its project's (C169)
+///
+/// # Arguments
+///
+/// * `of` - Whose pages
+/// * `path` - The page's path
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{PagesOf, paths};
+///
+/// assert_eq!(
+///     paths::page_history_of(PagesOf::Project("reef"), "design/app.md"),
+///     "/api/v1/projects/reef/page-history/design/app.md"
+/// );
+/// ```
+pub fn page_history_of(of: PagesOf<'_>, path: &str) -> String {
+    match of {
+        PagesOf::Plan(plan) => page_history(plan, path),
+        PagesOf::Project(project) => {
+            // each part is encoded, and the slashes between them kept, as a page's own path is
+            let parts: Vec<String> = path.split('/').map(encode).collect();
+            format!(
+                "{PROJECTS}/{}/page-history/{}",
+                encode(project),
+                parts.join("/")
+            )
+        }
+    }
+}
+
 /// The path of one node's work record
 ///
 /// # Arguments
@@ -1367,6 +1464,31 @@ mod tests {
             .replace("{plan}", "central")
             .replace("{*path}", "design/app.md");
         assert_eq!(super::page_history(&plan, "design/app.md"), history);
+        // and a project's pages, one of them and its history fill in theirs (C169)
+        use crate::PagesOf;
+        let project_pages = PagesOf::Project("reef");
+        let filled_page = |template: &str| {
+            template
+                .replace("{project}", "reef")
+                .replace("{*path}", "design/app.md")
+        };
+        assert_eq!(
+            super::pages_of(project_pages),
+            filled_page(super::PROJECT_PAGES)
+        );
+        assert_eq!(
+            super::page_of(project_pages, "design/app.md"),
+            filled_page(super::PROJECT_PAGE)
+        );
+        assert_eq!(
+            super::page_history_of(project_pages, "design/app.md"),
+            filled_page(super::PROJECT_PAGE_HISTORY)
+        );
+        assert_eq!(super::page_of(PagesOf::Plan(&plan), "design/app.md"), page);
+        assert_eq!(
+            super::page_history_of(PagesOf::Plan(&plan), "design/app.md"),
+            history
+        );
         // a plan's notes, one of them and its history fill in theirs (C167)
         let filled_note = |template: &str| {
             template

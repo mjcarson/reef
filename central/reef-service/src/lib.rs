@@ -62,9 +62,9 @@ pub use service::{
 pub use store::{
     AddCapture, AddedProject, BadCursor, CaptureRead, CaptureShas, Captured, Checked, FILE_ROW_MAX,
     FileDiff, FileSummary, Followed, KeptRemote, Listing, NoAttachment, NoNode, NodePut,
-    NodeRemove, NodeWrite, NotListed, NotRegistered, PageEdit, PageEdited, PageListing, PageWrite,
-    Pending, Place, PlanInfo, PlanWrite, Project, Proposal, Put, Puts, QueueEdit, Queued, Ranked,
-    Revision, Rewrite, Rewritten, StalePut, StartWork, Started, Store, StoredNode, StoredPage,
-    StoredRemote, StoredToken, StoredUser, Unkeepable, UserDropped, UserKept, WorkRecord,
-    WorkStart,
+    NodeRemove, NodeWrite, NotListed, NotRegistered, PROJECT_PAGES_REVISION, PageEdit, PageEdited,
+    PageListing, PageWrite, Pending, Place, PlanInfo, PlanWrite, Project, Proposal, Put, Puts,
+    QueueEdit, Queued, Ranked, Revision, Rewrite, Rewritten, StalePut, StartWork, Started, Store,
+    StoredNode, StoredPage, StoredRemote, StoredToken, StoredUser, Unkeepable, UserDropped,
+    UserKept, WorkRecord, WorkStart,
 };

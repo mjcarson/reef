@@ -15,6 +15,11 @@
 //! - **Pages where they were.** Each page is written at its path under the book's `src`, and
 //!   listed in the summary after the node files, under `# Pages`, so its links to other pages
 //!   lead where they did, and a ```` ```reef ```` fence's `page` can name it.
+//! - **A project's pages where a summary lists them.** A project's own page, which the plan reads
+//!   under its own, is written beside them where the plan's book lists it as a chapter, or, over
+//!   a book, where the book's summary lists it, so the book holds every chapter it lists (C169).
+//!   One the plan's own page hides isn't, and import leaves one out that is still as the project
+//!   keeps it.
 //! - **Notes as files of their own.** Each note is written to `notes/<name>.md`, its keys as
 //!   frontmatter and its body after, as written, and listed in no summary, so mdbook leaves them
 //!   be and grep finds them (C167). An export over a book writes each note whose text changed
@@ -45,7 +50,7 @@
 //! A new book's viewer isn't written, since mdbook fails on assets it can't find:
 //! `mdbook-reef install` puts it in.
 
-use reef_api::{StoredNode, StoredPage};
+use reef_api::{PagesOf, StoredNode, StoredPage};
 use reef_model::spec::{first_heading, frontmatter_is_yaml};
 use reef_model::{NodeKind, NodeSpec};
 use reef_render::book::{ATTACHMENTS_DIR, is_note_file, markdown_files, read_nodes};
@@ -805,6 +810,51 @@ fn fresh_summary(
     summary
 }
 
+/// The pages an export writes, by path: the plan's own, and each of its project's that its own
+/// don't hide and that its book lists as a chapter, or the book's own summary lists, and how
+/// many of them are the project's (C169)
+///
+/// A service older than a project's pages keeps none, so only the plan's own are written.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan's full name
+/// * `summary` - The book's own summary, when the export is over a book
+async fn exported_pages(
+    client: &Client,
+    plan: &reef_model::PlanName,
+    summary: Option<&str>,
+) -> anyhow::Result<(Vec<StoredPage>, usize)> {
+    let mut pages = client.pages(PagesOf::Plan(plan)).await?.pages;
+    // the project's pages, if the service keeps them and it has any
+    let project = match client.project_pages(&plan.project).await? {
+        Some(listing) if !listing.pages.is_empty() => listing.pages,
+        _ => return Ok((pages, 0)),
+    };
+    // the paths a summary lists: the plan's book's chapters, and the book's own summary's lines
+    let mut lists: BTreeSet<String> = client
+        .book(plan)
+        .await?
+        .chapters()
+        .into_iter()
+        .filter_map(|chapter| chapter.path.clone())
+        .collect();
+    if let Some(summary) = summary {
+        lists.extend(summary.lines().filter_map(listed));
+    }
+    // each of the project's a summary lists, where the plan's own don't hide it
+    let own: HashSet<String> = pages.iter().map(|page| page.path.clone()).collect();
+    let listed_pages: Vec<StoredPage> = project
+        .into_iter()
+        .filter(|page| lists.contains(&page.path) && !own.contains(&page.path))
+        .collect();
+    let count = listed_pages.len();
+    pages.extend(listed_pages);
+    pages.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((pages, count))
+}
+
 /// The file a summary's line lists, from the book's `src`, if it lists one
 ///
 /// # Arguments
@@ -1207,9 +1257,10 @@ async fn write_book<W: Write>(
     let root = link_root(client, &project, &book).await?;
     let to_dir = paths::join(&prefix(&root, &book)?, "src");
     let plan = plan_in(client, &book, project, pick.plan.as_deref()).await?;
-    // its nodes, in the order it was written in, and its pages, as the book's files
+    // its nodes, in the order it was written in, and its pages, with its project's its book
+    // lists, as the book's files
     let listing = client.list(&plan).await?;
-    let pages = client.pages(&plan).await?.pages;
+    let (pages, project) = exported_pages(client, &plan, None).await?;
     let written = files(&listing.nodes, &pages, &to_dir)?;
     for (path, text) in &written {
         // a page's directories are made as it is written
@@ -1224,7 +1275,7 @@ async fn write_book<W: Write>(
     let attachments = write_attachments(client, &plan, &book.join("src")).await?;
     let notes = write_notes(client, &plan, &book.join("src")).await?;
     // the summary is no node's or page's file
-    let what = nodes_and_pages(listing.nodes.len(), pages.len());
+    let what = nodes_and_pages(listing.nodes.len(), pages.len(), project);
     writeln!(
         out,
         "exported {what}{}{} of `{plan}` to {} in {}: `mdbook-reef install {}` puts in the \
@@ -1469,10 +1520,11 @@ async fn write_over<W: Write>(
     let root = link_root(client, &project, &opened.src).await?;
     let src_dir = prefix(&root, &opened.src)?;
     let plan = plan_in(client, &opened.dir, project, pick.plan.as_deref()).await?;
-    // the plan's files, placed as the book has them
+    // the plan's files, placed as the book has them, with its project's pages its book or the
+    // book's summary lists
     let listing = client.list(&plan).await?;
-    let pages = client.pages(&plan).await?.pages;
     let layout = Layout::read(&opened.src, &opened.config.roots)?;
+    let (pages, project) = exported_pages(client, &plan, layout.summary.as_deref()).await?;
     let kept = kept_files(&listing.nodes, &pages, &layout, &src_dir)?;
     check_targets(&opened.src, &kept.files)?;
     // each file whose text changed written whole, the summary last
@@ -1508,7 +1560,7 @@ async fn write_over<W: Write>(
     writeln!(
         out,
         "exported {}{}{} of `{plan}` over the book in {}: {} written, {} unchanged, {} removed",
-        nodes_and_pages(listing.nodes.len(), pages.len()),
+        nodes_and_pages(listing.nodes.len(), pages.len(), project),
         attachments.said(),
         notes.said(),
         dir.display(),
@@ -1597,16 +1649,23 @@ fn write_whole<T: AsRef<[u8]>>(path: &Path, text: T) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A count of nodes, and of pages if there are any
+/// A count of nodes, and of pages if there are any, saying how many of those are the project's
 ///
 /// # Arguments
 ///
 /// * `nodes` - How many nodes there are
 /// * `pages` - How many pages there are
-fn nodes_and_pages(nodes: usize, pages: usize) -> String {
-    match pages {
-        0 => counted(nodes, "node"),
-        pages => format!("{} and {}", counted(nodes, "node"), counted(pages, "page")),
+/// * `project` - How many of the pages are the project's own (C169)
+fn nodes_and_pages(nodes: usize, pages: usize, project: usize) -> String {
+    match (pages, project) {
+        (0, _) => counted(nodes, "node"),
+        (pages, 0) => format!("{} and {}", counted(nodes, "node"), counted(pages, "page")),
+        // the project's pages among them said apart, since the plan doesn't keep them (C169)
+        (pages, project) => format!(
+            "{} and {} ({project} the project's)",
+            counted(nodes, "node"),
+            counted(pages, "page")
+        ),
     }
 }
 
