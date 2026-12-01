@@ -2076,6 +2076,109 @@ async fn loop_edited(
     }
 }
 
+/// A user's own notes are theirs alone: they read them under every plan of every project, and
+/// no other user's read, list or history returns them, nor anyone's not signed in (C168)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn personal_notes_are_their_users_alone<B: Backend + 'static>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{
+        HistoryPage, NoteEdit, NoteEdited, NoteListing, NoteScope, NotesOf, StoredNote,
+    };
+    // a second project with a plan of its own, beside `reef/central`
+    let repo = git::repo(&fx.dir.join("app"))?;
+    let ax = fx.api_signing_in().await?;
+    let store = ax.service.store();
+    store.add_project("app", &repo, &reef_api::NOBODY).await?;
+    let app = PlanName::new("app", "main")?;
+    store.add_plan(&app, &reef_api::NOBODY).await?;
+    // ada and bob, each signed in
+    first_admin(&ax, "ada").await?;
+    let ada = signed_in(&ax, "ada").await?;
+    add_by(&ada, "bob", false).await?;
+    let bob = signed_in(&ax, "bob").await?;
+    // ada keeps a note of her own
+    let way = reef_model::NoteSpec {
+        name: "my-way".to_string(),
+        note_type: "feedback".to_string(),
+        description: "Plan in plan mode".to_string(),
+        ..reef_model::NoteSpec::default()
+    };
+    let put = NoteEdit::Put {
+        note: way.clone(),
+        read: None,
+    };
+    let (status, edited): (_, NoteEdited) = ada.post(paths::MY_NOTES, &put).await?;
+    assert_eq!(status, StatusCode::OK, "{edited:?}");
+    // which she reads as her own, and under each plan of each project
+    let (status, hers): (_, NoteListing) = ada.get(paths::MY_NOTES).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hers.notes.len(), 1);
+    assert_eq!(
+        (hers.notes[0].note.clone(), hers.notes[0].scope),
+        (way.clone(), NoteScope::Mine)
+    );
+    for plan in [&ax.plan, &app] {
+        let (status, under): (_, NoteListing) =
+            ada.get(&paths::notes_of(NotesOf::Plan(plan))).await?;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        assert_eq!(under.notes, hers.notes, "{plan}");
+        let (status, read): (_, StoredNote) = ada
+            .get(&paths::note_of(NotesOf::Plan(plan), "my-way"))
+            .await?;
+        assert_eq!(
+            (status, read.scope),
+            (StatusCode::OK, NoteScope::Mine),
+            "{plan}"
+        );
+    }
+    let (_, told): (_, HistoryPage) = ada
+        .get(&paths::note_history_of(NotesOf::Mine, "my-way"))
+        .await?;
+    assert_eq!(told.edits.len(), 1);
+    // while bob's read, listing and history never return it
+    let (status, his): (_, NoteListing) = bob.get(paths::MY_NOTES).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(his.notes.is_empty());
+    let (status, _): (_, ApiError) = bob.get(&paths::note_of(NotesOf::Mine, "my-way")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    for plan in [&ax.plan, &app] {
+        let (status, under): (_, NoteListing) =
+            bob.get(&paths::notes_of(NotesOf::Plan(plan))).await?;
+        assert_eq!(status, StatusCode::OK, "{plan}");
+        assert!(under.notes.is_empty(), "{plan}: {under:?}");
+        let (status, _): (_, ApiError) = bob
+            .get(&paths::note_of(NotesOf::Plan(plan), "my-way"))
+            .await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{plan}");
+    }
+    let (_, told): (_, HistoryPage) = bob
+        .get(&paths::note_history_of(NotesOf::Mine, "my-way"))
+        .await?;
+    assert!(told.edits.is_empty());
+    // nor can he take it out, which reads as no note of his own
+    let remove = NoteEdit::Remove {
+        name: "my-way".to_string(),
+        read: 1,
+    };
+    let (status, edited): (_, NoteEdited) = bob.post(paths::MY_NOTES, &remove).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{edited:?}");
+    // and no one signed in reads or keeps any
+    is_refused(ax.client.open(paths::MY_NOTES).await?, "an anonymous read").await?;
+    let response = ax
+        .client
+        .raw(ax.client.request(Method::POST, paths::MY_NOTES).json(&put))
+        .await?;
+    is_refused(response, "an anonymous put").await?;
+    // and hers is still hers, as she left it
+    let (_, hers): (_, NoteListing) = ada.get(paths::MY_NOTES).await?;
+    assert_eq!(hers.notes.len(), 1);
+    Ok(())
+}
+
 /// A user's preferences are their own: only one signed in reads or sets them, a key reef doesn't
 /// know, a value its key doesn't take and an override for a project or plan that isn't there are
 /// refused and write nothing, an override for a listed plan is kept, each change is logged with

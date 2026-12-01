@@ -34,10 +34,14 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST …/plans/{plan}/pages` `PageEdit` | `PageEdited`: 200, 409 if stale, 422 if it would add a problem |
 | `GET …/plans/{plan}/pages/{*path}` | the `StoredPage`, or 404 |
 | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | a `HistoryPage` of the page's `Logged` edits, newest first |
-| `GET …/plans/{plan}/notes` | its notes: a `NoteListing` of each `StoredNote`, by name (C167) |
+| `GET …/plans/{plan}/notes` | the notes it reads: a `NoteListing` of each `StoredNote` by name, its own, its project's and the caller's own, the nearest of each name, each with its `scope` (C167, C168) |
 | `POST …/plans/{plan}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, 400 for a name that isn't kebab-case |
-| `GET …/plans/{plan}/notes/{name}` | the `StoredNote`, or 404 |
-| `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's `Logged` edits, newest first |
+| `GET …/plans/{plan}/notes/{name}` | the nearest `StoredNote` of the name it reads, or 404 |
+| `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | a `HistoryPage` of its own note's `Logged` edits, newest first |
+| `GET /api/v1/projects/{project}/notes` | its own notes, which every plan of it reads: a `NoteListing` (C168) |
+| `POST /api/v1/projects/{project}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, as taking out one any plan links does, 400 for a name that isn't kebab-case |
+| `GET /api/v1/projects/{project}/notes/{name}` | the `StoredNote`, or 404 |
+| `GET /api/v1/projects/{project}/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's edits, newest first |
 | `GET …/plans/{plan}/activity?older=&limit=` | an `ActivityPage` of the plan's writes, newest first, 200 at a time: each a `Wrote` of when, who, and a `Touched` for each node and page it wrote, saying what it changed of it |
 | `GET …/plans/{plan}/activity/counts?by=&tz=&from=&to=` | `ActivityCounts` of the plan's node changes, an `ActivityCell` a day (`by=day`, the default) or an hour (`by=hour`) of a window of days in an IANA time zone (`tz`, UTC by default), each with its span; `from` and `to` are local `YYYY-MM-DD`, by default the 53 weeks from a Sunday, or the 28 days, ending today; 400 for a zone reef doesn't know, a day that isn't one, or a window backwards or past 1,100 days by day or 100 by hour |
 | `GET …/plans/{plan}/attachments` | every `Attachment` of its nodes, by node in written order, then by name: an `AttachmentListing` |
@@ -77,6 +81,10 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `DELETE /api/v1/tokens/{id}` | `SignedOut`: the token revoked, or 404 unless it is the caller's, or any to an admin |
 | `GET /api/v1/me` | `Me`: the user the caller's token signs in, and whether sign-in is required |
 | `GET /api/v1/users` | every `User` to an admin, each naming who added them, none while there are none, 401 or 403 to anyone else |
+| `GET /api/v1/notes` | the caller's own notes, which they read under every plan: a `NoteListing`; 401 unless signed in (C168) |
+| `POST /api/v1/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, 400 for a name that isn't kebab-case, 401 unless signed in |
+| `GET /api/v1/notes/{name}` | the caller's own `StoredNote`, or 404; 401 unless signed in |
+| `GET /api/v1/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's edits, newest first; 401 unless signed in |
 | `GET /api/v1/user-history?older=&limit=` | a `HistoryPage` of the acts on users, newest first, to an admin, 401 or 403 to anyone else; it isn't under `/users`, where a user named `history` would lose a route |
 | `POST /api/v1/users` `NewUser` | `UserAdded`: 201, 409 if the name is taken, 401 or 403 unless an admin asks, or the first user is added from the service's own host |
 | `DELETE /api/v1/users/{name}` | `UserRemoved`: 200 with how many tokens were revoked, 404 if no user has the name, 409 if they are the last admin, 401 or 403 unless an admin asks |
@@ -102,7 +110,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
   and `older`, a cursor, when older ones are kept. `?older=` hands the cursor back for the next
   page, which starts past the last's last edit, and `?limit=` asks for fewer a page. A cursor no
   page named is `bad-request`.
-- **A whole plan or a page is a big body.** `PUT …/revision`, `POST …/pages` and
+- **A whole plan or a page is a big body.** `PUT …/revision`, `POST …/pages` and each
   `POST …/notes` take up to 48 MiB, past axum's default of 2 MiB, which the example book's pages alone exceed.
 - **An attachment is its bytes** (C133). Its `PUT` sends the file itself, at most 8 MiB, and its
   `GET` answers them with `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and a
@@ -110,7 +118,9 @@ that `Service::shared` opens. Every route is one service call, and every body an
   `…/plans/{plan}/attachments/`, so a sidebar's image or player loads it from there.
 - **The change stream** sends each change as an event named by its kind (`project-added`,
   `project-removed`, `project-fetched`, `plan-added`, `plan-removed`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
-  `queue-changed`, `work-recorded`, `attachments-changed`, `notes-changed`, `test-run-changed`), its data the change as JSON. It is live only: a client reads
+  `queue-changed`, `work-recorded`, `attachments-changed`, `notes-changed`, `test-run-changed`), its data the change as JSON. A project's note's edit is a
+  `notes-changed` to each of its plans, and a user's own note's edit is told to no one, since
+  the stream is shared and would name it. It is live only: a client reads
   what it needs, then follows. One that falls behind by more than 256 changes is sent `missed`,
   with how many, and should read again. `plan` narrows it within a `project`, and a project's
   own changes reach it only if they concern that plan: a `project-fetched` names the branch that

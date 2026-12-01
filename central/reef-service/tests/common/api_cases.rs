@@ -854,6 +854,58 @@ pub async fn note_routes_answer_with_their_status<B: Backend + 'static>(
         .map(|logged| logged.describe())
         .collect();
     assert_eq!(told, ["removed", "added"]);
+    // the project's notes answer the same way (C168): a put, a read, a stale put, and one whose
+    // link to a note names none of the project's
+    use reef_api::{NoteScope, NotesOf};
+    let project = NotesOf::Project(&ax.plan.project);
+    let wide = paths::notes_of(project);
+    let (status, edited): (_, NoteEdited) = ax.client.post(&wide, &put(note(&[]), None)).await?;
+    assert_eq!(
+        (status, edited),
+        (StatusCode::OK, NoteEdited::Applied { version: Some(1) })
+    );
+    let (status, stored): (_, StoredNote) =
+        ax.client.get(&paths::note_of(project, "a-trap")).await?;
+    assert_eq!(
+        (status, stored.version, stored.scope),
+        (StatusCode::OK, 1, NoteScope::Project)
+    );
+    let (status, _): (_, NoteEdited) = ax.client.post(&wide, &put(note(&[]), None)).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, edited): (_, NoteEdited) = ax
+        .client
+        .post(&wide, &put(note(&["node:Z9", "note:gone"]), Some(1)))
+        .await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{edited:?}");
+    // and the plan reads it as its project's
+    let (_, listing): (_, NoteListing) = ax.client.get(&notes).await?;
+    let read: Vec<(&str, NoteScope)> = listing
+        .notes
+        .iter()
+        .map(|stored| (stored.note.name.as_str(), stored.scope))
+        .collect();
+    assert_eq!(read, [("a-trap", NoteScope::Project)]);
+    let (status, history): (_, HistoryPage) = ax
+        .client
+        .get(&paths::note_history_of(project, "a-trap"))
+        .await?;
+    assert_eq!((status, history.edits.len()), (StatusCode::OK, 1));
+    // a note it doesn't keep is not found, and a project no one registered not registered
+    let cases = [
+        (paths::note_of(project, "gone"), ErrorCode::NotFound),
+        (
+            paths::notes_of(NotesOf::Project("missing")),
+            ErrorCode::NotRegistered,
+        ),
+    ];
+    for (path, code) in cases {
+        let (status, error): (_, ApiError) = ax.client.get(&path).await?;
+        assert_eq!(
+            (status.as_u16(), error.code),
+            (code.status(), code),
+            "{path}"
+        );
+    }
     Ok(())
 }
 

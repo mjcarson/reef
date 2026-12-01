@@ -82,7 +82,7 @@ pub use counts::BadCounts;
 pub use docs::{DocsProposal, DocsSet, KeptDocs, StoredDocs};
 pub use history::BadCursor;
 pub use moving::{MoveProposal, MoveSet};
-pub use note::{NOTE_MAX_BYTES, PLAN_NOTES_MAX_BYTES, check_note};
+pub use note::{NOTE_MAX_BYTES, NoteHome, PLAN_NOTES_MAX_BYTES, Wide, check_note};
 pub use remotes::{KeptRemote, SealedToken, StoredRemote};
 pub use removing::PlanRemoval;
 pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
@@ -107,7 +107,7 @@ pub use reef_api::{
 };
 use reef_model::{Diagnostic, NodeName, NoteSpec, PlanName, Record};
 use reef_render::KnownAttachments;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
@@ -161,6 +161,12 @@ pub struct Proposal {
     /// The plan's notes as the write would leave them, or `None` for a write that leaves them as
     /// they stand
     pub notes_after: Option<Vec<NoteSpec>>,
+    /// The name of each of its project's notes, which its links may name too, read under the
+    /// same lock (C168)
+    pub project_notes: BTreeSet<String>,
+    /// Its project's notes' names as the write would leave them, or `None` for a write that
+    /// leaves them as they stand
+    pub project_notes_after: Option<BTreeSet<String>>,
 }
 
 /// What came of a put
@@ -997,6 +1003,9 @@ impl<B: Backend> Store<B> {
             // and against its notes, those it carries or else those it has (C167)
             notes: self.note_specs(plan).await?,
             notes_after: notes.clone(),
+            // and its project's, which its links may name too (C168)
+            project_notes: self.project_note_names(&plan.project).await?,
+            project_notes_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -1284,6 +1293,8 @@ impl<B: Backend> Store<B> {
             // their links are judged against
             notes: self.note_specs(plan).await?,
             notes_after: None,
+            project_notes: self.project_note_names(&plan.project).await?,
+            project_notes_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -1464,6 +1475,8 @@ impl<B: Backend> Store<B> {
             // and the notes as they are, whose links to pages it may break
             notes: self.note_specs(plan).await?,
             notes_after: None,
+            project_notes: self.project_note_names(&plan.project).await?,
+            project_notes_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {

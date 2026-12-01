@@ -1,16 +1,16 @@
 //! The store suite's note cases, each generic over the backend so it runs against shoal and the
-//! twin (C167)
+//! twin (C167), a project's and a user's own among them (C168)
 
 use reef_api::{
-    Author, Checked, Edited, HistoryQuery, NOBODY, NodePut, NoteEdit, NoteEdited, PlanWrite, Puts,
-    Refusal, Rewrite, Writer,
+    Author, Checked, Edited, HistoryQuery, NOBODY, NodePut, NoteEdit, NoteEdited, NoteScope,
+    PlanWrite, Puts, Refusal, Rewrite, StoredNote, Writer,
 };
 use reef_model::{Diagnostic, NoteSpec, PlanName};
-use reef_service::store::Proposal;
+use reef_service::store::{Proposal, Wide};
 use reef_service::{Backend, Store};
 
 use super::faulty::Faulty;
-use super::{Fx, Reopen, node};
+use super::{Fx, Reopen, git, node};
 
 /// A check that finds no problem, for the cases that judge nothing
 ///
@@ -465,5 +465,348 @@ pub async fn removing_a_plan_takes_its_notes<B: Reopen>(fx: Fx<B>) -> anyhow::Re
         .edits(&fx.plan.project, "note/side/a-trap", None, 10)
         .await?;
     assert_eq!(kept.len(), 1);
+    Ok(())
+}
+
+/// Puts a project's note or a user's own, judging nothing, and says what came of it (C168)
+///
+/// # Arguments
+///
+/// * `store` - The store
+/// * `wide` - Whose note it is
+/// * `note` - The note
+/// * `read` - The version its writer read, or `None` for a new note
+/// * `author` - Who puts it
+async fn put_wide<B: Backend>(
+    store: &Store<Faulty<B>>,
+    wide: Wide<'_>,
+    note: NoteSpec,
+    read: Option<u64>,
+    author: &Author,
+) -> anyhow::Result<NoteEdited> {
+    store
+        .edit_wide_note_checked(wide, NoteEdit::Put { note, read }, author, no_problems)
+        .await
+}
+
+/// Each note's name, type and scope, as a listing gives them
+///
+/// # Arguments
+///
+/// * `notes` - The notes listed
+fn seen(notes: &[StoredNote]) -> Vec<(String, String, NoteScope)> {
+    notes
+        .iter()
+        .map(|stored| {
+            (
+                stored.note.name.clone(),
+                stored.note.note_type.clone(),
+                stored.scope,
+            )
+        })
+        .collect()
+}
+
+/// A project's note is listed under each of its plans, as its project's, and a plan's own note
+/// of the same name hides it there alone, after a restart too (C168)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn project_notes_are_read_under_every_plan<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let ada = user("ada");
+    let side = PlanName::new(fx.plan.project.as_str(), "side")?;
+    fx.store.add_plan(&side, &NOBODY).await?;
+    // a note kept for the whole project
+    let project = Wide::Project(&fx.plan.project);
+    let shared = note("a-trap", "gotcha", "It bites everywhere.\n");
+    let put1 = put_wide(&fx.store, project, shared.clone(), None, &ada).await?;
+    assert_eq!(put1, NoteEdited::Applied { version: Some(1) });
+    // is listed under each plan as the project's, and is no plan's own
+    let theirs = || {
+        (
+            "a-trap".to_string(),
+            "gotcha".to_string(),
+            NoteScope::Project,
+        )
+    };
+    for plan in [&fx.plan, &side] {
+        let listed = fx.store.notes_under(plan, None).await?;
+        assert_eq!(seen(&listed), [theirs()], "{plan}");
+        assert_eq!(listed[0].note, shared);
+        assert!(fx.store.notes(plan).await?.is_empty(), "{plan}");
+    }
+    assert_eq!(seen(&fx.store.wide_notes(project).await?), [theirs()]);
+    // a plan's own note of its name hides it in that plan alone
+    let own = note("a-trap", "finding", "It bit here.\n");
+    put(&fx.store, &fx.plan, own.clone(), None, &ada).await?;
+    put(&fx.store, &fx.plan, note("b-run", "recipe", ""), None, &ada).await?;
+    let mine =
+        |name: &str, note_type: &str| (name.to_string(), note_type.to_string(), NoteScope::Plan);
+    let check = |fx: Fx<B>| async move {
+        let central = fx.store.notes_under(&fx.plan, None).await?;
+        assert_eq!(
+            seen(&central),
+            [mine("a-trap", "finding"), mine("b-run", "recipe")]
+        );
+        let side = PlanName::new(fx.plan.project.as_str(), "side")?;
+        assert_eq!(seen(&fx.store.notes_under(&side, None).await?), [theirs()]);
+        // and a read of the name finds the nearest
+        let near = fx.store.note_under(&fx.plan, "a-trap", None).await?;
+        assert_eq!(near.map(|stored| stored.scope), Some(NoteScope::Plan));
+        let far = fx.store.note_under(&side, "a-trap", None).await?;
+        assert_eq!(far.map(|stored| stored.scope), Some(NoteScope::Project));
+        anyhow::Ok(fx)
+    };
+    let fx = check(fx).await?;
+    // and the same after a restart
+    let fx = check(fx.reopen().await?).await?;
+    // the project's note's edit names the version read, as a plan's does
+    let project = Wide::Project(&fx.plan.project);
+    let stale = put_wide(&fx.store, project, shared.clone(), Some(7), &ada).await?;
+    assert!(
+        matches!(
+            stale,
+            NoteEdited::Stale {
+                refusal: Refusal::Moved,
+                ..
+            }
+        ),
+        "{stale:?}"
+    );
+    // and its history is its own, apart from the plan's note of its name
+    let query = HistoryQuery::default();
+    let told = fx
+        .store
+        .wide_note_history(project, "a-trap", &query)
+        .await?;
+    assert_eq!(told.edits.len(), 1);
+    assert_eq!(told.edits[0].edits, [Edited::Added]);
+    let own_told = fx.store.note_history(&fx.plan, "a-trap", &query).await?;
+    assert_eq!(own_told.edits.len(), 1);
+    // and a project not registered keeps none
+    assert!(fx.store.wide_notes(Wide::Project("nowhere")).await.is_err());
+    Ok(())
+}
+
+/// A user's own note is listed under every plan of every project they read, and never to
+/// another user or to no one, whose own a project's note of its name hides (C168)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_users_notes_follow_them_and_no_one_else<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    // ada and bob, and a second project with a plan of its own
+    fx.store
+        .add_user("ada", "$argon2id$ada", &NOBODY, |_| Ok(true))
+        .await?;
+    fx.store
+        .add_user("bob", "$argon2id$bob", &NOBODY, |_| Ok(false))
+        .await?;
+    let repo = git::repo(&fx.dir.join("app"))?;
+    fx.store.add_project("app", &repo, &NOBODY).await?;
+    let app = PlanName::new("app", "main")?;
+    fx.store.add_plan(&app, &NOBODY).await?;
+    // ada's own note
+    let way = note("my-way", "feedback", "Plan in plan mode.\n");
+    let put1 = put_wide(
+        &fx.store,
+        Wide::User("ada"),
+        way.clone(),
+        None,
+        &user("ada"),
+    )
+    .await?;
+    assert_eq!(put1, NoteEdited::Applied { version: Some(1) });
+    // is read under every plan of every project, as hers
+    let hers = (
+        "my-way".to_string(),
+        "feedback".to_string(),
+        NoteScope::Mine,
+    );
+    for plan in [&fx.plan, &app] {
+        let listed = fx.store.notes_under(plan, Some("ada")).await?;
+        assert_eq!(seen(&listed), std::slice::from_ref(&hers), "{plan}");
+        let read = fx.store.note_under(plan, "my-way", Some("ada")).await?;
+        assert_eq!(read.map(|stored| stored.note), Some(way.clone()), "{plan}");
+    }
+    assert_eq!(
+        seen(&fx.store.wide_notes(Wide::User("ada")).await?),
+        std::slice::from_ref(&hers)
+    );
+    // and never by bob, nor by no one
+    for reader in [Some("bob"), None] {
+        for plan in [&fx.plan, &app] {
+            assert!(
+                fx.store.notes_under(plan, reader).await?.is_empty(),
+                "{reader:?}"
+            );
+            let read = fx.store.note_under(plan, "my-way", reader).await?;
+            assert!(read.is_none(), "{reader:?}");
+        }
+    }
+    assert!(fx.store.wide_notes(Wide::User("bob")).await?.is_empty());
+    assert!(
+        fx.store
+            .wide_note(Wide::User("bob"), "my-way")
+            .await?
+            .is_none()
+    );
+    let query = HistoryQuery::default();
+    let bobs = fx
+        .store
+        .wide_note_history(Wide::User("bob"), "my-way", &query)
+        .await?;
+    assert!(bobs.edits.is_empty());
+    // a project's note of its name hides hers under that project's plans alone
+    let shared = note("my-way", "decision", "");
+    put_wide(&fx.store, Wide::Project("reef"), shared, None, &user("ada")).await?;
+    let under = fx.store.notes_under(&fx.plan, Some("ada")).await?;
+    assert_eq!(under[0].scope, NoteScope::Project);
+    let under = fx.store.notes_under(&app, Some("ada")).await?;
+    assert_eq!(under[0].scope, NoteScope::Mine);
+    // and a user who isn't there keeps none
+    let nobody = put_wide(&fx.store, Wide::User("cy"), way, None, &user("cy")).await;
+    assert!(nobody.is_err(), "{nobody:?}");
+    assert!(fx.store.backend().notes("", "cy", None).await?.is_empty());
+    Ok(())
+}
+
+/// Removing a plan leaves its project's notes and their histories, and removing the project
+/// takes them, a note taken out earlier included (C168)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn removing_a_plan_leaves_its_projects_notes_and_removing_the_project_takes_them<
+    B: Reopen,
+>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    let ada = user("ada");
+    let side = PlanName::new(fx.plan.project.as_str(), "side")?;
+    fx.store.add_plan(&side, &NOBODY).await?;
+    // a project's note, and one taken out of it
+    let project = Wide::Project(&fx.plan.project);
+    put_wide(&fx.store, project, note("a-trap", "gotcha", ""), None, &ada).await?;
+    put_wide(&fx.store, project, note("b-gone", "gotcha", ""), None, &ada).await?;
+    let remove = NoteEdit::Remove {
+        name: "b-gone".to_string(),
+        read: 1,
+    };
+    let removed = fx
+        .store
+        .edit_wide_note_checked(project, remove, &ada, no_problems)
+        .await?;
+    assert_eq!(removed, NoteEdited::Applied { version: None });
+    // removing a plan leaves the project's note, which its other plan still reads
+    fx.store.remove_plan(&fx.plan).await?;
+    let backend = fx.store.backend();
+    assert_eq!(backend.notes("reef", "", None).await?.len(), 1);
+    let kept = fx.store.notes_under(&side, None).await?;
+    assert_eq!(
+        seen(&kept),
+        [(
+            "a-trap".to_string(),
+            "gotcha".to_string(),
+            NoteScope::Project
+        )]
+    );
+    for subject in ["note//a-trap", "note//b-gone"] {
+        let edits = backend.edits("reef", subject, None, 10).await?;
+        assert!(!edits.is_empty(), "{subject}");
+    }
+    // while removing the project takes the rows, each note's history and their activity
+    fx.store.remove_project("reef", None).await?;
+    assert!(backend.notes("reef", "", None).await?.is_empty());
+    for subject in ["note//a-trap", "note//b-gone"] {
+        let edits = backend.edits("reef", subject, None, 10).await?;
+        assert!(edits.is_empty(), "{subject}: {edits:?}");
+    }
+    let every_plan = PlanName {
+        project: "reef".to_string(),
+        plan: String::new(),
+    };
+    assert!(backend.activity(&every_plan, None, 10).await?.is_empty());
+    Ok(())
+}
+
+/// Removing a user takes their own notes, their histories and activity with them, so a new user
+/// of the same name keeps none, and leaves every other user's (C168)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn removing_a_user_takes_their_notes<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    fx.store
+        .add_user("ada", "$argon2id$ada", &NOBODY, |_| Ok(true))
+        .await?;
+    fx.store
+        .add_user("bob", "$argon2id$bob", &NOBODY, |_| Ok(false))
+        .await?;
+    // bob's own notes, one taken out, and ada's
+    let bob = user("bob");
+    put_wide(
+        &fx.store,
+        Wide::User("bob"),
+        note("b-way", "feedback", ""),
+        None,
+        &bob,
+    )
+    .await?;
+    put_wide(
+        &fx.store,
+        Wide::User("bob"),
+        note("c-gone", "feedback", ""),
+        None,
+        &bob,
+    )
+    .await?;
+    let remove = NoteEdit::Remove {
+        name: "c-gone".to_string(),
+        read: 1,
+    };
+    fx.store
+        .edit_wide_note_checked(Wide::User("bob"), remove, &bob, no_problems)
+        .await?;
+    let ada = user("ada");
+    put_wide(
+        &fx.store,
+        Wide::User("ada"),
+        note("a-way", "feedback", ""),
+        None,
+        &ada,
+    )
+    .await?;
+    // bob removed
+    fx.store.remove_user("bob", |_| Ok(())).await?;
+    // takes his notes, their histories and his activity
+    let backend = fx.store.backend();
+    assert!(backend.notes("", "bob", None).await?.is_empty());
+    for subject in ["note/bob/b-way", "note/bob/c-gone"] {
+        let edits = backend.edits("", subject, None, 10).await?;
+        assert!(edits.is_empty(), "{subject}: {edits:?}");
+    }
+    let his = PlanName {
+        project: String::new(),
+        plan: "bob".to_string(),
+    };
+    assert!(backend.activity(&his, None, 10).await?.is_empty());
+    // so a new bob keeps none, and ada keeps hers
+    fx.store
+        .add_user("bob", "$argon2id$bob2", &NOBODY, |_| Ok(false))
+        .await?;
+    assert!(fx.store.wide_notes(Wide::User("bob")).await?.is_empty());
+    assert!(
+        fx.store
+            .notes_under(&fx.plan, Some("bob"))
+            .await?
+            .is_empty()
+    );
+    assert_eq!(fx.store.wide_notes(Wide::User("ada")).await?.len(), 1);
+    assert_eq!(
+        backend.edits("", "note/ada/a-way", None, 10).await?.len(),
+        1
+    );
     Ok(())
 }

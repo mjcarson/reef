@@ -115,6 +115,7 @@ use reef_api::{
     PlanRemoved, PlanSummary, Project, ProjectRemoved, PushSecret, SessionState, TokenSet,
     TokenShown, WorkRecord, Writer,
 };
+use reef_api::{NOTE_SCOPES, NoteScope};
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
 use std::ffi::OsString;
@@ -1351,10 +1352,13 @@ pub enum PageCommand {
     },
 }
 
-/// What can be done with a plan's notes (C167)
+/// What can be done with notes: a plan's (C167), its project's or your own (C168)
 #[derive(Debug, Subcommand)]
 pub enum NoteCommand {
-    /// List the plan's notes under their types, each by name with its description
+    /// List the notes under their types, each by name with its description
+    ///
+    /// Without `--scope`, every note the plan reads: its own, its project's and yours, the
+    /// nearest of each name, a wider one marked with its scope.
     Ls {
         /// The one type to list: gotcha, recipe, finding, decision, reference or feedback
         #[arg(long = "type", value_name = "TYPE")]
@@ -1362,21 +1366,30 @@ pub enum NoteCommand {
         /// The plan whose notes to list, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// The one scope to list
+        #[command(flatten)]
+        scope: NoteScopeFlag,
     },
     /// Print a note as a file: its keys as frontmatter, the `# version:` line a put of it keeps
-    /// first, then its body
+    /// first, a wider note's `# scope:` line after it, then its body
+    ///
+    /// Without `--scope`, the nearest of its name the plan reads: its own, its project's or yours.
     Get {
         /// The note's name
         name: String,
         /// The plan it is in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// The one scope to read it from
+        #[command(flatten)]
+        scope: NoteScopeFlag,
     },
-    /// Put a note, unless it is stale or breaks the plan
+    /// Put a note, unless it is stale or breaks the plan or its scope
     ///
     /// A note whose frontmatter has the `# version:` line `get` printed changes the note got; one
     /// without it is a new note. A note is a file, its keys as frontmatter and its body after, or
-    /// YAML alone, its body as a `body` key.
+    /// YAML alone, its body as a `body` key. It goes where `--scope` says, else where its
+    /// `# scope:` line says, else to the plan.
     Put {
         /// The note to put, else standard input, which `-` names too
         #[arg(value_name = "FILE")]
@@ -1384,14 +1397,20 @@ pub enum NoteCommand {
         /// The plan to put it in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// The scope to put it in
+        #[command(flatten)]
+        scope: NoteScopeFlag,
     },
-    /// Take a note out of the plan, unless a node's or a page's text still links it
+    /// Take a note out, unless a node's, a page's or a note's text still links it
     Rm {
         /// The note's name
         name: String,
         /// The plan it is in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// The scope to take it out of, else the plan's own
+        #[command(flatten)]
+        scope: NoteScopeFlag,
     },
     /// Print a note's history: who edited it and when, newest first, 200 edits at a time
     Log {
@@ -1400,10 +1419,30 @@ pub enum NoteCommand {
         /// The plan it is in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+        /// The scope it is in, else the plan's own
+        #[command(flatten)]
+        scope: NoteScopeFlag,
         /// How far back to print
         #[command(flatten)]
         paging: Paging,
     },
+}
+
+/// The one scope a note command names (C168)
+#[derive(Debug, Clone, Default, Args)]
+pub struct NoteScopeFlag {
+    /// Where the note is kept: `plan`, its `project`, which every plan of it reads, or `mine`,
+    /// which you alone read under every plan
+    #[arg(long, value_name = "SCOPE", value_parser = note_scope_parser())]
+    pub scope: Option<NoteScope>,
+}
+
+/// Takes a scope reef keeps notes in, by its name
+fn note_scope_parser() -> impl clap::builder::TypedValueParser<Value = NoteScope> {
+    use clap::builder::TypedValueParser;
+    // only a scope's own name, so each one clap takes reads
+    clap::builder::PossibleValuesParser::new(NOTE_SCOPES)
+        .map(|scope: String| NoteScope::parse(&scope).expect("clap took only a scope's name"))
 }
 
 /// What can be done with a node's attachments
@@ -1528,6 +1567,33 @@ pub struct At {
     /// Just after a queued node: a bare id in this node's plan, or `project/plan/id`
     #[arg(long, value_name = "ID")]
     pub after: Option<String>,
+}
+
+/// Whose notes a note command picked, picking only what its scope needs (C168)
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, whose project and plan are picked unless named
+/// * `pick` - The project and plan named on the command line, if any
+/// * `scope` - The one scope named, or `None` for every note the plan reads
+async fn picked_notes(
+    client: &Client,
+    cwd: &Path,
+    pick: &PlanPick,
+    scope: Option<NoteScope>,
+) -> anyhow::Result<note::Picked> {
+    Ok(match scope {
+        // the plan's, for every note it reads or its own alone
+        None => note::Picked::Under(picked_plan(client, cwd, pick).await?),
+        Some(NoteScope::Plan) => note::Picked::Plan(picked_plan(client, cwd, pick).await?),
+        // the project's, whichever plan
+        Some(NoteScope::Project) => {
+            note::Picked::Project(picked(client, cwd, &pick.project).await?.name)
+        }
+        // and the user's own, whatever the project
+        Some(NoteScope::Mine) => note::Picked::Mine,
+    })
 }
 
 /// A project named on the command line, else the working directory's
@@ -1773,28 +1839,42 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let older = paging.older.as_deref();
             history::page(&client, &plan, &path, older, paging.all, out).await
         }
-        Command::Note(NoteCommand::Ls { note_type, pick }) => {
-            let plan = picked_plan(&client, cwd, &pick).await?;
-            note::ls(&client, &plan, note_type.as_deref(), out).await
+        Command::Note(NoteCommand::Ls {
+            note_type,
+            pick,
+            scope,
+        }) => {
+            // every note the plan reads, or one scope's alone
+            let picked = picked_notes(&client, cwd, &pick, scope.scope).await?;
+            note::ls(&client, picked.whose(), note_type.as_deref(), out).await
         }
-        Command::Note(NoteCommand::Get { name, pick }) => {
-            let plan = picked_plan(&client, cwd, &pick).await?;
-            note::get(&client, &plan, &name, out).await
+        Command::Note(NoteCommand::Get { name, pick, scope }) => {
+            let picked = picked_notes(&client, cwd, &pick, scope.scope).await?;
+            note::get(&client, picked.whose(), &name, out).await
         }
-        Command::Note(NoteCommand::Put { file, pick }) => {
-            // the note first, so a file that can't be read asks nothing of the service
+        Command::Note(NoteCommand::Put { file, pick, scope }) => {
+            // the note first, so a file that can't be read asks nothing of the service, and it
+            // goes where the flag says, else where its file says, else to the plan
             let text = node::read_input(cwd, file.as_deref())?;
-            let plan = picked_plan(&client, cwd, &pick).await?;
-            note::put(&client, &plan, &text, out).await
+            let scope = note::put_scope(scope.scope, &text)?;
+            let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
+            note::put(&client, picked.of(), &text, out).await
         }
-        Command::Note(NoteCommand::Rm { name, pick }) => {
-            let plan = picked_plan(&client, cwd, &pick).await?;
-            note::rm(&client, &plan, &name, out).await
+        Command::Note(NoteCommand::Rm { name, pick, scope }) => {
+            let scope = scope.scope.unwrap_or_default();
+            let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
+            note::rm(&client, picked.of(), &name, out).await
         }
-        Command::Note(NoteCommand::Log { name, pick, paging }) => {
-            let plan = picked_plan(&client, cwd, &pick).await?;
+        Command::Note(NoteCommand::Log {
+            name,
+            pick,
+            scope,
+            paging,
+        }) => {
+            let scope = scope.scope.unwrap_or_default();
+            let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
             let older = paging.older.as_deref();
-            history::note(&client, &plan, &name, older, paging.all, out).await
+            history::note(&client, picked.of(), &name, older, paging.all, out).await
         }
         Command::Attachment(AttachmentCommand::Ls { id, pick }) => {
             let plan = picked_plan(&client, cwd, &pick).await?;

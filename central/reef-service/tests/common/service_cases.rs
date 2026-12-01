@@ -1223,7 +1223,12 @@ pub async fn notes_are_checked_against_the_plan<B: Backend>(sx: Sx<B>) -> anyhow
         refused(answer),
         ["note `a-trap`: the link `note:b-run` names `b-run`, which is not a note"]
     );
-    assert!(sx.service.note(&sx.plan, "a-trap").await?.is_none());
+    assert!(
+        sx.service
+            .note(&sx.plan, "a-trap", Asker::default())
+            .await?
+            .is_none()
+    );
     // and so are an unknown type and a link to a missing node, page and heading
     let mut typed = noting("c-typed", &["node:Z", "gone.md", "design.md#cols"]);
     typed.note_type = "tip".to_string();
@@ -1345,6 +1350,149 @@ pub async fn notes_are_checked_against_the_plan<B: Backend>(sx: Sx<B>) -> anyhow
     );
     // and the plan's check lists none of them, since nothing that adds one was written
     assert_eq!(sx.service.check(&sx.plan).await?, Vec::new());
+    Ok(())
+}
+
+/// A project's notes are read by every plan's checks, so a plan's node, page or note may link
+/// one, and taking out one any plan links is refused, naming the plan, until the link goes or
+/// the plan keeps a note of that name; a project's or a user's own note judges only its links to
+/// notes, within its scope, and a plan's text never links a user's own (C168)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn wide_notes_are_judged_from_every_plan<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    use reef_api::{NoteEdit, NoteEdited};
+    use reef_service::WideOf;
+    let project = WideOf::Project(&sx.plan.project);
+    let nobody = Asker::default();
+    let put = |note, read| NoteEdit::Put { note, read };
+    // the project's note, which every plan reads
+    let mut changes = sx.service.changes();
+    let shared = noting("shared", &[]);
+    let answer = sx
+        .service
+        .edit_wide_note(project, put(shared.clone(), None), nobody)
+        .await?;
+    assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    // which the change stream tells the project's plan of
+    let heard = tokio::time::timeout(Duration::from_secs(5), changes.recv()).await??;
+    assert_eq!(
+        heard,
+        Change::NotesChanged {
+            plan: sx.plan.clone(),
+            name: Some("shared".to_string())
+        }
+    );
+    // a plan's note, a page and another plan's node each link it
+    let answer = edit_note(&sx, put(noting("linking", &["note:shared"]), None)).await?;
+    assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    put_page(
+        &sx,
+        "design.md",
+        "# Design\n\nSee [it](note:shared).\n",
+        None,
+    )
+    .await?;
+    let side = PlanName::new(sx.plan.project.as_str(), "side")?;
+    sx.service.add_plan(&side, &reef_api::NOBODY).await?;
+    let mut linker = work("C1", 0);
+    linker.body = "See [the note](note:shared).\n".to_string();
+    sx.service
+        .put(&side, new(vec![linker.clone()]), &reef_api::NOBODY)
+        .await?;
+    // and neither plan's check finds a problem
+    assert_eq!(sx.service.check(&sx.plan).await?, Vec::new());
+    assert_eq!(sx.service.check(&side).await?, Vec::new());
+    // so taking it out is refused, with each plan's problems, each naming its plan
+    let remove = NoteEdit::Remove {
+        name: "shared".to_string(),
+        read: 1,
+    };
+    let answer = sx
+        .service
+        .edit_wide_note(project, remove.clone(), nobody)
+        .await?;
+    assert_eq!(
+        refused(answer),
+        [
+            "reef/central: note `linking`: the link `note:shared` names `shared`, which is not a note",
+            "reef/central: page `design.md`: the link `note:shared` names `shared`, which is not a note",
+            "reef/side/C1: the link `note:shared` names `shared`, which is not a note",
+        ]
+    );
+    let kept = sx.service.wide_note(project, "shared", nobody).await?;
+    assert!(kept.is_some());
+    // until the plan keeps a note of its name and the other plan's link goes
+    let answer = edit_note(&sx, put(noting("shared", &[]), None)).await?;
+    assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    linker.body = String::new();
+    sx.service
+        .put(
+            &side,
+            vec![NodePut::new(linker, Some(1))],
+            &reef_api::NOBODY,
+        )
+        .await?;
+    let answer = sx.service.edit_wide_note(project, remove, nobody).await?;
+    assert_eq!(answer, NoteEdited::Applied { version: None });
+    assert_eq!(sx.service.check(&sx.plan).await?, Vec::new());
+    // a project's note judges its links to notes within the project, and no other link
+    let wide = noting("wide", &["node:Z9", "gone.md", "note:nobody"]);
+    let answer = sx
+        .service
+        .edit_wide_note(project, put(wide, None), nobody)
+        .await?;
+    assert_eq!(
+        refused(answer),
+        ["note `wide`: the link `note:nobody` names `nobody`, which is not a note of the project"]
+    );
+    // a user's own notes are theirs alone, kept only once they signed in
+    let mine = noting("my-way", &[]);
+    let unsigned = sx
+        .service
+        .edit_wide_note(WideOf::Mine, put(mine.clone(), None), nobody)
+        .await;
+    let error = unsigned.expect_err("no one signed in keeps notes of their own");
+    assert!(error.is::<reef_service::NotSignedIn>(), "{error:#}");
+    let ada = an_admin(&sx.service).await?;
+    let asker = Asker {
+        user: Some(&ada),
+        ..Asker::default()
+    };
+    let answer = sx
+        .service
+        .edit_wide_note(WideOf::Mine, put(mine, None), asker)
+        .await?;
+    assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    let linking = noting("my-link", &["note:my-way", "note:linking"]);
+    let answer = sx
+        .service
+        .edit_wide_note(WideOf::Mine, put(linking, None), asker)
+        .await?;
+    assert_eq!(
+        refused(answer),
+        ["note `my-link`: the link `note:linking` names `linking`, which is not a note of yours"]
+    );
+    // and no plan's text links one, since every reader's check must judge it the same
+    let answer = edit_note(&sx, put(noting("to-mine", &["note:my-way"]), None)).await?;
+    assert_eq!(
+        refused(answer),
+        ["note `to-mine`: the link `note:my-way` names `my-way`, which is not a note"]
+    );
+    // while she reads hers under the plan, and no one else does
+    let listed = sx.service.notes(&sx.plan, asker).await?;
+    let names: Vec<&str> = listed
+        .iter()
+        .map(|stored| stored.note.name.as_str())
+        .collect();
+    assert_eq!(names, ["linking", "my-way", "shared"]);
+    let listed = sx.service.notes(&sx.plan, nobody).await?;
+    let names: Vec<&str> = listed
+        .iter()
+        .map(|stored| stored.note.name.as_str())
+        .collect();
+    assert_eq!(names, ["linking", "shared"]);
     Ok(())
 }
 

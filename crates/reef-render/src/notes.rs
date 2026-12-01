@@ -1,11 +1,17 @@
-//! Checking a plan's notes against the plan (C167)
+//! Checking notes: a plan's against the plan, and a project's or a user's within their scope
+//! (C167, C168)
 //!
 //! A note is judged against the plan it is kept in: its type must be one of a note's, its
 //! description one line, its name its own, and each of its links must lead somewhere. A link to
-//! a node must name one of the plan's, one to a note one of its notes, and one to a page a page
-//! and a heading of it, as a node's doc link must. A link to a file of the repo is never judged,
-//! since a note may outlive the file it names. A page's links to notes are judged here too, and
-//! a page at the path a note is exported to is a problem, since both would be written there.
+//! a node must name one of the plan's, one to a note one of its notes or its project's, and one
+//! to a page a page and a heading of it, as a node's doc link must. A link to a file of the repo
+//! is never judged, since a note may outlive the file it names. A page's links to notes are
+//! judged here too, and a page at the path a note is exported to is a problem, since both would
+//! be written there.
+//!
+//! A note kept wider than one plan, its project's or a user's own, outlives every plan, so only
+//! its links to notes are judged, and only against the notes of its own scope. Its links to
+//! nodes and pages are kept as they are written, as a link to a file of the repo is.
 
 use crate::docs::Renderer;
 use crate::links::note_links;
@@ -45,11 +51,16 @@ pub fn unknown_note(name: &str) -> String {
 /// The problems of a plan's notes, and of its pages' links to notes: each note's in name order,
 /// then each page's in path order
 ///
+/// A link to a note may name one of the plan's or one of `wider`, its project's notes, which
+/// every plan of the project reads. A plan's note of the same name as one of its project's hides
+/// it, so a name in both is no problem.
+///
 /// # Arguments
 ///
 /// * `renderer` - Reads the pages and docs a note links, as a node's doc links are read
 /// * `graph` - The plan's nodes, built
 /// * `notes` - The plan's notes
+/// * `wider` - The name of each of its project's notes, which a link may name too
 /// * `pages` - The plan's pages, each by its path, whose links to notes are judged
 ///
 /// # Examples
@@ -58,17 +69,19 @@ pub fn unknown_note(name: &str) -> String {
 /// use reef_model::{Graph, Node, NoteSpec};
 /// use reef_render::notes::note_problems;
 /// use reef_render::{MemSource, Renderer, Sections};
+/// use std::collections::BTreeSet;
 ///
 /// let (graph, _) = Graph::build(vec![Node { id: "C1".into(), ..Node::default() }]);
 /// let note = NoteSpec {
 ///     name: "a-trap".into(),
 ///     note_type: "gotcha".into(),
 ///     description: "A trap".into(),
-///     links: vec!["node:C1".into(), "node:C9".into()],
+///     links: vec!["node:C1".into(), "node:C9".into(), "note:project-wide".into()],
 ///     ..NoteSpec::default()
 /// };
 /// let renderer = Renderer::new(MemSource::new(), Sections::default());
-/// let problems = note_problems(&renderer, &graph, &[note], []);
+/// let wider = BTreeSet::from(["project-wide".to_string()]);
+/// let problems = note_problems(&renderer, &graph, &[note], &wider, []);
 /// assert_eq!(problems.len(), 1);
 /// assert_eq!(problems[0].to_string(), "note `a-trap`: the link `node:C9` names `C9`, which is not a node");
 /// ```
@@ -76,20 +89,115 @@ pub fn note_problems<'a, S, I>(
     renderer: &Renderer<S>,
     graph: &Graph,
     notes: &[NoteSpec],
+    wider: &BTreeSet<String>,
     pages: I,
 ) -> Vec<Diagnostic>
 where
     S: DocSource,
     I: IntoIterator<Item = (&'a str, &'a str)>,
 {
-    // the notes in name order, so the problems are said in the same order each time
-    let mut sorted: Vec<&NoteSpec> = notes.iter().collect();
-    sorted.sort_by(|a, b| a.name.cmp(&b.name));
-    let names: BTreeSet<&str> = notes.iter().map(|note| note.name.as_str()).collect();
-    // and the pages in path order, the same way
+    // the notes a link may name: the plan's own, then its project's
+    let mut names: BTreeSet<&str> = notes.iter().map(|note| note.name.as_str()).collect();
+    names.extend(wider.iter().map(String::as_str));
+    // and the pages in path order, so the problems are said in the same order each time
     let mut pages: Vec<(&str, &str)> = pages.into_iter().collect();
     pages.sort_unstable_by_key(|(path, _)| *path);
     let paths: BTreeSet<&str> = pages.iter().map(|(path, _)| *path).collect();
+    // each note's own problems, then its links' and where it is exported
+    let mut diags = each_note(notes, "the plan", |note, said| {
+        // each link leading somewhere
+        for link in &note.links {
+            if let Some(message) = link_problem(renderer, graph, &names, link) {
+                said(message);
+            }
+        }
+        // and no page where it is exported
+        let exported = note_path(&note.name);
+        if paths.contains(exported.as_str()) {
+            said(format!(
+                "the page `{exported}` is where it is exported, so one of them must move"
+            ));
+        }
+    });
+    // each page's links to notes, against the notes the plan reads
+    for (path, text) in pages {
+        for name in note_links(doc_body(text)) {
+            if !names.contains(name.as_str()) {
+                diags.push(Diagnostic {
+                    source: format!("page `{path}`"),
+                    line: None,
+                    message: unknown_note(&name),
+                });
+            }
+        }
+    }
+    diags
+}
+
+/// The problems of the notes of a scope wider than one plan, a project's or a user's own, each
+/// note's in name order (C168)
+///
+/// Each note is judged as a plan's is, but for its links: only its links to notes are judged,
+/// each of which must name another note of the same scope. Its links to nodes and pages are
+/// kept as written, since the note outlives every plan whose nodes and pages they might name.
+///
+/// # Arguments
+///
+/// * `notes` - Every note of the scope
+/// * `kept` - Whose the notes are, as a problem says it, such as `the project`
+///
+/// # Examples
+///
+/// ```
+/// use reef_model::NoteSpec;
+/// use reef_render::notes::scope_note_problems;
+///
+/// let note = NoteSpec {
+///     name: "a-trap".into(),
+///     note_type: "gotcha".into(),
+///     description: "A trap".into(),
+///     links: vec!["node:C9".into(), "note:gone".into()],
+///     ..NoteSpec::default()
+/// };
+/// let problems = scope_note_problems(&[note], "the project");
+/// assert_eq!(problems.len(), 1);
+/// assert_eq!(
+///     problems[0].to_string(),
+///     "note `a-trap`: the link `note:gone` names `gone`, which is not a note of the project"
+/// );
+/// ```
+pub fn scope_note_problems(notes: &[NoteSpec], kept: &str) -> Vec<Diagnostic> {
+    // the notes a link may name: those of the same scope alone
+    let names: BTreeSet<&str> = notes.iter().map(|note| note.name.as_str()).collect();
+    each_note(notes, kept, |note, said| {
+        // each link to a note naming one kept beside it, and every other link left as written
+        for link in &note.links {
+            if let NoteLink::Note(name) = NoteLink::of(link)
+                && !names.contains(name)
+            {
+                said(format!(
+                    "the link `note:{name}` names `{name}`, which is not a note of {kept}"
+                ));
+            }
+        }
+    })
+}
+
+/// The problems of each note in name order: its own, a name it can't take, a type, a description,
+/// then those `links` finds
+///
+/// # Arguments
+///
+/// * `notes` - The notes to judge
+/// * `kept` - Whose the notes are, as a name taken twice says it, such as `the plan`
+/// * `links` - Says the problems of one note's links, and anything else judged of it
+fn each_note<F>(notes: &[NoteSpec], kept: &str, mut links: F) -> Vec<Diagnostic>
+where
+    F: FnMut(&NoteSpec, &mut dyn FnMut(String)),
+{
+    // the notes in name order, so the problems are said in the same order each time
+    let mut sorted: Vec<&NoteSpec> = notes.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
     let mut diags = Vec::new();
     let mut seen = BTreeSet::new();
     for note in sorted {
@@ -106,7 +214,7 @@ where
             said(error.to_string());
         }
         if !seen.insert(note.name.as_str()) {
-            said("its name is taken by another note of the plan".to_string());
+            said(format!("its name is taken by another note of {kept}"));
         }
         // a type that is one of a note's
         if NoteType::parse(&note.note_type).is_none() {
@@ -123,31 +231,8 @@ where
         } else if description.contains('\n') {
             said("its description runs past one line, the most its listing shows".to_string());
         }
-        // each link leading somewhere
-        for link in &note.links {
-            if let Some(message) = link_problem(renderer, graph, &names, link) {
-                said(message);
-            }
-        }
-        // and no page where it is exported
-        let exported = note_path(&note.name);
-        if paths.contains(exported.as_str()) {
-            said(format!(
-                "the page `{exported}` is where it is exported, so one of them must move"
-            ));
-        }
-    }
-    // each page's links to notes, against the notes the plan has
-    for (path, text) in pages {
-        for name in note_links(doc_body(text)) {
-            if !names.contains(name.as_str()) {
-                diags.push(Diagnostic {
-                    source: format!("page `{path}`"),
-                    line: None,
-                    message: unknown_note(&name),
-                });
-            }
-        }
+        // then whatever is judged of its links
+        links(note, &mut said);
     }
     diags
 }
@@ -206,13 +291,24 @@ mod tests {
         }
     }
 
-    /// Each problem of a plan's notes, said as check says it
+    /// Each problem of a plan's notes, said as check says it, its project keeping no notes
     ///
     /// # Arguments
     ///
     /// * `notes` - The plan's notes
     /// * `pages` - The plan's pages, by path
     fn problems(notes: &[NoteSpec], pages: &[(&str, &str)]) -> Vec<String> {
+        problems_beside(notes, &[], pages)
+    }
+
+    /// Each problem of a plan's notes, said as check says it, beside its project's notes
+    ///
+    /// # Arguments
+    ///
+    /// * `notes` - The plan's notes
+    /// * `wider` - The name of each of its project's notes
+    /// * `pages` - The plan's pages, by path
+    fn problems_beside(notes: &[NoteSpec], wider: &[&str], pages: &[(&str, &str)]) -> Vec<String> {
         // a plan of one node, with a page of one heading
         let (graph, _) = Graph::build(vec![Node {
             id: "C1".into(),
@@ -226,7 +322,8 @@ mod tests {
         let mut all: Vec<(&str, &str)> =
             vec![("design.md", "# Design\n\n## Rows\n\nOne a note.\n")];
         all.extend(pages.iter().copied());
-        note_problems(&renderer, &graph, notes, all)
+        let wider: BTreeSet<String> = wider.iter().map(|name| name.to_string()).collect();
+        note_problems(&renderer, &graph, notes, &wider, all)
             .into_iter()
             .map(|problem| problem.to_string())
             .collect()
@@ -301,6 +398,63 @@ mod tests {
                 "note `kept`: the page `notes/kept.md` is where it is exported, so one of them must move",
                 "page `design/app.md`: the link `note:gone` names `gone`, which is not a note",
             ]
+        );
+    }
+
+    #[test]
+    fn a_plan_links_its_projects_notes_and_may_hide_them() {
+        // a plan's note and a page each linking a note its project keeps, and a note of the plan
+        // of the same name as another of the project's
+        let pages = [("design/app.md", "See [it](note:project-wide).\n")];
+        let linking = note("linking", &["note:project-wide"]);
+        let hiding = note("shared-name", &[]);
+        assert_eq!(
+            problems_beside(&[linking, hiding], &["project-wide", "shared-name"], &pages),
+            Vec::<String>::new()
+        );
+        // while a name neither keeps is still a problem
+        let missing = note("missing", &["note:nobody"]);
+        assert_eq!(
+            problems_beside(&[missing], &["project-wide"], &[]),
+            ["note `missing`: the link `note:nobody` names `nobody`, which is not a note"]
+        );
+    }
+
+    #[test]
+    fn a_wide_note_judges_only_its_links_to_notes() {
+        // a project's note linking a node, a page, a heading and a file, none of which is judged,
+        // and a note of its scope and one of no scope
+        let wide = note(
+            "wide",
+            &[
+                "node:C9",
+                "gone.md",
+                "design.md#cols",
+                "src/gone.rs",
+                "note:beside",
+                "note:nobody",
+            ],
+        );
+        // and its own problems judged as a plan's are
+        let mut typed = note("typed", &[]);
+        typed.note_type = "tip".to_string();
+        let problems: Vec<String> =
+            scope_note_problems(&[wide, note("beside", &[]), typed], "the project")
+                .into_iter()
+                .map(|problem| problem.to_string())
+                .collect();
+        assert_eq!(
+            problems,
+            [
+                "note `typed`: its type `tip` is not one of gotcha, recipe, finding, decision, reference, feedback",
+                "note `wide`: the link `note:nobody` names `nobody`, which is not a note of the project",
+            ]
+        );
+        // and a name taken twice is said as the scope's
+        let twice = scope_note_problems(&[note("twice", &[]), note("twice", &[])], "yours");
+        assert_eq!(
+            twice[0].to_string(),
+            "note `twice`: its name is taken by another note of yours"
         );
     }
 }

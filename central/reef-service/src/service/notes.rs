@@ -1,48 +1,96 @@
-//! The service's notes: the facts a plan keeps beside its work (C167)
+//! The service's notes: the facts a plan keeps beside its work (C167), and those its project
+//! keeps for every plan of it, or a user for themselves alone (C168)
 //!
-//! - **Kept in a listed plan.** A read or an edit of a plan that isn't listed, or of a project
-//!   that isn't registered, is refused as not found.
-//! - **Each edit is checked against the whole plan**, its docs read at the branch the plan
-//!   follows, as a page's edit is, so a note linking a node, page or note the plan lacks is
-//!   refused with check's messages.
-//! - **Each edit is a change**, [`Change::NotesChanged`], to the note's plan, so a reader of the
-//!   plan's notes reads them again.
+//! - **Kept in a listed plan, a registered project, or by whoever signed in.** A read or an edit
+//!   of a plan that isn't listed, or of a project that isn't registered, is refused as not found.
+//!   A user's own notes are only ever the caller's, so there is no name to give wrongly, and a
+//!   caller who isn't signed in has none.
+//! - **A plan's read takes its own notes, its project's and the caller's,** the nearest of each
+//!   name hiding the others, so no other user's own notes are ever read.
+//! - **Each edit of a plan's note is checked against the whole plan**, its docs read at the
+//!   branch the plan follows, as a page's edit is, so a note linking a node, page or note the
+//!   plan lacks is refused with check's messages. A project's or a user's note is judged within
+//!   its scope, and a project's note's removal against every plan of the project, so taking out
+//!   one any plan links is refused.
+//! - **Each edit is a change**, [`Change::NotesChanged`], to the note's plan, or to each plan of
+//!   the note's project, so a reader of a plan's notes reads them again. A user's own notes'
+//!   edits are told to no one, since the change stream is shared and would name them.
 
 use reef_api::{Author, Change, HistoryPage, HistoryQuery, NoteEdit, NoteEdited, StoredNote};
-use reef_model::PlanName;
+use reef_model::{Diagnostic, PlanName};
 use tracing::instrument;
 
-use super::{Service, added_at};
+use super::users::signed_in_user;
+use super::{Asker, Service, added_at};
 use crate::backend::Backend;
+use crate::store::{Proposal, Wide};
+
+/// Whose notes wider than one plan a caller names: a project's, or their own (C168)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WideOf<'a> {
+    /// A project's notes, which every plan of it reads
+    Project(&'a str),
+    /// The caller's own notes, which they alone read
+    Mine,
+}
+
+/// The wider scope a caller names, their own notes only once they signed in
+///
+/// # Arguments
+///
+/// * `of` - Whose notes the caller names
+/// * `asker` - Who asks
+/// * `doing` - What they ask to do, for the refusal
+fn wide<'a>(of: WideOf<'a>, asker: Asker<'a>, doing: &str) -> anyhow::Result<Wide<'a>> {
+    match of {
+        WideOf::Project(project) => Ok(Wide::Project(project)),
+        WideOf::Mine => Ok(Wide::User(&signed_in_user(asker, doing)?.name)),
+    }
+}
 
 impl<B: Backend> Service<B> {
-    /// Lists a plan's notes, by name
+    /// Lists the notes a plan reads, by name: its own, its project's and the caller's own, the
+    /// nearest of each name hiding the others
     ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
+    /// * `asker` - Who asks, whose own notes are read beside the plan's
     #[instrument(name = "Service::notes", skip_all, err(Debug))]
-    pub async fn notes(&self, plan: &PlanName) -> anyhow::Result<Vec<StoredNote>> {
+    pub async fn notes(
+        &self,
+        plan: &PlanName,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<Vec<StoredNote>> {
         // refused if the project isn't registered, or its plan isn't listed
         self.listed(plan).await?;
-        self.store.notes(plan).await
+        let user = asker.user.map(|user| user.name.as_str());
+        self.store.notes_under(plan, user).await
     }
 
-    /// Reads one of a plan's notes, or `None` if it has none of that name
+    /// Reads the note of a name a plan reads, the nearest of its own, its project's and the
+    /// caller's own, or `None` if none of them has one
     ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
     /// * `name` - The note's name
+    /// * `asker` - Who asks, whose own notes are read beside the plan's
     #[instrument(name = "Service::note", skip_all, err(Debug))]
-    pub async fn note(&self, plan: &PlanName, name: &str) -> anyhow::Result<Option<StoredNote>> {
+    pub async fn note(
+        &self,
+        plan: &PlanName,
+        name: &str,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<Option<StoredNote>> {
         // refused if the project isn't registered, or its plan isn't listed
         self.listed(plan).await?;
-        self.store.note(plan, name).await
+        let user = asker.user.map(|user| user.name.as_str());
+        self.store.note_under(plan, name, user).await
     }
 
-    /// Puts a note or takes one out, if it is as its writer read it and the plan gains no
-    /// problem from it
+    /// Puts a plan's own note or takes one out, if it is as its writer read it and the plan
+    /// gains no problem from it
     ///
     /// A put names the version its writer read, or `None` for a new note, and a removal the
     /// version its writer read. A stale note is refused as [`NoteEdited::Stale`], and an edit
@@ -83,7 +131,7 @@ impl<B: Backend> Service<B> {
         Ok(edited)
     }
 
-    /// Reads a page of a note's history, newest first, a note removed included
+    /// Reads a page of a plan's own note's history, newest first, a note removed included
     ///
     /// # Arguments
     ///
@@ -100,5 +148,121 @@ impl<B: Backend> Service<B> {
         // refused if the project isn't registered, or its plan isn't listed
         self.listed(plan).await?;
         self.store.note_history(plan, name, query).await
+    }
+
+    /// Lists a project's notes or the caller's own, by name (C168)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose notes
+    /// * `asker` - Who asks, whose own notes they are
+    #[instrument(name = "Service::wide_notes", skip_all, err(Debug))]
+    pub async fn wide_notes(
+        &self,
+        of: WideOf<'_>,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<Vec<StoredNote>> {
+        // only the user signed in has notes of their own to read
+        let wide = wide(of, asker, "read your own notes")?;
+        self.store.wide_notes(wide).await
+    }
+
+    /// Reads one of a project's notes or the caller's own, or `None` if there is none of that
+    /// name (C168)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose notes
+    /// * `name` - The note's name
+    /// * `asker` - Who asks, whose own notes they are
+    #[instrument(name = "Service::wide_note", skip_all, err(Debug))]
+    pub async fn wide_note(
+        &self,
+        of: WideOf<'_>,
+        name: &str,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<Option<StoredNote>> {
+        // only the user signed in has notes of their own to read
+        let wide = wide(of, asker, "read your own notes")?;
+        self.store.wide_note(wide, name).await
+    }
+
+    /// Puts one of a project's notes or the caller's own, or takes one out, if it is as its
+    /// writer read it and no check finds a problem it would add (C168)
+    ///
+    /// Its notes are judged within their scope, and a project's note's removal against every
+    /// plan of the project, its docs read at the branch each plan follows, so taking out a note
+    /// any plan's node, page or note links is refused with that plan's problems.
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose notes
+    /// * `edit` - The note to put or take out, with the version its writer read
+    /// * `asker` - Who edits it, whose own notes they are
+    #[instrument(name = "Service::edit_wide_note", skip_all, err(Debug))]
+    pub async fn edit_wide_note(
+        &self,
+        of: WideOf<'_>,
+        edit: NoteEdit,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<NoteEdited> {
+        // only the user signed in keeps notes of their own
+        let wide = wide(of, asker, "keep notes of your own")?;
+        let author = asker.author();
+        let name = edit.name().to_string();
+        let edited = match wide {
+            // each plan's docs are its pages over the project's repo, at the branch it follows
+            Wide::Project(project) => {
+                let project = self.project_named(project).await?;
+                let sections = self.sections.clone();
+                let judge =
+                    move |proposal: Proposal| added_at(project.clone(), sections.clone(), proposal);
+                self.store
+                    .edit_wide_note_checked(wide, edit, &author, judge)
+                    .await?
+            }
+            // while a user's own notes are judged within their scope alone
+            Wide::User(_) => {
+                let judge = |_: Proposal| async { anyhow::Ok(Vec::<Diagnostic>::new()) };
+                self.store
+                    .edit_wide_note_checked(wide, edit, &author, judge)
+                    .await?
+            }
+        };
+        // tell each plan of a project that its notes changed, and no one of a user's own
+        if let (NoteEdited::Applied { .. }, Wide::Project(project)) = (&edited, wide) {
+            for plan in self.store.plans(project).await? {
+                self.publish(Change::NotesChanged {
+                    plan: plan.name,
+                    name: Some(name.clone()),
+                });
+            }
+        }
+        Ok(edited)
+    }
+
+    /// Reads a page of one of a project's notes' or the caller's own notes' history, newest
+    /// first, a note removed included (C168)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose notes
+    /// * `name` - The note's name
+    /// * `query` - Which page of its history to read
+    /// * `asker` - Who asks, whose own notes they are
+    #[instrument(name = "Service::wide_note_history", skip_all, err(Debug))]
+    pub async fn wide_note_history(
+        &self,
+        of: WideOf<'_>,
+        name: &str,
+        query: &HistoryQuery,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<HistoryPage> {
+        // only the user signed in has notes of their own, and only a project registered
+        let wide = wide(of, asker, "read your own notes")?;
+        if let Wide::Project(project) = wide {
+            self.project_named(project).await?;
+        }
+        self.store.wide_note_history(wide, name, query).await
     }
 }

@@ -106,7 +106,7 @@ pub use node::{
     Checked, Listing, MoveNodes, Moved, NodePut, NodeRemove, NodeWrite, PlanWrite, Puts, Refusal,
     Renumbered, Rewrite, Rewritten, StalePut, StoredNode, lift, puts_for, records,
 };
-pub use note::{NoteEdit, NoteEdited, NoteListing, StoredNote};
+pub use note::{NOTE_SCOPES, NoteEdit, NoteEdited, NoteListing, NoteScope, NotesOf, StoredNote};
 pub use outline::{Group, Item, ItemChange, ItemKind, Outline, Owner, Segment, Span};
 pub use page::{
     PLAN_PAGES_MAX_BYTES, PageEdit, PageEdited, PageListing, PageWrite, StoredPage, WRITE_BODY_MAX,

@@ -423,7 +423,8 @@ async fn the_note_tools_print_what_note_prints() -> anyhow::Result<()> {
     let (listed, failed) = session.call("notes", json!({"type": "gotcha"})).await?;
     assert!(!failed, "{listed}");
     let mut printed = Vec::new();
-    reef::note::ls(&client, &ax.plan, Some("gotcha"), &mut printed).await?;
+    let under = reef::note::Whose::Under(&ax.plan);
+    reef::note::ls(&client, under, Some("gotcha"), &mut printed).await?;
     assert_eq!(listed, String::from_utf8(printed)?);
     assert_eq!(listed, "gotcha\n  a-trap: A trap\n");
     let (got, failed) = session.call("notes", json!({"name": "a-trap"})).await?;
@@ -439,7 +440,8 @@ async fn the_note_tools_print_what_note_prints() -> anyhow::Result<()> {
         .await?;
     assert!(!failed, "{told}");
     let mut printed = Vec::new();
-    reef::history::note(&client, &ax.plan, "a-trap", None, false, &mut printed).await?;
+    let own = reef_api::NotesOf::Plan(&ax.plan);
+    reef::history::note(&client, own, "a-trap", None, false, &mut printed).await?;
     assert_eq!(told, String::from_utf8(printed)?);
     let lines: Vec<&str> = told.lines().collect();
     assert_eq!(lines.len(), 2, "{told}");
@@ -456,10 +458,68 @@ async fn the_note_tools_print_what_note_prints() -> anyhow::Result<()> {
         refused.contains("note `b-run`: the link `node:Z9` names `Z9`, which is not a node"),
         "{refused}"
     );
-    // and the tool removes one, as `reef note rm` does
+    // a project's note and one of ada's own, each put with its scope (C168)
+    let shared = "---\nname: b-shared\ntype: recipe\ndescription: Shared\n---\nRun it.\n";
+    let (put, failed) = session
+        .call("note", json!({"text": shared, "scope": "project"}))
+        .await?;
+    assert!(!failed, "{put}");
+    assert_eq!(put, "put note `b-shared` at version 1 of the project\n");
+    let mine = "---\nname: c-mine\ntype: feedback\ndescription: Mine\n---\nAsk first.\n";
+    let (put, failed) = session
+        .call("note", json!({"text": mine, "scope": "mine"}))
+        .await?;
+    assert!(!failed, "{put}");
+    // are listed among the plan's, each marked, as the command lists them
+    let (listed, failed) = session.call("notes", json!({})).await?;
+    assert!(!failed, "{listed}");
+    let mut printed = Vec::new();
+    reef::note::ls(&client, under, None, &mut printed).await?;
+    assert_eq!(listed, String::from_utf8(printed)?);
+    assert!(
+        listed.contains("  b-shared: Shared (project)\n"),
+        "{listed}"
+    );
+    assert!(listed.contains("  c-mine: Mine (mine)\n"), "{listed}");
+    // or one scope's alone
+    let (listed, failed) = session.call("notes", json!({"scope": "mine"})).await?;
+    assert!(!failed, "{listed}");
+    let mut printed = Vec::new();
+    let only = reef::note::Whose::Only(reef_api::NotesOf::Mine);
+    reef::note::ls(&client, only, None, &mut printed).await?;
+    assert_eq!(listed, String::from_utf8(printed)?);
+    assert_eq!(listed, "feedback\n  c-mine: Mine (mine)\n");
+    // the project's got back names its scope, so a put of it lands there again
+    let (got, failed) = session.call("notes", json!({"name": "b-shared"})).await?;
+    assert!(!failed, "{got}");
+    assert!(
+        got.starts_with("---\n# version: 1\n# scope: project\n"),
+        "{got}"
+    );
+    let (put, failed) = session
+        .call(
+            "note",
+            json!({"text": got.replace("Run it.", "Run it twice.")}),
+        )
+        .await?;
+    assert!(!failed, "{put}");
+    assert_eq!(put, "put note `b-shared` at version 2 of the project\n");
+    // an unknown scope is a tool error
+    let (wrong, failed) = session.call("notes", json!({"scope": "everyone"})).await?;
+    assert!(failed, "{wrong}");
+    assert!(
+        wrong.contains("`scope` takes `plan`, `project` or `mine`"),
+        "{wrong}"
+    );
+    // and the tool removes each, as `reef note rm` does
     let (removed, failed) = session.call("note", json!({"remove": "a-trap"})).await?;
     assert!(!failed, "{removed}");
     assert_eq!(removed, "removed note `a-trap`\n");
+    let (removed, failed) = session
+        .call("note", json!({"remove": "b-shared", "scope": "project"}))
+        .await?;
+    assert!(!failed, "{removed}");
+    assert_eq!(removed, "removed note `b-shared` of the project\n");
     Ok(())
 }
 

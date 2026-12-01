@@ -1421,6 +1421,7 @@ nodes:
   - id: C168
     kind: feature
     title: Project and personal notes
+    status: done
     needs:
     - C167
     docs:
@@ -1428,10 +1429,17 @@ nodes:
     description:
       why: A note lives and dies with its plan, so what one branch learned is lost to the rest, and a user's own working preferences can't follow them between projects.
       what: A note may be kept for the whole project, read under every plan of it, or for one user alone, private to them across every project.
+      details: There is no search yet, so criterion 2 is met for reads, listings and histories. Search keeping to the reader's own notes is C171's, whose criterion says a search never returns another user's personal notes.
     acceptance:
     - integration: A project note is listed under each of its plans, and a plan's note of the same name hides it there
+      status: met
+      test: central/reef-service/tests/common/note_cases.rs::project_notes_are_read_under_every_plan, central/reef-service/tests/common/service_cases.rs::wide_notes_are_judged_from_every_plan
     - integration: A personal note is listed only to its user, in every project, and no other user's read, list or search returns it
+      status: met
+      test: central/reef-service/tests/common/sign_in_cases.rs::personal_notes_are_their_users_alone, central/reef-service/tests/common/note_cases.rs::a_users_notes_follow_them_and_no_one_else
     - integration: Removing a plan leaves the project's notes, and removing a project removes them
+      status: met
+      test: central/reef-service/tests/common/note_cases.rs::removing_a_plan_leaves_its_projects_notes_and_removing_the_project_takes_them, central/reef-service/tests/common/remove_cases.rs::a_removed_project_takes_every_row_with_it
   - id: C169
     kind: feature
     title: Project pages

@@ -13,7 +13,7 @@
 //!   so nothing Claude needs while it plans writes (X4).
 //! - **Writes are the CLI's:** `put` takes a node's YAML, as `reef node put` does, `status` and
 //!   `accept` set a node's status and a criterion's, and `note` puts a note or takes one out, as
-//!   `reef note put` and `rm` do (C167).
+//!   `reef note put` and `rm` do (C167), in the plan, its project or the user's own (C168).
 //! - **Comments are answered as Claude's.** `comments` lists open threads as `reef comment ls`
 //!   does. `reply` keeps a reply in one, which leaves it waiting on the user, and `resolve`
 //!   resolves one answered without a change, linking its own node's latest revision. Both write
@@ -29,7 +29,7 @@
 //! - **Nothing else writes to standard output** while it serves, since the protocol runs there.
 
 use reef_api::loops::member_of;
-use reef_api::{Loop, Pane};
+use reef_api::{Loop, NoteScope, Pane};
 use reef_model::{Met, PlanName, Status};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
@@ -265,11 +265,12 @@ pub struct AttachArgs {
     pub plan: Option<String>,
 }
 
-/// Reads a plan's notes: their listing, one note, or one note's history (C167)
+/// Reads notes: their listing, one note, or one note's history (C167), a plan's, its project's
+/// or the user's own (C168)
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct NotesArgs {
-    /// The one note to read, by its name, such as `rustfmt-scope`; none lists the plan's notes
-    /// under their types
+    /// The one note to read, by its name, such as `rustfmt-scope`; none lists the notes under
+    /// their types
     pub name: Option<String>,
     /// The one type to list: gotcha, recipe, finding, decision, reference or feedback
     #[serde(rename = "type")]
@@ -280,6 +281,10 @@ pub struct NotesArgs {
     /// The cursor a page of history ended by naming, after `--older`, to read the 200 edits
     /// older than it; none for the newest 200
     pub older: Option<String>,
+    /// The one scope to read: `plan` (the plan's own), `project` (its project's, which every
+    /// plan of it reads) or `mine` (the user's own, under every plan); none reads every note the
+    /// plan reads, the nearest of each name, though a history is the plan's own's
+    pub scope: Option<String>,
     /// The plan's name within the project, such as `central`, if the project has several and
     /// neither the server nor this session's loop names one
     pub plan: Option<String>,
@@ -295,6 +300,10 @@ pub struct NoteArgs {
     pub text: Option<String>,
     /// The name of a note to take out, in place of a put
     pub remove: Option<String>,
+    /// Where the note is kept: `plan`, `project` (every plan of it reads it) or `mine` (the
+    /// user's alone, under every plan); none puts where the text's `# scope:` line says, else
+    /// in the plan, and takes out of the plan
+    pub scope: Option<String>,
     /// The plan's name within the project, such as `central`, if the project has several and
     /// neither the server nor this session's loop names one
     pub plan: Option<String>,
@@ -340,6 +349,31 @@ impl Tools {
     pub fn in_pane(mut self, pane: Option<Pane>) -> Tools {
         self.pane = pane;
         self
+    }
+
+    /// Whose notes a tool names, picking only what the scope needs, as `reef note` does (C168)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan the tool was given, if any
+    /// * `scope` - The one scope named, or `None` for every note the plan reads
+    async fn picked_notes(
+        &self,
+        plan: Option<String>,
+        scope: Option<NoteScope>,
+    ) -> anyhow::Result<note::Picked> {
+        Ok(match scope {
+            // the plan's, for every note it reads or its own alone
+            None => note::Picked::Under(self.plan(plan).await?),
+            Some(NoteScope::Plan) => note::Picked::Plan(self.plan(plan).await?),
+            // the project's, whichever plan
+            Some(NoteScope::Project) => {
+                let pick = self.pick_of(plan);
+                note::Picked::Project(picked(&self.client, &self.cwd, &pick.project).await?.name)
+            }
+            // and the user's own, whatever the project
+            Some(NoteScope::Mine) => note::Picked::Mine,
+        })
     }
 
     /// The plan a tool works in: the one it names, else the server's, else the one its pane's
@@ -389,6 +423,21 @@ impl Tools {
             plan: plan.or_else(|| self.pick.plan.clone()),
         }
     }
+}
+
+/// The scope a tool's `scope` names, or `None` for none (C168)
+///
+/// # Arguments
+///
+/// * `scope` - The scope the tool was given, if any
+fn scope_of(scope: Option<&str>) -> anyhow::Result<Option<NoteScope>> {
+    scope
+        .map(|scope| {
+            NoteScope::parse(scope).ok_or_else(|| {
+                anyhow::anyhow!("`scope` takes `plan`, `project` or `mine`, not `{scope}`")
+            })
+        })
+        .transpose()
 }
 
 /// What a tool says: what its command printed, or what it printed and why it failed
@@ -709,35 +758,47 @@ impl Tools {
         said(out, done)
     }
 
-    /// Reads a plan's notes: their listing, one note, or one note's history
+    /// Reads notes: their listing, one note, or one note's history
     #[tool(
-        description = "Read a reef plan's notes, the facts its sessions and users keep for the \
-                       next: with no `name`, each note under its type (gotcha, recipe, finding, \
-                       decision, reference, feedback) with its one-line description, or only \
+        description = "Read reef's notes, the facts sessions and users keep for the next: a \
+                       plan's own, its project's (every plan of it reads them) and the user's \
+                       own (theirs alone, under every plan). With no `scope`, every note the \
+                       plan reads, the nearest of each name; with `scope` (`plan`, `project` or \
+                       `mine`), that scope's alone. With no `name`, each note under its type \
+                       (gotcha, recipe, finding, decision, reference, feedback) with its \
+                       one-line description, a wider one marked with its scope, or only \
                        `type`'s; with `name`, that note as a file, its keys as frontmatter after \
-                       a `# version: N` line and its body after; with `name` and `log`, its \
-                       history, newest first, as `reef note log` prints it.",
+                       a `# version: N` line, and a `# scope:` line for a wider one, and its body \
+                       after; with `name` and `log`, its history, newest first, as \
+                       `reef note log` prints it.",
         annotations(read_only_hint = true)
     )]
     async fn notes(&self, Parameters(args): Parameters<NotesArgs>) -> Result<String, String> {
         // as `reef note ls`, `get` or `log` prints it
         let mut out = Vec::new();
         let done = async {
-            let plan = self.plan(args.plan).await?;
+            let scope = scope_of(args.scope.as_deref())?;
             match (args.name, args.log) {
                 // the listing, or one type's part of it
                 (None, false) => {
-                    note::ls(&self.client, &plan, args.note_type.as_deref(), &mut out).await
+                    let picked = self.picked_notes(args.plan, scope).await?;
+                    let only = args.note_type.as_deref();
+                    note::ls(&self.client, picked.whose(), only, &mut out).await
                 }
                 (None, true) => {
                     anyhow::bail!("`log` reads one note's history, so it takes the note's `name`")
                 }
                 // one note as a file
-                (Some(name), false) => note::get(&self.client, &plan, &name, &mut out).await,
-                // or its history, a page at a time
+                (Some(name), false) => {
+                    let picked = self.picked_notes(args.plan, scope).await?;
+                    note::get(&self.client, picked.whose(), &name, &mut out).await
+                }
+                // or its history, a page at a time, the plan's own's unless a scope is named
                 (Some(name), true) => {
+                    let scope = Some(scope.unwrap_or_default());
+                    let picked = self.picked_notes(args.plan, scope).await?;
                     let older = args.older.as_deref();
-                    history::note(&self.client, &plan, &name, older, false, &mut out).await
+                    history::note(&self.client, picked.of(), &name, older, false, &mut out).await
                 }
             }
         }
@@ -747,21 +808,35 @@ impl Tools {
 
     /// Puts a note, or takes one out
     #[tool(
-        description = "Put a reef note, or take one out with `remove`, checked against the whole \
-                       plan: its links (`node:<ID>`, `note:<name>`, a page's `path.md#anchor`, or \
-                       a repo path) must lead to what the plan has. A put over a version since \
-                       changed is refused as stale, and one that adds a problem is refused with \
-                       check's messages; either writes nothing. Markdown links a note as \
-                       `note:<name>`."
+        description = "Put a reef note, or take one out with `remove`. A plan's note (the \
+                       default) is checked against the whole plan: its links (`node:<ID>`, \
+                       `note:<name>`, a page's `path.md#anchor`, or a repo path) must lead to \
+                       what the plan has, its project's notes among them. With `scope` \
+                       `project` it is kept for every plan of the project, and with `mine` for \
+                       the user alone, under every plan; either judges only its `note:` links, \
+                       which must name another note of the same scope, and a project's note any \
+                       plan links can't be taken out. A put goes where `scope` says, else where \
+                       the text's `# scope:` line says. A put over a version since changed is \
+                       refused as stale, and one that adds a problem is refused with check's \
+                       messages; either writes nothing. Markdown links a note as `note:<name>`."
     )]
     async fn note(&self, Parameters(args): Parameters<NoteArgs>) -> Result<String, String> {
         // as `reef note put` or `rm` does
         let mut out = Vec::new();
         let done = async {
-            let plan = self.plan(args.plan).await?;
+            let scope = scope_of(args.scope.as_deref())?;
             match (args.text, args.remove) {
-                (Some(text), None) => note::put(&self.client, &plan, &text, &mut out).await,
-                (None, Some(name)) => note::rm(&self.client, &plan, &name, &mut out).await,
+                (Some(text), None) => {
+                    // where the scope says, else where the text says, else the plan
+                    let scope = note::put_scope(scope, &text)?;
+                    let picked = self.picked_notes(args.plan, Some(scope)).await?;
+                    note::put(&self.client, picked.of(), &text, &mut out).await
+                }
+                (None, Some(name)) => {
+                    let scope = Some(scope.unwrap_or_default());
+                    let picked = self.picked_notes(args.plan, scope).await?;
+                    note::rm(&self.client, picked.of(), &name, &mut out).await
+                }
                 (Some(_), Some(_)) => {
                     anyhow::bail!("give `text` to put a note or `remove` to take one out, not both")
                 }
@@ -786,8 +861,10 @@ impl Tools {
                     open comments. `put` writes a node's YAML, `status` sets where its work \
                     stands and `accept` whether a criterion is met, with the screenshots or \
                     casts that show it, which `attach` attaches to a node's text too. `notes` \
-                    reads the plan's notes, the facts its sessions keep for the next, and only \
-                    reads, and `note` puts or removes one. `reply` answers a comment \
+                    reads the notes the plan reads, the facts sessions keep for the next, its \
+                    own, its project's and the user's own, and only reads, and `note` puts or \
+                    removes one, in the plan, the project (`scope: project`) or the user's own \
+                    (`scope: mine`). `reply` answers a comment \
                     and `resolve` resolves one answered without a change. Every write is checked \
                     against the whole plan, and one that is stale or adds a problem writes \
                     nothing and says why."

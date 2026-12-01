@@ -36,7 +36,7 @@ use reef_api::{
     Build, DocsNamed, MoveNodes, Moved, NewToken, OpenRun, PlanDocs, PlanSummary, Preferences,
     PushSecret, RunReport, SetPreference, TestRun, TokenSet,
 };
-use reef_api::{NoteEdit, NoteEdited, NoteListing, StoredNote};
+use reef_api::{NoteEdit, NoteEdited, NoteListing, NotesOf, StoredNote};
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
 use std::path::Path;
@@ -714,39 +714,43 @@ impl Client {
         }
     }
 
-    /// Lists a plan's notes, by name, each at the version an edit of it names, or `None` from a
-    /// service older than notes, which has no route for them (C167)
+    /// Lists notes by name, each at the version an edit of it names: those a plan reads, its
+    /// own, its project's and the caller's, the nearest of each name, or a project's or the
+    /// caller's own alone, or `None` from a service older than them, which has no route for them
+    /// (C167, C168)
     ///
     /// # Arguments
     ///
-    /// * `plan` - The plan's full name
-    pub async fn notes(&self, plan: &PlanName) -> anyhow::Result<Option<NoteListing>> {
-        self.get_if_served(&paths::notes(plan)).await
+    /// * `of` - Whose notes
+    pub async fn notes(&self, of: NotesOf<'_>) -> anyhow::Result<Option<NoteListing>> {
+        self.get_if_served(&paths::notes_of(of)).await
     }
 
-    /// Gets one of a plan's notes, at the version an edit of it names (C167)
+    /// Gets a note at the version an edit of it names: the nearest of a name a plan reads, or
+    /// one of a project's or the caller's own (C167, C168)
     ///
-    /// A note the plan doesn't keep comes back as a `not-found` error naming it.
+    /// A note there is none of comes back as a `not-found` error naming it.
     ///
     /// # Arguments
     ///
-    /// * `plan` - The plan's full name
+    /// * `of` - Whose notes
     /// * `name` - The note's name
-    pub async fn note(&self, plan: &PlanName, name: &str) -> anyhow::Result<StoredNote> {
-        let path = paths::note(plan, name);
+    pub async fn note(&self, of: NotesOf<'_>, name: &str) -> anyhow::Result<StoredNote> {
+        let path = paths::note_of(of, name);
         self.send(self.http.get(self.url(&path)), &path).await
     }
 
-    /// Writes or takes out one of a plan's notes, checked against the whole plan (C167)
+    /// Writes or takes out one of a plan's own notes, checked against the whole plan, or one of
+    /// a project's or the caller's own, checked within its scope (C167, C168)
     ///
     /// A stale or refused edit is an answer, not an error, and writes nothing.
     ///
     /// # Arguments
     ///
-    /// * `plan` - The plan's full name
+    /// * `of` - Whose notes
     /// * `edit` - The note to write or take out, with the version its writer read
-    pub async fn edit_note(&self, plan: &PlanName, edit: &NoteEdit) -> anyhow::Result<NoteEdited> {
-        let path = paths::notes(plan);
+    pub async fn edit_note(&self, of: NotesOf<'_>, edit: &NoteEdit) -> anyhow::Result<NoteEdited> {
+        let path = paths::notes_of(of);
         let request = self.http.post(self.url(&path)).json(edit);
         self.send(request, &path).await
     }
@@ -951,20 +955,21 @@ impl Client {
         self.send(self.http.get(self.url(&path)), &path).await
     }
 
-    /// Reads a page of one of a plan's notes' history, newest first (C167)
+    /// Reads a page of one of a plan's own notes' history, or of a project's or the caller's own,
+    /// newest first (C167, C168)
     ///
     /// # Arguments
     ///
-    /// * `plan` - The plan's full name
+    /// * `of` - Whose notes, a plan's own for a plan
     /// * `name` - The note's name
     /// * `older` - The cursor a page named, to read the one older than it, or `None` for the newest
     pub async fn note_history(
         &self,
-        plan: &PlanName,
+        of: NotesOf<'_>,
         name: &str,
         older: Option<&str>,
     ) -> anyhow::Result<HistoryPage> {
-        let path = paths::history_page(&paths::note_history(plan, name), older);
+        let path = paths::history_page(&paths::note_history_of(of, name), older);
         self.send(self.http.get(self.url(&path)), &path).await
     }
 

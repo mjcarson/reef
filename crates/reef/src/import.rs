@@ -683,7 +683,10 @@ pub async fn import<W: Write>(
         );
     }
     // a service older than notes keeps none, so a book with notes can't be imported whole
-    let keeps_notes = client.notes(&plan).await?.is_some();
+    let keeps_notes = client
+        .notes(reef_api::NotesOf::Plan(&plan))
+        .await?
+        .is_some();
     if !keeps_notes && !notes.is_empty() {
         anyhow::bail!(
             "reef's service keeps no notes, so {}'s {} can't be imported: update reef-serve and \

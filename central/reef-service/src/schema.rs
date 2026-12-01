@@ -65,8 +65,9 @@ pub const SERVER_PROJECT: &str = "";
 /// The subject the acts on reef's users are kept under, in [`SERVER_PROJECT`]'s partition
 pub const USERS_SUBJECT: &str = "users";
 
-/// The plan an [`EveryonePreferencesRow`] names for its project's every plan: no plan's name is
-/// empty, so none shares it
+/// The plan an [`EveryonePreferencesRow`] names for its project's every plan, and a [`NoteRow`]
+/// for its project's own notes, which every plan reads: no plan's name is empty, so none shares
+/// it
 pub const EVERY_PLAN: &str = "";
 
 /// A project: a name and the repo its plans describe
@@ -790,25 +791,30 @@ pub struct EveryonePreferencesRow {
     pub record: String,
 }
 
-/// One of a plan's notes: a fact a session or a user wants the next to know (C167)
+/// One of a plan's notes: a fact a session or a user wants the next to know (C167), or one of a
+/// project's or a user's own (C168)
 ///
 /// A plan's notes share its partition, sorted by name, so the plan's are read as one partition,
-/// as its comments are. The note is one JSON field, its body with it, as a node's spec is, so a
-/// key a note gains later changes no table. It is written `if_absent` when new and over the
-/// version read to change it, and is deleted over that version too.
+/// as its comments are. A project's own notes, which every plan of it reads, sit under
+/// [`EVERY_PLAN`], and a user's own under [`SERVER_PROJECT`] with their name in the plan's place,
+/// neither of which a plan's partition can be, so neither needed a table of its own. The note is
+/// one JSON field, its body with it, as a node's spec is, so a key a note gains later changes no
+/// table. It is written `if_absent` when new and over the version read to change it, and is
+/// deleted over that version too.
 #[derive(
     Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
 )]
 #[rkyv(derive(Debug))]
 #[shoal_table(db = "Reef")]
 pub struct NoteRow {
-    /// The project the plan belongs to
+    /// The project the plan belongs to, or [`SERVER_PROJECT`] for a user's own notes
     #[shoal(partition)]
     pub project: String,
-    /// The plan's name within its project
+    /// The plan's name within its project, [`EVERY_PLAN`] for the project's own notes, or the
+    /// user's name for their own
     #[shoal(partition)]
     pub plan: String,
-    /// The note's name, unique in its plan, which sorts the partition
+    /// The note's name, unique in its partition, which sorts it
     #[shoal(sort)]
     pub name: String,
     /// Bumped by every write of this row, so a later write can name the one it read

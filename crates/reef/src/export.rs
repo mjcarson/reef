@@ -1281,12 +1281,17 @@ async fn write_notes(
 ) -> anyhow::Result<NotesWritten> {
     let mut done = NotesWritten::default();
     // a service with no route for them keeps none
-    let Some(listing) = client.notes(plan).await? else {
+    let Some(listing) = client.notes(reef_api::NotesOf::Plan(plan)).await? else {
         done.unkept = true;
         return Ok(done);
     };
     let mut kept: HashSet<String> = HashSet::new();
-    for stored in &listing.notes {
+    // the plan's own alone, never its project's or the user's it reads beside them (C168)
+    let own = listing
+        .notes
+        .iter()
+        .filter(|stored| stored.scope == reef_api::NoteScope::Plan);
+    for stored in own {
         // one the book has as it is, is left as it is
         let rel = note_path(&stored.note.name);
         let text = stored.note.to_file();

@@ -1,16 +1,19 @@
 # Notes
 
-A note is one fact that a session or a person wants the next one to know, kept with the plan
-rather than on one machine. It might be a trap and how to get round it, how to run or check
-something, what trying something found, a choice made outside any page, a pointer to an outside
-resource, or how you want work done.
+A note is one fact that a session or a person wants the next one to know, kept in reef rather
+than on one machine. It might be a trap and how to get round it, how to run or check something,
+what trying something found, a choice made outside any page, a pointer to an outside resource,
+or how you want work done. It is kept with its plan, with its project for every plan of it, or
+for you alone ([Scopes](#scopes)).
 
 ```sh
-reef note ls                         # the plan's notes under their types, each with its description
+reef note ls                         # every note the plan reads under its type, each with its description
 reef note ls --type recipe           # only one type's
+reef note ls --scope project         # only the project's
 reef note get rustfmt-scope          # a note as a file, after a `# version:` line
 reef note put scope.md               # checked against the whole plan; refused if stale or if it breaks it
-reef note rm rustfmt-scope           # taken out, unless a node's or a page's text links it
+reef note put way.md --scope mine    # one of your own, which you read under every plan
+reef note rm rustfmt-scope           # taken out, unless a node's, a page's or a note's text links it
 reef note log rustfmt-scope          # who made each edit of it, what it changed and when
 ```
 
@@ -31,8 +34,8 @@ promote: true
 Format each touched file through stdin, after checking it was clean at HEAD.
 ```
 
-- **`name`** is kebab-case, at most 64 characters, and unique in the plan. Markdown links the note
-  by it, as `[the scope](note:rustfmt-scope)`, the way it links a node as `node:<ID>`.
+- **`name`** is kebab-case, at most 64 characters, and unique in its scope. Markdown links the
+  note by it, as `[the scope](note:rustfmt-scope)`, the way it links a node as `node:<ID>`.
 - **`type`** is one of `gotcha`, `recipe`, `finding`, `decision`, `reference` or `feedback`.
 - **`description`** is one line, which a listing shows.
 - **`links`** name what the note bears on: a node as `node:<ID>`, another note as `note:<name>`, a
@@ -43,6 +46,38 @@ Format each touched file through stdin, after checking it was clean at HEAD.
 
 `reef note put` also takes YAML on its own, with the body as a `body` key. `reef note put` with no
 file, or with `-`, reads standard input.
+
+## Scopes
+
+A note is kept in one of three scopes, which `--scope` names:
+
+- **`plan`**, the default: the plan's own. It goes when the plan is removed.
+- **`project`**: every plan of the project reads it, so what one branch learned reaches the
+  rest. Removing a plan leaves it, and removing the project takes it.
+- **`mine`**: yours alone, which you read under every plan of every project, and no one else
+  reads, lists or finds. It needs you signed in, and goes when your user is removed.
+
+```sh
+reef note ls                            # the plan's, the project's and yours; a wider one says which
+reef note ls --scope mine               # yours alone
+reef note put trap.md --scope project   # kept for every plan
+reef note rm trap --scope project       # taken out of the project, unless a plan links it
+reef note log trap --scope project      # the project's note's history
+```
+
+- **The nearest scope wins a name.** A plan's note hides the project's note of the same name, and
+  the project's hides yours. `ls` and `get` without `--scope` read every note the plan reads,
+  the nearest of each name, and `ls` marks a wider one `(project)` or `(mine)`.
+- **A wider note says where it lives.** `get` prints `# scope: project` or `# scope: mine` after
+  the version, and `put` without `--scope` puts the note back there. A flag that says otherwise
+  is refused. `put`, `rm` and `log` without either take the plan's own.
+- **A plan's text may link the project's notes, never yours.** A node, a page or a plan's note
+  may link a project's note as `note:<name>`, so taking out one any plan links is refused, with
+  each plan's problem, until the link goes or the plan keeps a note of that name. Your own notes
+  aren't linkable from a plan, since everyone reads it.
+- **A wider note's own links are judged within its scope.** A project's note's `note:` links must
+  name another of the project's, and yours another of yours. Its links to nodes and pages are
+  kept as written and never judged, as a link to a file is, since the note outlives every plan.
 
 ## Every write is checked
 
@@ -66,15 +101,16 @@ A note is checked against the whole plan, as a node is ([Changing the plan](chan
 
 ## In a book
 
-`reef export` writes each note to `src/notes/<name>.md`, its keys as frontmatter and its body
-after. The file is listed in no summary, so mdbook leaves it alone, but grep on a checkout
-finds it. `reef import` reads those files back as the plan's notes, in the same write as its nodes
+`reef export` writes each of the plan's own notes to `src/notes/<name>.md`, never its project's
+or yours, its keys as frontmatter and its body after. The file is listed in no summary, so
+mdbook leaves it alone, but grep on a checkout finds it. `reef import` reads those files back as the plan's notes, in the same write as its nodes
 and pages, so notes that link each other, or link the nodes the import adds, land together
 ([Keeping an export in git](../projects/export.md)).
 
 ## From Claude Code
 
-`mcp__reef__notes` reads the plan's notes and only reads, so plan mode runs it without asking.
-With no `name` it lists the notes, with `name` it reads one note, and with `log` it reads that
-note's history. `mcp__reef__note` puts a note from its `text`, or takes one out with `remove`.
-Both print what `reef note` does ([With Claude Code](claude-code.md)).
+`mcp__reef__notes` reads the notes the plan reads and only reads, so plan mode runs it without
+asking. With no `name` it lists the notes, with `name` it reads one note, and with `log` it reads
+that note's history. `mcp__reef__note` puts a note from its `text`, or takes one out with
+`remove`. Each takes `scope` as `--scope` does. Both print what `reef note` does
+([With Claude Code](claude-code.md)).

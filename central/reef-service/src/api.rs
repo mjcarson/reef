@@ -25,6 +25,10 @@
 //! | `GET …/projects/{project}/queue/history?older=&limit=` | `queue_history` | a page of its queue's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/projects/{project}/next` | `project_next` | its plans' ready work, the queue's first: [`Next`] |
 //! | `GET …/projects/{project}/work` | `work` | every [`WorkRecord`] of its nodes, by node |
+//! | `GET …/projects/{project}/notes` | `wide_notes` | its own notes, which every plan of it reads: a [`NoteListing`] (C168) |
+//! | `POST …/projects/{project}/notes` | `edit_wide_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, as a removal is that any plan links, 400 for a name that isn't kebab-case |
+//! | `GET …/projects/{project}/notes/{name}` | `wide_note` | the [`StoredNote`], or 404 |
+//! | `GET …/projects/{project}/notes/{name}/history?older=&limit=` | `wide_note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}` | `plans` | its [`PlanInfo`], or 404 |
 //! | `DELETE …/plans/{plan}` | `remove_plan` | [`PlanRemoved`]: 200, 404 if its project lists no plan of the name, 409 if a loop over every plan holds one of its nodes, and 401 or 403 unless an admin asks |
 //! | `GET …/plans/{plan}/nodes` | `list` | its [`Listing`] |
@@ -40,9 +44,9 @@
 //! | `GET …/plans/{plan}/pages` | `pages` | its own pages: [`PageListing`] |
 //! | `POST …/plans/{plan}/pages` | `edit_page` | [`PageEdited`]: 200, 409 if stale, 422 if refused |
 //! | `GET …/plans/{plan}/pages/{*path}` | `page` | the [`StoredPage`], or 404 |
-//! | `GET …/plans/{plan}/notes` | `notes` | its notes: a [`NoteListing`] |
+//! | `GET …/plans/{plan}/notes` | `notes` | the notes it reads, its own, its project's and the caller's, the nearest of each name: a [`NoteListing`] |
 //! | `POST …/plans/{plan}/notes` | `edit_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, 400 for a name that isn't kebab-case |
-//! | `GET …/plans/{plan}/notes/{name}` | `note` | the [`StoredNote`], or 404 |
+//! | `GET …/plans/{plan}/notes/{name}` | `note` | the nearest [`StoredNote`] of the name it reads, or 404 |
 //! | `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | `note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}/attachments` | `plan_attachments` | every [`Attachment`](reef_api::Attachment) of its nodes: an [`AttachmentListing`] |
 //! | `GET …/plans/{plan}/attachments/{id}` | `attachments` | the node's [`AttachmentListing`] |
@@ -89,6 +93,10 @@
 //! | `PUT /api/v1/users/{name}/password` | `change_password` | [`PasswordChanged`]: 200, 403 if the current password doesn't match or another's is set by no admin, 404 if no user has the name, 429 if too many failed lately |
 //! | `GET /api/v1/preferences` | `preferences` | the caller's own [`Preferences`], with every one set for everyone working a project or a plan; 401 unless signed in |
 //! | `PUT /api/v1/preferences` | `set_preference` | the caller's [`Preferences`] once a [`SetPreference`] sets or clears one, or with `everyone` one for everyone working a project or a plan; 400 for a key reef doesn't know, a value it doesn't take or one for everyone set for everything, 404 if the project or plan isn't there, 403 for one for everyone unless an admin, 401 unless signed in |
+//! | `GET /api/v1/notes` | `wide_notes` | the caller's own notes, which they read under every plan: a [`NoteListing`]; 401 unless signed in (C168) |
+//! | `POST /api/v1/notes` | `edit_wide_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, 400 for a name that isn't kebab-case, 401 unless signed in |
+//! | `GET /api/v1/notes/{name}` | `wide_note` | the caller's own [`StoredNote`], or 404; 401 unless signed in |
+//! | `GET /api/v1/notes/{name}/history?older=&limit=` | `wide_note_history` | a page of the note's edits, newest first: a [`HistoryPage`]; 401 unless signed in |
 //! | `GET /api/v1/client` | `served_client` | the [`Build`] of the `reef` it hands its users, or 404 if it hands them none |
 //! | `GET /api/v1/client/reef` | `served_client` | that `reef`'s bytes, as `application/octet-stream`, or 404 |
 //!
@@ -186,7 +194,7 @@ use crate::conf::Conf;
 use crate::push;
 use crate::remote::{BadRemote, FetchFailed};
 use crate::service::{
-    NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries, Unsigned,
+    NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries, Unsigned, WideOf,
 };
 use crate::store::{
     BadCounts, BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, Pending, Unkeepable,
@@ -302,6 +310,22 @@ pub fn router<S: Serves>(serves: S) -> Router {
         )
         .route(paths::NOTE, get(note::<S>))
         .route(paths::NOTE_HISTORY, get(note_history::<S>))
+        .route(
+            paths::PROJECT_NOTES,
+            get(project_notes::<S>)
+                .post(edit_project_note::<S>)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(paths::PROJECT_NOTE, get(project_note::<S>))
+        .route(paths::PROJECT_NOTE_HISTORY, get(project_note_history::<S>))
+        .route(
+            paths::MY_NOTES,
+            get(my_notes::<S>)
+                .post(edit_my_note::<S>)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(paths::MY_NOTE, get(my_note::<S>))
+        .route(paths::MY_NOTE_HISTORY, get(my_note_history::<S>))
         .route(paths::PLAN_ATTACHMENTS, get(plan_attachments::<S>))
         .route(paths::NODE_ATTACHMENTS, get(attachments::<S>))
         .route(
@@ -988,6 +1012,22 @@ struct PageSegments {
     plan: String,
     /// The page's path
     path: String,
+}
+
+/// The segments of a route to one of a project's notes (C168)
+#[derive(Deserialize)]
+struct ProjectNoteSegments {
+    /// The project's name
+    project: String,
+    /// The note's name
+    name: String,
+}
+
+/// The segments of a route to one of the caller's own notes (C168)
+#[derive(Deserialize)]
+struct MyNoteSegments {
+    /// The note's name
+    name: String,
 }
 
 /// The segments of a route to one of a plan's notes
@@ -2163,20 +2203,23 @@ async fn page<S: Serves>(
     }
 }
 
-/// Lists a plan's notes, by name (C167)
+/// Lists the notes a plan reads, by name: its own, its project's and the caller's own, the
+/// nearest of each name (C167, C168)
 ///
 /// # Arguments
 ///
 /// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes are read beside the plan's
 /// * `segments` - The plan's project and name
 #[instrument(name = "api::notes", skip_all, err(Debug))]
 async fn notes<S: Serves>(
     State(serves): State<S>,
+    caller: Caller,
     Segments(segments): Segments<PlanSegments>,
 ) -> Result<Json<NoteListing>, Failure> {
     let plan = segments.name()?;
     // every note as it stands, each at the version an edit of it names
-    let notes = serves.service().notes(&plan).await?;
+    let notes = serves.service().notes(&plan, caller.asker()).await?;
     Ok(Json(NoteListing { notes }))
 }
 
@@ -2201,28 +2244,30 @@ async fn edit_note<S: Serves>(
         .service()
         .edit_note(&plan, edit, &caller.author())
         .await?;
-    let status = match edited {
-        NoteEdited::Applied { .. } => StatusCode::OK,
-        NoteEdited::Stale { .. } => StatusCode::CONFLICT,
-        NoteEdited::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
-    };
-    Ok((status, Json(edited)))
+    Ok((note_edited_status(&edited), Json(edited)))
 }
 
-/// Gets one of a plan's notes, at the version an edit of it names
+/// Gets the note of a name a plan reads, the nearest of its own, its project's and the caller's
+/// own, at the version an edit of it names
 ///
 /// # Arguments
 ///
 /// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes are read beside the plan's
 /// * `segments` - The plan's project and name, and the note's name
 #[instrument(name = "api::note", skip_all, err(Debug))]
 async fn note<S: Serves>(
     State(serves): State<S>,
+    caller: Caller,
     Segments(segments): Segments<NoteSegments>,
 ) -> Result<Json<StoredNote>, Failure> {
     let plan = PlanName::new(segments.project, segments.plan)?;
     // the note as it stands, or a 404 naming it
-    match serves.service().note(&plan, &segments.name).await? {
+    let read = serves
+        .service()
+        .note(&plan, &segments.name, caller.asker())
+        .await?;
+    match read {
         Some(note) => Ok(Json(note)),
         None => Err(Failure::new(
             ErrorCode::NotFound,
@@ -2252,6 +2297,203 @@ async fn note_history<S: Serves>(
         .note_history(&plan, &segments.name, &query)
         .await?;
     Ok(Json(history))
+}
+
+/// Lists a project's own notes, which every plan of it reads, by name (C168)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The project's name
+#[instrument(name = "api::project_notes", skip_all, err(Debug))]
+async fn project_notes<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+) -> Result<Json<NoteListing>, Failure> {
+    let of = WideOf::Project(&segments.project);
+    let notes = serves.service().wide_notes(of, caller.asker()).await?;
+    Ok(Json(NoteListing { notes }))
+}
+
+/// Writes or takes out one of a project's notes: 200 if written, 409 if stale, 422 if refused
+/// (C168)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the write names as its author
+/// * `segments` - The project's name
+/// * `edit` - The note to write or take out, with the version its writer read
+#[instrument(name = "api::edit_project_note", skip_all, err(Debug))]
+async fn edit_project_note<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(edit): Body<NoteEdit>,
+) -> Result<(StatusCode, Json<NoteEdited>), Failure> {
+    // judged within the project's notes, and a removal against every plan of it
+    let of = WideOf::Project(&segments.project);
+    let edited = serves
+        .service()
+        .edit_wide_note(of, edit, caller.asker())
+        .await?;
+    Ok((note_edited_status(&edited), Json(edited)))
+}
+
+/// Gets one of a project's notes, at the version an edit of it names (C168)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The project's name, and the note's name
+#[instrument(name = "api::project_note", skip_all, err(Debug))]
+async fn project_note<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectNoteSegments>,
+) -> Result<Json<StoredNote>, Failure> {
+    let of = WideOf::Project(&segments.project);
+    // the note as it stands, or a 404 naming it
+    let read = serves
+        .service()
+        .wide_note(of, &segments.name, caller.asker())
+        .await?;
+    read.map(Json).ok_or_else(|| {
+        Failure::new(
+            ErrorCode::NotFound,
+            format!(
+                "no note `{}` in project `{}`",
+                segments.name, segments.project
+            ),
+        )
+    })
+}
+
+/// Reads one of a project's notes' history, newest first, a note taken out included (C168)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The project's name, and the note's name
+/// * `query` - Which page of the history to read: the newest, or the one older than a cursor
+#[instrument(name = "api::project_note_history", skip_all, err(Debug))]
+async fn project_note_history<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectNoteSegments>,
+    Params(query): Params<HistoryQuery>,
+) -> Result<Json<HistoryPage>, Failure> {
+    let of = WideOf::Project(&segments.project);
+    let history = serves
+        .service()
+        .wide_note_history(of, &segments.name, &query, caller.asker())
+        .await?;
+    Ok(Json(history))
+}
+
+/// Lists the caller's own notes, which they read under every plan, by name (C168)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes they are
+#[instrument(name = "api::my_notes", skip_all, err(Debug))]
+async fn my_notes<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+) -> Result<Json<NoteListing>, Failure> {
+    let notes = serves
+        .service()
+        .wide_notes(WideOf::Mine, caller.asker())
+        .await?;
+    Ok(Json(NoteListing { notes }))
+}
+
+/// Writes or takes out one of the caller's own notes: 200 if written, 409 if stale, 422 if
+/// refused (C168)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes they are and whom the write names as its author
+/// * `edit` - The note to write or take out, with the version its writer read
+#[instrument(name = "api::edit_my_note", skip_all, err(Debug))]
+async fn edit_my_note<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Body(edit): Body<NoteEdit>,
+) -> Result<(StatusCode, Json<NoteEdited>), Failure> {
+    // judged within the caller's own notes
+    let edited = serves
+        .service()
+        .edit_wide_note(WideOf::Mine, edit, caller.asker())
+        .await?;
+    Ok((note_edited_status(&edited), Json(edited)))
+}
+
+/// Gets one of the caller's own notes, at the version an edit of it names (C168)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes they are
+/// * `segments` - The note's name
+#[instrument(name = "api::my_note", skip_all, err(Debug))]
+async fn my_note<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<MyNoteSegments>,
+) -> Result<Json<StoredNote>, Failure> {
+    // the note as it stands, or a 404 naming it
+    let read = serves
+        .service()
+        .wide_note(WideOf::Mine, &segments.name, caller.asker())
+        .await?;
+    read.map(Json).ok_or_else(|| {
+        Failure::new(
+            ErrorCode::NotFound,
+            format!("no note `{}` of your own", segments.name),
+        )
+    })
+}
+
+/// Reads one of the caller's own notes' history, newest first, a note taken out included (C168)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes they are
+/// * `segments` - The note's name
+/// * `query` - Which page of the history to read: the newest, or the one older than a cursor
+#[instrument(name = "api::my_note_history", skip_all, err(Debug))]
+async fn my_note_history<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<MyNoteSegments>,
+    Params(query): Params<HistoryQuery>,
+) -> Result<Json<HistoryPage>, Failure> {
+    let history = serves
+        .service()
+        .wide_note_history(WideOf::Mine, &segments.name, &query, caller.asker())
+        .await?;
+    Ok(Json(history))
+}
+
+/// The status a note's edit answers with: 200 if written, 409 if stale, 422 if refused
+///
+/// # Arguments
+///
+/// * `edited` - What came of the edit
+fn note_edited_status(edited: &NoteEdited) -> StatusCode {
+    match edited {
+        NoteEdited::Applied { .. } => StatusCode::OK,
+        NoteEdited::Stale { .. } => StatusCode::CONFLICT,
+        NoteEdited::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    }
 }
 
 /// Reads one of a plan's own pages' history: who edited it, what the edit did and when, newest

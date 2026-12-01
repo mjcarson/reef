@@ -13,7 +13,8 @@
 //! - **Removed under the same lock, never the last admin.** The judge sees every user first, so
 //!   whoever may not remove learns nothing of who exists. Then the user's row is deleted over its
 //!   version, and every token of theirs after it. A token the delete missed signs nobody in,
-//!   since a token issued before its user was added was another user's.
+//!   since a token issued before its user was added was another user's. Their own notes go
+//!   before their row, so a removal killed partway is finished by removing them again (C168).
 //! - **A password rewritten over the version read,** so a change checked against the current
 //!   password can't write over another made since.
 //! - **Preferences kept in the user's own record** (C136), so they need no table of their own,
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use tracing::instrument;
 
 use super::Store;
+use super::note::NoteHome;
 use super::work::now_ms;
 use crate::backend::{Backend, Expect, Refusal, Written};
 use crate::schema::{TOKENS, TokenRow, USERS, UserRow};
@@ -317,6 +319,12 @@ impl<B: Backend> Store<B> {
         if stored.user.admin && admins <= 1 {
             return Ok(UserDropped::LastAdmin);
         }
+        // their own notes first, each one's history then the rows that name it, so a removal
+        // killed partway leaves the user to be removed again, and a new user of the same name
+        // never meets one (C168)
+        let (notes_history, notes_naming) = self.wide_note_keys(&NoteHome::of_user(name)).await?;
+        self.delete_all(notes_history).await?;
+        self.delete_all(notes_naming).await?;
         // the row as it was read, deleted only at its version
         let row = UserRow {
             list: USERS.to_string(),

@@ -1,14 +1,133 @@
-//! A plan's notes: each one fact a session or a user wants the next to know (C167)
+//! Notes: each one fact a session or a user wants the next to know (C167), kept with a plan,
+//! with its project for every plan of it, or with one user alone (C168)
 //!
-//! A note is named by its kebab-case name, unique in its plan, which `note:<name>` links name it
-//! by. Each edit names the version its writer read, or `None` for a new note, so an edit made
-//! against a note that has moved on is refused as stale, an answer and not a failure. An edit
-//! that would add a problem to the plan is refused with check's messages. Either refusal writes
-//! nothing.
+//! A note is named by its kebab-case name, unique in its scope, which `note:<name>` links name it
+//! by. A plan's read takes its own notes, its project's and its reader's, and the nearest scope
+//! wins a name: a plan's note hides its project's of the same name, and the project's hides the
+//! reader's. Each edit names the version its writer read, or `None` for a new note, so an edit
+//! made against a note that has moved on is refused as stale, an answer and not a failure. An
+//! edit that would add a problem is refused with check's messages. Either refusal writes nothing.
 
 use crate::node::Refusal;
-use reef_model::{Diagnostic, NoteSpec};
+use reef_model::{Diagnostic, NoteSpec, PlanName};
 use serde::{Deserialize, Serialize};
+
+/// Where a note is kept, nearest first, so the nearer of two scopes sorts first (C168)
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoteScope {
+    /// With one plan, which alone reads it
+    #[default]
+    Plan,
+    /// With a project, which every plan of it reads
+    Project,
+    /// With one user, who alone reads it, under every plan of every project
+    Mine,
+}
+
+/// Every scope a note is kept in, nearest first, as `--scope` takes them
+pub const NOTE_SCOPES: [&str; 3] = ["plan", "project", "mine"];
+
+impl NoteScope {
+    /// The scope as `--scope` and a note's file name it
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::NoteScope;
+    ///
+    /// assert_eq!(NoteScope::Project.as_str(), "project");
+    /// ```
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            NoteScope::Plan => "plan",
+            NoteScope::Project => "project",
+            NoteScope::Mine => "mine",
+        }
+    }
+
+    /// Reads a scope as `--scope` and a note's file name it, or `None` for one that isn't
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The scope's name
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::NoteScope;
+    ///
+    /// assert_eq!(NoteScope::parse("mine"), Some(NoteScope::Mine));
+    /// assert_eq!(NoteScope::parse("everyone"), None);
+    /// ```
+    pub fn parse(text: &str) -> Option<NoteScope> {
+        match text.trim() {
+            "plan" => Some(NoteScope::Plan),
+            "project" => Some(NoteScope::Project),
+            "mine" => Some(NoteScope::Mine),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for NoteScope {
+    /// Writes the scope as `--scope` names it
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Whose notes a request reads or writes: one plan's, one project's, or the caller's own (C168)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotesOf<'a> {
+    /// A plan's: read with its project's and the caller's, and written as its own
+    Plan(&'a PlanName),
+    /// A project's, which every plan of it reads
+    Project(&'a str),
+    /// The caller's own, which only they read
+    Mine,
+}
+
+impl NotesOf<'_> {
+    /// The scope the notes it names are kept in
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::{NoteScope, NotesOf};
+    ///
+    /// assert_eq!(NotesOf::Project("reef").scope(), NoteScope::Project);
+    /// ```
+    pub fn scope(&self) -> NoteScope {
+        match self {
+            NotesOf::Plan(_) => NoteScope::Plan,
+            NotesOf::Project(_) => NoteScope::Project,
+            NotesOf::Mine => NoteScope::Mine,
+        }
+    }
+}
+
+impl std::fmt::Display for NotesOf<'_> {
+    /// Says whose the notes are, as a message names them: `` `reef/central` ``, `` project
+    /// `reef` `` or `your own`
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NotesOf::Plan(plan) => write!(f, "`{plan}`"),
+            NotesOf::Project(project) => write!(f, "project `{project}`"),
+            NotesOf::Mine => f.write_str("your own"),
+        }
+    }
+}
 
 /// A note as a reader got it from the store
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,16 +136,21 @@ pub struct StoredNote {
     pub note: NoteSpec,
     /// The version it was read at, which an edit of it names
     pub version: u64,
+    /// Where it is kept, which a reader of a plan's notes reads its project's and its own beside
+    /// (C168)
+    #[serde(default)]
+    pub scope: NoteScope,
 }
 
-/// A plan's notes as a reader got them
+/// A plan's notes as a reader got them, with its project's and the reader's own, or one scope's
+/// alone
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteListing {
-    /// Its notes, sorted by name
+    /// Its notes, sorted by name, each the nearest of its name
     pub notes: Vec<StoredNote>,
 }
 
-/// One change to a plan's notes
+/// One change to a scope's notes
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NoteEdit {
@@ -37,7 +161,7 @@ pub enum NoteEdit {
         /// The version its writer read, or `None` for a new note
         read: Option<u64>,
     },
-    /// Takes a note out of the plan
+    /// Takes a note out of its scope
     Remove {
         /// The note's name
         name: String,
@@ -87,7 +211,7 @@ pub enum NoteEdited {
 
 #[cfg(test)]
 mod tests {
-    use super::{NoteEdit, NoteEdited};
+    use super::{NoteEdit, NoteEdited, NoteScope, StoredNote};
     use crate::node::Refusal;
     use reef_model::NoteSpec;
 
@@ -114,5 +238,28 @@ mod tests {
         };
         let json = serde_json::to_string(&stale).unwrap();
         assert_eq!(serde_json::from_str::<NoteEdited>(&json).unwrap(), stale);
+    }
+
+    #[test]
+    fn a_stored_notes_scope_reads_back_and_defaults_to_its_plan() {
+        // a project's note says so
+        let stored = StoredNote {
+            note: NoteSpec {
+                name: "a-trap".to_string(),
+                note_type: "gotcha".to_string(),
+                ..NoteSpec::default()
+            },
+            version: 3,
+            scope: NoteScope::Project,
+        };
+        let json = serde_json::to_string(&stored).unwrap();
+        assert!(json.contains("\"scope\":\"project\""), "{json}");
+        assert_eq!(serde_json::from_str::<StoredNote>(&json).unwrap(), stored);
+        // while one an older service wrote, which names none, is its plan's
+        let older = r#"{"note":{"name":"a-trap","type":"gotcha"},"version":3}"#;
+        let read: StoredNote = serde_json::from_str(older).unwrap();
+        assert_eq!(read.scope, NoteScope::Plan);
+        // and the nearer of two scopes sorts first
+        assert!(NoteScope::Plan < NoteScope::Project && NoteScope::Project < NoteScope::Mine);
     }
 }

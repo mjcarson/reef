@@ -1,28 +1,35 @@
-//! reef's note commands: a plan's notes listed, got, put, removed and their history read
-//! through the JSON API (C167)
+//! reef's note commands: notes listed, got, put, removed and their history read through the
+//! JSON API, a plan's (C167), its project's or the user's own (C168)
 //!
 //! ```text
-//! reef note ls [--type T]      # list the plan's notes under their types, each with its description
-//! reef note get <NAME>         # print a note as a file, after the version it was read at
-//! reef note put [FILE]         # put a note, from FILE or standard input
-//! reef note rm <NAME>          # take a note out of the plan
-//! reef note log <NAME>         # print a note's history, newest first
+//! reef note ls [--type T] [--scope S]   # list notes under their types, each with its description
+//! reef note get <NAME> [--scope S]      # print a note as a file, after the version it was read at
+//! reef note put [FILE] [--scope S]      # put a note, from FILE or standard input
+//! reef note rm <NAME> [--scope S]       # take a note out
+//! reef note log <NAME> [--scope S]      # print a note's history, newest first
 //! ```
 //!
 //! A note is one fact a session or a user wants the next to know: its keys as frontmatter, and
 //! its body after them.
 //!
+//! - **Three scopes.** A note is kept with its plan, with its project for every plan of it, or
+//!   with its user alone, under every plan of every project. `--scope plan|project|mine` names
+//!   one. Without it, `ls` and `get` read every note the plan reads, the nearest of each name,
+//!   each wider one marked with its scope, while `put`, `rm` and `log` take the plan's own.
 //! - **The version rides in a comment.** `get` prints `# version: N` as the frontmatter's first
 //!   line, which YAML reads as nothing. `put` reads it back as the version its writer read, so a
 //!   put made after another writer's is refused as stale. A note without it is a new note, and is
 //!   refused as stale if its name is taken.
-//! - **Every edit is checked.** A note's links must lead to nodes, pages, headings and notes the
-//!   plan has, and a note a node's or a page's text links can't be taken out.
+//! - **So does a wider note's scope.** `get` prints `# scope: project` or `# scope: mine` after
+//!   the version, and `put` with no `--scope` puts the note back where it was read.
+//! - **Every edit is checked.** A plan's note's links must lead to nodes, pages, headings and
+//!   notes the plan reads, and a note a node's or a page's text links can't be taken out. A
+//!   project's or a user's note's links to notes must name another of its scope.
 //!
-//! An edit that is stale, or that would add a problem to the plan, writes nothing and fails with
-//! what was wrong.
+//! An edit that is stale, or that would add a problem, writes nothing and fails with what was
+//! wrong.
 
-use reef_api::{NoteEdit, NoteEdited, NoteListing, Refusal, StoredNote};
+use reef_api::{NoteEdit, NoteEdited, NoteListing, NoteScope, NotesOf, Refusal, StoredNote};
 use reef_model::{NOTE_TYPES, NoteType, PlanName, check_note_name, parse_note_file};
 use std::io::Write;
 
@@ -32,18 +39,108 @@ use crate::node::read_version;
 /// The comment `get` prints a note's version in, inside its frontmatter
 const VERSION_LINE: &str = "# version:";
 
-/// Lists a plan's notes under their types, in the order the reference lists the types, each by
-/// name with its description
+/// The comment `get` prints a wider note's scope in, after its version (C168)
+const SCOPE_LINE: &str = "# scope:";
+
+/// Which notes a read names: every note a plan reads, or one scope's alone (C168)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose<'a> {
+    /// Every note the plan reads, its own, its project's and the user's, the nearest of each
+    /// name
+    Under(&'a PlanName),
+    /// One scope's alone: a plan's own, a project's or the user's own
+    Only(NotesOf<'a>),
+}
+
+impl<'a> Whose<'a> {
+    /// The notes a route answers with, which a read of a plan's own alone filters
+    fn route(&self) -> NotesOf<'a> {
+        match self {
+            Whose::Under(plan) => NotesOf::Plan(plan),
+            Whose::Only(of) => *of,
+        }
+    }
+
+    /// Whether a note the route answered with is one this read names
+    ///
+    /// # Arguments
+    ///
+    /// * `stored` - The note the route answered with
+    fn names(&self, stored: &StoredNote) -> bool {
+        match self {
+            // every note a plan reads, or the one scope a wider route answers with alone
+            Whose::Under(_) | Whose::Only(NotesOf::Project(_) | NotesOf::Mine) => true,
+            // while a plan's route answers with its project's and the user's too
+            Whose::Only(NotesOf::Plan(_)) => stored.scope == NoteScope::Plan,
+        }
+    }
+
+    /// Who keeps the notes, as a listing with none says so
+    fn keeps(&self) -> &'static str {
+        match self {
+            Whose::Under(_) | Whose::Only(NotesOf::Plan(_)) => "the plan keeps",
+            Whose::Only(NotesOf::Project(_)) => "the project keeps",
+            Whose::Only(NotesOf::Mine) => "you keep",
+        }
+    }
+}
+
+/// Whose notes a command picked, owned, so a read or a write borrows from it (C168)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picked {
+    /// Every note a plan reads, its own, its project's and the user's
+    Under(PlanName),
+    /// A plan's own alone
+    Plan(PlanName),
+    /// A project's, which every plan of it reads
+    Project(String),
+    /// The user's own
+    Mine,
+}
+
+impl Picked {
+    /// The notes a read names
+    pub fn whose(&self) -> Whose<'_> {
+        match self {
+            Picked::Under(plan) => Whose::Under(plan),
+            other => Whose::Only(other.of()),
+        }
+    }
+
+    /// The one scope's notes a write or a history names: a plan's own for every note it reads
+    pub fn of(&self) -> NotesOf<'_> {
+        match self {
+            Picked::Under(plan) | Picked::Plan(plan) => NotesOf::Plan(plan),
+            Picked::Project(project) => NotesOf::Project(project),
+            Picked::Mine => NotesOf::Mine,
+        }
+    }
+}
+
+/// The `--scope` a command with this scope takes, as a hint names it, empty for a plan's own
+///
+/// # Arguments
+///
+/// * `scope` - The note's scope
+fn scope_flag(scope: NoteScope) -> String {
+    match scope {
+        NoteScope::Plan => String::new(),
+        scope => format!(" --scope {scope}"),
+    }
+}
+
+/// Lists notes under their types, in the order the reference lists the types, each by name with
+/// its description, and a wider one with its scope
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan whose notes to list
+/// * `whose` - Which notes to list
 /// * `only` - The one type to list, or `None` for every type
 /// * `out` - Where to print them
 pub async fn ls<W: Write>(
     client: &Client,
-    plan: &PlanName,
+    whose: Whose<'_>,
     only: Option<&str>,
     out: &mut W,
 ) -> anyhow::Result<()> {
@@ -57,47 +154,56 @@ pub async fn ls<W: Write>(
         );
     }
     // every note as it stands, by name
-    let listing = listing(client, plan).await?;
-    out.write_all(listed(&listing, only).as_bytes())?;
+    let mut listing = listing(client, whose.route()).await?;
+    listing.notes.retain(|stored| whose.names(stored));
+    out.write_all(listed(&listing, only, whose.keeps()).as_bytes())?;
     Ok(())
 }
 
-/// A plan's notes, or an error saying the service keeps none, from a service older than notes
+/// Notes, or an error saying the service keeps none, from a service older than them
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan whose notes to read
-async fn listing(client: &Client, plan: &PlanName) -> anyhow::Result<NoteListing> {
-    client.notes(plan).await?.ok_or_else(|| {
-        anyhow::anyhow!("this reef-serve keeps no notes: it needs upgrading to keep them")
+/// * `of` - Whose notes to read
+async fn listing(client: &Client, of: NotesOf<'_>) -> anyhow::Result<NoteListing> {
+    client.notes(of).await?.ok_or_else(|| match of {
+        NotesOf::Plan(_) => {
+            anyhow::anyhow!("this reef-serve keeps no notes: it needs upgrading to keep them")
+        }
+        _ => anyhow::anyhow!(
+            "this reef-serve keeps no notes wider than a plan: it needs upgrading to keep them"
+        ),
     })
 }
 
-/// A plan's notes as `ls` prints them: each type that has any, then its notes a line each, by
-/// name with its description
+/// Notes as `ls` prints them: each type that has any, then its notes a line each, by name with
+/// its description, and a wider one with its scope after
 ///
 /// # Arguments
 ///
-/// * `listing` - The plan's notes
+/// * `listing` - The notes
 /// * `only` - The one type to list, or `None` for every type
+/// * `keeps` - Who keeps them, as a listing with none says so: `the plan keeps`
 ///
 /// # Examples
 ///
 /// ```
 /// use reef::note::listed;
-/// use reef_api::{NoteListing, StoredNote};
+/// use reef_api::{NoteListing, NoteScope, StoredNote};
 /// use reef_model::NoteSpec;
 ///
-/// let note = |name: &str, note_type: &str| StoredNote {
+/// let note = |name: &str, note_type: &str, scope| StoredNote {
 ///     note: NoteSpec { name: name.into(), note_type: note_type.into(), description: format!("About {name}"), ..NoteSpec::default() },
 ///     version: 1,
+///     scope,
 /// };
-/// let listing = NoteListing { notes: vec![note("b-run", "recipe"), note("a-trap", "gotcha")] };
-/// assert_eq!(listed(&listing, None), "gotcha\n  a-trap: About a-trap\nrecipe\n  b-run: About b-run\n");
-/// assert_eq!(listed(&listing, Some("recipe")), "recipe\n  b-run: About b-run\n");
+/// let listing = NoteListing { notes: vec![note("b-run", "recipe", NoteScope::Project), note("a-trap", "gotcha", NoteScope::Plan)] };
+/// assert_eq!(listed(&listing, None, "the plan keeps"), "gotcha\n  a-trap: About a-trap\nrecipe\n  b-run: About b-run (project)\n");
+/// assert_eq!(listed(&listing, Some("recipe"), "the plan keeps"), "recipe\n  b-run: About b-run (project)\n");
+/// assert_eq!(listed(&NoteListing::default(), None, "you keep"), "you keep no notes\n");
 /// ```
-pub fn listed(listing: &NoteListing, only: Option<&str>) -> String {
+pub fn listed(listing: &NoteListing, only: Option<&str>, keeps: &str) -> String {
     let mut text = String::new();
     // each type in the reference's order, then any other a note was kept with
     let mut types: Vec<&str> = NOTE_TYPES.to_vec();
@@ -122,43 +228,75 @@ pub fn listed(listing: &NoteListing, only: Option<&str>) -> String {
         text.push_str(note_type);
         text.push('\n');
         for stored in notes {
+            // a note kept wider than its plan says where
+            let scope = match stored.scope {
+                NoteScope::Plan => String::new(),
+                scope => format!(" ({scope})"),
+            };
             text.push_str(&format!(
-                "  {}: {}\n",
+                "  {}: {}{scope}\n",
                 stored.note.name, stored.note.description
             ));
         }
     }
-    // and a plan with none says so
+    // and none at all says so
     if text.is_empty() {
         return match only {
-            Some(only) => format!("the plan keeps no {only} notes\n"),
-            None => "the plan keeps no notes\n".to_string(),
+            Some(only) => format!("{keeps} no {only} notes\n"),
+            None => format!("{keeps} no notes\n"),
         };
     }
     text
 }
 
-/// Prints a note as a file, after the version it was read at
+/// Prints a note as a file, after the version it was read at, and the scope of a wider one
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan the note is in
+/// * `whose` - Which notes to read it from: the nearest of its name a plan reads, or one scope's
 /// * `name` - The note's name
 /// * `out` - Where to print it
 pub async fn get<W: Write>(
     client: &Client,
-    plan: &PlanName,
+    whose: Whose<'_>,
     name: &str,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the note as it stands, or the service's error naming it
-    let note = client.note(plan, name).await?;
+    let note = read(client, whose, name).await?;
     out.write_all(printed(&note).as_bytes())?;
     Ok(())
 }
 
-/// A note as `get` prints it: its frontmatter, the version it was read at first, then its body
+/// Reads a note as it stands, from the notes a read names, or fails naming whose it isn't
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `whose` - Which notes to read it from
+/// * `name` - The note's name
+async fn read(client: &Client, whose: Whose<'_>, name: &str) -> anyhow::Result<StoredNote> {
+    let stored = client.note(whose.route(), name).await?;
+    // a plan's own note alone, not the project's or the user's of its name it reads
+    if !whose.names(&stored) {
+        let whose_note = match stored.scope {
+            NoteScope::Plan => "its own",
+            NoteScope::Project => "the project's",
+            NoteScope::Mine => "yours",
+        };
+        anyhow::bail!(
+            "{} keeps no note `{name}` of its own: the one it reads is {whose_note}, which \
+             `--scope {}` names",
+            whose.route(),
+            stored.scope
+        );
+    }
+    Ok(stored)
+}
+
+/// A note as `get` prints it: its frontmatter, the version it was read at first, then the scope
+/// of a wider one, then its body
 ///
 /// # Arguments
 ///
@@ -168,31 +306,114 @@ pub async fn get<W: Write>(
 ///
 /// ```
 /// use reef::note::printed;
-/// use reef_api::StoredNote;
+/// use reef_api::{NoteScope, StoredNote};
 /// use reef_model::NoteSpec;
 ///
 /// let note = NoteSpec { name: "a-trap".into(), note_type: "gotcha".into(), description: "A trap".into(), body: "It bites.\n".into(), ..NoteSpec::default() };
-/// let stored = StoredNote { note, version: 3 };
+/// let stored = StoredNote { note, version: 3, scope: NoteScope::Plan };
 /// assert_eq!(printed(&stored), "---\n# version: 3\nname: a-trap\ntype: gotcha\ndescription: A trap\n---\nIt bites.\n");
+/// let wider = StoredNote { scope: NoteScope::Project, ..stored };
+/// assert!(printed(&wider).starts_with("---\n# version: 3\n# scope: project\nname: a-trap\n"));
 /// ```
 pub fn printed(stored: &StoredNote) -> String {
     // the note as a file, the version's comment opening its frontmatter
     let file = stored.note.to_file();
     let keys = file.strip_prefix("---\n").unwrap_or(&file);
-    format!("---\n{VERSION_LINE} {}\n{keys}", stored.version)
+    // and a wider note's scope after it, which a put reads back
+    let scope = match stored.scope {
+        NoteScope::Plan => String::new(),
+        scope => format!("{SCOPE_LINE} {scope}\n"),
+    };
+    format!("---\n{VERSION_LINE} {}\n{scope}{keys}", stored.version)
 }
 
-/// Puts a note, unless it is stale or breaks the plan
+/// The scope a note's file names in the `# scope:` comment `get` printed, or `None` if it names
+/// none
+///
+/// Like the version, it is a comment before the YAML's first line.
+///
+/// # Arguments
+///
+/// * `text` - The note as a file or as YAML
+///
+/// # Examples
+///
+/// ```
+/// use reef::note::read_scope;
+/// use reef_api::NoteScope;
+///
+/// assert_eq!(read_scope("---\n# version: 3\n# scope: mine\nname: a\n").unwrap(), Some(NoteScope::Mine));
+/// assert_eq!(read_scope("name: a\n").unwrap(), None);
+/// ```
+pub fn read_scope(text: &str) -> anyhow::Result<Option<NoteScope>> {
+    let mut scope = None;
+    for line in text.lines() {
+        let line = line.trim();
+        // blank lines and a document's opening `---` come before the YAML too
+        if line.is_empty() || line == "---" {
+            continue;
+        }
+        // the first line that isn't a comment is the YAML's own
+        if !line.starts_with('#') {
+            break;
+        }
+        // a comment that isn't the scope is the version or the writer's own
+        let Some(value) = line.strip_prefix(SCOPE_LINE) else {
+            continue;
+        };
+        // a scope reef keeps notes in, given once
+        let value = value.trim();
+        let read = NoteScope::parse(value).ok_or_else(|| {
+            anyhow::anyhow!("`{SCOPE_LINE}` takes `plan`, `project` or `mine`, not `{value}`")
+        })?;
+        if scope.replace(read).is_some() {
+            anyhow::bail!("the note has two `{SCOPE_LINE}` lines, and a put reads one");
+        }
+    }
+    Ok(scope)
+}
+
+/// The scope a put writes to: the one `--scope` names, else the one the note's file names, else
+/// its plan's own
+///
+/// # Arguments
+///
+/// * `flag` - The scope `--scope` names, if it names one
+/// * `text` - The note as a file or as YAML
+///
+/// # Examples
+///
+/// ```
+/// use reef::note::put_scope;
+/// use reef_api::NoteScope;
+///
+/// let file = "# scope: project\nname: a\n";
+/// assert_eq!(put_scope(None, file).unwrap(), NoteScope::Project);
+/// assert_eq!(put_scope(None, "name: a\n").unwrap(), NoteScope::Plan);
+/// assert!(put_scope(Some(NoteScope::Mine), file).is_err());
+/// ```
+pub fn put_scope(flag: Option<NoteScope>, text: &str) -> anyhow::Result<NoteScope> {
+    match (flag, read_scope(text)?) {
+        // a flag and a file that disagree are a mistake, not a choice
+        (Some(flag), Some(file)) if flag != file => anyhow::bail!(
+            "`--scope {flag}` names another scope than the note's `{SCOPE_LINE} {file}` line: \
+             drop one of them"
+        ),
+        (flag, file) => Ok(flag.or(file).unwrap_or_default()),
+    }
+}
+
+/// Puts a note, unless it is stale or breaks the plan or its scope
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan to put it in
+/// * `of` - Whose notes to put it in
 /// * `text` - The note as a file or as YAML, with the version line `get` printed, if it was got
 /// * `out` - Where to print the note written, at its new version
 pub async fn put<W: Write>(
     client: &Client,
-    plan: &PlanName,
+    of: NotesOf<'_>,
     text: &str,
     out: &mut W,
 ) -> anyhow::Result<()> {
@@ -205,44 +426,56 @@ pub async fn put<W: Write>(
     // a name no note can have is refused before anything is sent
     check_note_name(&note.name)?;
     let name = note.name.clone();
-    // checked against the whole plan
-    let edited = client
-        .edit_note(plan, &NoteEdit::Put { note, read })
-        .await?;
-    let version = settled(edited, plan, &name, "put")?;
+    // checked against the whole plan, or within its scope
+    let edited = client.edit_note(of, &NoteEdit::Put { note, read }).await?;
+    let version = settled(edited, of, &name, "put")?;
     writeln!(
         out,
-        "put note `{name}` at version {}",
-        version.unwrap_or_default()
+        "put note `{name}` at version {}{}",
+        version.unwrap_or_default(),
+        scope_said(of)
     )?;
     Ok(())
 }
 
-/// Takes a note out of a plan, unless it has moved on or that breaks the plan
+/// Takes a note out, unless it has moved on or that breaks the plan or its scope
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `plan` - The plan to take it out of
+/// * `of` - Whose notes to take it out of
 /// * `name` - The note's name
 /// * `out` - Where to print the note taken out
 pub async fn rm<W: Write>(
     client: &Client,
-    plan: &PlanName,
+    of: NotesOf<'_>,
     name: &str,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the note at the version it stands at, so one that moves on before the removal is kept
-    let stored = client.note(plan, name).await?;
+    let stored = read(client, Whose::Only(of), name).await?;
     let edit = NoteEdit::Remove {
         name: name.to_string(),
         read: stored.version,
     };
-    // checked against the whole plan
-    let edited = client.edit_note(plan, &edit).await?;
-    settled(edited, plan, name, "removal")?;
-    writeln!(out, "removed note `{name}`")?;
+    // checked against the whole plan, or a project's against every plan of it
+    let edited = client.edit_note(of, &edit).await?;
+    settled(edited, of, name, "removal")?;
+    writeln!(out, "removed note `{name}`{}", scope_said(of))?;
     Ok(())
+}
+
+/// Where an edit landed, as its line says it after the note: nothing for a plan's own
+///
+/// # Arguments
+///
+/// * `of` - Whose notes it edited
+fn scope_said(of: NotesOf<'_>) -> &'static str {
+    match of {
+        NotesOf::Plan(_) => "",
+        NotesOf::Project(_) => " of the project",
+        NotesOf::Mine => " of your own",
+    }
 }
 
 /// The version an applied edit left its note at, or an error saying why it wrote nothing
@@ -250,23 +483,24 @@ pub async fn rm<W: Write>(
 /// # Arguments
 ///
 /// * `edited` - What came of the edit
-/// * `plan` - The plan it was made to
+/// * `of` - Whose notes it was made to
 /// * `name` - The note's name
 /// * `action` - What the edit was, such as `put`, for the message
 fn settled(
     edited: NoteEdited,
-    plan: &PlanName,
+    of: NotesOf<'_>,
     name: &str,
     action: &str,
 ) -> anyhow::Result<Option<u64>> {
+    let flag = scope_flag(of.scope());
     match edited {
         NoteEdited::Applied { version } => Ok(version),
         // the note wasn't as its writer read it, and what reads it again
         NoteEdited::Stale { refusal, .. } => {
             let hint = match refusal {
-                Refusal::Moved => format!("`reef note get {name}` prints it as it stands"),
+                Refusal::Moved => format!("`reef note get {name}{flag}` prints it as it stands"),
                 Refusal::Exists => format!(
-                    "to change it, put what `reef note get {name}` prints, keeping its \
+                    "to change it, put what `reef note get {name}{flag}` prints, keeping its \
                      `{VERSION_LINE} N` line"
                 ),
                 Refusal::Missing => {
@@ -274,8 +508,8 @@ fn settled(
                 }
             };
             anyhow::bail!(
-                "the {action} was refused, since note `{name}` of `{plan}` is not as it was \
-                 read: {refusal}: {hint}"
+                "the {action} was refused, since note `{name}` of {of} is not as it was read: \
+                 {refusal}: {hint}"
             )
         }
         // check's own messages, one a line
@@ -284,8 +518,12 @@ fn settled(
                 .iter()
                 .map(|problem| format!("  {problem}"))
                 .collect();
+            let whose = match of {
+                NotesOf::Mine => "your notes".to_string(),
+                of => of.to_string(),
+            };
             anyhow::bail!(
-                "the {action} was refused, since it would add these problems to `{plan}`:\n{}",
+                "the {action} was refused, since it would add these problems to {whose}:\n{}",
                 lines.join("\n")
             )
         }
@@ -294,12 +532,12 @@ fn settled(
 
 #[cfg(test)]
 mod tests {
-    use super::{printed, settled};
+    use super::{printed, put_scope, read_scope, settled};
     use crate::node::read_version;
-    use reef_api::{NoteEdited, Refusal, StoredNote};
+    use reef_api::{NoteEdited, NoteScope, NotesOf, Refusal, StoredNote};
     use reef_model::{NoteSpec, PlanName, parse_note_file};
 
-    /// What `get` prints, `put` reads back: the version, and the same note
+    /// What `get` prints, `put` reads back: the version, the scope, and the same note
     #[test]
     fn printed_note_reads_back() {
         // a note with every key, its body holding a rule of its own
@@ -314,24 +552,57 @@ mod tests {
         let text = printed(&StoredNote {
             note: note.clone(),
             version: 4,
+            scope: NoteScope::Plan,
         });
         assert_eq!(read_version(&text).unwrap(), Some(4));
+        assert_eq!(read_scope(&text).unwrap(), None);
         assert_eq!(parse_note_file(&text).unwrap(), note);
+        // and a project's note names its scope too, which a put takes
+        let text = printed(&StoredNote {
+            note: note.clone(),
+            version: 2,
+            scope: NoteScope::Project,
+        });
+        assert_eq!(read_version(&text).unwrap(), Some(2));
+        assert_eq!(read_scope(&text).unwrap(), Some(NoteScope::Project));
+        assert_eq!(put_scope(None, &text).unwrap(), NoteScope::Project);
+        assert_eq!(parse_note_file(&text).unwrap(), note);
+    }
+
+    /// A scope line names a scope reef keeps notes in, once
+    #[test]
+    fn scope_lines_are_read_once() {
+        assert!(read_scope("# scope: everyone\nname: a\n").is_err());
+        assert!(read_scope("# scope: mine\n# scope: mine\nname: a\n").is_err());
+        // and one after the YAML starts is the body's, not the note's
+        assert_eq!(read_scope("name: a\n# scope: mine\n").unwrap(), None);
     }
 
     /// A stale or refused edit fails saying what to do, and an applied one its version
     #[test]
     fn edits_settled_into_messages() {
         let plan = PlanName::new("reef", "central").unwrap();
+        let of = NotesOf::Plan(&plan);
         // an applied put says the version the note is now at
         let applied = NoteEdited::Applied { version: Some(2) };
-        assert_eq!(settled(applied, &plan, "a", "put").unwrap(), Some(2));
+        assert_eq!(settled(applied, of, "a", "put").unwrap(), Some(2));
         // a put of a new note over one that exists says how to change it
         let stale = NoteEdited::Stale {
             name: "a".to_string(),
             refusal: Refusal::Exists,
         };
-        let error = settled(stale, &plan, "a", "put").unwrap_err().to_string();
+        let error = settled(stale.clone(), of, "a", "put")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("`reef note get a`"), "{error}");
+        // and a project's note's hint names its scope
+        let error = settled(stale, NotesOf::Project("reef"), "a", "put")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("`reef note get a --scope project`"),
+            "{error}"
+        );
+        assert!(error.contains("of project `reef`"), "{error}");
     }
 }

@@ -33,6 +33,7 @@ use reef_model::{Description, NodeName, NodeSpec, NoteSpec, PlanName, Status};
 use std::collections::{BTreeSet, HashMap};
 use tracing::instrument;
 
+use super::note::{NoteHome, Wide};
 use super::{Store, activity, bundles, work::now_ms};
 use crate::backend::Backend;
 use crate::schema::{
@@ -102,7 +103,18 @@ pub fn page_subject(plan: &PlanName, path: &str) -> String {
 /// * `plan` - The plan the note is one of
 /// * `name` - The note's name
 pub fn note_subject(plan: &PlanName, name: &str) -> String {
-    format!("note/{}/{name}", plan.plan)
+    note_subject_in(&NoteHome::of_plan(plan), name)
+}
+
+/// The subject a note's edits are kept under in its home's project, whatever its scope:
+/// `note/<plan>/<name>`, the plan empty for a project's and the user's name for their own (C168)
+///
+/// # Arguments
+///
+/// * `home` - Where the note is kept
+/// * `name` - The note's name
+pub fn note_subject_in(home: &NoteHome, name: &str) -> String {
+    format!("note/{}/{name}", home.plan)
 }
 
 /// The subject a plan's queue's edits are kept under, beside the project's queue's, which
@@ -910,6 +922,26 @@ impl<B: Backend> Store<B> {
         query: &HistoryQuery,
     ) -> anyhow::Result<HistoryPage> {
         self.history(&plan.project, &note_subject(plan, name), query)
+            .await
+    }
+
+    /// Reads a page of a project's or a user's own note's history, newest first, a note removed
+    /// included (C168)
+    ///
+    /// # Arguments
+    ///
+    /// * `wide` - Whose note it is
+    /// * `name` - The note's name
+    /// * `query` - Which page of its history to read
+    #[instrument(name = "Store::wide_note_history", skip_all, err(Debug))]
+    pub async fn wide_note_history(
+        &self,
+        wide: Wide<'_>,
+        name: &str,
+        query: &HistoryQuery,
+    ) -> anyhow::Result<HistoryPage> {
+        let home = wide.home();
+        self.history(&home.project, &note_subject_in(&home, name), query)
             .await
     }
 

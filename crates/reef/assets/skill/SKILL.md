@@ -57,8 +57,8 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Run its tests, followed by central | | `reef test [ARGS]` |
   | Fetch a remote project's docs | | `reef project fetch` |
   | Read or change a page | | `reef page ls`, `reef page get <PATH>`, `reef page put <PATH> <FILE>` |
-  | Read the plan's notes | `mcp__reef__notes` | `reef note ls`, `reef note get <NAME>` |
-  | Put or remove a note | `mcp__reef__note` | `reef note put <FILE>`, `reef note rm <NAME>` |
+  | Read the plan's notes, its project's and yours | `mcp__reef__notes` | `reef note ls`, `reef note get <NAME>` |
+  | Put or remove a note | `mcp__reef__note` | `reef note put <FILE> [--scope project\|mine]`, `reef note rm <NAME>` |
   | See the user's order | | `reef queue ls` |
   | List open comments | `mcp__reef__comments` | `reef comment ls` |
   | Reply to a comment | `mcp__reef__reply` | `reef comment reply <N> <TEXT>` |

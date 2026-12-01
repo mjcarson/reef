@@ -57,7 +57,7 @@ pub use conf::{
 pub use memory::MemoryBackend;
 pub use served::{NoClient, Served};
 pub use service::{
-    Asker, NoUser, NotAllowed, NotSignedIn, Recovered, Service, TooManyTries, Unsigned,
+    Asker, NoUser, NotAllowed, NotSignedIn, Recovered, Service, TooManyTries, Unsigned, WideOf,
 };
 pub use store::{
     AddCapture, AddedProject, BadCursor, CaptureRead, CaptureShas, Captured, Checked, FILE_ROW_MAX,

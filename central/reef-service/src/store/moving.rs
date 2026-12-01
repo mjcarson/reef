@@ -288,6 +288,8 @@ impl<B: Backend> Store<B> {
             .into_iter()
             .map(PageWrite::from)
             .collect();
+        // the project's notes, which both plans read
+        let project_notes = self.project_note_names(project).await?;
         let proposal = MoveProposal {
             from: Proposal {
                 before: records(from, here.iter().cloned().map(NodeWrite::from).collect())?,
@@ -301,6 +303,9 @@ impl<B: Backend> Store<B> {
                 // while each plan's notes stay, judged against the nodes it is left with (C167)
                 notes: self.note_specs(from).await?,
                 notes_after: None,
+                // as do its project's, which both plans' links may name (C168)
+                project_notes: project_notes.clone(),
+                project_notes_after: None,
             },
             to: Proposal {
                 before: records(to, there.iter().cloned().map(NodeWrite::from).collect())?,
@@ -312,6 +317,8 @@ impl<B: Backend> Store<B> {
                 attachments: Default::default(),
                 notes: self.note_specs(to).await?,
                 notes_after: None,
+                project_notes,
+                project_notes_after: None,
             },
         };
         // judged on both, and nothing moved if either gains a problem

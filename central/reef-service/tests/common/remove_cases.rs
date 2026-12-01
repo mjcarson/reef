@@ -449,6 +449,11 @@ async fn fill<B: Backend + 'static>(ax: &Ax<B>) -> anyhow::Result<Filled> {
     let (status, noted): (_, reef_api::NoteEdited) =
         ax.client.post(&paths::notes(&central), &note).await?;
     assert_eq!(status, StatusCode::OK, "{noted:?}");
+    // and a note of the project's, which every plan of it reads (C168)
+    let project = reef_api::NotesOf::Project("reef");
+    let (status, noted): (_, reef_api::NoteEdited) =
+        ax.client.post(&paths::notes_of(project), &note).await?;
+    assert_eq!(status, StatusCode::OK, "{noted:?}");
     let docs = PlanDocs {
         docs: Some("docs/".to_string()),
     };
@@ -587,6 +592,13 @@ pub async fn a_removed_project_takes_every_row_with_it<B: Backend + 'static>(
         assert!(backend.notes("reef", &plan.plan, None).await?.is_empty());
         assert!(backend.activity(plan, None, 10).await?.is_empty(), "{plan}");
     }
+    // the project's own notes and their activity among them (C168)
+    assert!(backend.notes("reef", "", None).await?.is_empty());
+    let every_plan = PlanName {
+        project: "reef".to_string(),
+        plan: String::new(),
+    };
+    assert!(backend.activity(&every_plan, None, 10).await?.is_empty());
     let subjects = [
         "node/central/C1",
         "node/central/C2",
@@ -594,6 +606,7 @@ pub async fn a_removed_project_takes_every_row_with_it<B: Backend + 'static>(
         "node/side/X",
         "page/central/docs/intro.md",
         "note/central/a-trap",
+        "note//a-trap",
         "plan/central",
         "plan/side",
         "queue/central",
@@ -890,6 +903,12 @@ pub async fn a_removed_plan_takes_every_row_with_it<B: Backend + 'static>(
     assert!(backend.activity(central, None, 10).await?.is_empty());
     assert!(!backend.comments("reef", "side", None).await?.is_empty());
     assert!(!backend.activity(side, None, 10).await?.is_empty());
+    // the project's own notes among those that stay, with their history (C168)
+    assert_eq!(backend.notes("reef", "", None).await?.len(), 1);
+    assert_eq!(
+        backend.edits("reef", "note//a-trap", None, 10).await?.len(),
+        1
+    );
     for subject in [
         "node/central/C1",
         "node/central/C2",

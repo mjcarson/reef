@@ -8,7 +8,9 @@
 //!   queue and its project's loops name, so a node removed from its plan that kept its work,
 //!   attachments or history is found as well. A plan's pages are those its revisions list and
 //!   those its activity names, and its notes those its partition holds and those its activity
-//!   names (C167).
+//!   names (C167). A project's own notes, which every plan of it reads, are found the same way
+//!   from their own partition under the empty plan's name, so a plan's removal leaves them and
+//!   the project's takes them (C168).
 //! - **What names a row goes after the rows it names.** A node's and a page's own rows go first,
 //!   then the rows their names were found in, then the plans' rows, and for a project the clone,
 //!   the remote's row and the project's row last of all. So a removal killed partway leaves the
@@ -34,6 +36,7 @@ use std::path::Path;
 use tracing::instrument;
 
 use super::attachment::object_of;
+use super::note::NoteHome;
 use super::{BUNDLE_ROWS, Store, history};
 use crate::backend::{Backend, RowKey};
 use crate::remote;
@@ -215,14 +218,19 @@ impl<B: Backend> Store<B> {
             .filter(|held| held.project == name)
             .collect();
         let found = self.find(name, &plans, &rows, &held, None).await?;
-        // first the rows found only through a node's or a page's name, and every edit
+        // the project's own notes, which every plan read (C168)
+        let (notes_history, notes_naming) =
+            self.wide_note_keys(&NoteHome::of_project(name)).await?;
+        // first the rows found only through a node's, a page's or a note's name, and every edit
         let mut gone = self.named_rows(name, &found).await?;
+        gone.extend(notes_history);
         for subject in [PROJECT_SUBJECT, QUEUE_SUBJECT, LOOPS_SUBJECT] {
             self.edit_rows(name, subject, &mut gone).await?;
         }
         self.delete_all(gone).await?;
         // then the rows those names were found in, and the project's commands' last runs
         let mut naming = self.naming_rows(name, &found);
+        naming.extend(notes_naming);
         let commands = self.backend.test_commands(name).await?;
         naming.extend(
             commands
@@ -678,7 +686,7 @@ impl<B: Backend> Store<B> {
             named.nodes.insert(node);
         }
         // the notes it keeps
-        for row in self.note_rows(plan, None).await? {
+        for row in self.note_rows(&NoteHome::of_plan(plan), None).await? {
             named.notes.insert(row.name.clone());
             named.note_rows.push(row.name);
         }
@@ -821,13 +829,69 @@ impl<B: Backend> Store<B> {
         Ok(())
     }
 
+    /// The keys of every row a scope wider than one plan keeps of its notes, a project's or a
+    /// user's own: each note's history, then the rows that name the notes, their own and the
+    /// scope's activity (C168)
+    ///
+    /// A note is found from the scope's partition and from the activity its edits were kept in,
+    /// so the history of one taken out earlier is found as well.
+    ///
+    /// # Arguments
+    ///
+    /// * `home` - Where the scope's notes are kept
+    #[instrument(name = "Store::wide_note_keys", skip_all, fields(home = %home), err(Debug))]
+    pub(super) async fn wide_note_keys(
+        &self,
+        home: &NoteHome,
+    ) -> anyhow::Result<(Vec<RowKey>, Vec<RowKey>)> {
+        let mut names = BTreeSet::new();
+        let mut naming = Vec::new();
+        // the notes it keeps
+        for row in self.note_rows(home, None).await? {
+            names.insert(row.name.clone());
+            naming.push(RowKey::Note {
+                project: home.project.clone(),
+                plan: home.plan.clone(),
+                name: row.name,
+            });
+        }
+        // and those each edit in its activity touched, from the newest back
+        let key = home.activity_key();
+        let mut older: Option<String> = None;
+        loop {
+            let page = self
+                .activity_page(&key, older.as_deref(), ACTIVITY_PAGE)
+                .await?;
+            let ended = page.len() < ACTIVITY_PAGE;
+            older = page.last().map(|(key, _)| key.clone());
+            for (key, entry) in page {
+                names.extend(entry.notes);
+                naming.push(RowKey::Activity {
+                    project: home.project.clone(),
+                    plan: home.plan.clone(),
+                    key,
+                });
+            }
+            if ended || older.is_none() {
+                break;
+            }
+        }
+        // each note's history, which goes first
+        let mut gone = Vec::new();
+        for name in &names {
+            let subject = history::note_subject_in(home, name);
+            self.edit_rows(&home.project, &subject, &mut gone).await?;
+        }
+        Ok((gone, naming))
+    }
+
     /// Deletes rows by their full keys, a bundle at a time, in the order given
     ///
     /// # Arguments
     ///
     /// * `rows` - The keys of the rows to delete
     #[instrument(name = "Store::delete_all", skip_all, err(Debug))]
-    async fn delete_all(&self, mut rows: Vec<RowKey>) -> anyhow::Result<()> {
+    pub(super) async fn delete_all(&self, mut rows: Vec<RowKey>) -> anyhow::Result<()> {
         // each bundle's answer checked before the next is sent
         while !rows.is_empty() {
             let rest = rows.split_off(rows.len().min(BUNDLE_ROWS));

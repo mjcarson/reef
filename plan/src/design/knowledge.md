@@ -96,12 +96,29 @@ A note lives and dies with its plan unless it is kept wider ([C168](../overview.
 - **The project's notes under the empty plan name.** A project note is kept under `EVERY_PLAN`,
   which no plan can take, as `EveryonePreferencesRow` keeps everyone's preferences. A plan's
   read takes its own partition and its project's, both by known keys.
-- **Personal notes in their user's partition,** keyed by user alone. They follow the user
-  into every project, and no other user's read, list or search reaches them.
+- **Personal notes in their user's partition,** under the empty project name, which no project
+  can take, keyed by user alone. They follow the user into every project, and no other user's
+  read, list or search reaches them. So neither scope needed a table of its own, and no schema
+  pin moved.
+- **Histories and activity kept the same way,** under `note/<plan>/<name>` and the scope's own
+  pair, so removing a project or a user finds each note's history from its partition and its
+  activity, a note taken out earlier included.
 - **The nearest scope wins a name:** a plan's note hides the project's note of the same name,
   and the project's hides the user's.
+- **`--scope plan|project|mine`**, since `--project` already picks a command's project. Without
+  it, `ls` and `get` read every scope and mark a wider note, and `put`, `rm` and `log` take the
+  plan's own. `get` prints a wider note's `# scope:` line, which a `put` without `--scope` reads
+  back.
+- **A plan's text may link a project's note, never a user's,** since a plan's check must judge
+  the same for every reader. Taking out a project's note is judged against every plan of the
+  project, under each plan's write lock, so one any plan links is refused, naming the plan.
+- **A wider note judges only its `note:` links,** within its own scope. Its links to nodes and
+  pages are kept as written, as a repo path is, so a note promoted from a plan outlives it.
 - **What outlives what:** removing a plan leaves its project's notes, and removing a project
-  removes them. Personal notes outlive any project.
+  removes them. Personal notes outlive any project, and go with their user, so a new user of
+  the same name never meets them.
+- **A user's own notes' edits are told to no one** on the change stream, which every reader
+  shares, while a project's note's edit is told to each of its plans.
 
 ## Project pages
 
@@ -115,7 +132,8 @@ later plans ([C169](../overview.md)).
   repo's files at its branch, so a plan's page at a path hides the project's.
 - **Checked from every plan.** A project page's edit is checked against each plan of the
   project, so taking out a page or heading that any plan's node links is refused.
-- **`reef page --project`** lists, reads, puts and removes them.
+- **`reef page --scope project`** lists, reads, puts and removes them, as `reef note` names a
+  note's scope.
 
 ## Promotion
 

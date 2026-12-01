@@ -20,7 +20,7 @@
 use reef_api::{Author, Edited, NodeWrite, PageWrite, records};
 use reef_model::{Diagnostic, NoteSpec, PlanName, Record};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use tracing::instrument;
 
@@ -67,6 +67,8 @@ pub struct BranchProposal {
     /// The plan's notes, read under the same lock, whose links to pages must still lead
     /// somewhere at the new branch (C167)
     pub notes: Vec<NoteSpec>,
+    /// The name of each of its project's notes, which its links may name too (C168)
+    pub project_notes: BTreeSet<String>,
 }
 
 /// What came of a change to a plan's branch that the store judged
@@ -218,6 +220,7 @@ impl<B: Backend> Store<B> {
             to: branch.clone(),
             docs: self.plan_docs(plan).await?,
             notes: self.note_specs(plan).await?,
+            project_notes: self.project_note_names(&plan.project).await?,
         };
         // judged at both branches, and nothing written if the new one adds a problem
         let problems = check(proposal).await?;

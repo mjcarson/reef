@@ -1845,6 +1845,111 @@ async fn note_commands_put_get_list_and_log() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `--scope` puts, lists, gets, logs and takes out a project's notes and the user's own, a
+/// wider note got names its scope so a put of it lands back there, and an export writes the
+/// plan's own notes alone (C168)
+#[tokio::test]
+async fn note_scopes_from_the_command_line() -> anyhow::Result<()> {
+    let cx = Cx::signing_in("note-scopes").await?;
+    let repo = cx.ax.repo.clone();
+    let password = cx.ax.dir.join("password");
+    std::fs::write(&password, "correct horse battery\n")?;
+    let password = password.to_str().expect("the case's dir is utf-8");
+    // ada, the first user, logged in
+    cx.reef(&repo, &["user", "add", "ada", "--password-file", password])
+        .await?;
+    cx.reef(
+        &repo,
+        &["login", "--user", "ada", "--password-file", password],
+    )
+    .await?;
+    // a note of the plan's, one of the project's and one of her own
+    let note = |name: &str, note_type: &str| {
+        format!("---\nname: {name}\ntype: {note_type}\ndescription: About {name}\n---\nIt holds.\n")
+    };
+    let own = cx.yaml("own.md", &note("a-own", "gotcha"))?;
+    let put = cx.reef(&repo, &["note", "put", &own]).await?;
+    assert_eq!(put, "put note `a-own` at version 1\n");
+    let shared = cx.yaml("shared.md", &note("b-shared", "recipe"))?;
+    let put = cx
+        .reef(&repo, &["note", "put", &shared, "--scope", "project"])
+        .await?;
+    assert_eq!(put, "put note `b-shared` at version 1 of the project\n");
+    let mine = cx.yaml("mine.md", &note("c-mine", "feedback"))?;
+    let put = cx
+        .reef(&repo, &["note", "put", &mine, "--scope", "mine"])
+        .await?;
+    assert_eq!(put, "put note `c-mine` at version 1 of your own\n");
+    // the plan reads all three, each wider one marked
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "gotcha\n  a-own: About a-own\nrecipe\n  b-shared: About b-shared (project)\nfeedback\n  c-mine: About c-mine (mine)\n"
+    );
+    // while a scope lists its own alone
+    let cases = [
+        ("plan", "gotcha\n  a-own: About a-own\n"),
+        ("project", "recipe\n  b-shared: About b-shared (project)\n"),
+        ("mine", "feedback\n  c-mine: About c-mine (mine)\n"),
+    ];
+    for (scope, listed) in cases {
+        let ls = cx.reef(&repo, &["note", "ls", "--scope", scope]).await?;
+        assert_eq!(ls, listed, "{scope}");
+    }
+    // a wider note got names its scope after its version
+    let got = cx.reef(&repo, &["note", "get", "b-shared"]).await?;
+    assert!(
+        got.starts_with("---\n# version: 1\n# scope: project\nname: b-shared\n"),
+        "{got}"
+    );
+    // so a put of it, with no flag, lands back in the project
+    let edited = cx.yaml("shared2.md", &got.replace("It holds.", "It holds twice."))?;
+    let put = cx.reef(&repo, &["note", "put", &edited]).await?;
+    assert_eq!(put, "put note `b-shared` at version 2 of the project\n");
+    // and a flag that says otherwise is refused
+    let (_, error) = cx
+        .failing(&repo, &["note", "put", &edited, "--scope", "mine"])
+        .await?;
+    assert!(
+        error.contains("`--scope mine` names another scope"),
+        "{error}"
+    );
+    // a removal with no flag takes out the plan's own, so it says where the note is
+    let (_, error) = cx.failing(&repo, &["note", "rm", "b-shared"]).await?;
+    assert!(
+        error.contains("the one it reads is the project's, which `--scope project` names"),
+        "{error}"
+    );
+    let (_, error) = cx
+        .failing(&repo, &["note", "get", "c-mine", "--scope", "plan"])
+        .await?;
+    assert!(error.contains("the one it reads is yours"), "{error}");
+    // its history is the project's note's own
+    let log = cx
+        .reef(&repo, &["note", "log", "b-shared", "--scope", "project"])
+        .await?;
+    assert_eq!(log.lines().count(), 2, "{log}");
+    // an export writes the plan's own note alone
+    let out = cx.reef(&repo, &["export", "book"]).await?;
+    assert!(out.contains("and 1 note of `reef/central`"), "{out}");
+    let notes: Vec<String> = std::fs::read_dir(repo.join("book/src/notes"))?
+        .map(|entry| anyhow::Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<anyhow::Result<_>>()?;
+    assert_eq!(notes, ["a-own.md"]);
+    // and each wider note is taken out with its scope
+    let rm = cx
+        .reef(&repo, &["note", "rm", "b-shared", "--scope", "project"])
+        .await?;
+    assert_eq!(rm, "removed note `b-shared` of the project\n");
+    let rm = cx
+        .reef(&repo, &["note", "rm", "c-mine", "--scope", "mine"])
+        .await?;
+    assert_eq!(rm, "removed note `c-mine` of your own\n");
+    let ls = cx.reef(&repo, &["note", "ls", "--scope", "mine"]).await?;
+    assert_eq!(ls, "you keep no notes\n");
+    Ok(())
+}
+
 /// `reef export` writes each note to `notes/<name>.md` with its frontmatter, which the book's
 /// check leaves be, and `reef import` reads them back with nothing added: the same notes, and no
 /// page for any (C167)
@@ -1921,7 +2026,7 @@ async fn export_writes_notes_and_import_reads_them_back() -> anyhow::Result<()> 
     let read = |plan: PlanName| {
         let cx = &cx;
         async move {
-            let notes = cx.ax.service.notes(&plan).await?;
+            let notes = cx.ax.service.store().notes(&plan).await?;
             anyhow::Ok(
                 notes
                     .into_iter()

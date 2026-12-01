@@ -61,6 +61,19 @@ reef test -p reef-service --features embedded --test store -- --include-ignored 
   is current: each new or changed note put, each it lacks deleted. A write killed partway
   leaves the notes it wrote, and running it again writes the rest. Each edit is kept under
   `note/<plan>/<name>` and in the plan's activity.
+- **A project's notes and a user's own are partitions of the same table** (`NoteHome`,
+  `Store::edit_wide_note_checked`, C168). A project's sit under the empty plan name, which no
+  plan can take, and a user's under the empty project name, which no project can take, with
+  the user's name in the plan's place. Their histories and activity are kept as a plan's are,
+  under the same pair, so removing the project or the user finds every note's history from
+  their partition and their activity. A plan reads its own notes, its project's and its
+  reader's, the nearest of each name hiding the others (`Store::notes_under`). A plan's checked
+  write reads its project's notes' names under its own lock, so its links may name them. A
+  project's note's put holds the projects' lock, and its removal every plan's write lock too,
+  judged against each plan as it stands, so one any plan links stays. A user's note's edit
+  holds the users' lock, and is refused for a user who is gone, so none is left behind for a
+  new user of the same name. Removing a plan leaves its project's notes; removing the project,
+  or the user, takes theirs.
 - **A project's queue is one row an entry** (`Store::edit_queue`), sorted by a rank string
   (`rank`), so an edit writes one row. A move writes its new row, then deletes its old one; of a
   node's two rows the later write wins, and the next edit prunes the other. A rank grown past 32

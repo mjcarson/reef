@@ -35,6 +35,12 @@
 //! | `GET`, `POST` | [`NOTES`] |
 //! | `GET` | [`NOTE`] |
 //! | `GET ?older=&limit=` | [`NOTE_HISTORY`] |
+//! | `GET`, `POST` | [`PROJECT_NOTES`] |
+//! | `GET` | [`PROJECT_NOTE`] |
+//! | `GET ?older=&limit=` | [`PROJECT_NOTE_HISTORY`] |
+//! | `GET`, `POST` | [`MY_NOTES`] |
+//! | `GET` | [`MY_NOTE`] |
+//! | `GET ?older=&limit=` | [`MY_NOTE_HISTORY`] |
 //! | `GET ?older=&limit=` | [`PLAN_ACTIVITY`] |
 //! | `GET ?by=&tz=&from=&to=` | [`PLAN_ACTIVITY_COUNTS`] |
 //! | `GET` | [`PLAN_ATTACHMENTS`] |
@@ -73,6 +79,7 @@
 //! | `GET ?next=`, `POST` | [`SIGN_IN`] |
 //! | `POST` | [`SIGN_OUT`] |
 
+use crate::note::NotesOf;
 use reef_model::{NodeName, PlanName};
 
 /// What every route's path starts with
@@ -193,15 +200,37 @@ pub const PAGE: &str = "/api/v1/projects/{project}/plans/{plan}/pages/{*path}";
 /// It sits beside the pages, not under one, since a page's path is the route's last part.
 pub const PAGE_HISTORY: &str = "/api/v1/projects/{project}/plans/{plan}/page-history/{*path}";
 
-/// A plan's notes: listed by `GET`, edited a note at a time by `POST` (C167)
+/// A plan's notes: listed by `GET` with its project's and the caller's own, the nearest of each
+/// name, and its own edited a note at a time by `POST` (C167, C168)
 pub const NOTES: &str = "/api/v1/projects/{project}/plans/{plan}/notes";
 
-/// One of a plan's notes, by its name: `rustfmt-scope`
+/// The nearest of a plan's notes of a name, its own, its project's or the caller's:
+/// `rustfmt-scope`
 pub const NOTE: &str = "/api/v1/projects/{project}/plans/{plan}/notes/{name}";
 
 /// One of a plan's notes' history, by its name: who edited it and when, newest first, a page
 /// at a time ([`history_page`])
 pub const NOTE_HISTORY: &str = "/api/v1/projects/{project}/plans/{plan}/notes/{name}/history";
+
+/// A project's notes, which every plan of it reads: listed by `GET`, edited a note at a time by
+/// `POST` (C168)
+pub const PROJECT_NOTES: &str = "/api/v1/projects/{project}/notes";
+
+/// One of a project's notes, by its name
+pub const PROJECT_NOTE: &str = "/api/v1/projects/{project}/notes/{name}";
+
+/// One of a project's notes' history, by its name, a page at a time ([`history_page`])
+pub const PROJECT_NOTE_HISTORY: &str = "/api/v1/projects/{project}/notes/{name}/history";
+
+/// The caller's own notes, which they read under every plan of every project: listed by `GET`,
+/// edited a note at a time by `POST`, so nobody reads or writes another user's (C168)
+pub const MY_NOTES: &str = "/api/v1/notes";
+
+/// One of the caller's own notes, by its name
+pub const MY_NOTE: &str = "/api/v1/notes/{name}";
+
+/// One of the caller's own notes' history, by its name, a page at a time ([`history_page`])
+pub const MY_NOTE_HISTORY: &str = "/api/v1/notes/{name}/history";
 
 /// Every attachment of a plan's nodes, listed by `GET`, as export reads them (C133)
 pub const PLAN_ATTACHMENTS: &str = "/api/v1/projects/{project}/plans/{plan}/attachments";
@@ -853,6 +882,68 @@ pub fn note_history(plan: &PlanName, name: &str) -> String {
     format!("{}/history", note(plan, name))
 }
 
+/// The path of a plan's, a project's or the caller's own notes (C168)
+///
+/// # Arguments
+///
+/// * `of` - Whose notes
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{NotesOf, paths};
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(paths::notes_of(NotesOf::Plan(&plan)), "/api/v1/projects/reef/plans/central/notes");
+/// assert_eq!(paths::notes_of(NotesOf::Project("reef")), "/api/v1/projects/reef/notes");
+/// assert_eq!(paths::notes_of(NotesOf::Mine), "/api/v1/notes");
+/// ```
+pub fn notes_of(of: NotesOf<'_>) -> String {
+    match of {
+        NotesOf::Plan(plan) => notes(plan),
+        NotesOf::Project(project) => format!("{PROJECTS}/{}/notes", encode(project)),
+        NotesOf::Mine => MY_NOTES.to_string(),
+    }
+}
+
+/// The path of one of a plan's, a project's or the caller's own notes (C168)
+///
+/// # Arguments
+///
+/// * `of` - Whose notes
+/// * `name` - The note's name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{NotesOf, paths};
+///
+/// assert_eq!(paths::note_of(NotesOf::Project("reef"), "a-trap"), "/api/v1/projects/reef/notes/a-trap");
+/// assert_eq!(paths::note_of(NotesOf::Mine, "a-trap"), "/api/v1/notes/a-trap");
+/// ```
+pub fn note_of(of: NotesOf<'_>, name: &str) -> String {
+    format!("{}/{}", notes_of(of), encode(name))
+}
+
+/// The path of one of a plan's, a project's or the caller's own notes' history (C168)
+///
+/// # Arguments
+///
+/// * `of` - Whose notes
+/// * `name` - The note's name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{NotesOf, paths};
+///
+/// assert_eq!(paths::note_history_of(NotesOf::Mine, "a-trap"), "/api/v1/notes/a-trap/history");
+/// ```
+pub fn note_history_of(of: NotesOf<'_>, name: &str) -> String {
+    format!("{}/history", note_of(of, name))
+}
+
 /// The path every attachment of a plan's nodes is under, ending in `/`
 ///
 /// A payload's attachments start from it, each as `<id>/<name>`, as a book's start from its
@@ -1291,6 +1382,31 @@ mod tests {
         assert_eq!(
             super::note_history(&plan, "rustfmt-scope"),
             filled_note(super::NOTE_HISTORY)
+        );
+        // and a project's and the caller's own fill in theirs (C168)
+        use crate::NotesOf;
+        let project = NotesOf::Project("reef");
+        assert_eq!(super::notes_of(project), filled_note(super::PROJECT_NOTES));
+        assert_eq!(
+            super::note_of(project, "rustfmt-scope"),
+            filled_note(super::PROJECT_NOTE)
+        );
+        assert_eq!(
+            super::note_history_of(project, "rustfmt-scope"),
+            filled_note(super::PROJECT_NOTE_HISTORY)
+        );
+        assert_eq!(super::notes_of(NotesOf::Mine), super::MY_NOTES);
+        assert_eq!(
+            super::note_of(NotesOf::Mine, "rustfmt-scope"),
+            filled_note(super::MY_NOTE)
+        );
+        assert_eq!(
+            super::note_history_of(NotesOf::Mine, "rustfmt-scope"),
+            filled_note(super::MY_NOTE_HISTORY)
+        );
+        assert_eq!(
+            super::note_of(NotesOf::Plan(&plan), "rustfmt-scope"),
+            filled_note(super::NOTE)
         );
         let node: reef_model::NodeName = "reef/central/C50".parse().unwrap();
         assert_eq!(
