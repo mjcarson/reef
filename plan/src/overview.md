@@ -1203,6 +1203,203 @@ nodes:
     test: central/reef-app/check.py::c166_a_picture_in_text_expands_in_the_app_and_a_book
     evidence:
     - reef-app-c166-book.png
+- id: M18
+  kind: milestone
+  title: A project's knowledge
+  docs:
+  - design/knowledge.md
+  description:
+    why: What a plan learns, its design choices, findings, gotchas and finished work, is held per plan or in one machine's Claude memory, and nothing searches it but node titles.
+    what: Notes, pages and register entries are kept per plan, project and user, promoted when a plan merges, searched by BM25 and grep, and handed to agents as they work.
+  nodes:
+  - id: X7
+    kind: spike
+    title: Search over a project's text, priced
+    docs:
+    - design/knowledge.md#the-index
+    description:
+      why: reef has no text search and shoal no full-text index, so whether an in-house BM25 index or tantivy in reef-serve serves a project's knowledge better is unknown.
+      what: An engine chosen on build time, query latency, memory, compile cost and ranking over reef/central and shoal's plan, with the figures recorded, and grep's cost over the same text.
+    acceptance:
+    - perf: A whole project's index build is measured on both engines (index-build-ms)
+    - perf: A query's p50 and p99 are measured on both engines (search-ms), and grep over the same text (grep-ms)
+    - feature: Twenty queries with known answers are ranked by both engines, each hit's place recorded
+    - feature: The findings and the choice are written in the knowledge page's *What X7 found*
+  - id: C167
+    kind: feature
+    title: A plan's notes
+    docs:
+    - design/knowledge.md#notes
+    description:
+      why: Gotchas, recipes and findings an agent learns are kept in one machine's Claude memory or a page's prose, so other sessions, users and plans never find them.
+      what: A plan keeps notes, each one fact with a name, type, description, body and links, put, read, listed and removed by CLI, MCP tool and route, with history.
+    acceptance:
+    - unit: A note's YAML reads back as written, and an unknown type, a taken name and a link to a missing node, page or note are each a problem `check` lists
+    - integration: A note put through `reef note put` and the MCP tool is got back, listed by type, and its history names who changed what
+    - integration: Taking out a page or heading a note links is refused, as for a node's doc link
+    - integration: '`reef export` writes each note to `notes/<name>.md` with its frontmatter, and import reads it back with nothing added'
+  - id: C168
+    kind: feature
+    title: Project and personal notes
+    needs:
+    - C167
+    docs:
+    - design/knowledge.md#scopes
+    description:
+      why: A note lives and dies with its plan, so what one branch learned is lost to the rest, and a user's own working preferences can't follow them between projects.
+      what: A note may be kept for the whole project, read under every plan of it, or for one user alone, private to them across every project.
+    acceptance:
+    - integration: A project note is listed under each of its plans, and a plan's note of the same name hides it there
+    - integration: A personal note is listed only to its user, in every project, and no other user's read, list or search returns it
+    - integration: Removing a plan leaves the project's notes, and removing a project removes them
+  - id: C169
+    kind: feature
+    title: Project pages
+    docs:
+    - design/knowledge.md#project-pages
+    description:
+      why: A plan's design pages are its own, so once its branch merges, the design it wrote is out of reach for every later plan unless copied by hand.
+      what: A project keeps pages of its own, read under every plan's pages and over the repo's files, and put and listed with `reef page --project`.
+    acceptance:
+    - integration: A plan's page at a path lies over the project's page there, which lies over the repo's file
+    - integration: A node's doc link to a project page passes check, and taking that page out is refused
+    - feature: The Docs pane and export show a project page wherever a plan's summary lists it
+  - id: C170
+    kind: feature
+    title: A project's knowledge indexed
+    needs:
+    - X7
+    - C168
+    - C169
+    docs:
+    - design/knowledge.md#the-index
+    description:
+      why: Nodes, page sections, design choices, decisions and notes are stored apart, in partitions only their plan's key reaches, with no index to find text across them.
+      what: reef-serve keeps an index per project of every plan's nodes, page sections, design-choice bullets, session decisions and notes, and the project's and users', current with every write.
+    acceptance:
+    - unit: A page is a document a section, and each design-choice bullet one of its own, each named by `path#anchor`
+    - integration: A node put, a page edited and a note removed are seen by the next search with no rebuild
+    - integration: The index is built from the store alone, on a project's first search after a start
+    - perf: The whole index of reef/central is built within the target X7 sets (index-build-ms)
+  - id: C171
+    kind: feature
+    title: Ranked search
+    needs:
+    - C170
+    docs:
+    - design/knowledge.md#search
+    description:
+      why: Finding what is known about a subject means reading pages and nodes one by one, and the canvas searches ids and titles only.
+      what: '`reef search`, an MCP `search` tool and a route rank a project''s knowledge by BM25, titles over bodies, filtered by scope, plan, kind, type and status, each hit with its link and a snippet.'
+    acceptance:
+    - unit: A term in a title outranks the same term in a body, and inflected forms match, "decisions" finding "decision"
+    - integration: The CLI and MCP tool print the same hits, each led by `node:C12`, `design/store.md#plans-branches` or `note:<name>`
+    - integration: A plan's search sees its own, its project's and its user's knowledge, `--all-plans` every plan's, and never another user's personal notes
+    - feature: The MCP tool is read-only, so a session in plan mode searches without a prompt
+    - perf: A query over reef/central answers within the target X7 sets (search-ms)
+  - id: C172
+    kind: feature
+    title: Grep over the knowledge
+    needs:
+    - C170
+    docs:
+    - design/knowledge.md#search
+    description:
+      why: An exact name, path or error text is found by pattern, and BM25's tokens drop the punctuation and case such a search needs.
+      what: '`reef grep`, an MCP `grep` tool and a route match a regex or literal against the same documents line by line, printed as ripgrep prints, each line led by its link.'
+    acceptance:
+    - unit: '`-i`, `-F`, `-w` and `-C N` behave as ripgrep''s, and a bad pattern is an error naming where'
+    - integration: 'It takes search''s scopes and filters, and prints `note:schema-pins:3: …` lines'
+    - feature: The MCP tool is read-only and runs in plan mode without a prompt
+  - id: C173
+    kind: feature
+    title: Knowledge in the app
+    needs:
+    - C171
+    - C172
+    docs:
+    - design/knowledge.md#in-the-app
+    description:
+      why: The app shows no notes, and its only search is the canvas's id-and-title box, so a user can't search the docs, notes or decisions from it.
+      what: The Docs pane holds a Notes part, a node's sidebar lists the notes that link it, and a search panel with a grep mode opens each hit's node, page section or note.
+    acceptance:
+    - feature: The Notes part lists the plan's, the project's and the user's notes by type, and follows writes without a reload
+    - feature: A node's sidebar lists the notes that link it
+    - feature: A search's hit opens its node, page section or note, and the panel follows writes live
+  - id: C174
+    kind: feature
+    title: Promoted on merge
+    needs:
+    - C168
+    - C169
+    docs:
+    - design/knowledge.md#promotion
+    description:
+      why: When a plan's branch merges, its notes, pages and finished work stay in a plan later plans don't read, and are lost if the plan is removed.
+      what: A merge into the project's branch moves notes and pages marked `promote` to the project, and lists the plan's other notes, design pages, done features and known issues to promote or leave.
+    acceptance:
+    - integration: '`reef plan branch <plan> --merged` onto the project''s branch copies each `promote` note and page to the project, naming the plan and node it came from, kept in history'
+    - integration: The merge leaves a review list, which `reef promote ls` lists and `reef promote` or `--leave` decides an item at a time, a decided item not listed again
+    - integration: A promoted feature or issue is kept as a project register entry, which survives the plan's removal
+    - integration: '`reef note promote <name>` promotes one note by hand at any time'
+    - feature: The app lists a merged plan's review items, and promotes or leaves each
+  - id: C175
+    kind: feature
+    title: Notes in the loop
+    needs:
+    - C171
+    docs:
+    - design/knowledge.md#notes-in-the-loop
+    description:
+      why: An agent starting a node knows nothing a past session learned unless it thinks to search, and the skill never asks it to record what it learned.
+      what: next_task hands each node the notes linking it, its docs or paths, then the best hits for its text, SessionStart the notes' index, and the skill says what goes to reef or Claude's memory.
+    acceptance:
+    - integration: next_task's reply lists the notes linking the node first, then up to five found by its title and why, each by name and description
+    - integration: SessionStart's context holds the project's and the user's notes, one line each, within a cap
+    - feature: The skill says to search before planning, to record project knowledge as notes, `promote` marking what outlives the plan, and to keep per-machine facts in Claude's memory, finish_steps asks for it, and `crates/reef/tests/skill.rs` passes
+    - feature: Tried live in a loop, a note put by one node's session is handed to the next node it bears on
+  - id: C176
+    kind: feature
+    title: Claude memories brought in
+    needs:
+    - C168
+    docs:
+    - design/knowledge.md#notes-in-the-loop
+    description:
+      why: This repo's project knowledge, such as the schema pins and the ETXTBSY retries, sits in one user's Claude memory on one machine, unseen by other sessions and users.
+      what: '`reef note import <DIR>` reads Claude Code memory files, lists what it would put and `--apply` puts them, and this repo''s project knowledge becomes reef/central notes.'
+    acceptance:
+    - unit: A memory file's `name`, `description`, `metadata.type` and `[[links]]` become a note's name, description, type and links
+    - integration: '`reef note import` lists what it would put and changes nothing, and `--apply` puts the chosen notes as one batch'
+    - feature: reef/central holds this repo's project-knowledge memories as notes, and Claude's memory index keeps only per-machine facts
+  - id: X8
+    kind: spike
+    title: Semantic search, tried
+    optional: true
+    needs:
+    - C171
+    docs:
+    - design/knowledge.md#search
+    description:
+      why: BM25 misses a query worded unlike its answer, and whether embeddings find what agents ask enough better to be worth a model and its memory is unknown.
+      what: Embedding search and a BM25 hybrid tried against ranked search on agent-style queries, recall and cost measured, and a finding saying whether to build either.
+    acceptance:
+    - perf: Recall at five measured for BM25, embeddings and the hybrid on the same queries (recall-at-5)
+    - feature: The findings are written in the knowledge page's *What X8 found*
+  - id: C177
+    kind: feature
+    title: Notes that may be stale
+    optional: true
+    needs:
+    - C167
+    docs:
+    - design/knowledge.md#notes
+    description:
+      why: A note naming a file or function can outlive it, and nothing tells a reader that what it says may no longer hold.
+      what: A note keeps the commit it was written at, and one whose linked paths changed or went since is flagged in listings, search hits and check.
+    acceptance:
+    - integration: A note linking a path changed since its commit is flagged stale, and one whose path is gone says so
+    - integration: Putting the note again, or `reef note confirm <name>`, clears the flag at the current commit
 ---
 # Centralized reef
 

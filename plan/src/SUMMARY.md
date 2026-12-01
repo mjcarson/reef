@@ -30,6 +30,7 @@
 - [Centralized reef](book/SUMMARY.md)
 - [Goals](goals.md)
 - [Requirements](requirements.md)
+- [Knowledge](design/knowledge.md)
 
 # Registers
 

@@ -10,3 +10,4 @@
 - [The app](../design/app.md)
 - [Code and comments](../design/code-and-comments.md)
 - [The feed loop](../design/feed-loop.md)
+- [Knowledge](../design/knowledge.md)
