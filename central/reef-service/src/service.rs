@@ -38,6 +38,9 @@
 //!   page edited, a whole plan written, a queue edited or a work record written is sent to every subscriber of [`Service::changes`],
 //!   after the write's lock is let go, so two writers' changes to one plan can arrive in either
 //!   order. A refused write sends nothing.
+//! - **Each project's knowledge is indexed in memory** ([`knowledge`], C170): built from the store
+//!   on the project's first [`Service::search`], and brought up to date by each write that
+//!   applies, beside the change it sends, by reading what the write touched again.
 //! - **next follows the user's queue.** A project's queue spans its plans, so next reads every
 //!   plan it is asked about, takes the queue's ready entries first, then each plan's other ready
 //!   work in plan order. Asked about one plan, it takes that plan's entries alone.
@@ -106,6 +109,7 @@ use crate::store::{
     Queued, Rewrite, Store, StoredNode, StoredPage,
 };
 use crate::tree::Docs;
+use knowledge::Touched;
 
 mod attachments;
 mod branches;
@@ -113,6 +117,7 @@ mod comments;
 mod decisions;
 mod docs;
 mod history;
+mod knowledge;
 mod loops;
 mod moving;
 mod notes;
@@ -179,6 +184,9 @@ pub struct Service<B = ShoalBackend> {
     sealing: Option<Arc<TokenKey>>,
     /// The `reef` this service hands its users, or why it hands them none
     client: Result<Served, NoClient>,
+    /// Each project's knowledge, indexed in memory on its first search and kept current by
+    /// every write (C170)
+    knowledge: knowledge::Knowledge,
 }
 
 impl Service<ShoalBackend> {
@@ -296,6 +304,7 @@ impl<B: Backend> Service<B> {
             client: Err(NoClient(
                 "this service was given no client to serve".to_string(),
             )),
+            knowledge: knowledge::Knowledge::default(),
         }
     }
 
@@ -575,8 +584,15 @@ impl<B: Backend> Service<B> {
                 added_at(project, sections, proposal)
             })
             .await?;
-        // tell the change stream of each node written, at its new version, and each removed
+        // bring the project's index up to date with each node written or removed, then tell
+        // the change stream of each, at its new version
         if let Checked::Applied { versions } = &checked {
+            let touched: Vec<String> = ids.iter().chain(&removed).cloned().collect();
+            self.touched(Touched::Nodes {
+                plan,
+                ids: &touched,
+            })
+            .await;
             let nodes = ids
                 .into_iter()
                 .zip(versions.iter().copied())
@@ -619,9 +635,10 @@ impl<B: Backend> Service<B> {
                 added_at(project, sections, proposal)
             })
             .await?;
-        // tell the change stream of the revision readers now load, and of its notes if it
-        // replaced them
+        // bring the project's index up to date with the whole plan, then tell the change stream
+        // of the revision readers now load, and of its notes if it replaced them
         if let Rewrite::Applied(rewritten) = &rewrite {
+            self.touched(Touched::Plan(plan)).await;
             self.publish(Change::PlanWritten {
                 plan: plan.clone(),
                 revision: rewritten.revision,
@@ -691,8 +708,10 @@ impl<B: Backend> Service<B> {
                 added_at(project, sections, proposal)
             })
             .await?;
-        // tell the change stream of the page written, at its new version, or taken out
+        // bring the project's index up to date with the page, then tell the change stream of
+        // the page written, at its new version, or taken out
         if let PageEdited::Applied { version } = &edited {
+            self.touched(Touched::Page { plan, path: &path }).await;
             let (pages, removed) = match version {
                 Some(version) => (
                     vec![PutPage {

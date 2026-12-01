@@ -16,6 +16,7 @@ use reef_model::NodeName;
 use tracing::instrument;
 
 use super::Service;
+use super::knowledge::Touched;
 use crate::backend::Backend;
 
 impl<B: Backend> Service<B> {
@@ -71,7 +72,10 @@ impl<B: Backend> Service<B> {
             })
             .collect();
         let (added, updated) = self.store.record_decisions(node, decisions).await?;
+        // bring the project's index up to date with the node's decisions, then tell the change
+        // stream of them
         if added + updated > 0 {
+            self.touched(Touched::Decisions(node)).await;
             self.publish(Change::DecisionsRecorded { node: node.clone() });
         }
         Ok(DecisionsRecorded::Recorded {

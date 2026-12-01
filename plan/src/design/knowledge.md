@@ -184,20 +184,40 @@ service's own ([C170](../overview.md), [X7](../overview.md)).
   store. One index per project serves every request and is rebuilt from the store alone after
   a restart.
 - **Built lazily, on a project's first search.** It reads each plan's nodes, pages, decisions
-  and notes, and the project's notes and its users' notes, by their known partitions.
-- **Kept current on the write path.** Each put, page edit, note write, kept decision and
-  promotion updates the documents it touched, so the next search sees it with no rebuild.
+  and notes, the project's pages and notes, and every user's own notes, by their known
+  partitions. A node's decisions are a partition each, so they are read a few at a time. A
+  book's `SUMMARY.md` is a table of contents, not knowledge, and is left out.
+- **Kept current on the write path.** Each put, page edit, note write, kept decision, move and
+  removal names what it touched, and the index reads that again from the store under its own
+  lock and swaps its documents in, so the next search sees it with no rebuild. A write's store
+  locks are let go before it gets there, so two writes' updates may arrive in either order;
+  reading again, rather than indexing what each write held, means the last to run reads the
+  newest rows. A build holds the same lock, so an update waits for it.
+- **An index not built is left alone, and one that fails is dropped.** A project with no index
+  yet reads the write on its first search. An index whose re-read fails is dropped, so the next
+  search builds it again rather than search what may be stale.
 - **A document for each thing a hit should open:**
   - a node, with its title, why, what, details, body and criteria as fields;
-  - a page section, named `path#anchor` from its heading;
-  - each *Design choices* bullet on its own, with its bold lead as its title;
-  - each session decision;
-  - each note.
+  - a page section, named `path#anchor` from its heading, and a page's text before its first
+    heading, named `path`;
+  - each *Design choices* bullet on its own, named `path#anchor:<n>`, with its bold lead as
+    its title;
+  - each session decision, named `node:<ID>#decision-<n>`;
+  - each note, named `note:<name>`.
+- **Each kept under its scope:** a plan's, the project's or a user's. A link is unique only
+  within one, since two plans may each have a `node:C12`, and a plan's page or note may hide the
+  project's of the same path or name. A node carries its kind and status, and a note its type,
+  for search's filters.
+- **Every user's own notes in every project's index,** since they follow their user into every
+  project. A search leaves out every user's notes but its asker's.
 - **An in-house BM25 over an inverted index, not tantivy** ([X7](../overview.md)). Each field keeps
   postings of `(doc, tf)` and its lengths. A replace takes the old document's postings out and
   adds the new one, so the next search sees it at once. It ranks as tantivy does, answers 4 to
-  15 times faster and adds no crate to reef-serve. It holds 2.5 times tantivy's memory, mostly
-  the text it keeps for grep.
+  15 times faster and adds no engine to reef-serve, only English Snowball's stemmer. It holds
+  2.5 times tantivy's memory, mostly the text it keeps for grep.
+- **Compacted once its tombstones outnumber its documents.** A replace leaves an empty slot, so
+  once more than 1,024 slots are empty and they outnumber the live documents, the live ones are
+  added again into fresh slots, in the order they were in.
 
 ### What X7 found
 

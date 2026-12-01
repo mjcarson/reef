@@ -80,4 +80,7 @@ suite!(
     remotes_come_from_the_hosts_listed,
     a_removal_killed_partway_is_finished_again,
     a_plan_removal_killed_partway_is_finished_again,
+    writes_are_searched_with_no_rebuild,
+    the_index_is_built_from_the_store_after_a_start,
+    removals_drop_their_documents,
 );

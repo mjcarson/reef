@@ -13,6 +13,7 @@
 use reef_api::{Author, Change, HistoryPage, HistoryQuery, PageEdit, PageEdited, PutPage};
 use tracing::instrument;
 
+use super::knowledge::Touched;
 use super::{Service, added_at};
 use crate::backend::Backend;
 use crate::store::{Proposal, StoredPage};
@@ -79,8 +80,14 @@ impl<B: Backend> Service<B> {
             .store
             .edit_project_page_checked(project, edit, author, judge)
             .await?;
-        // tell each plan of the project of the page written, at its new version, or taken out
+        // bring the project's index up to date with the page, then tell each plan of the
+        // project of the page written, at its new version, or taken out
         if let PageEdited::Applied { version } = &edited {
+            self.touched(Touched::ProjectPage {
+                project,
+                path: &path,
+            })
+            .await;
             let (pages, removed) = match version {
                 Some(version) => (
                     vec![PutPage {

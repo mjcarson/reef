@@ -11,7 +11,8 @@
 //! with `embedded` or reaches an external node such as `reef-shoal`, or a `MemoryBackend`, its
 //! in-memory twin. A store reaches a shoal cluster by its members' addresses, and `cluster`
 //! initializes a fresh one. The rows reef keeps in shoal are its `schema`, the user's queue sorts by
-//! `rank` strings, and reef's `conf` says how to
+//! `rank` strings, each project's knowledge is searched through an `index` kept in memory, built
+//! from the store and kept current by every write (C170), and reef's `conf` says how to
 //! reach shoal and where to serve: HTTPS on loopback, and beside it for other hosts (`tls`),
 //! with a certificate of reef's own (`certs`) unless one is named, every write a browser sends
 //! judged by its `origin`. Projects name the repos their plans describe, and `repo`
@@ -33,6 +34,7 @@ pub mod checks;
 pub mod client;
 pub mod cluster;
 pub mod conf;
+pub mod index;
 pub mod memory;
 pub mod origin;
 #[cfg(feature = "embedded")]

@@ -81,6 +81,7 @@
   - [Remote projects](internals/remotes.md)
   - [Sessions' plans and runners](internals/sessions.md)
   - [Test runs](internals/test-runs.md)
+  - [The knowledge index](internals/knowledge.md)
   - [The app](internals/app.md)
   - [The store](internals/store.md)
   - [The schema](internals/schema.md)

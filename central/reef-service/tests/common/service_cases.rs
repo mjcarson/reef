@@ -18,6 +18,13 @@ use std::time::Duration;
 
 use super::{DESIGN, Reopen, Sx, an_admin, doc, git, group, member, test_run_cases, work};
 
+// the knowledge index's cases over the service, run by the same suite (C170)
+#[allow(unused_imports)]
+pub use super::knowledge_cases::{
+    removals_drop_their_documents, the_index_is_built_from_the_store_after_a_start,
+    writes_are_searched_with_no_rebuild,
+};
+
 // a removal's case over the service, run by the same suite (C79)
 #[allow(unused_imports)]
 pub use super::remove_cases::{

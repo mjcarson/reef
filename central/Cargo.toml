@@ -57,6 +57,9 @@ getrandom = "0.4"
 ring = "0.17"
 # a remote project's token as git's basic auth header
 base64 = "0.22"
+# English Snowball, the stemmer a project's knowledge index splits its text with (C170), as
+# X7's spike chose it
+frostem = { version = "1.20260821.8", default-features = false, features = ["english"] }
 
 # No debuginfo: a debug build of shoal's engine with it runs to several gigabytes.
 [profile.dev]

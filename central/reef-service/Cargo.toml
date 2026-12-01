@@ -43,6 +43,8 @@ getrandom.workspace = true
 ring.workspace = true
 # a remote project's token as git's basic auth header
 base64.workspace = true
+# English Snowball, which the knowledge index stems its terms by (C170)
+frostem.workspace = true
 # a remote project's docs, read from its bare clone at a commit, and git URLs read as git reads them
 gix = { version = "=0.90.0", default-features = false, features = ["sha1"] }
 # every listener's TLS, and the head of a plain-HTTP request, answered with a redirect to it

@@ -21,6 +21,7 @@ pub mod forge;
 pub mod git;
 pub mod history_cases;
 pub mod http;
+pub mod knowledge_cases;
 pub mod loop_cases;
 pub mod move_cases;
 pub mod note_cases;

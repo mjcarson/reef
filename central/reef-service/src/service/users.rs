@@ -49,6 +49,7 @@ use std::time::{Duration, Instant};
 use tracing::instrument;
 
 use super::Service;
+use super::knowledge::Touched;
 use crate::backend::Backend;
 use crate::store::{StoredToken, StoredUser, Unkeepable, UserDropped, UserKept};
 
@@ -833,6 +834,8 @@ impl<B: Backend> Service<B> {
                 // no lookup trusts a token of theirs from now on
                 self.tokens.forget_user(name);
                 self.revoked();
+                // their own notes went with them, from every project's index too
+                self.touched(Touched::UserGone(name)).await;
                 // kept in the users' log, which outlives their row
                 let removed = UserAct::Removed { revoked };
                 self.store

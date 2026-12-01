@@ -1464,6 +1464,7 @@ nodes:
   - id: C170
     kind: feature
     title: A project's knowledge indexed
+    status: done
     needs:
     - X7
     - C168
@@ -1473,11 +1474,59 @@ nodes:
     description:
       why: Nodes, page sections, design choices, decisions and notes are stored apart, in partitions only their plan's key reaches, with no index to find text across them.
       what: reef-serve keeps an index per project of every plan's nodes, page sections, design-choice bullets, session decisions and notes, and the project's and users', current with every write.
+      details: '`reef_service::index` holds X7''s in-house BM25 and the documents it indexes, each under its plan''s, the project''s or a user''s scope. `Service::search` builds a project''s index from the store on its first search, and each write that applies re-reads what it touched into it. It has no front door of its own: C171 adds the CLI, the route and the MCP tool.'
+    performance:
+      labels:
+      - X7's spike
+      - reef-serve
+      metrics:
+      - name: Build reef/central's index on its first search, from an in-process shoal pool, ms
+        key: index-build-ms
+        unit: ms
+        before:
+        - 35.845
+        - 35.656
+        - 37.267
+        after:
+        - 40.292
+        - 39.954
+        - 44.689
+      - name: Build reef/central's index on its first search, from the in-memory twin, ms
+        key: index-build-twin-ms
+        unit: ms
+        before:
+        - 35.845
+        - 35.656
+        - 37.267
+        after:
+        - 37.635
+        - 37.482
+        - 37.873
+      - name: Index reef/central's documents already in hand, ms
+        key: index-only-ms
+        unit: ms
+        before:
+        - 35.845
+        - 35.656
+        - 37.267
+        after:
+        - 34.709
+        - 34.613
+        - 34.767
+      note: 'X7''s side is its spike''s in-house index built from a corpus in hand (958 documents, 20 of them Claude Code memory files standing in for notes), the index alone in every row. reef-serve''s is `central/reef-service/examples/index_bench.rs`, which read reef/central from europa''s central reef (956 documents: 203 nodes, 116 sections, 520 design choices, 117 decisions; europa''s 28da463 keeps no notes or project pages yet), wrote it into a fresh store, and timed three warm-up rounds then ten, as `[median, lo, hi]`. A build is the first `Service::search` of a fresh service over the store: every plan''s nodes, pages and notes, each node''s decisions sixteen at a time, the project''s pages and notes and every user''s own notes read, then indexed. The pool is two shards in process. The index alone is `Bm25::build` of the documents the bench made. Ryzen 9 9950X, release builds by nightly rustc with `-C target-cpu=native`.'
     acceptance:
     - unit: A page is a document a section, and each design-choice bullet one of its own, each named by `path#anchor`
+      status: met
+      test: central/reef-service/src/index/documents.rs::a_page_is_a_document_a_section_and_a_choice
     - integration: A node put, a page edited and a note removed are seen by the next search with no rebuild
+      status: met
+      test: central/reef-service/tests/common/knowledge_cases.rs::writes_are_searched_with_no_rebuild
     - integration: The index is built from the store alone, on a project's first search after a start
+      status: met
+      test: central/reef-service/tests/common/knowledge_cases.rs::the_index_is_built_from_the_store_after_a_start
     - perf: The whole index of reef/central is built within 100 ms, the target X7 set at about 3 times its in-house median of 36 ms (index-build-ms)
+      metric: index-build-ms
+      at-most: 100.0
   - id: C171
     kind: feature
     title: Ranked search

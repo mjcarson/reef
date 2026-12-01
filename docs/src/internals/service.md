@@ -45,6 +45,9 @@ It reads and writes through a `Store`, and checks every write against the whole 
   edited or a whole plan written goes to every subscriber of `Service::changes`, after the write's lock is let go,
   so two writers' changes to one plan can arrive in either order; each put names its node's new
   version. `Service::end_changes` closes every subscriber, as a server does before it stops.
+- **Each project's knowledge is indexed in memory** ([The knowledge index](knowledge.md)), built
+  from the store on its first search and brought up to date by each write that applies, beside
+  the change it publishes (C170).
 
 - **A node's work record comes from its checkout** (`Service::start_work`). `reef take --here` reads
   the worktree it runs in through gix, writes its worktree as a tree through gix too, pins the

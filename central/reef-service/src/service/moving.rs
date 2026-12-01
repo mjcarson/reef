@@ -10,6 +10,7 @@ use reef_api::{Change, MoveNodes, Moved, Renumbered};
 use reef_model::PlanName;
 use tracing::instrument;
 
+use super::knowledge::Touched;
 use super::{Asker, Service, added_at};
 use crate::backend::Backend;
 use crate::store::{MoveProposal, MoveSet};
@@ -61,8 +62,10 @@ impl<B: Backend> Service<B> {
                 to_revision,
                 queued,
             } => {
-                // both plans' followers read them again, and both queues' where one moved
+                // both plans read again into the project's index, then both plans' followers
+                // told, and both queues' where one moved
                 for (plan, revision) in [(from, from_revision), (&to, to_revision)] {
+                    self.touched(Touched::Plan(plan)).await;
                     self.publish(Change::PlanWritten {
                         plan: plan.clone(),
                         revision,

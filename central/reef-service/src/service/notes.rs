@@ -20,6 +20,7 @@ use reef_api::{Author, Change, HistoryPage, HistoryQuery, NoteEdit, NoteEdited, 
 use reef_model::{Diagnostic, PlanName};
 use tracing::instrument;
 
+use super::knowledge::Touched;
 use super::users::signed_in_user;
 use super::{Asker, Service, added_at};
 use crate::backend::Backend;
@@ -121,8 +122,10 @@ impl<B: Backend> Service<B> {
                 added_at(project, sections, proposal)
             })
             .await?;
-        // tell the change stream of the note written or taken out
+        // bring the project's index up to date with the note, then tell the change stream of
+        // the note written or taken out
         if let NoteEdited::Applied { .. } = &edited {
+            self.touched(Touched::Note { plan, name: &name }).await;
             self.publish(Change::NotesChanged {
                 plan: plan.clone(),
                 name: Some(name),
@@ -229,6 +232,18 @@ impl<B: Backend> Service<B> {
                     .await?
             }
         };
+        // bring the indexes holding the note up to date: its project's, or every project's for
+        // a user's own
+        if let NoteEdited::Applied { .. } = &edited {
+            let touched = match wide {
+                Wide::Project(project) => Touched::ProjectNote {
+                    project,
+                    name: &name,
+                },
+                Wide::User(user) => Touched::UserNote { user, name: &name },
+            };
+            self.touched(touched).await;
+        }
         // tell each plan of a project that its notes changed, and no one of a user's own
         if let (NoteEdited::Applied { .. }, Wide::Project(project)) = (&edited, wide) {
             for plan in self.store.plans(project).await? {

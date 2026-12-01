@@ -19,6 +19,7 @@ use reef_model::PlanName;
 use tracing::instrument;
 
 use super::Service;
+use super::knowledge::Touched;
 use super::users::{Asker, is_admin};
 use crate::backend::Backend;
 
@@ -64,6 +65,8 @@ impl<B: Backend> Service<B> {
         self.store
             .keep_project_removed(&asker.author(), &removed)
             .await;
+        // its index dropped with it, then everyone following it told
+        self.touched(Touched::ProjectGone(name)).await;
         self.publish(Change::ProjectRemoved {
             project: name.to_string(),
         });
@@ -104,6 +107,8 @@ impl<B: Backend> Service<B> {
             "removed a plan"
         );
         self.store.keep_plan_removed(&asker.author(), removed).await;
+        // its documents taken out of its project's index, then everyone following it told
+        self.touched(Touched::PlanGone(plan)).await;
         self.publish(Change::PlanRemoved { plan: plan.clone() });
         Ok(removal.removed)
     }
