@@ -790,6 +790,13 @@ asciinema casts to show it ([C133](../milestones/m15.md)), kept as the store's
   `reef accept --attach`, which attaches and names the evidence in the criterion's put; the MCP
   `accept` takes `attach`, and `attach` attaches one for a node's text, each a path from the
   repo's root.
+- **Expanded in a pop-up over the page** ([C166](../overview.md)). A plain click on a criterion's
+  thumbnail, or on a picture a node's text draws, shows it over the same tab, dimmed around,
+  fitted to the window and never past its own size, its name and a close button under it.
+  Escape, a click outside the picture or the button closes it, and Escape closes nothing else.
+  The thumbnail still links its file in a new tab, for a middle-click, a modified click or a page
+  with no script. reef-draw's `web::zoom` wires it, so the app's sidebar, a book's viewer and a
+  node's own page in a book share one pop-up, which hears the page's clicks and keys first.
 
 ## Kinds on the canvas
 

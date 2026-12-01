@@ -92,8 +92,8 @@ pub fn Details(project: ReadSignal<String>, plan: ReadSignal<String>, i: usize) 
     let design_head = format!("Design choices{}", from_note(n.design_from.as_deref()));
     let members_head = format!(r#"Members <span class="reef-note">{done} of {total} done</span>"#);
     let origin = n.origin.to_string();
-    // the casts its description, body and evidence draw, mounted once they are on the page and
-    // again whenever what draws them changes (C133)
+    // the casts and pictures its description, body and evidence draw, mounted once they are on
+    // the page and again whenever what draws them changes (C133, C166)
     let mut marker = use_signal(|| None::<dom::El>);
     let casts: Vec<&str> = [
         n.why.as_str(),
@@ -114,7 +114,7 @@ pub fn Details(project: ReadSignal<String>, plan: ReadSignal<String>, i: usize) 
         if let Some(el) = marker.read().as_ref()
             && let Some(side) = dom::closest(el, ".reef-side")
         {
-            dom::mount_casts(&side);
+            dom::mount_attachments(&side);
         }
     }));
     rsx! {
@@ -442,10 +442,10 @@ fn CriterionItem(i: usize, crit: Criterion) -> Element {
             if !crit.evidence.is_empty() {
                 div {
                     class: "reef-evidence",
-                    // its casts mounted as it is, as a filter shows it again
+                    // its casts and pictures mounted as it is, as a filter shows it again
                     onmounted: move |event| {
                         if let Some(el) = dom::mounted(&event.data()) {
-                            dom::mount_casts(&el);
+                            dom::mount_attachments(&el);
                         }
                     },
                     dangerous_inner_html: "{crit.evidence}",

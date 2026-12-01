@@ -28,8 +28,17 @@ acceptance:
     evidence: [sidebar.png, run.cast]
 ```
 
-The sidebar draws each piece of evidence under its criterion: a screenshot as a thumbnail that
-opens it whole, a cast as its player.
+The sidebar draws each piece of evidence under its criterion: a screenshot as a thumbnail, a
+cast as its player.
+
+## Seeing a picture whole
+
+A click on a criterion's thumbnail, or on a picture a node's text draws, expands it in a pop-up
+over the page, fitted to the window but never past its own size, with its name and a close
+button under it. Escape, a click outside the picture or the button closes it, and Escape closes
+only the pop-up, so the sidebar under it stays open. A thumbnail still links its file: a
+middle-click or a click with Ctrl, Cmd or Shift opens it in a new tab instead. This works in the
+app, in a book's viewer and on a node's own page.
 
 ## The rules
 

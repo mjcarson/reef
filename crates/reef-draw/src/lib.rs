@@ -8,7 +8,8 @@
 //! canvas is checked against. It is pure, so it is tested natively.
 //!
 //! The `web` feature adds what only a browser can do: read a doc's rendered page for the
-//! sidebar, and measure text in the view's font.
+//! sidebar, measure text in the view's font, play a cast in place, and expand a picture in a
+//! pop-up ([`zoom`]).
 
 pub mod accept;
 pub mod kinds;
@@ -17,6 +18,7 @@ pub mod perf;
 mod view;
 #[cfg(feature = "web")]
 pub mod web;
+pub mod zoom;
 
 pub use accept::Filter;
 pub use kinds::KindFilter;

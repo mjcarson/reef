@@ -31,6 +31,7 @@ plan's figures are taken on. `--only` runs the checks whose names start with one
 """
 
 import base64
+import contextlib
 import functools
 import http.server
 import json
@@ -3726,65 +3727,262 @@ def c133_a_cast_plays_beside_its_criterion(page):
           met and text is not None and "hello from a cast" in text, {"beside its met criterion": met, "terminal": text})
 
 
-def c133_an_exported_book_shows_them(page):
-    """C133: `reef export` writes the plan's attachments into its book, and the built book shows them: the
-    screenshot in its viewer's sidebar and in the node's own page, and the cast played beside its criterion."""
-    shots_plan(page)
-    repo = WORK / "repo"
-    book = repo / "shots-book"
+def exported_book(plan, name):
+    """Exports one of the server's plans into a book of the check's repo, with the repo's own mdbook-reef as its
+    preprocessor and its viewer, and builds it, returning the book's folder."""
+    book = WORK / "repo" / name
     if book.exists():
         shutil.rmtree(book)
-    reef("export", "shots-book", "--plan", "shots")
+    reef("export", name, "--plan", plan)
     # the repo's own mdbook-reef, as the book's preprocessor and its viewer
     mdbook_reef = REEF / "target/release/mdbook-reef"
     run(mdbook_reef, "install", str(book), "--no-skill")
     toml = book / "book.toml"
     toml.write_text(toml.read_text().replace("[preprocessor.reef]\n", f'[preprocessor.reef]\ncommand = "{mdbook_reef}"\n', 1))
     run("mdbook", "build", str(book))
-    written = sorted(str(p.relative_to(book / "src")) for p in (book / "src/attachments").rglob("*") if p.is_file())
-    # served plainly, as a book's pages are
+    return book
+
+
+@contextlib.contextmanager
+def served(book):
+    """Serves a built book plainly, as a book's pages are, on its own port, yielding the URL of its root."""
     handler = functools.partial(QuietPages, directory=str(book / "book"))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", BOOK_PORT), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    reader = page.context.new_page()
     try:
-        root = f"http://127.0.0.1:{BOOK_PORT}"
-        reader.goto(root + "/plan.html")
-        reader.wait_for_selector(".reef .reef-svg .reef-node", timeout=20000)
-        reader.locator(".reef .reef-svg .reef-node", has_text="S1 Shown as it is").click()
-        reader.wait_for_selector(".reef-side .reef-ww img", timeout=10000)
-        try:
-            reader.wait_for_function(
-                "() => { const i = document.querySelector('.reef-side .reef-ww img'); return i && i.complete && i.naturalWidth > 0; }",
-                timeout=10000)
-        except PlaywrightTimeout:
-            pass
-        described = image_loaded(reader, ".reef-side .reef-ww img")
-        # the sidebar closed, since it may cover the next box
-        reader.click(".reef-side .reef-close")
-        reader.locator(".reef .reef-svg .reef-node", has_text="S2 Shown met").click()
-        text = played(reader, ".reef-side .reef-acc-item .reef-evidence")
-        reader.screenshot(path=str(SHOTS / "reef-app-c133-book.png"))
-        # and the node's own page, which mdbook drew its body on
-        s1 = next(p for p in (book / "src").rglob("*.md") if "\nid: S1\n" in "\n" + p.read_text())
-        page_path = str(s1.relative_to(book / "src")).removesuffix(".md") + ".html"
-        reader.goto(f"{root}/{page_path}")
-        reader.wait_for_selector("main img", timeout=10000)
-        try:
-            reader.wait_for_function("() => { const i = document.querySelector('main img'); return i && i.complete && i.naturalWidth > 0; }",
-                                     timeout=10000)
-        except PlaywrightTimeout:
-            pass
-        body = image_loaded(reader, "main img")
+        yield f"http://127.0.0.1:{BOOK_PORT}"
     finally:
-        reader.close()
         server.shutdown()
         server.server_close()
+
+
+def node_page(book, node_id):
+    """The path, from a built book's root, of the page mdbook drew a node's file on."""
+    node = next(p for p in (book / "src").rglob("*.md") if f"\nid: {node_id}\n" in "\n" + p.read_text())
+    return str(node.relative_to(book / "src")).removesuffix(".md") + ".html"
+
+
+def c133_an_exported_book_shows_them(page):
+    """C133: `reef export` writes the plan's attachments into its book, and the built book shows them: the
+    screenshot in its viewer's sidebar and in the node's own page, and the cast played beside its criterion."""
+    shots_plan(page)
+    book = exported_book("shots", "shots-book")
+    written = sorted(str(p.relative_to(book / "src")) for p in (book / "src/attachments").rglob("*") if p.is_file())
+    # served plainly, as a book's pages are
+    with served(book) as root:
+        reader = page.context.new_page()
+        try:
+            reader.goto(root + "/plan.html")
+            reader.wait_for_selector(".reef .reef-svg .reef-node", timeout=20000)
+            reader.locator(".reef .reef-svg .reef-node", has_text="S1 Shown as it is").click()
+            reader.wait_for_selector(".reef-side .reef-ww img", timeout=10000)
+            try:
+                reader.wait_for_function(
+                    "() => { const i = document.querySelector('.reef-side .reef-ww img'); return i && i.complete && i.naturalWidth > 0; }",
+                    timeout=10000)
+            except PlaywrightTimeout:
+                pass
+            described = image_loaded(reader, ".reef-side .reef-ww img")
+            # the sidebar closed, since it may cover the next box
+            reader.click(".reef-side .reef-close")
+            reader.locator(".reef .reef-svg .reef-node", has_text="S2 Shown met").click()
+            text = played(reader, ".reef-side .reef-acc-item .reef-evidence")
+            reader.screenshot(path=str(SHOTS / "reef-app-c133-book.png"))
+            # and the node's own page, which mdbook drew its body on
+            reader.goto(f"{root}/{node_page(book, 'S1')}")
+            reader.wait_for_selector("main img", timeout=10000)
+            try:
+                reader.wait_for_function("() => { const i = document.querySelector('main img'); return i && i.complete && i.naturalWidth > 0; }",
+                                         timeout=10000)
+            except PlaywrightTimeout:
+                pass
+            body = image_loaded(reader, "main img")
+        finally:
+            reader.close()
     check("C133 `reef export` writes a node's attachments into the book, which shows them",
           written == ["attachments/S1/canvas.png", "attachments/S2/hello.cast"]
           and bool(described and described["loaded"]) and bool(body and body["loaded"])
           and text is not None and "hello from a cast" in text,
           {"written": written, "sidebar": described, "page": body, "terminal": text})
+
+
+def zoomed_plan(page):
+    """The `zoomed` plan, made once: Z1, whose description draws a screenshot as big as the window and whose body
+    draws it again, and whose criterion is shown met by a small screenshot, each attached through the CLI, beside a
+    page that draws the plan (C166)."""
+    if "zoomed" in reef("plan", "ls"):
+        return
+    reef("plan", "new", "zoomed")
+    # a screenshot as big as the window, which the pop-up fits to it, and a small one it shows at its own size
+    page.goto(URL + "/")
+    page.wait_for_timeout(300)
+    page.screenshot(path=str(WORK / "repo" / "window.png"))
+    page.screenshot(path=str(WORK / "repo" / "small.png"), clip={"x": 300, "y": 40, "width": 360, "height": 200})
+    # the node, then its picture, then its description and body drawing it, which it has by then
+    yaml = node_yaml("Z1", "Z1 Shown large", "acceptance:\n  - feature: It expands\n")
+    put("zoomed", yaml)
+    reef("attachment", "put", "Z1", "window.png", "--plan", "zoomed")
+    drawn = yaml.replace('what: "Z1 Shown large exists."', 'what: "It looks like this: ![the window](attach:window.png)"')
+    node = WORK / "zoomed-z1.md"
+    node.write_text("---\n# version: 1\n" + drawn + "---\n# Z1 Shown large\n\nIts body: ![again](attach:window.png)\n")
+    reef("node", "put", str(node), "--plan", "zoomed")
+    # the small one as its criterion's evidence
+    reef("accept", "Z1", "1", "met", "--test", "check.py::c166", "--attach", "small.png", "--plan", "zoomed")
+    # a page that draws the whole plan, for the exported book's viewer
+    plan_page = WORK / "zoomed-plan.md"
+    plan_page.write_text("# The plan\n\n```reef\n```\n")
+    reef("page", "put", "plan.md", str(plan_page), "--plan", "zoomed")
+
+
+def zoom_open(page, selector):
+    """Clicks a picture plainly, and says what the pop-up it opens shows once its picture loads: its sizes against
+    the picture's own and the window's, its name, and what has the focus. None if no pop-up opens."""
+    page.click(selector)
+    try:
+        page.wait_for_function(
+            "() => { const i = document.querySelector('.reef-zoom .reef-zoom-img'); return i && i.complete && i.naturalWidth > 0; }",
+            timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    return page.evaluate("""() => {
+        const pop = document.querySelector('.reef-zoom');
+        if (!pop) return null;
+        const img = pop.querySelector('.reef-zoom-img');
+        const r = img.getBoundingClientRect();
+        return {
+            loaded: img.complete && img.naturalWidth > 0,
+            natural: [img.naturalWidth, img.naturalHeight],
+            shown: [Math.round(r.width), Math.round(r.height)],
+            inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+            name: pop.querySelector('.reef-zoom-name')?.textContent ?? null,
+            focus: document.activeElement?.className ?? null,
+        };
+    }""")
+
+
+def zoom_fits(seen, shrunk):
+    """Whether an open pop-up showed its picture loaded and inside the window, never past its own size: smaller
+    than it, or at it, as `shrunk` says."""
+    if not seen or not seen["loaded"] or not seen["inside"] or seen["focus"] != "reef-zoom-close":
+        return False
+    (width, height), (own_width, own_height) = seen["shown"], seen["natural"]
+    if shrunk:
+        return width < own_width and height < own_height
+    return abs(width - own_width) <= 1 and abs(height - own_height) <= 1
+
+
+def zoom_closed(page):
+    """Waits for the pop-up to close, then says whether it did and which node the sidebar under it still shows."""
+    try:
+        page.wait_for_selector(".reef-zoom", state="detached", timeout=5000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(200)
+    return page.evaluate("""() => {
+        const side = [...document.querySelectorAll('.reef-side')].find(s => !s.hidden && s.getClientRects().length > 0);
+        return { closed: !document.querySelector('.reef-zoom'), side: side?.querySelector('.reef-id')?.textContent ?? null };
+    }""")
+
+
+def c166_a_criterions_picture_expands_in_a_pop_up(page):
+    """C166: in the app, a plain click on a criterion's screenshot expands it in a pop-up over the same tab, at its
+    own size, and Escape, a click outside it and its close button each close it, leaving the sidebar open; a
+    modified click still opens the file in a new tab."""
+    zoomed_plan(page)
+    page.goto(URL + "/plans/check/zoomed")
+    wait_plan_drawn(page)
+    page.locator(PLAN_SVG + " .reef-node", has_text="Z1 Shown large").click()
+    thumb = ".reef-side .reef-acc-item .reef-evidence-shot"
+    page.wait_for_selector(thumb, timeout=10000)
+    marked = page.evaluate(f"""() => {{
+        const a = document.querySelector({json.dumps(thumb)});
+        return {{ zoom: a.hasAttribute('data-reef-zoom'), href: a.getAttribute('href'), target: a.getAttribute('target') }};
+    }}""")
+    # a plain click expands it over the same tab
+    url, tabs = page.url, len(page.context.pages)
+    opened = zoom_open(page, thumb)
+    page.screenshot(path=str(SHOTS / "reef-app-c166-zoom.png"))
+    same_tab = page.url == url and len(page.context.pages) == tabs
+    # Escape closes it, and only it
+    page.keyboard.press("Escape")
+    escaped = zoom_closed(page)
+    # a click outside the picture closes it
+    zoom_open(page, thumb)
+    page.mouse.click(5, 5)
+    outside = zoom_closed(page)
+    # and so does its close button
+    zoom_open(page, thumb)
+    page.click(".reef-zoom .reef-zoom-close")
+    button = zoom_closed(page)
+    # a modified click opens the file in a new tab, as a link does, with no pop-up
+    try:
+        with page.context.expect_page(timeout=10000) as tab:
+            page.click(thumb, modifiers=["Control"])
+        tab.value.wait_for_load_state()
+        new_tab = tab.value.url
+        tab.value.close()
+    except PlaywrightTimeout:
+        new_tab = None
+    popped = page.evaluate("() => !!document.querySelector('.reef-zoom')")
+    page.click(".reef-side .reef-close")
+    closes = all(seen["closed"] and seen["side"] == "Z1" for seen in [escaped, outside, button])
+    check("C166 a criterion's screenshot expands in a pop-up over the same tab, which Escape, a click outside it or "
+          "its button closes, leaving the sidebar open",
+          marked["zoom"] and marked["target"] == "_blank" and "/attachments/Z1/small.png" in (marked["href"] or "")
+          and zoom_fits(opened, shrunk=False) and opened["name"] == "small.png" and same_tab and closes
+          and new_tab is not None and new_tab.endswith("/attachments/Z1/small.png") and not popped,
+          {"thumbnail": marked, "opened": opened, "same tab": same_tab, "after Escape": escaped,
+           "after a click outside": outside, "after its button": button, "Ctrl-click's tab": new_tab,
+           "a pop-up after it": popped})
+
+
+def c166_a_picture_in_text_expands_in_the_app_and_a_book(page):
+    """C166: a picture a node's text draws expands in the pop-up too, fitted to the window: in the app's sidebar, and
+    in an exported book's viewer, beside its criterion's screenshot, and on the node's own page, Escape leaving the
+    viewer's sidebar open."""
+    zoomed_plan(page)
+    page.goto(URL + "/plans/check/zoomed")
+    wait_plan_drawn(page)
+    page.locator(PLAN_SVG + " .reef-node", has_text="Z1 Shown large").click()
+    picture = ".reef-side .reef-ww img[data-reef-zoom]"
+    page.wait_for_selector(picture, timeout=10000)
+    in_app = zoom_open(page, picture)
+    page.keyboard.press("Escape")
+    app_closed = zoom_closed(page)
+    page.click(".reef-side .reef-close")
+    # the plan exported as a book, served plainly
+    book = exported_book("zoomed", "zoomed-book")
+    with served(book) as root:
+        reader = page.context.new_page()
+        try:
+            reader.goto(root + "/plan.html")
+            reader.wait_for_selector(".reef .reef-svg .reef-node", timeout=20000)
+            reader.locator(".reef .reef-svg .reef-node", has_text="Z1 Shown large").click()
+            reader.wait_for_selector(picture, timeout=10000)
+            # its viewer's sidebar: the picture in its description, then its criterion's
+            in_viewer = zoom_open(reader, picture)
+            reader.screenshot(path=str(SHOTS / "reef-app-c166-book.png"))
+            reader.keyboard.press("Escape")
+            viewer_closed = zoom_closed(reader)
+            evidence = zoom_open(reader, ".reef-side .reef-acc-item .reef-evidence-shot")
+            reader.keyboard.press("Escape")
+            evidence_closed = zoom_closed(reader)
+            # and the node's own page, which mdbook drew its body on
+            reader.goto(f"{root}/{node_page(book, 'Z1')}")
+            reader.wait_for_selector("main img[data-reef-zoom]", timeout=10000)
+            on_page = zoom_open(reader, "main img[data-reef-zoom]")
+            reader.keyboard.press("Escape")
+            page_closed = zoom_closed(reader)
+        finally:
+            reader.close()
+    check("C166 a picture in a node's text expands the same way, in the app and in an exported book's viewer",
+          zoom_fits(in_app, shrunk=True) and app_closed["closed"] and app_closed["side"] == "Z1"
+          and zoom_fits(in_viewer, shrunk=True) and viewer_closed["closed"] and viewer_closed["side"] == "Z1"
+          and zoom_fits(evidence, shrunk=False) and evidence_closed["closed"] and evidence_closed["side"] == "Z1"
+          and zoom_fits(on_page, shrunk=True) and on_page["name"] == "window.png" and page_closed["closed"],
+          {"app": in_app, "app after Escape": app_closed, "viewer": in_viewer, "viewer after Escape": viewer_closed,
+           "viewer's evidence": evidence, "after Escape": evidence_closed, "node's page": on_page,
+           "page after Escape": page_closed})
 
 
 def c76_a_nodes_decisions_show_in_its_sidebar(page):
@@ -6773,6 +6971,8 @@ def main():
                 c133_a_screenshot_shows_in_the_description,
                 c133_a_cast_plays_beside_its_criterion,
                 c133_an_exported_book_shows_them,
+                c166_a_criterions_picture_expands_in_a_pop_up,
+                c166_a_picture_in_text_expands_in_the_app_and_a_book,
                 c79_an_admin_removes_a_project_from_its_card,
                 c159_a_registrant_sets_a_projects_token_from_its_card,
             ]

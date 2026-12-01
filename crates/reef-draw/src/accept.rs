@@ -190,8 +190,9 @@ pub fn pill_title(k: Kind, met: usize, total: usize) -> String {
     format!("{}: {met} of {total} met", plural_label(k))
 }
 
-/// The evidence a criterion names, as markup: each screenshot a thumbnail that opens it whole,
-/// and each cast a place its player is mounted in (C133). Empty when it names none.
+/// The evidence a criterion names, as markup: each screenshot a thumbnail that a click expands
+/// in a pop-up (C166), and each cast a place its player is mounted in (C133). Empty when it names
+/// none.
 ///
 /// The payload names each piece of evidence by the URL it is served at, its name the URL's last
 /// part, whose extension says what it is.
@@ -207,7 +208,11 @@ pub fn evidence(crit: &reef_model::Criterion) -> String {
 }
 
 /// The evidence a criterion names, as the markup inside its `div.reef-evidence`: each
-/// screenshot a thumbnail that opens it whole, and each cast a place its player is mounted in
+/// screenshot a thumbnail that a click expands in a pop-up, and each cast a place its player is
+/// mounted in
+///
+/// A thumbnail is marked for the pop-up ([`crate::zoom::MARK`]) and still links its file in a
+/// new tab, so a middle-click, a modified click or a page with no script opens it there.
 ///
 /// # Arguments
 ///
@@ -222,9 +227,11 @@ pub fn evidence_items(crit: &reef_model::Criterion) -> String {
         if is_cast {
             let _ = write!(out, r#"<span class="reef-cast" data-cast="{url}" title="{name}"></span>"#);
         } else {
+            // a thumbnail a plain click expands, still linking its file
             let _ = write!(
                 out,
-                r#"<a class="reef-evidence-shot" href="{url}" target="_blank" rel="noopener"><img src="{url}" alt="{name}" loading="lazy"></a>"#
+                r#"<a class="reef-evidence-shot" href="{url}" target="_blank" rel="noopener" {mark}><img src="{url}" alt="{name}" loading="lazy"></a>"#,
+                mark = crate::zoom::MARK,
             );
         }
     }
@@ -340,6 +347,11 @@ mod tests {
         };
         let html = evidence(&crit);
         assert!(html.contains(r#"<img src="/api/v1/x/attachments/C1/shot.png" alt="shot.png" loading="lazy">"#), "{html}");
+        // the screenshot's thumbnail is marked for the pop-up, and still links its file in a new tab (C166)
+        assert!(
+            html.contains(r#"<a class="reef-evidence-shot" href="/api/v1/x/attachments/C1/shot.png" target="_blank" rel="noopener" data-reef-zoom>"#),
+            "{html}"
+        );
         assert!(html.contains(r#"<span class="reef-cast" data-cast="../attachments/C1/run.cast" title="run.cast"></span>"#), "{html}");
     }
 }

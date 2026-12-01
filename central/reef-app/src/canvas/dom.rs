@@ -82,14 +82,17 @@ mod web {
         el.closest(sel).ok().flatten()
     }
 
-    /// Mounts asciinema's player in each place for a cast under an element that has none yet
-    /// (C133)
+    /// Mounts what a node's attachments need under an element: asciinema's player in each place
+    /// for a cast that has none yet (C133), and the pop-up each picture expands in (C166)
     ///
     /// # Arguments
     ///
-    /// * `el` - Where the casts are, such as the sidebar
-    pub fn mount_casts(el: &El) {
+    /// * `el` - Where the attachments are, such as the sidebar
+    pub fn mount_attachments(el: &El) {
+        // each cast played in place
         reef_draw::web::cast::mount_all(el);
+        // and each picture, a thumbnail or one in a node's text, expanded when clicked
+        reef_draw::web::zoom::mount_all(el);
     }
 
     /// The first element under one that a selector matches
@@ -543,8 +546,8 @@ mod server {
         None
     }
 
-    /// No cast plays on the server
-    pub fn mount_casts(_el: &El) {}
+    /// No cast plays, and no picture expands, on the server
+    pub fn mount_attachments(_el: &El) {}
 
     /// No element has children on the server
     pub fn query(_el: &El, _sel: &str) -> Option<El> {

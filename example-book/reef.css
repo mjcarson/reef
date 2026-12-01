@@ -709,6 +709,62 @@ span.reef-kind .reef-kind-num { padding: 1px 8px; background: var(--reef-kind-ti
 }
 .reef-evidence .reef-cast { margin: 0; }
 
+/* C166: a node's picture expanded in a pop-up over the page. It sits outside any `.reef`, over
+   any theme, so it sets its own colours rather than reading `--reef-*`. */
+[data-reef-zoom] { cursor: zoom-in; }
+.reef-zoom {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    box-sizing: border-box;
+    background: rgba(0, 0, 0, 0.72);
+    cursor: zoom-out;
+}
+.reef-zoom-frame {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    max-width: 100%;
+    max-height: 100%;
+}
+/* fitted to the window, its own size at most */
+.reef-zoom-img {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 32px - 2.5em);
+    background: #ffffff;
+    border-radius: 4px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+    cursor: default;
+}
+.reef-zoom-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: #ffffff;
+    font: 13px/1.4 system-ui, sans-serif;
+}
+.reef-zoom-close {
+    padding: 0 8px;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    font: inherit;
+    font-size: 18px;
+    line-height: 1.4;
+    cursor: pointer;
+}
+.reef-zoom-close:hover, .reef-zoom-close:focus-visible { background: rgba(255, 255, 255, 0.28); }
+
 /* C148: a plan's register, its nodes of one kind done and open, drawn outside any view, so it
    sets the colours its badges read as `.reef` sets them */
 div.reef-register {

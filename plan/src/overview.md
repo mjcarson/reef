@@ -1149,6 +1149,41 @@ nodes:
   - feature: A project with a dozen plans shows its plan page's bar one row tall at 1280 px and at 900 px wide, the same height as with one plan
   - feature: Every plan of such a project is reachable from the bar, and the one shown is always visible in it
   - feature: The Sessions button keeps its label, count and waiting count on one line, at the height of the bar's other controls, however many plans there are
+- id: C166
+  title: A picture expanded in a pop-up
+  status: done
+  needs:
+  - C133
+  docs:
+  - design/app.md#screenshots-and-casts
+  description:
+    why: A criterion's screenshot is a thumbnail that opens the picture in a new tab, so seeing it at full size leaves the plan, and the reader gets back by closing that tab.
+    what: Clicking a node's picture, a criterion's evidence or one its text shows, expands it in a pop-up over the same tab, in the app and an exported book, and closing it leaves the node as it was.
+    details: |
+      The pop-up dims the page and shows the picture fitted to the window, never past its own
+      size, with its name and a close button. Escape, a click outside the picture or the button
+      closes it, and Escape then closes only the pop-up, not the sidebar under it.
+
+      The thumbnail keeps its link to the file, so a middle-click, a modified click or a viewer
+      with no script still opens it in a new tab. Only a plain click opens the pop-up. A picture
+      in a node's text, drawn inline at the sidebar's width, opens the same way.
+
+      reef-draw's `web` module wires it, as `web::cast::mount_all` mounts casts, so the app's
+      sidebar and a book's viewer share one pop-up.
+  acceptance:
+  - unit: A criterion's picture is drawn as a thumbnail marked for the pop-up, still linking its file.
+    status: met
+    test: crates/reef-draw/src/accept.rs::tests::evidence_draws_each_screenshot_and_cast
+  - feature: In the app, clicking a criterion's evidence thumbnail expands the picture over the same tab, with no new tab, and Escape, a click outside it or its close button closes it, leaving the sidebar open.
+    status: met
+    test: central/reef-app/check.py::c166_a_criterions_picture_expands_in_a_pop_up
+    evidence:
+    - reef-app-c166-zoom.png
+  - feature: A picture in a node's text expands the same way, in the app and in an exported book's viewer.
+    status: met
+    test: central/reef-app/check.py::c166_a_picture_in_text_expands_in_the_app_and_a_book
+    evidence:
+    - reef-app-c166-book.png
 ---
 # Centralized reef
 

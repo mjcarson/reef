@@ -212,6 +212,20 @@ the pages and the JSON API alike.
   reef-view tells the page's other views by a `reef-kinds` event, as `reef-acceptance` tells
   them of the criteria filter, and the app's canvases hear the same event through
   `dom::on_document`. The criteria chips are the sidebar's alone.
+- **A picture expands in a pop-up shared with a book** (C166, `reef_draw::web::zoom`). A
+  criterion's thumbnail carries `data-reef-zoom` as `accept::evidence_items` draws it, and still
+  links its file with `target="_blank"`. A picture in a node's text is marked as it is mounted
+  (`zoom::mount_all`), since mdbook draws a node page's body itself: an `img` with no link around
+  it whose URL ends `attachments/<id>/<name>` with an image's name (`zoom::is_picture`), as the
+  app serves them and a book keeps them. `dom::mount_attachments` mounts it beside the casts'
+  players, in the sidebar's effect and as each criterion's evidence mounts, and reef-view does
+  on a book's page and in `show_side`. The first mount puts one click and one keydown listener
+  on the window, in the capture phase, marking `<html>` so a page wires them once: they run
+  before Dioxus's handlers on its root, the view's keys and mdbook's. A plain click of the main
+  button on a marked picture opens `zoom::popup` in `body`, or in the element shown full screen,
+  focusing its close button. While it is open, a click anywhere but its picture closes it, Tab
+  stays on the button, and no key reaches the page, so Escape closes the pop-up alone and gives
+  the focus back to what had it.
 - **A queue entry's click shows its node** (C144, `queue.rs`). The panel sits beside the
   canvas, outside it, so it can't reach the canvas's `View`. A click on an entry, or Enter on
   a focused one, puts the entry's node in `Queue::shown` instead. The plan page's canvas
