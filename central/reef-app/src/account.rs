@@ -4,9 +4,10 @@
 //! with your current one, and leaves your tokens signing in. Each token is listed by its id, kind,
 //! label and dates, this browser's marked, and any other is revoked from here. Each preference
 //! reef knows is set for everything you work, or overridden for a project or a plan, and each
-//! override is listed with what it is for and cleared from here (C136). An admin sees every
-//! user, sets another's password, which revokes that user's tokens, and removes a user, asked to
-//! confirm first, and never the last admin.
+//! override is listed with what it is for and cleared from here (C136). Each one set for everyone
+//! working a project or a plan is listed with who set it, and an admin sets and clears them here
+//! (C151). An admin sees every user, sets another's password, which revokes that user's tokens,
+//! and removes a user, asked to confirm first, and never the last admin.
 //!
 //! No password field sits in a `form`, so nothing typed is sent before the page's script runs.
 
@@ -75,6 +76,7 @@ pub fn Account() -> Element {
                         YourPreferences {
                             preferences: account.preferences.clone(),
                             places: account.places.clone(),
+                            admin: user.admin,
                             changed,
                         }
                         if user.admin {
@@ -332,10 +334,11 @@ fn scope_shown(scope: &Scope) -> String {
 ///
 /// * `set` - What was set or cleared
 fn preferred(set: &SetPreference) -> String {
-    // your own, or an override for a project or a plan
-    let place = match &set.scope {
-        Scope::Own => "for everything".to_string(),
-        scope => format!("for {}", scope_shown(scope)),
+    // your own, an override for a project or a plan, or one for everyone working one
+    let place = match (&set.scope, set.everyone) {
+        (scope, true) => format!("for everyone working {}", scope_shown(scope)),
+        (Scope::Own, false) => "for everything".to_string(),
+        (scope, false) => format!("for {}", scope_shown(scope)),
     };
     match &set.value {
         Some(value) => format!("{} is now {value} {place}, from the next node on.", set.key),
@@ -344,24 +347,23 @@ fn preferred(set: &SetPreference) -> String {
 }
 
 /// Your preferences: each one reef knows, set for everything you work, then each override for
-/// a project or a plan, cleared from here, and a row adding another
+/// a project or a plan, cleared from here, and a row adding another, then each one set for
+/// everyone working a project or a plan, with who set it, which an admin sets and clears here
 ///
 /// # Arguments
 ///
-/// * `preferences` - Every preference you set
+/// * `preferences` - Every preference you set, and every one set for everyone
 /// * `places` - Every project with its plans, which an override can be set for
+/// * `admin` - Whether you are an admin, who sets them for everyone
 /// * `changed` - Called once one is set or cleared, to read the account again
 #[component]
 fn YourPreferences(
     preferences: Preferences,
     places: Vec<calls::Places>,
+    admin: bool,
     changed: EventHandler,
 ) -> Element {
     let mut said = use_signal(|| None::<(bool, String)>);
-    // the override being added: where, which key and which value
-    let mut place = use_signal(String::new);
-    let mut adding = use_signal(|| KEYS[0].key.to_string());
-    let mut value = use_signal(|| KEYS[0].takes[0].to_string());
     // sends a change, says what came of it, and reads the account again
     let send = move |set: SetPreference| {
         spawn(async move {
@@ -387,17 +389,14 @@ fn YourPreferences(
         .filter(|set| set.scope != Scope::Own)
         .cloned()
         .collect();
-    // the values the key being added takes
-    let takes: Vec<&'static str> = known_key(&adding())
-        .map(|known| known.takes.to_vec())
-        .unwrap_or_default();
     rsx! {
         section { class: "reef-app-account-part reef-app-preferences",
             h2 { "Your preferences" }
             p { class: "reef-app-muted",
-                "How reef works for you. Each holds for everything you work, unless an override "
-                "sets it again for a project or a plan, where the most specific wins. A change "
-                "takes effect at the next node, never the one under way."
+                "How reef works for you. Each holds for everything you work, unless one set for "
+                "everyone working a project or a plan says otherwise there, or an override of "
+                "yours sets it again for one, where your most specific wins. A change takes "
+                "effect at the next node, never the one under way."
             }
             table { class: "reef-app-account-table",
                 thead {
@@ -422,6 +421,7 @@ fn YourPreferences(
                                             key: key.to_string(),
                                             value: (!picked.is_empty()).then_some(picked),
                                             scope: Scope::Own,
+                                            everyone: false,
                                         });
                                     },
                                     option { value: "", selected: current.is_none(),
@@ -479,6 +479,7 @@ fn YourPreferences(
                                                     key: key.clone(),
                                                     value: None,
                                                     scope: scope.clone(),
+                                                    everyone: false,
                                                 })
                                             }
                                         },
@@ -490,75 +491,190 @@ fn YourPreferences(
                     }
                 }
             }
-            div { class: "reef-app-account-acts reef-app-add-override",
-                select {
-                    "data-act": "override-place",
-                    "aria-label": "What the override is for",
-                    onchange: move |event: FormEvent| place.set(event.value()),
-                    option { value: "", selected: place().is_empty(), "Override for…" }
-                    for places in places {
-                        option {
-                            key: "project:{places.project}",
-                            value: "project:{places.project}",
-                            "{places.project}, every plan"
+            AddForPlace {
+                act: "override",
+                prompt: "Override for…",
+                label: "What the override is for",
+                places: places.clone(),
+                everyone: false,
+                send,
+            }
+            h3 { "For everyone" }
+            p { class: "reef-app-muted",
+                "Set by an admin for everyone working a project or a plan. One holds for you "
+                "there over your own for everything, and an override of yours wins over it."
+            }
+            if preferences.everyone.is_empty() {
+                p { class: "reef-app-muted reef-app-no-everyone",
+                    "None: each holds as you set it, or as its default."
+                }
+            } else {
+                table { class: "reef-app-account-table reef-app-everyone",
+                    thead {
+                        tr {
+                            th { "For" }
+                            th { "Preference" }
+                            th { "Value" }
+                            th { "Set by" }
+                            th { "Set" }
+                            if admin {
+                                th {}
+                            }
                         }
-                        for plan in places.plans.iter() {
-                            option {
-                                key: "plan:{places.project}/{plan}",
-                                value: "plan:{places.project}/{plan}",
-                                "{places.project}/{plan}"
+                    }
+                    tbody {
+                        for set in preferences.everyone.clone() {
+                            tr {
+                                key: "{set.scope}/{set.key}",
+                                "data-everyone": "{set.scope}",
+                                "data-key": "{set.key}",
+                                td { "{scope_shown(&set.scope)}" }
+                                td { code { "{set.key}" } }
+                                td { class: "reef-app-everyone-value", "{set.value}" }
+                                td {
+                                    span { class: "reef-app-author",
+                                        {set.set_by.describe().unwrap_or_else(|| "nobody".to_string())}
+                                    }
+                                }
+                                td { "{utc_minute(set.set_at)}" }
+                                if admin {
+                                    td {
+                                        button {
+                                            class: "reef-button",
+                                            "data-act": "clear-everyone",
+                                            onclick: {
+                                                let (key, scope) = (set.key.clone(), set.scope.clone());
+                                                move |_| {
+                                                    send(SetPreference {
+                                                        key: key.clone(),
+                                                        value: None,
+                                                        scope: scope.clone(),
+                                                        everyone: true,
+                                                    })
+                                                }
+                                            },
+                                            "Clear"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                select {
-                    "data-act": "override-key",
-                    "aria-label": "The preference",
-                    onchange: move |event: FormEvent| {
-                        // a new key starts at the first value it takes
-                        let picked = event.value();
-                        if let Some(known) = known_key(&picked) {
-                            value.set(known.takes[0].to_string());
-                        }
-                        adding.set(picked);
-                    },
-                    for known in KEYS.iter() {
-                        option { key: "{known.key}", value: "{known.key}", "{known.key}" }
-                    }
-                }
-                select {
-                    "data-act": "override-value",
-                    "aria-label": "Its value there",
-                    onchange: move |event: FormEvent| value.set(event.value()),
-                    for taken in takes {
-                        option {
-                            key: "{taken}",
-                            value: "{taken}",
-                            selected: value() == taken,
-                            "{taken}"
-                        }
-                    }
-                }
-                button {
-                    class: "reef-button",
-                    "data-act": "set-override",
-                    disabled: picked_scope(&place()).is_none(),
-                    onclick: move |_| {
-                        // set where it was picked for, then the picker starts over
-                        let Some(scope) = picked_scope(&place()) else {
-                            return;
-                        };
-                        send(SetPreference {
-                            key: adding(),
-                            value: Some(value()),
-                            scope,
-                        });
-                        place.set(String::new());
-                    },
-                    "Set"
+            }
+            if admin {
+                AddForPlace {
+                    act: "everyone",
+                    prompt: "For everyone working…",
+                    label: "The project or plan it is set for",
+                    places,
+                    everyone: true,
+                    send,
                 }
             }
             Said { said: said() }
+        }
+    }
+}
+
+/// A row setting a preference for a project or a plan: where, which key, its value there, and
+/// a button that sets it, then starts the picker over
+///
+/// # Arguments
+///
+/// * `act` - What it adds, `override` or `everyone`, naming its pickers' and button's
+///   `data-act`s
+/// * `prompt` - The picker of where's first choice, which picks nothing
+/// * `label` - The picker of where's label, for a screen reader
+/// * `places` - Every project with its plans, which it can be set for
+/// * `everyone` - Whether it is set for everyone working there, rather than for you alone
+/// * `send` - Called with what to set
+#[component]
+fn AddForPlace(
+    act: &'static str,
+    prompt: &'static str,
+    label: &'static str,
+    places: Vec<calls::Places>,
+    everyone: bool,
+    send: EventHandler<SetPreference>,
+) -> Element {
+    // where, which key and which value
+    let mut place = use_signal(String::new);
+    let mut adding = use_signal(|| KEYS[0].key.to_string());
+    let mut value = use_signal(|| KEYS[0].takes[0].to_string());
+    // the values the key being added takes
+    let takes: Vec<&'static str> = known_key(&adding())
+        .map(|known| known.takes.to_vec())
+        .unwrap_or_default();
+    rsx! {
+        div { class: "reef-app-account-acts reef-app-add-{act}",
+            select {
+                "data-act": "{act}-place",
+                "aria-label": label,
+                onchange: move |event: FormEvent| place.set(event.value()),
+                option { value: "", selected: place().is_empty(), {prompt} }
+                for places in places {
+                    option {
+                        key: "project:{places.project}",
+                        value: "project:{places.project}",
+                        "{places.project}, every plan"
+                    }
+                    for plan in places.plans.iter() {
+                        option {
+                            key: "plan:{places.project}/{plan}",
+                            value: "plan:{places.project}/{plan}",
+                            "{places.project}/{plan}"
+                        }
+                    }
+                }
+            }
+            select {
+                "data-act": "{act}-key",
+                "aria-label": "The preference",
+                onchange: move |event: FormEvent| {
+                    // a new key starts at the first value it takes
+                    let picked = event.value();
+                    if let Some(known) = known_key(&picked) {
+                        value.set(known.takes[0].to_string());
+                    }
+                    adding.set(picked);
+                },
+                for known in KEYS.iter() {
+                    option { key: "{known.key}", value: "{known.key}", "{known.key}" }
+                }
+            }
+            select {
+                "data-act": "{act}-value",
+                "aria-label": "Its value there",
+                onchange: move |event: FormEvent| value.set(event.value()),
+                for taken in takes {
+                    option {
+                        key: "{taken}",
+                        value: "{taken}",
+                        selected: value() == taken,
+                        "{taken}"
+                    }
+                }
+            }
+            button {
+                class: "reef-button",
+                "data-act": "set-{act}",
+                disabled: picked_scope(&place()).is_none(),
+                onclick: move |_| {
+                    // set where it was picked for, then the picker starts over
+                    let Some(scope) = picked_scope(&place()) else {
+                        return;
+                    };
+                    send.call(SetPreference {
+                        key: adding(),
+                        value: Some(value()),
+                        scope,
+                        everyone,
+                    });
+                    place.set(String::new());
+                },
+                "Set"
+            }
         }
     }
 }

@@ -6506,10 +6506,10 @@ def c77_the_account_page_manages_passwords_and_tokens(browser):
         stop(server)
 
 
-def prefs_reef(*args, check_ok=True):
-    """Runs the reef CLI against C136's server as ada, from its repo's checkout."""
+def prefs_reef(*args, check_ok=True, who="ada"):
+    """Runs the reef CLI against C136's server as one user, ada unless named, from its repo's checkout."""
     line = [REEF / "target/debug/reef", "--conf", PREFS_WORK / "reef.toml",
-            "--credentials", PREFS_WORK / "ada.toml", *args]
+            "--credentials", PREFS_WORK / f"{who}.toml", *args]
     done = subprocess.run(line, cwd=PREFS_WORK / "repo", capture_output=True, text=True)
     if check_ok and done.returncode != 0:
         raise RuntimeError(f"{' '.join(map(str, line))} failed: {done.stderr}")
@@ -6523,10 +6523,9 @@ def said_includes(page, text):
         arg=text, timeout=10000)
 
 
-def c136_the_account_page_sets_preferences(browser):
-    """C136: the account page shows the signed-in user's preferences and saves a change to them, and shows each
-    override with the project or plan it is for, setting and clearing them, as `reef preference ls` reads them."""
-    # a server of its own, with ada, an admin, logged in at a terminal, and a project of two plans
+def prefs_server():
+    """Starts C136's server afresh, with ada, an admin, logged in at a terminal, and a project of two plans,
+    answering the server to stop."""
     if PREFS_WORK.exists():
         shutil.rmtree(PREFS_WORK)
     repo = PREFS_WORK / "repo"
@@ -6548,16 +6547,34 @@ def c136_the_account_page_sets_preferences(browser):
         prefs_reef("project", "add", "prefs")
         prefs_reef("plan", "new", "main")
         prefs_reef("plan", "new", "docs")
+    except BaseException:
+        stop(server)
+        raise
+    return server
+
+
+def prefs_page(browser, who):
+    """Signs one of C136's server's users in in a browser of their own, on their account page, answering the
+    context and its page."""
+    context = browser.new_context(viewport={"width": 1200, "height": 1000}, ignore_https_errors=True)
+    page = context.new_page()
+    page.on("pageerror", lambda e: logs.append(f"pageerror: {e}"))
+    page.goto(PREFS_URL + "/account")
+    page.fill("#name", who)
+    page.fill("#password", PASSWORD)
+    page.click("button[type=submit]")
+    page.wait_for_selector(".reef-app-preferences table", timeout=20000)
+    return context, page
+
+
+def c136_the_account_page_sets_preferences(browser):
+    """C136: the account page shows the signed-in user's preferences and saves a change to them, and shows each
+    override with the project or plan it is for, setting and clearing them, as `reef preference ls` reads them."""
+    server = prefs_server()
+    try:
         before = prefs_reef("preference", "ls")
         # ada signs in in a browser, and comes to her account page, where every key reads its default
-        context = browser.new_context(viewport={"width": 1200, "height": 1000}, ignore_https_errors=True)
-        page = context.new_page()
-        page.on("pageerror", lambda e: logs.append(f"pageerror: {e}"))
-        page.goto(PREFS_URL + "/account")
-        page.fill("#name", "ada")
-        page.fill("#password", PASSWORD)
-        page.click("button[type=submit]")
-        page.wait_for_selector(".reef-app-preferences table", timeout=20000)
+        context, page = prefs_page(browser, "ada")
         own = '.reef-app-preferences tr[data-key="mode"] select[data-act=prefer]'
         shown_default = page.eval_on_selector(own, "s => s.options[s.selectedIndex].textContent")
         no_overrides = page.query_selector(".reef-app-no-overrides") is not None
@@ -6602,6 +6619,66 @@ def c136_the_account_page_sets_preferences(browser):
               {"before": before.strip(), "default shown": shown_default, "no overrides": no_overrides,
                "picked": picked, "own": own_ls.strip(), "rows": rows, "overrides": overrides_ls.strip(),
                "left": left, "cleared": cleared_ls.strip()})
+    finally:
+        stop(server)
+
+
+def c151_the_account_page_sets_preferences_for_everyone(browser):
+    """C151: the account page shows each preference set for everyone working a project or a plan with who set it,
+    and an admin sets and clears them there; a user who isn't an admin sees them, with no way to change them."""
+    server = prefs_server()
+    try:
+        # bob, who isn't an admin, logged in at a terminal too
+        password = PREFS_WORK / "password"
+        prefs_reef("user", "add", "bob", "--password-file", password)
+        prefs_reef("login", "--user", "bob", "--password-file", password, who="bob")
+        # ada, an admin, on her account page, where none is set for everyone yet
+        adas, page = prefs_page(browser, "ada")
+        none_before = page.query_selector(".reef-app-no-everyone") is not None
+        # she sets plan mode for everyone working the docs plan: once the page's script runs, picking the plan
+        # lets the row's button set it
+        for _ in range(40):
+            page.select_option("select[data-act=everyone-place]", "plan:prefs/docs")
+            time.sleep(0.25)
+            if page.is_enabled("button[data-act=set-everyone]"):
+                break
+        page.select_option("select[data-act=everyone-value]", "plan")
+        page.click("button[data-act=set-everyone]")
+        page.wait_for_selector('tr[data-everyone="prefs/docs"]', timeout=10000)
+        said_includes(page, "mode is now plan for everyone working prefs/docs")
+        rows = page.eval_on_selector_all(".reef-app-everyone tbody tr",
+                                         "rows => rows.map(r => [...r.cells].slice(0, 4).map(c => c.textContent))")
+        admin_clears = page.query_selector('tr[data-everyone="prefs/docs"] button[data-act=clear-everyone]') is not None
+        page.locator(".reef-app-preferences").screenshot(path=str(SHOTS / "reef-app-everyone-preferences.png"))
+        # bob prefers auto mode for everything at his terminal, and reads the one set for everyone with who set it
+        prefs_reef("preference", "set", "mode", "auto", who="bob")
+        bob_ls = prefs_reef("preference", "ls", who="bob")
+        # and sees it on his own account page, with nothing there to set or clear it
+        bobs, bob_page = prefs_page(browser, "bob")
+        bob_page.wait_for_selector('tr[data-everyone="prefs/docs"]', timeout=10000)
+        bob_rows = bob_page.eval_on_selector_all(
+            ".reef-app-everyone tbody tr", "rows => rows.map(r => [...r.cells].slice(0, 4).map(c => c.textContent))")
+        bob_controls = len(bob_page.query_selector_all(
+            "button[data-act=clear-everyone], button[data-act=set-everyone], .reef-app-add-everyone"))
+        bob_page.locator(".reef-app-preferences").screenshot(
+            path=str(SHOTS / "reef-app-everyone-preferences-bob.png"))
+        bobs.close()
+        # ada clears it from its row
+        page.click('tr[data-everyone="prefs/docs"] button[data-act=clear-everyone]')
+        page.wait_for_selector('tr[data-everyone="prefs/docs"]', state="detached", timeout=10000)
+        said_includes(page, "Cleared mode for everyone working prefs/docs")
+        none_after = page.query_selector(".reef-app-no-everyone") is not None
+        adas.close()
+        cleared_ls = prefs_reef("preference", "ls", who="bob")
+        check("C151 the account page shows each preference set for everyone with who set it, and an admin sets and "
+              "clears them there",
+              none_before and rows == [["prefs/docs", "mode", "plan", "ada"]] and admin_clears
+              and "set for everyone:" in bob_ls and "by ada" in bob_ls
+              and bob_rows == rows and bob_controls == 0
+              and none_after and "set for everyone:" not in cleared_ls,
+              {"none before": none_before, "rows": rows, "admin clears": admin_clears, "bob ls": bob_ls.strip(),
+               "bob rows": bob_rows, "bob controls": bob_controls, "none after": none_after,
+               "cleared ls": cleared_ls.strip()})
     finally:
         stop(server)
 
@@ -7275,6 +7352,8 @@ def main():
                 c89_every_act_names_its_author(browser)
             if not ONLY or any("c136_the_account_page_sets_preferences".startswith(name) for name in ONLY):
                 c136_the_account_page_sets_preferences(browser)
+            if not ONLY or any("c151_the_account_page_sets_preferences_for_everyone".startswith(name) for name in ONLY):
+                c151_the_account_page_sets_preferences_for_everyone(browser)
             browser.close()
     finally:
         stop(server)

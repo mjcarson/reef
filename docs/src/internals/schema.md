@@ -16,7 +16,7 @@
 | `UserRow` | the constant `"users"` | name | a `version`, and the user as JSON: their password's argon2id hash, whether they are an admin, when they were added and by whom, and every preference they set (C136), none for a row kept before |
 | `TokenRow` | the constant `"tokens"` | the token's SHA-256 | a `version`, and what it signs in as JSON: its user, kind, label, and when it was issued and expires |
 | `RemoteRow` | the constant `"remotes"` | the project's name | a `version`, and the remote as JSON: its URL, branch, clone's path and the commit last fetched, and each other branch a plan follows with its commit last fetched |
-| `EditRow` | (project, subject: `node/<plan>/<id>`, `page/<plan>/<path>`, `plan/<plan>`, `queue`, `project` or `loops`; or the empty project's `users`, which keeps each act on a user and each project removed) | `u64::MAX` less the edit's stamp, padded, then the store's random number | the edit or act as JSON: who made it, when, the version it left and what it changed |
+| `EditRow` | (project, subject: `node/<plan>/<id>`, `page/<plan>/<path>`, `plan/<plan>`, `queue`, `project` or `loops`; or the empty project's `users`, which keeps each act on a user, each project or plan removed and each preference set for everyone) | `u64::MAX` less the edit's stamp, padded, then the store's random number | the edit or act as JSON: who made it, when, the version it left and what it changed |
 | `PlanBranchRow` | project | plan name | a `version`, and what the plan follows as JSON: its branch, or none for its project's own |
 | `ActivityRow` | (project, plan) | the write's `EditRow` key | one write to the plan's nodes or pages as JSON: who made it, when, whether it wrote the whole plan, the nodes and pages it touched, and the nodes it took to done |
 | `PlanDocsRow` | project | plan name | a `version`, and the docs the plan names as JSON: a folder or a summary, or none for its root node and pages |
@@ -24,14 +24,16 @@
 | `TestRunRow` | (project, `plan/id`) | the run's id | a test run that ended on the node as JSON, as a listing gives it: its command, host, checkout, times, state, binaries, and each failure's name without its output (C108) |
 | `TestCommandRow` | project | the command as a JSON array | the command's last finished run as JSON, as a listing gives it, which a later run of it is estimated from (C108) |
 | `TestResultRow` | (project, `plan/id`) | the test's last path segment, package, target and name, tab-separated | a test's last result on the node as JSON: its package, target and name, how it ended, and the run that told it and when (C108) |
+| `EveryonePreferencesRow` | project | plan name, or empty for the project's every plan | a `version`, and every preference an admin set for everyone working the project or the plan as JSON, each with who set it and when (C151) |
 
 Beside the tables, one bucket: `attachment_bytes: Bucket<Attachments>`, whose generated
 `AttachmentsObjectMeta` and `AttachmentsStripeMeta` tables hold each attachment's bytes as an
 object at `attachment/<32 hex>`, inline in a pool the in-process pool binds itself and an
 external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)).
 
-The three test-run tables come after the bucket, so the fingerprints before them didn't move
-and a data directory written before C108 still opens.
+The three test-run tables come after the bucket, and the preferences for everyone after them,
+so the fingerprints before them didn't move and a data directory written before C108 or C151
+still opens.
 
 `schema::tests::fingerprint_is_pinned` pins it. Shoal can't migrate a table yet, so a change to a
 row needs a fresh data directory, and then a new pin. A table added after every other leaves the

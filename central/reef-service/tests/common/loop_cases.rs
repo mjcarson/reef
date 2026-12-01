@@ -952,3 +952,103 @@ pub async fn a_hold_works_each_node_in_its_holders_mode<B: Reopen>(
     assert!(held.auto.is_empty());
     Ok(())
 }
+
+/// A hold records each node in the mode set for everyone working its plan or project where its
+/// holder set none for them: everyone's for the plan holds for a user who set none, the user's
+/// own override for the plan wins over it, everyone's for the project wins over the user's own
+/// for everything, clearing it falls back to their own, and a hold by nobody signed in takes
+/// everyone's too (C151)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_hold_works_each_node_by_everyones_preference<B: Reopen>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use super::user_cases::{author_of, everyone_set, mode_set};
+    use reef_api::{Scope, WorkMode};
+    // ada, an admin, and bob, who sets nothing yet
+    for (name, admin) in [("ada", true), ("bob", false)] {
+        fx.store
+            .add_user(name, "$argon2id$x", &reef_api::NOBODY, |_| Ok(admin))
+            .await?;
+    }
+    let (ada, bob) = (author_of("ada"), author_of("bob"));
+    let central = Scope::plan(&fx.plan);
+    let project = Scope::Project {
+        project: "reef".to_string(),
+    };
+    // set for everyone by ada, and for himself by bob
+    let for_everyone = async |value: Option<&str>, scope: Scope| {
+        fx.store
+            .set_everyones_preference(&everyone_set(value, scope), &ada)
+            .await
+    };
+    let prefer = async |value: Option<&str>, scope: Scope| {
+        fx.store
+            .set_preference("bob", &mode_set(value, scope), &bob)
+            .await
+    };
+    // bob's loop, and a hold of one node by whoever sends it
+    let here = pane(1);
+    fx.store.edit_loop(&here, start(&fx, "s1"), &bob).await?;
+    let hold = async |id: &str, by: &reef_api::Author| {
+        let edit = LoopEdit::Hold {
+            node: Some(node_of(&fx, id)),
+            members: Vec::new(),
+        };
+        match fx.store.edit_loop(&here, edit, by).await? {
+            LoopEdited::Edited { r#loop } => Ok::<Loop, anyhow::Error>(r#loop),
+            other => panic!("the hold of {id} wasn't written: {other:?}"),
+        }
+    };
+    // auto mode for everyone working central holds for bob, who set none
+    for_everyone(Some("auto"), central.clone()).await?;
+    let held = hold("C1", &bob).await?;
+    assert_eq!(held.auto, vec![node_of(&fx, "C1")]);
+    assert_eq!(held.mode_of(&node_of(&fx, "C1")), WorkMode::Auto);
+    assert!(!held.unplanned(&node_of(&fx, "C1")));
+    // his own override for central wins over it
+    prefer(Some("plan"), central.clone()).await?;
+    let held = hold("C2", &bob).await?;
+    assert!(held.auto.is_empty());
+    assert!(held.unplanned(&node_of(&fx, "C2")));
+    // and so does one for the project, over everyone's for the plan
+    prefer(None, central.clone()).await?;
+    prefer(Some("plan"), project.clone()).await?;
+    let held = hold("C3", &bob).await?;
+    assert!(held.auto.is_empty());
+    // with neither, plan mode for everyone working the project wins over his own auto mode for
+    // everything, once everyone's for central is cleared
+    prefer(None, project.clone()).await?;
+    prefer(Some("auto"), Scope::Own).await?;
+    for_everyone(None, central.clone()).await?;
+    for_everyone(Some("plan"), project.clone()).await?;
+    let held = hold("C4", &bob).await?;
+    assert!(held.auto.is_empty());
+    // clearing it falls back to his own, read back once the store is reopened
+    let fx = fx.reopen().await?;
+    fx.store
+        .set_everyones_preference(&everyone_set(None, project.clone()), &ada)
+        .await?;
+    let alone = LoopEdit::Hold {
+        node: Some(node_of(&fx, "C5")),
+        members: Vec::new(),
+    };
+    let held = match fx.store.edit_loop(&here, alone, &bob).await? {
+        LoopEdited::Edited { r#loop } => r#loop,
+        other => panic!("bob's hold of C5 wasn't written: {other:?}"),
+    };
+    assert_eq!(held.auto, vec![node_of(&fx, "C5")]);
+    // and everyone's hold for a hold by nobody signed in, who has none of their own
+    fx.store
+        .set_everyones_preference(&everyone_set(Some("auto"), central), &ada)
+        .await?;
+    let nobodys = LoopEdit::Hold {
+        node: Some(node_of(&fx, "C6")),
+        members: Vec::new(),
+    };
+    let held = edited(&fx, &here, nobodys).await?;
+    assert_eq!(held.auto, vec![node_of(&fx, "C6")]);
+    Ok(())
+}

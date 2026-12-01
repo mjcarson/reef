@@ -182,6 +182,21 @@ pub fn mode_set(value: Option<&str>, scope: reef_api::Scope) -> reef_api::SetPre
         key: reef_api::preference::MODE.to_string(),
         value: value.map(str::to_string),
         scope,
+        everyone: false,
+    }
+}
+
+/// A preference for everyone working a project or a plan to set, or to clear where no value is
+/// given
+///
+/// # Arguments
+///
+/// * `value` - The value of `mode`, or `None` to clear it
+/// * `scope` - The project or plan it is set for
+pub fn everyone_set(value: Option<&str>, scope: reef_api::Scope) -> reef_api::SetPreference {
+    reef_api::SetPreference {
+        everyone: true,
+        ..mode_set(value, scope)
     }
 }
 
@@ -261,6 +276,141 @@ pub async fn preferences_are_kept_with_their_user<B: Reopen>(fx: Fx<B>) -> anyho
     assert_eq!(
         fx.store.preferences("bob").await?.mode(&docs),
         WorkMode::Plan
+    );
+    Ok(())
+}
+
+/// The preferences set for everyone working a project or a plan are kept with the project: each
+/// set reads back once the store is reopened with who set it and when, beside a user's own, a
+/// set to what it holds writes nothing, one for a project not registered or a plan not listed
+/// is refused, and each change is kept in the admins' log (C151)
+///
+/// # Arguments
+///
+/// * `fx` - The store
+pub async fn everyones_preferences_are_kept_with_their_project<B: Reopen>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{Edited, HistoryQuery, Scope, WorkMode};
+    // an admin, and a user who sets nothing of their own
+    fx.store
+        .add_user("ada", "$argon2id$ada", &reef_api::NOBODY, |_| Ok(true))
+        .await?;
+    fx.store
+        .add_user("bob", "$argon2id$bob", &reef_api::NOBODY, |_| Ok(false))
+        .await?;
+    let central = fx.plan.clone();
+    let docs = reef_model::PlanName::new("reef", "docs")?;
+    fx.store.add_plan(&docs, &reef_api::NOBODY).await?;
+    assert!(fx.store.everyones_preferences("reef").await?.is_empty());
+    // plan mode for everyone working the project, and auto mode for everyone working central
+    let reef = Scope::Project {
+        project: "reef".to_string(),
+    };
+    let planned = everyone_set(Some("plan"), reef.clone());
+    let (set, changed) = fx
+        .store
+        .set_everyones_preference(&planned, &author_of("ada"))
+        .await?
+        .expect("reef is registered");
+    assert!(changed);
+    assert_eq!(set.len(), 1);
+    let auto = everyone_set(Some("auto"), Scope::plan(&central));
+    let (set, _) = fx
+        .store
+        .set_everyones_preference(&auto, &author_of("ada"))
+        .await?
+        .expect("reef/central is listed");
+    // the project's every plan's first, then each plan's
+    let scopes: Vec<&Scope> = set.iter().map(|kept| &kept.scope).collect();
+    assert_eq!(scopes, [&reef, &Scope::plan(&central)]);
+    // setting what it holds already changes nothing
+    let (_, changed) = fx
+        .store
+        .set_everyones_preference(&planned, &author_of("ada"))
+        .await?
+        .expect("reef is registered");
+    assert!(!changed);
+    // a project not registered, or a plan not listed, is set for nothing
+    let unregistered = everyone_set(
+        Some("plan"),
+        Scope::Project {
+            project: "nope".to_string(),
+        },
+    );
+    assert!(
+        fx.store
+            .set_everyones_preference(&unregistered, &author_of("ada"))
+            .await?
+            .is_none()
+    );
+    let unlisted = everyone_set(
+        Some("plan"),
+        Scope::plan(&reef_model::PlanName::new("reef", "nope")?),
+    );
+    assert!(
+        fx.store
+            .set_everyones_preference(&unlisted, &author_of("ada"))
+            .await?
+            .is_none()
+    );
+    // all of it read back once the store is reopened, with who set each and when, beside bob's
+    // own, which hold nothing of them
+    let fx = fx.reopen().await?;
+    assert!(fx.store.preferences("bob").await?.everyone.is_empty());
+    let bobs = fx.store.preferences_in(Some("bob"), "reef").await?;
+    assert!(bobs.set.is_empty());
+    assert_eq!(bobs.everyone.len(), 2);
+    assert_eq!(bobs.everyone[0].set_by, author_of("ada"));
+    assert!(bobs.everyone[0].set_at > 0);
+    assert_eq!(bobs.mode(&central), WorkMode::Auto);
+    assert_eq!(bobs.mode(&docs), WorkMode::Plan);
+    // and nobody signed in reads them too
+    let nobodys = fx.store.preferences_in(None, "reef").await?;
+    assert_eq!(nobodys.mode(&central), WorkMode::Auto);
+    // clearing central's falls back to the project's
+    let cleared = everyone_set(None, Scope::plan(&central));
+    let (set, changed) = fx
+        .store
+        .set_everyones_preference(&cleared, &author_of("ada"))
+        .await?
+        .expect("reef/central is listed");
+    assert!(changed);
+    assert_eq!(set.len(), 1);
+    let bobs = fx.store.preferences_in(Some("bob"), "reef").await?;
+    assert_eq!(bobs.mode(&central), WorkMode::Plan);
+    // and each change is in the admins' log, under who made it, those kept within a millisecond
+    // of a reopen in no set order
+    let log = fx.store.user_history(&HistoryQuery::default()).await?;
+    let mut preferred: Vec<(String, Option<String>)> = log
+        .edits
+        .iter()
+        .flat_map(|logged| {
+            logged
+                .edits
+                .iter()
+                .filter(|edit| matches!(edit, Edited::PreferredForEveryone { .. }))
+                .map(|edit| (edit.describe(), logged.author.user.clone()))
+        })
+        .collect();
+    preferred.sort();
+    let ada = Some("ada".to_string());
+    assert_eq!(
+        preferred,
+        [
+            (
+                "cleared `mode` for everyone working reef/central".to_string(),
+                ada.clone()
+            ),
+            (
+                "set `mode` to `auto` for everyone working reef/central".to_string(),
+                ada.clone()
+            ),
+            (
+                "set `mode` to `plan` for everyone working reef".to_string(),
+                ada
+            ),
+        ]
     );
     Ok(())
 }

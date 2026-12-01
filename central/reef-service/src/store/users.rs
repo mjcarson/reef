@@ -158,6 +158,7 @@ fn read_user(row: UserRow) -> anyhow::Result<StoredUser> {
         password: kept.password,
         preferences: Preferences {
             set: kept.preferences,
+            everyone: Vec::new(),
         },
         version: row.version,
     })

@@ -538,8 +538,22 @@ each node starts.
 - **Whose preferences: the user who takes the node.** A hold's author is whoever sends it:
   next_task, `reef take` and the waiter all run as the session's own `reef`. So a loop one user
   started, worked in another's session, works its nodes the way that session's user prefers, and
-  a group's members take the mode of the session that took the group. A preference a project's
-  or a plan's maintainer sets for everyone working it is left to a node of its own.
+  a group's members take the mode of the session that took the group, beneath what an admin set
+  for everyone working the node's project or plan ([C151](../milestones/m8.md)).
+- **An admin sets one for everyone working a project or a plan** ([C151](../milestones/m8.md)). reef has
+  admins and no maintainer role, so an admin sets and clears them, judged with the same check as
+  a project's removal, before anything is said of the project or plan, and never for everything.
+  They sit beneath each user's own overrides and above their own for everything: the user's plan
+  override, else their project's, else everyone's for the plan, else everyone's for the project,
+  else the user's own, else the default. So a project that wants every node planned says so once,
+  and a user can still say otherwise for that project or plan.
+- **Kept in a table of their own, logged where admins read.** `ProjectRow` and `PlanRow` have no
+  JSON field, so `EveryonePreferencesRow` keeps them, a row in the project's partition for its
+  every plan and one for each plan, written under the registrations' lock over the version read,
+  and dropped with the project or plan. Each change is an entry in the users' log, as a removal
+  is. Every caller reads them all beside their own (`Preferences::everyone`), with who set each,
+  so the CLI, the hooks and the account page resolve a plan's mode as a hold does, and the hold
+  reads them fresh from the project's rows.
 - **The hooks switch to the node's mode.** C134's PreToolUse asks for next_task while it would
   hand out a node the session isn't in the mode for, and PermissionRequest allows it with a
   `setMode` naming the node's mode, `plan` or `auto`. A node held already is worked in the mode
@@ -574,6 +588,18 @@ each node starts.
 - **No fresh data directory.** No table was added and no row changed shape: a user's
   preferences and a loop's auto nodes are serde-defaulted JSON in rows kept already, so the
   schema's pin is as it was.
+
+### What C151 found
+
+- **A new table moves only its own pin.** Adding `EveryonePreferencesRow` after every other
+  table moved the schema's `SCHEMA_ID` and added one fingerprint, every other table's as it was,
+  so a data directory written before reads back with the new table beside it.
+- **The twin orders a log's entries kept within a millisecond of a reopen arbitrarily,** since
+  an edit's key ends with the number each store draws as it opens. A case that reopens between
+  two acts compares the admins' log's entries as a set.
+- **A parse error never reaches `reef::run`.** `--everyone` with no `--project` or `--plan` is
+  refused by clap's `requires`, so the CLI case checks `Cli::from_args` itself, as its
+  `failing` helper parses before it runs.
 
 ## The CLI
 

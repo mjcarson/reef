@@ -6,10 +6,10 @@
 
 use reef_model::PlanName;
 use reef_service::schema::{
-    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
-    PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
-    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow, UserRow,
-    WorkRow,
+    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
+    NodeKey, NodeRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow,
+    RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow,
+    UserRow, WorkRow,
 };
 use reef_service::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1038,5 +1038,31 @@ impl<B: Backend> Backend for Faulty<B> {
     /// * `rows` - The rows to write
     async fn write_test_results(&self, rows: Vec<TestResultRow>) -> anyhow::Result<()> {
         self.inner.write_test_results(rows).await
+    }
+
+    /// Reads the rows of the preferences set for everyone working a project or its plans
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    async fn everyone_preferences(
+        &self,
+        project: &str,
+    ) -> anyhow::Result<Vec<EveryonePreferencesRow>> {
+        self.inner.everyone_preferences(project).await
+    }
+
+    /// Writes one row of the preferences set for everyone
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    async fn write_everyone_preferences(
+        &self,
+        row: EveryonePreferencesRow,
+        expect: Expect,
+    ) -> anyhow::Result<Written> {
+        self.inner.write_everyone_preferences(row, expect).await
     }
 }

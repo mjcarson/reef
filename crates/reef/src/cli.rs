@@ -64,8 +64,8 @@
 //! reef [--conf PATH] token ls [--user NAME]
 //! reef [--conf PATH] token revoke [ID]... [--others]
 //! reef [--conf PATH] preference ls
-//! reef [--conf PATH] preference set <KEY> <VALUE> [--project [NAME] | --plan [PLAN]]
-//! reef [--conf PATH] preference clear <KEY> [--project [NAME] | --plan [PLAN]]
+//! reef [--conf PATH] preference set <KEY> <VALUE> [--project [NAME] | --plan [PLAN]] [--everyone]
+//! reef [--conf PATH] preference clear <KEY> [--project [NAME] | --plan [PLAN]] [--everyone]
 //! reef skill [DIR] [--print]
 //! reef claude install [DIR]
 //! reef version [--json]
@@ -636,11 +636,12 @@ pub enum PreferenceCommand {
     /// then every preference you set
     Ls,
     /// Set a preference: your own for everything, or an override for a project or a plan, the
-    /// most specific of which wins
+    /// most specific of which wins, or as an admin one for everyone working a project or a plan
     ///
     /// `mode` picks the mode each node the loop takes is worked in: `plan`, the default, plans
     /// it in plan mode for your approval, and `auto` works it in auto mode with no plan to
-    /// approve. A change takes effect at the next node, never the one under way.
+    /// approve. A change takes effect at the next node, never the one under way. One set for
+    /// everyone holds beneath each user's overrides and over their own for everything.
     Set {
         /// The key, such as `mode`
         key: String,
@@ -651,7 +652,8 @@ pub enum PreferenceCommand {
         scope: ScopePick,
     },
     /// Clear a preference, so the next one out holds: a plan's falls back to its project's, a
-    /// project's to your own, and your own to the default
+    /// project's to the one set for everyone working the plan, then the project, then your own,
+    /// and your own to the default
     Clear {
         /// The key, such as `mode`
         key: String,
@@ -4659,9 +4661,8 @@ mod tests {
         );
     }
 
-    /// `user log` and `loop log` page as the other logs do, and `--older` and `--all` don't go
-    /// together
-    /// A preference is set for everything, or for a project or a plan, named or the checkout's
+    /// A preference is set for everything, or for a project or a plan, named or the checkout's,
+    /// and for everyone working one only where one is named
     #[test]
     fn preferences_parse() {
         // your own, with no place named
@@ -4707,8 +4708,51 @@ mod tests {
             "--plan",
         ];
         assert!(Cli::try_parse_from(both).is_err());
+        // one for everyone working the checkout's plan
+        let line = [
+            "reef",
+            "preference",
+            "clear",
+            "mode",
+            "--plan",
+            "--everyone",
+        ];
+        match Cli::try_parse_from(line).unwrap().command {
+            Command::Preference(PreferenceCommand::Clear { scope, .. }) => {
+                assert_eq!(scope.plan.as_deref(), Some(""));
+                assert!(scope.everyone);
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        // which is your own unless it says so, and refused for everything
+        let own = Cli::try_parse_from(["reef", "preference", "set", "mode", "auto"]).unwrap();
+        match own.command {
+            Command::Preference(PreferenceCommand::Set { scope, .. }) => assert!(!scope.everyone),
+            other => panic!("parsed as {other:?}"),
+        }
+        let everything = ["reef", "preference", "set", "mode", "plan", "--everyone"];
+        assert!(Cli::try_parse_from(everything).is_err());
+        // and one for everyone working the checkout's project
+        let line = [
+            "reef",
+            "preference",
+            "set",
+            "mode",
+            "plan",
+            "--project",
+            "--everyone",
+        ];
+        match Cli::try_parse_from(line).unwrap().command {
+            Command::Preference(PreferenceCommand::Set { scope, .. }) => {
+                assert_eq!(scope.project.as_deref(), Some(""));
+                assert!(scope.everyone);
+            }
+            other => panic!("parsed as {other:?}"),
+        }
     }
 
+    /// `user log` and `loop log` page as the other logs do, and `--older` and `--all` don't go
+    /// together
     #[test]
     fn act_logs_parse() {
         // every act on a user

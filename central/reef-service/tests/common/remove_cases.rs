@@ -192,10 +192,52 @@ async fn prefer<B: Backend + 'static>(ax: &Ax<B>, value: &str, scope: Scope) -> 
         key: "mode".to_string(),
         value: Some(value.to_string()),
         scope,
+        everyone: false,
     };
     let (status, _): (_, Preferences) = ax.client.put(paths::PREFERENCES, &set).await?;
     anyhow::ensure!(status == StatusCode::OK, "setting a preference: {status}");
     Ok(())
+}
+
+/// Sets a preference for everyone working a project or a plan through the API, as the case's
+/// user, an admin (C151)
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+/// * `value` - The `mode` it is set to
+/// * `scope` - The project or plan it is set for
+async fn prefer_for_everyone<B: Backend + 'static>(
+    ax: &Ax<B>,
+    value: &str,
+    scope: Scope,
+) -> anyhow::Result<()> {
+    let set = SetPreference {
+        key: "mode".to_string(),
+        value: Some(value.to_string()),
+        scope,
+        everyone: true,
+    };
+    let (status, _): (_, Preferences) = ax.client.put(paths::PREFERENCES, &set).await?;
+    anyhow::ensure!(
+        status == StatusCode::OK,
+        "setting one for everyone: {status}"
+    );
+    Ok(())
+}
+
+/// The scopes of the preferences set for everyone, as the case's user reads them
+///
+/// # Arguments
+///
+/// * `ax` - The served service
+async fn everyones_scopes<B: Backend + 'static>(ax: &Ax<B>) -> anyhow::Result<Vec<Scope>> {
+    let (_, preferences): (_, Preferences) = ax.client.get(paths::PREFERENCES).await?;
+    Ok(preferences
+        .everyone
+        .into_iter()
+        .map(|preference| preference.scope)
+        .collect())
 }
 
 /// Removes a project through the API, answering its status and outcome
@@ -407,13 +449,18 @@ async fn fill<B: Backend + 'static>(ax: &Ax<B>) -> anyhow::Result<Filled> {
     let reef = Scope::Project {
         project: "reef".to_string(),
     };
-    prefer(ax, "plan", reef).await?;
+    prefer(ax, "plan", reef.clone()).await?;
     prefer(ax, "auto", Scope::plan(&central)).await?;
     let keep = Scope::Project {
         project: "keep".to_string(),
     };
     prefer(ax, "plan", keep.clone()).await?;
     prefer(ax, "auto", Scope::plan(&side)).await?;
+    // and those set for everyone working the project, each plan and the other project
+    prefer_for_everyone(ax, "plan", reef.clone()).await?;
+    prefer_for_everyone(ax, "auto", Scope::plan(&central)).await?;
+    prefer_for_everyone(ax, "auto", Scope::plan(&side)).await?;
+    prefer_for_everyone(ax, "auto", keep.clone()).await?;
     // every revision each plan's row names, read before the rows go
     let backend = ax.service.store().backend();
     let mut revisions = Vec::new();
@@ -551,6 +598,12 @@ pub async fn a_removed_project_takes_every_row_with_it<B: Backend + 'static>(
         .map(|preference| preference.scope)
         .collect();
     assert_eq!(scopes, [Scope::Own, filled.keep.clone()]);
+    // and of those set for everyone, only the other project's
+    assert!(backend.everyone_preferences("reef").await?.is_empty());
+    assert_eq!(
+        everyones_scopes(&ax).await?,
+        std::slice::from_ref(&filled.keep)
+    );
     // the other project keeps its plan, its node and the node's history
     assert_eq!(backend.plans("keep").await?.len(), 1);
     let (status, _): (_, serde_json::Value) = ax.client.get(&paths::node(kept, "K1")).await?;
@@ -860,7 +913,17 @@ pub async fn a_removed_plan_takes_every_row_with_it<B: Backend + 'static>(
     };
     assert_eq!(
         scopes,
-        [Scope::Own, filled.keep.clone(), reef, Scope::plan(side)]
+        [
+            Scope::Own,
+            filled.keep.clone(),
+            reef.clone(),
+            Scope::plan(side)
+        ]
+    );
+    // and of those set for everyone, only the one for it went
+    assert_eq!(
+        everyones_scopes(&ax).await?,
+        [filled.keep.clone(), reef, Scope::plan(side)]
     );
     // the other project keeps its plan, its node and the node's history
     assert_eq!(backend.plans("keep").await?.len(), 1);

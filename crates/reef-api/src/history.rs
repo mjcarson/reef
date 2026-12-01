@@ -494,6 +494,17 @@ pub enum Edited {
         #[serde(default)]
         nodes: usize,
     },
+    /// An admin set a preference for everyone working a project or a plan, or cleared one,
+    /// which the admins' log keeps (C151)
+    PreferredForEveryone {
+        /// The key
+        key: String,
+        /// The value it was set to, or `None` where it was cleared
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+        /// The project or plan it was set for
+        scope: Scope,
+    },
     /// A kind of edit a newer reef kept, which this one can't read
     #[serde(other)]
     Other,
@@ -647,6 +658,11 @@ impl Edited {
                 let (_, nodes) = crate::project::plans_and_nodes(&[], *nodes);
                 format!("removed plan `{project}/{plan}` with {nodes}")
             }
+            Edited::PreferredForEveryone { key, value, scope } => match value {
+                // set, or cleared, for everyone working the project or plan
+                Some(value) => format!("set `{key}` to `{value}` for everyone working {scope}"),
+                None => format!("cleared `{key}` for everyone working {scope}"),
+            },
             Edited::Other => "an edit this reef can't read".to_string(),
         }
     }
@@ -946,6 +962,7 @@ mod tests {
     use super::{ActivityPage, Edited, HistoryPage, Logged, LoopAct, Touched, UserAct, Wrote};
     use crate::comment::Writer;
     use crate::loops::Pane;
+    use crate::preference::Scope;
     use crate::queue::Place;
     use crate::user::Author;
     use crate::user::TokenKind;
@@ -1227,6 +1244,38 @@ mod tests {
         );
         assert_eq!(serde_json::from_value::<Edited>(value).unwrap(), plan);
         assert_eq!(plan.describe(), "removed plan `shop/demo` with 3 nodes");
+        // a preference set for everyone working a plan, and one cleared for a project's
+        let preferred = Edited::PreferredForEveryone {
+            key: "mode".to_string(),
+            value: Some("plan".to_string()),
+            scope: Scope::plan(&"shop/demo".parse().unwrap()),
+        };
+        let value = serde_json::to_value(&preferred).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "edit": "preferred-for-everyone",
+                "key": "mode",
+                "value": "plan",
+                "scope": {"for": "plan", "project": "shop", "plan": "demo"},
+            })
+        );
+        assert_eq!(serde_json::from_value::<Edited>(value).unwrap(), preferred);
+        assert_eq!(
+            preferred.describe(),
+            "set `mode` to `plan` for everyone working shop/demo"
+        );
+        let cleared = Edited::PreferredForEveryone {
+            key: "mode".to_string(),
+            value: None,
+            scope: Scope::Project {
+                project: "shop".to_string(),
+            },
+        };
+        assert_eq!(
+            cleared.describe(),
+            "cleared `mode` for everyone working shop"
+        );
     }
 
     /// Each act is told plainly, naming its pane or its user

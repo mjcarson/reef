@@ -507,7 +507,8 @@ impl<B: Backend> Store<B> {
         naming
     }
 
-    /// Reads the keys of the branch and the docs each plan a removal takes follows
+    /// Reads the keys of the branch and the docs each plan a removal takes follows, and of the
+    /// preferences set for everyone working them
     ///
     /// # Arguments
     ///
@@ -537,6 +538,18 @@ impl<B: Backend> Store<B> {
             docs.into_iter()
                 .filter(|row| row.project == project && takes(only, &row.plan))
                 .map(|row| RowKey::PlanDocs {
+                    project: project.to_string(),
+                    plan: row.plan,
+                }),
+        );
+        // and the preferences set for everyone working them, and the project's every plan's
+        // with the project alone (C151)
+        let everyone = self.backend.everyone_preferences(project).await?;
+        rows.extend(
+            everyone
+                .into_iter()
+                .filter(|row| row.project == project && takes(only, &row.plan))
+                .map(|row| RowKey::EveryonePreferences {
                     project: project.to_string(),
                     plan: row.plan,
                 }),
@@ -609,7 +622,7 @@ impl<B: Backend> Store<B> {
     ///
     /// * `project` - The project's name
     #[instrument(name = "Store::plan_rows_of", skip_all, err(Debug))]
-    async fn plan_rows_of(&self, project: &str) -> anyhow::Result<Vec<PlanRow>> {
+    pub(super) async fn plan_rows_of(&self, project: &str) -> anyhow::Result<Vec<PlanRow>> {
         // the project's own partition, a row of another's that hashed the same left out
         let mut rows: Vec<PlanRow> = self
             .backend

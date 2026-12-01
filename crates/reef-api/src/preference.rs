@@ -8,6 +8,11 @@
 //!   ([`Scope::Own`]), or again for a project ([`Scope::Project`]) or one plan of it
 //!   ([`Scope::Plan`]). The most specific wins: the plan's, else its project's, else their own,
 //!   else the key's default ([`Preferences::value`]). Clearing one falls back to the next one out.
+//! - **Set for everyone working a project or a plan** (C151). An admin sets a key for everyone
+//!   working a project or one plan of it ([`Preferences::everyone`]). It sits beneath each
+//!   user's own overrides and above their own for everything: a user's plan's override, else
+//!   their project's, else everyone's for the plan, else everyone's for the project, else their
+//!   own, else the default.
 //! - **Read at a node's start.** The loop records the mode a node is worked in as it holds the
 //!   node, so a change made while a node is worked takes effect at the next one.
 
@@ -278,14 +283,21 @@ pub struct Resolved {
     /// Where it was set, or `None` for the key's default
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Scope>,
+    /// Whether it was set for everyone working there, rather than by the user
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub everyone: bool,
 }
 
-/// Every preference one user set, their own and each override
+/// Every preference one user set, their own and each override, and those set for everyone
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
     /// Each one set, the user's own first, then each project's and each plan's, by key
     #[serde(default)]
     pub set: Vec<Preference>,
+    /// Each one an admin set for everyone working a project or a plan (C151), each project's
+    /// before its plans', by key
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub everyone: Vec<Preference>,
 }
 
 impl Preferences {
@@ -301,8 +313,21 @@ impl Preferences {
             .find(|set| set.key == key && set.scope == *scope)
     }
 
-    /// A key's value for work in a place: the most specific preference set that covers it, else
-    /// the key's default
+    /// The preference set for everyone for a key in one scope, if one was
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - The key
+    /// * `scope` - Where it was set, a project or a plan
+    pub fn find_everyone(&self, key: &str, scope: &Scope) -> Option<&Preference> {
+        self.everyone
+            .iter()
+            .find(|set| set.key == key && set.scope == *scope)
+    }
+
+    /// A key's value for work in a place: the user's most specific override that covers it,
+    /// else the most specific one set for everyone that does, else the user's own, else the
+    /// key's default
     ///
     /// # Arguments
     ///
@@ -322,9 +347,12 @@ impl Preferences {
     ///     set_by: Default::default(),
     /// };
     /// let reef = Scope::Project { project: "reef".to_string() };
-    /// let prefs = Preferences { set: vec![set("auto", Scope::Own), set("plan", reef.clone())] };
     /// let central = Scope::plan(&"reef/central".parse().unwrap());
-    /// // the project's override wins over the user's own
+    /// let prefs = Preferences {
+    ///     set: vec![set("auto", Scope::Own), set("plan", reef.clone())],
+    ///     everyone: vec![set("auto", central.clone())],
+    /// };
+    /// // the user's project override wins over one set for everyone working the plan
     /// let found = prefs.value("mode", &central);
     /// assert_eq!((found.value.as_str(), found.from), ("plan", Some(reef)));
     /// // and outside the project the user's own holds
@@ -333,16 +361,16 @@ impl Preferences {
     /// assert_eq!(Preferences::default().value("mode", &central).value, "plan");
     /// ```
     pub fn value(&self, key: &str, place: &Scope) -> Resolved {
-        // the most specific one set that covers the work
-        let found = self
-            .set
-            .iter()
-            .filter(|set| set.key == key && set.scope.covers(place))
-            .max_by_key(|set| set.scope.rank());
+        // the user's own override, else everyone's, else the user's own for everything
+        let found = most_specific(&self.set, key, place)
+            .map(|set| (set, false))
+            .or_else(|| most_specific(&self.everyone, key, place).map(|set| (set, true)))
+            .or_else(|| self.find(key, &Scope::Own).map(|set| (set, false)));
         match found {
-            Some(set) => Resolved {
+            Some((set, everyone)) => Resolved {
                 value: set.value.clone(),
                 from: Some(set.scope.clone()),
+                everyone,
             },
             // else the key's default, which an unknown key has none of
             None => Resolved {
@@ -350,6 +378,7 @@ impl Preferences {
                     .map(|known| known.default.to_string())
                     .unwrap_or_default(),
                 from: None,
+                everyone: false,
             },
         }
     }
@@ -365,7 +394,8 @@ impl Preferences {
 
     /// Sets a preference, or clears it, returning whether anything changed
     ///
-    /// The caller has checked the key and its value ([`check`]).
+    /// One set for everyone is set among [`Preferences::everyone`], and any other among the
+    /// user's own. The caller has checked the key and its value ([`check`]).
     ///
     /// # Arguments
     ///
@@ -379,7 +409,12 @@ impl Preferences {
     /// use reef_api::preference::{Preferences, Scope, SetPreference};
     ///
     /// let mut prefs = Preferences::default();
-    /// let auto = SetPreference { key: "mode".to_string(), value: Some("auto".to_string()), scope: Scope::Own };
+    /// let auto = SetPreference {
+    ///     key: "mode".to_string(),
+    ///     value: Some("auto".to_string()),
+    ///     scope: Scope::Own,
+    ///     everyone: false,
+    /// };
     /// assert!(prefs.apply(&auto, 5, &Default::default()));
     /// // setting it to what it holds changes nothing
     /// assert!(!prefs.apply(&auto, 6, &Default::default()));
@@ -388,51 +423,81 @@ impl Preferences {
     /// assert_eq!(prefs.value("mode", &Scope::Own).value, "plan");
     /// ```
     pub fn apply(&mut self, set: &SetPreference, at: u64, by: &Author) -> bool {
-        // where the same key was set in the same scope, if it was
-        let at_index = self
-            .set
-            .iter()
-            .position(|kept| kept.key == set.key && kept.scope == set.scope);
-        let changed = match (&set.value, at_index) {
-            // the value it holds already changes nothing
-            (Some(value), Some(index)) if self.set[index].value == *value => false,
-            // a new value replaces the one set there
-            (Some(value), Some(index)) => {
-                self.set[index] = Preference {
-                    key: set.key.clone(),
-                    value: value.clone(),
-                    scope: set.scope.clone(),
-                    set_at: at,
-                    set_by: by.clone(),
-                };
-                true
-            }
-            // or is set there for the first time
-            (Some(value), None) => {
-                self.set.push(Preference {
-                    key: set.key.clone(),
-                    value: value.clone(),
-                    scope: set.scope.clone(),
-                    set_at: at,
-                    set_by: by.clone(),
-                });
-                true
-            }
-            // a clear drops it, and clearing one never set changes nothing
-            (None, Some(index)) => {
-                self.set.remove(index);
-                true
-            }
-            (None, None) => false,
+        // one set for everyone among everyone's, any other among the user's own
+        let list = match set.everyone {
+            true => &mut self.everyone,
+            false => &mut self.set,
         };
-        // kept in order: the user's own, then each project's and each plan's, by key
-        self.set
-            .sort_by(|a, b| (&a.scope, &a.key).cmp(&(&b.scope, &b.key)));
-        changed
+        apply_to(list, set, at, by)
     }
 }
 
-/// A request to set one of the caller's preferences, or clear it
+/// The most specific of a list's preferences for a key that covers some work, leaving out a
+/// user's own for everything, which only a list of the user's holds
+///
+/// # Arguments
+///
+/// * `list` - The preferences
+/// * `key` - The key
+/// * `place` - Where the work is
+fn most_specific<'a>(list: &'a [Preference], key: &str, place: &Scope) -> Option<&'a Preference> {
+    list.iter()
+        .filter(|set| set.key == key && set.scope != Scope::Own && set.scope.covers(place))
+        .max_by_key(|set| set.scope.rank())
+}
+
+/// Sets a preference in a list, or clears it, returning whether anything changed
+///
+/// # Arguments
+///
+/// * `list` - The preferences, kept in order of scope then key
+/// * `set` - What to set or clear
+/// * `at` - When, in milliseconds since the Unix epoch
+/// * `by` - Who sets it
+fn apply_to(list: &mut Vec<Preference>, set: &SetPreference, at: u64, by: &Author) -> bool {
+    // where the same key was set in the same scope, if it was
+    let at_index = list
+        .iter()
+        .position(|kept| kept.key == set.key && kept.scope == set.scope);
+    let changed = match (&set.value, at_index) {
+        // the value it holds already changes nothing
+        (Some(value), Some(index)) if list[index].value == *value => false,
+        // a new value replaces the one set there
+        (Some(value), Some(index)) => {
+            list[index] = Preference {
+                key: set.key.clone(),
+                value: value.clone(),
+                scope: set.scope.clone(),
+                set_at: at,
+                set_by: by.clone(),
+            };
+            true
+        }
+        // or is set there for the first time
+        (Some(value), None) => {
+            list.push(Preference {
+                key: set.key.clone(),
+                value: value.clone(),
+                scope: set.scope.clone(),
+                set_at: at,
+                set_by: by.clone(),
+            });
+            true
+        }
+        // a clear drops it, and clearing one never set changes nothing
+        (None, Some(index)) => {
+            list.remove(index);
+            true
+        }
+        (None, None) => false,
+    };
+    // kept in order: the user's own, then each project's and each plan's, by key
+    list.sort_by(|a, b| (&a.scope, &a.key).cmp(&(&b.scope, &b.key)));
+    changed
+}
+
+/// A request to set one of the caller's preferences, or clear it, or as an admin one for
+/// everyone working a project or a plan
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetPreference {
     /// The key, one of [`KEYS`]
@@ -442,6 +507,10 @@ pub struct SetPreference {
     pub value: Option<String>,
     /// Where it is set
     pub scope: Scope,
+    /// Whether it is set for everyone working that project or plan, which only an admin may
+    /// (C151), rather than for the caller alone
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub everyone: bool,
 }
 
 #[cfg(test)]
@@ -479,6 +548,7 @@ mod tests {
                 mode("plan", reef.clone()),
                 mode("auto", Scope::plan(&central)),
             ],
+            everyone: Vec::new(),
         };
         // the plan's wins for its own plan, the project's for another of its plans
         assert_eq!(prefs.mode(&central), WorkMode::Auto);
@@ -491,6 +561,7 @@ mod tests {
             key: MODE.to_string(),
             value: None,
             scope,
+            everyone: false,
         };
         assert!(prefs.apply(&clear(Scope::plan(&central)), 2, &Author::default()));
         let in_central = Scope::plan(&central);
@@ -504,6 +575,7 @@ mod tests {
             Resolved {
                 value: "plan".to_string(),
                 from: None,
+                everyone: false,
             }
         );
         assert!(prefs.set.is_empty());
@@ -523,6 +595,7 @@ mod tests {
                 key: MODE.to_string(),
                 value: Some("auto".to_string()),
                 scope,
+                everyone: false,
             };
             prefs.apply(&set, 1, &Author::default());
         }
@@ -547,6 +620,7 @@ mod tests {
             key: MODE.to_string(),
             value: None,
             scope: plan,
+            everyone: false,
         };
         let spoken = serde_json::to_value(&clear).unwrap();
         assert_eq!(
@@ -563,5 +637,75 @@ mod tests {
         // and the modes by Claude Code's names
         assert_eq!(serde_json::to_value(WorkMode::Auto).unwrap(), "auto");
         assert_eq!(WorkMode::Auto.to_string(), "auto mode");
+    }
+
+    /// One set for everyone sits beneath a user's overrides and above their own for everything,
+    /// and each clear falls back to the next one out
+    #[test]
+    fn everyones_sit_beneath_a_users_overrides() {
+        // a user who prefers auto mode for everything, and plan mode for everyone working the
+        // project and auto mode for everyone working its plan
+        let central: PlanName = "reef/central".parse().unwrap();
+        let docs: PlanName = "reef/docs".parse().unwrap();
+        let reef = Scope::Project {
+            project: "reef".to_string(),
+        };
+        let in_central = Scope::plan(&central);
+        let mut prefs = Preferences {
+            set: vec![mode("auto", Scope::Own)],
+            everyone: vec![mode("plan", reef.clone()), mode("auto", in_central.clone())],
+        };
+        // everyone's for the plan wins in it, and everyone's for the project in another plan
+        let found = prefs.value(MODE, &in_central);
+        assert_eq!(
+            (found.value.as_str(), found.from, found.everyone),
+            ("auto", Some(in_central.clone()), true)
+        );
+        assert_eq!(prefs.mode(&docs), WorkMode::Plan);
+        // both over the user's own, which holds in another project and outside any plan
+        assert_eq!(prefs.mode(&"shoal/main".parse().unwrap()), WorkMode::Auto);
+        assert!(!prefs.value(MODE, &Scope::Own).everyone);
+        // a user's override for the project wins over everyone's for the plan, and a plan's
+        // override of theirs over that
+        let set = |value: Option<&str>, scope: &Scope, everyone| SetPreference {
+            key: MODE.to_string(),
+            value: value.map(str::to_string),
+            scope: scope.clone(),
+            everyone,
+        };
+        assert!(prefs.apply(&set(Some("plan"), &reef, false), 2, &Author::default()));
+        assert_eq!(prefs.mode(&central), WorkMode::Plan);
+        assert!(!prefs.value(MODE, &in_central).everyone);
+        assert!(prefs.apply(
+            &set(Some("auto"), &in_central, false),
+            3,
+            &Author::default()
+        ));
+        assert_eq!(prefs.mode(&central), WorkMode::Auto);
+        assert_eq!(prefs.set.len(), 3);
+        // clearing the user's overrides falls back to everyone's for the plan
+        assert!(prefs.apply(&set(None, &in_central, false), 4, &Author::default()));
+        assert!(prefs.apply(&set(None, &reef, false), 5, &Author::default()));
+        assert!(prefs.value(MODE, &in_central).everyone);
+        // then everyone's for the plan to everyone's for the project
+        assert!(prefs.apply(&set(None, &in_central, true), 6, &Author::default()));
+        let found = prefs.value(MODE, &in_central);
+        assert_eq!(
+            (found.value.as_str(), found.from, found.everyone),
+            ("plan", Some(reef.clone()), true)
+        );
+        // then to the user's own, then to the default
+        assert!(prefs.apply(&set(None, &reef, true), 7, &Author::default()));
+        assert_eq!(prefs.value(MODE, &in_central).from, Some(Scope::Own));
+        assert!(prefs.apply(&set(None, &Scope::Own, false), 8, &Author::default()));
+        assert_eq!(prefs.value(MODE, &in_central).from, None);
+        assert!(prefs.set.is_empty() && prefs.everyone.is_empty());
+        // and none set for everyone, nor a request for one's own, says so on the wire
+        let spoken = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(spoken, serde_json::json!({ "set": [] }));
+        let own = serde_json::to_value(set(None, &Scope::Own, false)).unwrap();
+        assert_eq!(own.get("everyone"), None);
+        let everyone = serde_json::to_value(set(None, &reef, true)).unwrap();
+        assert_eq!(everyone["everyone"], true);
     }
 }

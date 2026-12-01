@@ -309,6 +309,28 @@ partition, as projects and loops are.
   their password's hash, so they go with the user and no table was added. One is set or cleared
   under the users' lock, over the version read, and every other rewrite of the row keeps them.
 
+## Preferences for everyone
+
+The preferences an admin sets for everyone working a project or a plan ([C151](../milestones/m8.md)), a
+row each in the project's partition, sorted by plan, as the plans' branches and docs are.
+
+### Design choices
+
+- **A table of its own, not a field of `ProjectRow` or `PlanRow`,** neither of which has a JSON
+  field, so a field there would change a row and need a fresh data directory. The project's
+  every plan's row sits under the empty plan name, which no plan has, so one partition read
+  gives every one that covers a plan of the project.
+- **Each row keeps every preference set there,** as one JSON field, each with who set it and
+  when, so one is set or cleared by one write: `if_absent` for a project or plan with no row, else
+  over the version read. A row left empty by a clear stays, holding nothing.
+- **Written under the registrations' lock,** which a project's or a plan's removal holds
+  throughout. The project is checked as registered, and the plan as listed, under it, so nothing
+  is written back into one going.
+- **Gone with what they are for.** A project's removal deletes every row of its partition, and a
+  plan's removal its own row, with the plan's branch and docs, leaving the project's.
+- **Kept in the users' log,** an `Edited::PreferredForEveryone` in the users' subject beside the
+  acts on users and the removals, since admins set them and read that log.
+
 ## Remotes
 
 The git remote a project was registered by ([C49](../milestones/m10.md)), a row each in a constant
@@ -527,6 +549,7 @@ service's disk for good ([C79](../milestones/m10.md)). An admin now removes one 
   its loops, every user's overrides for it, its plans' rows, a remote's clone and row, and its
   own row last of all. A removal killed partway leaves it listed, and running it again finds
   what is left, so a project registered later under the name never meets a row a removal left.
+  The preferences set for everyone working it go with its plans' branches and docs.
 - **Under every lock its writes take,** in the order they take them: the registrations', the
   project's queue, work, comment and decision locks, each plan's write lock by name, then the
   loops' and the users'. A plan is listed under the registrations' lock too, and a plan's
@@ -556,9 +579,10 @@ removed, and the project's other plans keep theirs.
   those its activity, comments, work records, queue and the project's loops name, so a node taken
   out of it is found too, and its pages are its revisions' and those its activity names.
 - **What names a row goes after it, the plan's row last.** A node's and a page's own rows and the
-  plan's own histories go first, then its activity, comments, work records, branch, docs and
-  queue rows and its revisions, then the loops held to it and every user's overrides for it, and
-  its row last, so a removal killed partway leaves it listed and running it again finishes it.
+  plan's own histories go first, then its activity, comments, work records, branch, docs,
+  preferences for everyone and queue rows and its revisions, then the loops held to it and every
+  user's overrides for it, and its row last, so a removal killed partway leaves it listed and
+  running it again finishes it.
 - **Under every lock its writes take,** in their order: the registrations', the project's queue,
   work, comment and decision locks, the plan's write lock, then the loops' and the users'. A
   listing under its name waits on the registrations' lock, and a test run's rows and the

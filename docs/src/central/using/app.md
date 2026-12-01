@@ -199,4 +199,6 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   and, for an admin, every user, who added each, and the log of acts on users. Each preference
   is picked for everything you work, and each override is listed with the project or plan it is
   for, cleared from there, and added from the row beneath, as `reef preference` sets them
-  ([Your preferences](preferences.md)).
+  ([Your preferences](preferences.md)). **For everyone** lists each one an admin set for
+  everyone working a project or a plan, with who set it, and an admin clears one from its row
+  and adds another from the row beneath.

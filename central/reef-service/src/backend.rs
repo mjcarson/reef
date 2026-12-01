@@ -9,10 +9,10 @@ use reef_model::PlanName;
 use std::future::Future;
 
 use crate::schema::{
-    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
-    PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
-    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow, UserRow,
-    WorkRow,
+    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
+    NodeKey, NodeRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow,
+    RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow,
+    UserRow, WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -142,6 +142,13 @@ pub enum RowKey {
         /// The project
         project: String,
         /// The plan's name within its project
+        plan: String,
+    },
+    /// The preferences set for everyone working a project's every plan, or one plan of it
+    EveryonePreferences {
+        /// The project
+        project: String,
+        /// The plan's name within its project, or [`EVERY_PLAN`](crate::schema::EVERY_PLAN)
         plan: String,
     },
     /// The docs a plan names
@@ -935,4 +942,28 @@ pub trait Backend: Send + Sync {
         &self,
         rows: Vec<TestResultRow>,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the rows of the preferences set for everyone working a project or its plans, in
+    /// plan order, the project's every plan's first (C151)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    fn everyone_preferences(
+        &self,
+        project: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<EveryonePreferencesRow>>> + Send;
+
+    /// Writes one row of the preferences set for everyone, if the condition holds of the row
+    /// stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    fn write_everyone_preferences(
+        &self,
+        row: EveryonePreferencesRow,
+        expect: Expect,
+    ) -> impl Future<Output = anyhow::Result<Written>> + Send;
 }

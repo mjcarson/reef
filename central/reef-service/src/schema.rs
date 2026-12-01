@@ -65,6 +65,10 @@ pub const SERVER_PROJECT: &str = "";
 /// The subject the acts on reef's users are kept under, in [`SERVER_PROJECT`]'s partition
 pub const USERS_SUBJECT: &str = "users";
 
+/// The plan an [`EveryonePreferencesRow`] names for its project's every plan: no plan's name is
+/// empty, so none shares it
+pub const EVERY_PLAN: &str = "";
+
 /// A project: a name and the repo its plans describe
 #[derive(
     Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
@@ -758,6 +762,34 @@ pub struct TestResultRow {
     pub record: String,
 }
 
+/// The preferences an admin set for everyone working a project, or one plan of it (C151)
+///
+/// A project's rows share its partition, sorted by plan, the row for its every plan under the
+/// empty name, which no plan has, so everything set for everyone working a plan of it is read with
+/// one partition, as its plans and their branches and docs are. `ProjectRow` and `PlanRow` have
+/// no JSON field, so this is a table of its own, and a project or plan with no row has none set.
+/// Its record is one JSON field, so what it keeps can change without changing this table. It is
+/// written `if_absent` for a project or plan that has none and over the version read to change it.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct EveryonePreferencesRow {
+    /// The project they are set in
+    #[shoal(partition)]
+    pub project: String,
+    /// The plan they are set for within it, or empty for the project's every plan, which sorts
+    /// the partition
+    #[shoal(sort)]
+    pub plan: String,
+    /// Bumped by every write of this row, so a later write can name the one it read
+    #[shoal(filter)]
+    pub version: u64,
+    /// Every preference set there for everyone, as JSON
+    pub record: String,
+}
+
 /// reef's database
 ///
 /// With `embedded` this is the full schema, which also generates the client. Without it only the
@@ -813,6 +845,8 @@ pub struct Reef {
     pub test_commands: PersistentSortedTable<TestCommandRow, FileSystem>,
     /// Each node's tests' last results, by test
     pub test_results: PersistentSortedTable<TestResultRow, FileSystem>,
+    /// Each project's preferences for everyone working it or one of its plans, by plan
+    pub everyone_preferences: PersistentSortedTable<EveryonePreferencesRow, FileSystem>,
 }
 
 #[cfg(test)]
@@ -821,7 +855,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 3920583476411593669;
+    const SCHEMA_ID: u64 = 10812648101066159485;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -849,6 +883,7 @@ mod tests {
         ("TestRunRow", 7978644366094286656),
         ("TestCommandRow", 3694533156267621629),
         ("TestResultRow", 8768171402221759816),
+        ("EveryonePreferencesRow", 2207494900162429368),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

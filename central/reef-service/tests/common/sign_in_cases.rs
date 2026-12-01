@@ -2105,6 +2105,7 @@ pub async fn preferences_are_checked_and_kept_per_user<B: Backend + 'static>(
         key: "mode".to_string(),
         value: Some("auto".to_string()),
         scope: Scope::Own,
+        everyone: false,
     };
     let response = ax
         .client
@@ -2231,6 +2232,162 @@ pub async fn preferences_are_checked_and_kept_per_user<B: Backend + 'static>(
     Ok(())
 }
 
+/// Only an admin sets a preference for everyone working a project or a plan: nobody signed in
+/// is told to sign in, a user who isn't an admin is refused whether the plan is there or not, and
+/// nothing is written; one for everything, or for a plan not listed, is refused; one set holds for
+/// everyone, who read it with who set it, over a user's own for everything; clearing it falls
+/// back as clearing a user's own does; and each change is in the admins' log (C151)
+///
+/// # Arguments
+///
+/// * `fx` - The fixture, served asking callers to sign in
+pub async fn only_an_admin_sets_preferences_for_everyone<B: Backend + 'static>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{Edited, HistoryPage, Preferences, Scope, SetPreference, WorkMode};
+    let ax = fx.api_signing_in().await?;
+    let plan = ax.plan.clone();
+    let in_plan = Scope::plan(&plan);
+    first_admin(&ax, "ada").await?;
+    let ada = signed_in(&ax, "ada").await?;
+    add_by(&ada, "bob", false).await?;
+    let bob = signed_in(&ax, "bob").await?;
+    // plan mode for everyone working the case's plan
+    let planned = SetPreference {
+        key: "mode".to_string(),
+        value: Some("plan".to_string()),
+        scope: in_plan.clone(),
+        everyone: true,
+    };
+    // nobody signed in is told to sign in
+    let response = ax
+        .client
+        .raw(
+            ax.client
+                .request(Method::PUT, paths::PREFERENCES)
+                .json(&planned),
+        )
+        .await?;
+    is_refused(response, "an anonymous set for everyone").await?;
+    // bob, who is no admin, is refused, whether the project is there or not
+    let nowhere = Scope::Project {
+        project: "nope".to_string(),
+    };
+    for scope in [in_plan.clone(), nowhere] {
+        let set = SetPreference {
+            scope: scope.clone(),
+            ..planned.clone()
+        };
+        let (status, error): (_, ApiError) = bob.put(paths::PREFERENCES, &set).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope:?}");
+        assert!(
+            error
+                .message
+                .contains("only an admin of reef may set a preference for everyone"),
+            "{}",
+            error.message
+        );
+    }
+    let (_, bobs): (_, Preferences) = bob.get(paths::PREFERENCES).await?;
+    assert!(bobs.set.is_empty() && bobs.everyone.is_empty());
+    // an admin's for everything, or for a plan not listed, is refused too
+    let everything = SetPreference {
+        scope: Scope::Own,
+        ..planned.clone()
+    };
+    let (status, error): (_, ApiError) = ada.put(paths::PREFERENCES, &everything).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        error.message.contains("is set for a project or a plan"),
+        "{}",
+        error.message
+    );
+    let unlisted = SetPreference {
+        scope: Scope::Plan {
+            project: plan.project.clone(),
+            plan: "nope".to_string(),
+        },
+        ..planned.clone()
+    };
+    let (status, _): (_, ApiError) = ada.put(paths::PREFERENCES, &unlisted).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, adas): (_, Preferences) = ada.get(paths::PREFERENCES).await?;
+    assert!(adas.everyone.is_empty());
+    // bob prefers auto mode for everything
+    let own = SetPreference {
+        key: "mode".to_string(),
+        value: Some("auto".to_string()),
+        scope: Scope::Own,
+        everyone: false,
+    };
+    let (status, bobs): (_, Preferences) = bob.put(paths::PREFERENCES, &own).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bobs.mode(&plan), WorkMode::Auto);
+    // ada sets plan mode for everyone working the plan, which holds for her, who set none
+    let (status, adas): (_, Preferences) = ada.put(paths::PREFERENCES, &planned).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(adas.set.is_empty());
+    let holds = adas.value("mode", &in_plan);
+    assert_eq!((holds.value.as_str(), holds.everyone), ("plan", true));
+    // and bob reads it with who set it, over his own there but not elsewhere
+    let (_, bobs): (_, Preferences) = bob.get(paths::PREFERENCES).await?;
+    assert_eq!(bobs.everyone.len(), 1);
+    assert_eq!(bobs.everyone[0].scope, in_plan);
+    assert_eq!(bobs.everyone[0].set_by.user.as_deref(), Some("ada"));
+    assert_eq!(bobs.mode(&plan), WorkMode::Plan);
+    assert_eq!(bobs.mode(&PlanName::new("reef", "docs")?), WorkMode::Auto);
+    // ada clears it, and bob's own holds again there, as a clear of his own would fall back
+    let clear = SetPreference {
+        value: None,
+        ..planned.clone()
+    };
+    let (status, adas): (_, Preferences) = ada.put(paths::PREFERENCES, &clear).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(adas.everyone.is_empty());
+    let (_, bobs): (_, Preferences) = bob.get(paths::PREFERENCES).await?;
+    let holds = bobs.value("mode", &in_plan);
+    assert_eq!(
+        (holds.value.as_str(), holds.from, holds.everyone),
+        ("auto", Some(Scope::Own), false)
+    );
+    // then, with his own cleared too, the default
+    let cleared = SetPreference {
+        value: None,
+        ..own.clone()
+    };
+    let (_, bobs): (_, Preferences) = bob.put(paths::PREFERENCES, &cleared).await?;
+    let holds = bobs.value("mode", &in_plan);
+    assert_eq!((holds.value.as_str(), holds.from), ("plan", None));
+    // and each of ada's changes is in the admins' log, under her name
+    let (_, log): (_, HistoryPage) = ada.get(paths::USER_HISTORY).await?;
+    let said: Vec<(String, Option<String>)> = log
+        .edits
+        .iter()
+        .flat_map(|logged| {
+            logged
+                .edits
+                .iter()
+                .filter(|edit| matches!(edit, Edited::PreferredForEveryone { .. }))
+                .map(|edit| (edit.describe(), logged.author.user.clone()))
+        })
+        .collect();
+    let ada_named = Some("ada".to_string());
+    assert_eq!(
+        said,
+        [
+            (
+                format!("cleared `mode` for everyone working {plan}"),
+                ada_named.clone()
+            ),
+            (
+                format!("set `mode` to `plan` for everyone working {plan}"),
+                ada_named
+            ),
+        ]
+    );
+    Ok(())
+}
+
 /// Only an admin removes a project: nobody signed in is told to sign in and a user who isn't an
 /// admin is refused, whether it exists or not; an admin's removal drops every user's overrides
 /// for it and its plans, keeps their own, and is named in the admins' log (C79)
@@ -2263,6 +2420,7 @@ pub async fn only_an_admin_removes_a_project<B: Backend + 'static>(
             key: "mode".to_string(),
             value: Some(value.to_string()),
             scope,
+            everyone: false,
         };
         let (status, _): (_, Preferences) = bob.put(paths::PREFERENCES, &set).await?;
         assert_eq!(status, StatusCode::OK);
@@ -2346,6 +2504,7 @@ pub async fn only_an_admin_removes_a_plan<B: Backend + 'static>(fx: Fx<B>) -> an
             key: "mode".to_string(),
             value: Some(value.to_string()),
             scope,
+            everyone: false,
         };
         let (status, _): (_, Preferences) = bob.put(paths::PREFERENCES, &set).await?;
         assert_eq!(status, StatusCode::OK);

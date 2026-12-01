@@ -25,19 +25,20 @@ use crate::schema::{
     ActivityRow, ActivityRowDelete, ActivityRowGet, AttachmentRow, AttachmentRowDelete,
     AttachmentRowFilter, AttachmentRowGet, Attachments, CommentRow, CommentRowDelete,
     CommentRowFilter, CommentRowGet, DecisionRow, DecisionRowDelete, DecisionRowFilter,
-    DecisionRowGet, EditRow, EditRowDelete, EditRowGet, LOOPS, LoopRow, LoopRowDelete,
-    LoopRowFilter, LoopRowGet, NodeKey, NodeRow, NodeRowDelete, NodeRowFilter, NodeRowGet,
-    PROJECTS, PageKey, PageRow, PageRowDelete, PageRowFilter, PageRowGet, PlanBranchRow,
-    PlanBranchRowDelete, PlanBranchRowFilter, PlanBranchRowGet, PlanDocsRow, PlanDocsRowDelete,
-    PlanDocsRowFilter, PlanDocsRowGet, PlanRow, PlanRowDelete, PlanRowFilter, PlanRowGet,
-    PlanRowUpdate, ProjectRow, ProjectRowDelete, ProjectRowGet, QueueRow, QueueRowDelete,
-    QueueRowFilter, QueueRowGet, REMOTES, ReefClient, ReefQueryKinds, RemoteRow, RemoteRowDelete,
-    RemoteRowFilter, RemoteRowGet, RevisionFileRow, RevisionFileRowDelete, RevisionFileRowGet,
-    RevisionRow, RevisionRowDelete, RevisionRowFilter, RevisionRowGet, TOKENS, TestCommandRow,
-    TestCommandRowDelete, TestCommandRowGet, TestResultRow, TestResultRowDelete, TestResultRowGet,
-    TestRunRow, TestRunRowDelete, TestRunRowGet, TokenRow, TokenRowDelete, TokenRowFilter,
-    TokenRowGet, USERS, UserRow, UserRowDelete, UserRowFilter, UserRowGet, WorkRow, WorkRowDelete,
-    WorkRowFilter, WorkRowGet, test_leaf_range,
+    DecisionRowGet, EditRow, EditRowDelete, EditRowGet, EveryonePreferencesRow,
+    EveryonePreferencesRowDelete, EveryonePreferencesRowFilter, EveryonePreferencesRowGet, LOOPS,
+    LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, NodeKey, NodeRow, NodeRowDelete,
+    NodeRowFilter, NodeRowGet, PROJECTS, PageKey, PageRow, PageRowDelete, PageRowFilter,
+    PageRowGet, PlanBranchRow, PlanBranchRowDelete, PlanBranchRowFilter, PlanBranchRowGet,
+    PlanDocsRow, PlanDocsRowDelete, PlanDocsRowFilter, PlanDocsRowGet, PlanRow, PlanRowDelete,
+    PlanRowFilter, PlanRowGet, PlanRowUpdate, ProjectRow, ProjectRowDelete, ProjectRowGet,
+    QueueRow, QueueRowDelete, QueueRowFilter, QueueRowGet, REMOTES, ReefClient, ReefQueryKinds,
+    RemoteRow, RemoteRowDelete, RemoteRowFilter, RemoteRowGet, RevisionFileRow,
+    RevisionFileRowDelete, RevisionFileRowGet, RevisionRow, RevisionRowDelete, RevisionRowFilter,
+    RevisionRowGet, TOKENS, TestCommandRow, TestCommandRowDelete, TestCommandRowGet, TestResultRow,
+    TestResultRowDelete, TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TokenRow,
+    TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow, UserRowDelete, UserRowFilter,
+    UserRowGet, WorkRow, WorkRowDelete, WorkRowFilter, WorkRowGet, test_leaf_range,
 };
 
 #[cfg(feature = "embedded")]
@@ -1121,6 +1122,9 @@ impl Backend for ShoalBackend {
                 RowKey::PlanDocs { project, plan } => {
                     bundle.add_mut(PlanDocsRowDelete::new(project, plan));
                 }
+                RowKey::EveryonePreferences { project, plan } => {
+                    bundle.add_mut(EveryonePreferencesRowDelete::new(project, plan));
+                }
                 RowKey::Plan { project, name } => {
                     bundle.add_mut(PlanRowDelete::new(project, name));
                 }
@@ -1569,6 +1573,54 @@ impl Backend for ShoalBackend {
             .await
             .map_err(|error| anyhow::anyhow!("writing test results failed: {error:?}"))?;
         Ok(())
+    }
+
+    /// Reads the rows of the preferences set for everyone working a project or its plans, in
+    /// plan order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    #[instrument(name = "ShoalBackend::everyone_preferences", skip_all, err(Debug))]
+    async fn everyone_preferences(
+        &self,
+        project: &str,
+    ) -> anyhow::Result<Vec<EveryonePreferencesRow>> {
+        // read every row in the project's partition, where its every plan's and each plan's sit
+        let get = EveryonePreferencesRowGet::new(vec![project.to_string()]);
+        self.read::<_, EveryonePreferencesRow>(get).await
+    }
+
+    /// Writes one row of the preferences set for everyone, if the condition holds of the row
+    /// stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    #[instrument(
+        name = "ShoalBackend::write_everyone_preferences",
+        skip_all,
+        err(Debug)
+    )]
+    async fn write_everyone_preferences(
+        &self,
+        row: EveryonePreferencesRow,
+        expect: Expect,
+    ) -> anyhow::Result<Written> {
+        // send the write alone so its answer is checked, rather than draining it from a stream
+        let sent = match expect {
+            // write the row only where no row is yet
+            Expect::Absent => self.client.send_one(row.if_absent()).await,
+            Expect::Version(read) => {
+                // write the row only over the version read
+                let filter = EveryonePreferencesRowFilter {
+                    version: Some(vec![read]),
+                };
+                self.client.send_one(row.if_matches(filter)).await
+            }
+        };
+        written(sent)
     }
 }
 

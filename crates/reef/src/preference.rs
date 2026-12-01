@@ -4,9 +4,13 @@
 //!   `--project` is the project the working directory is in, and a bare `--plan` the plan its
 //!   checkout picks, as every other command picks them. A named plan is `plan` in the checkout's
 //!   project, or `project/plan`.
+//! - **For everyone working a project or a plan,** with `--everyone`, as an admin (C151). It sits
+//!   beneath each user's own overrides for the project or plan and above their own for
+//!   everything, and needs `--project` or `--plan` to say where.
 //! - **Listed as they hold here.** `ls` gives each key's value for the plan the checkout picks,
-//!   and where it comes from, then every preference set, the user's own first. Outside a
-//!   registered checkout, or where it picks no plan, only the user's own and the defaults hold.
+//!   and where it comes from, then every preference set, the user's own first, then every one
+//!   set for everyone and who set it. Outside a registered checkout, or where it picks no plan,
+//!   only the user's own and the defaults hold.
 
 use clap::Args;
 use reef_api::preference::{KEYS, Resolved};
@@ -27,13 +31,24 @@ pub struct ScopePick {
         value_name = "NAME",
         num_args = 0..=1,
         default_missing_value = "",
-        conflicts_with = "plan"
+        conflicts_with = "plan",
+        group = "place"
     )]
     pub project: Option<String>,
     /// Set it for one plan: the one the checkout picks, or the one named, as `plan` or
     /// `project/plan`
-    #[arg(long, value_name = "PLAN", num_args = 0..=1, default_missing_value = "")]
+    #[arg(
+        long,
+        value_name = "PLAN",
+        num_args = 0..=1,
+        default_missing_value = "",
+        group = "place"
+    )]
     pub plan: Option<String>,
+    /// Set it for everyone working that project or plan, as an admin: it holds for each user
+    /// beneath their own overrides there, and over their own for everything
+    #[arg(long, requires = "place")]
+    pub everyone: bool,
 }
 
 /// The scope a command line names: your own, a project's or a plan's
@@ -97,12 +112,14 @@ pub async fn set<W: Write>(
         key: key.to_string(),
         value: value.map(str::to_string),
         scope: scope.clone(),
+        everyone: pick.everyone,
     };
     let preferences = client.set_preference(&set).await?;
     // what was done, and what holds now where it was done
-    let place = match &scope {
-        Scope::Own => "for everything".to_string(),
-        scope => format!("for {scope}"),
+    let place = match (&scope, pick.everyone) {
+        (scope, true) => format!("for everyone working {scope}"),
+        (Scope::Own, false) => "for everything".to_string(),
+        (scope, false) => format!("for {scope}"),
     };
     match value {
         Some(value) => writeln!(out, "`{key}` is `{value}` {place}")?,
@@ -122,15 +139,21 @@ pub async fn set<W: Write>(
 /// * `key` - The key
 /// * `holds` - Its value, and where it was set
 fn holding(key: &str, holds: &Resolved) -> String {
-    match &holds.from {
-        None => format!("`{key}` is `{}`, its default", holds.value),
-        Some(Scope::Own) => format!("`{key}` is `{}`, as you set it for everything", holds.value),
-        Some(scope) => format!("`{key}` is `{}`, as you set it for {scope}", holds.value),
+    match (&holds.from, holds.everyone) {
+        (None, _) => format!("`{key}` is `{}`, its default", holds.value),
+        (Some(scope), true) => format!(
+            "`{key}` is `{}`, as it is set for everyone working {scope}",
+            holds.value
+        ),
+        (Some(Scope::Own), false) => {
+            format!("`{key}` is `{}`, as you set it for everything", holds.value)
+        }
+        (Some(scope), false) => format!("`{key}` is `{}`, as you set it for {scope}", holds.value),
     }
 }
 
 /// Lists each key's value for the plan the checkout picks, and where it comes from, then every
-/// preference you set
+/// preference you set, then every one set for everyone and who set it
 ///
 /// # Arguments
 ///
@@ -149,10 +172,11 @@ pub async fn ls<W: Write>(client: &Client, cwd: &Path, out: &mut W) -> anyhow::R
     let rows = KEYS.iter().map(|known| {
         // each key's value, and where it came from
         let holds = preferences.value(known.key, &place);
-        let from = match &holds.from {
-            None => "(default)".to_string(),
-            Some(Scope::Own) => "(yours)".to_string(),
-            Some(scope) => format!("(set for {scope})"),
+        let from = match (&holds.from, holds.everyone) {
+            (None, _) => "(default)".to_string(),
+            (Some(scope), true) => format!("(set for everyone working {scope})"),
+            (Some(Scope::Own), false) => "(yours)".to_string(),
+            (Some(scope), false) => format!("(set for {scope})"),
         };
         (
             format!("  {}", known.key),
@@ -161,16 +185,39 @@ pub async fn ls<W: Write>(client: &Client, cwd: &Path, out: &mut W) -> anyhow::R
     });
     columns(out, rows)?;
     // then every one set, the user's own first
-    if preferences.set.is_empty() {
-        writeln!(out, "you set none, so each is its default")?;
+    match (preferences.set.is_empty(), preferences.everyone.is_empty()) {
+        (true, true) => writeln!(out, "you set none, so each is its default")?,
+        (true, false) => writeln!(out, "you set none")?,
+        (false, _) => {
+            writeln!(out, "set:")?;
+            let rows = preferences.set.iter().map(|set| {
+                (
+                    format!("  {}", set.scope),
+                    format!(
+                        "{} = {}  set {}",
+                        set.key,
+                        set.value,
+                        crate::start::when(set.set_at)
+                    ),
+                )
+            });
+            columns(out, rows)?;
+        }
+    }
+    // then every one set for everyone, and who set it
+    if preferences.everyone.is_empty() {
         return Ok(());
     }
-    writeln!(out, "set:")?;
-    let rows = preferences.set.iter().map(|set| {
+    writeln!(out, "set for everyone:")?;
+    let rows = preferences.everyone.iter().map(|set| {
+        let by = set
+            .set_by
+            .describe()
+            .unwrap_or_else(|| "nobody".to_string());
         (
             format!("  {}", set.scope),
             format!(
-                "{} = {}  set {}",
+                "{} = {}  set {} by {by}",
                 set.key,
                 set.value,
                 crate::start::when(set.set_at)

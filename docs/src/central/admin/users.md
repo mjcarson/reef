@@ -20,10 +20,13 @@ reef user log                      # who added or removed each user, set a passw
   keeps their tokens.
 - **The account page** in the app, opened from your name in the bar, does the same for an
   admin: every user, who added them, and whose password you set or whom you remove.
+- **An admin sets preferences for everyone working a project or a plan,** with `reef preference
+  set KEY VALUE --project|--plan --everyone` or on the account page, beneath each user's own
+  overrides there ([Your preferences](../using/preferences.md)).
 - **Every act on a user is logged,** for admins alone: adding and removing users, setting a
   password, revoking a token, a user setting or clearing one of their preferences
-  ([Your preferences](../using/preferences.md)), and a recovery on the server, which names
-  nobody. So is each project removed, with its plans, and each plan removed, with how many nodes
+  ([Your preferences](../using/preferences.md)), an admin setting or clearing one for everyone
+  working a project or a plan, and a recovery on the server, which names nobody. So is each project removed, with its plans, and each plan removed, with how many nodes
   it had, since their own history goes with them
   ([Removing a project](../projects/register.md#removing-a-project),
   [Removing a plan](../projects/plans.md#removing-a-plan)). `reef user log`

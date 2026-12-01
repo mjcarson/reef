@@ -51,6 +51,9 @@
 //! - **Each node's test runs and results in its own partitions** ([`test_run`]): each run that
 //!   ended under its id, and each test's last result under its last path segment, with each
 //!   project's last finished run of a command in the project's.
+//! - **Preferences set for everyone in their project's partition** ([`everyone`]): a row for the
+//!   project's every plan and one for each plan, each keeping every preference an admin set
+//!   there, written under the registrations' lock over the version read (C151).
 
 mod activity;
 mod attachment;
@@ -59,6 +62,7 @@ mod comment;
 mod counts;
 mod decision;
 mod docs;
+mod everyone;
 mod follow;
 mod history;
 mod loops;

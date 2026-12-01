@@ -385,22 +385,22 @@ impl<B: Backend> Store<B> {
     }
 
     /// The nodes a hold takes that are worked in auto mode, as the preferences of the user who
-    /// holds them say for each node's own plan, read fresh from their row
+    /// holds them, and those set for everyone working their project, say for each node's own
+    /// plan, read fresh from their rows
     ///
     /// # Arguments
     ///
     /// * `author` - Who holds them, whose preferences pick the mode
+    /// * `project` - The project the loop works, every node it holds's
     /// * `held` - The nodes held, the loop's own and each member's
     async fn worked_in_auto<'a, I: Iterator<Item = &'a NodeName>>(
         &self,
         author: &Author,
+        project: &str,
         held: I,
     ) -> anyhow::Result<Vec<NodeName>> {
-        // nobody signed in has no preferences, so each node is planned in plan mode
-        let Some(user) = author.user.as_deref() else {
-            return Ok(Vec::new());
-        };
-        let preferences = self.preferences(user).await?;
+        // nobody signed in has none of their own, but everyone's hold for them too (C151)
+        let preferences = self.preferences_in(author.user.as_deref(), project).await?;
         // each node by its own plan's mode
         Ok(held
             .filter(|node| preferences.mode(&node.plan) == WorkMode::Auto)
@@ -534,9 +534,14 @@ impl<B: Backend> Store<B> {
                         });
                     }
                 }
-                // each node worked in the mode its holder prefers for its plan, read as it is held
+                // each node worked in the mode its holder prefers for its plan, or everyone
+                // working it is set to, read as it is held
                 let auto = self
-                    .worked_in_auto(author, std::iter::once(&node).chain(&members))
+                    .worked_in_auto(
+                        author,
+                        &current.project,
+                        std::iter::once(&node).chain(&members),
+                    )
                     .await?;
                 // the new group's members, none joined yet, in place of the last group's
                 let members = members

@@ -5809,3 +5809,104 @@ async fn the_cli_lists_sets_and_clears_preferences() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// `reef preference` sets and clears a preference for everyone working the checkout's project or
+/// plan with `--everyone`, which `ls` lists with who set it and names where a value comes from,
+/// a user's own override winning over it and each clear falling back to the next one out, and
+/// `--everyone` with no project or plan named is refused (C151)
+#[tokio::test]
+async fn the_cli_sets_preferences_for_everyone() -> anyhow::Result<()> {
+    let cx = Cx::new("everyone").await?;
+    let repo = cx.ax.repo.clone();
+    // plan mode for everyone working the project, and auto mode for everyone working its plan
+    let said = cx
+        .reef(
+            &repo,
+            &[
+                "preference",
+                "set",
+                "mode",
+                "plan",
+                "--project",
+                "--everyone",
+            ],
+        )
+        .await?;
+    assert_eq!(said, "`mode` is `plan` for everyone working reef\n");
+    let said = cx
+        .reef(
+            &repo,
+            &["preference", "set", "mode", "auto", "--plan", "--everyone"],
+        )
+        .await?;
+    assert_eq!(said, "`mode` is `auto` for everyone working reef/central\n");
+    // listed with where the value comes from, then each with who set it
+    let listed = cx.reef(&repo, &["preference", "ls"]).await?;
+    let lines: Vec<&str> = listed.lines().collect();
+    assert_eq!(
+        lines[..4],
+        [
+            "for reef/central:",
+            "  mode  auto  (set for everyone working reef/central)",
+            "you set none",
+            "set for everyone:",
+        ],
+        "{listed}"
+    );
+    let places: Vec<&str> = lines[4..]
+        .iter()
+        .map(|line| line.split_whitespace().next().unwrap_or_default())
+        .collect();
+    assert_eq!(places, ["reef", "reef/central"]);
+    assert!(lines[4].contains("mode = plan  set "), "{listed}");
+    assert!(lines[4].ends_with(&format!(" by {TESTER}")), "{listed}");
+    // your own override for the plan wins over it, and clearing it falls back to it
+    cx.reef(&repo, &["preference", "set", "mode", "plan", "--plan"])
+        .await?;
+    let listed = cx.reef(&repo, &["preference", "ls"]).await?;
+    assert!(
+        listed.starts_with("for reef/central:\n  mode  plan  (set for reef/central)\nset:\n"),
+        "{listed}"
+    );
+    let said = cx
+        .reef(&repo, &["preference", "clear", "mode", "--plan"])
+        .await?;
+    assert_eq!(
+        said,
+        "cleared `mode` for reef/central, so `mode` is `auto`, as it is set for everyone working \
+         reef/central\n"
+    );
+    // each one for everyone cleared falls back to the next one out
+    let said = cx
+        .reef(
+            &repo,
+            &["preference", "clear", "mode", "--plan", "--everyone"],
+        )
+        .await?;
+    assert_eq!(
+        said,
+        "cleared `mode` for everyone working reef/central, so `mode` is `plan`, as it is set \
+         for everyone working reef\n"
+    );
+    let said = cx
+        .reef(
+            &repo,
+            &["preference", "clear", "mode", "--project", "--everyone"],
+        )
+        .await?;
+    assert_eq!(
+        said,
+        "cleared `mode` for everyone working reef, so `mode` is `plan`, its default\n"
+    );
+    // and one for everyone with no project or plan named is refused as it is parsed, before
+    // anything is sent
+    let line = ["reef", "preference", "set", "mode", "plan", "--everyone"];
+    let error = reef::Cli::from_args(line).expect_err("`--everyone` alone parsed");
+    assert!(error.to_string().contains("--project"), "{error}");
+    let listed = cx.reef(&repo, &["preference", "ls"]).await?;
+    assert_eq!(
+        listed,
+        "for reef/central:\n  mode  plan  (default)\nyou set none, so each is its default\n"
+    );
+    Ok(())
+}

@@ -52,6 +52,8 @@
 //!   slowed ([`throttle`]).
 //! - **Each user keeps preferences** ([`preferences`]), their own and overrides for a project or
 //!   a plan, which only they read and set, such as the mode the nodes they take are worked in.
+//!   An admin sets them for everyone working a project or a plan too, beneath each user's
+//!   overrides (C151).
 //! - **A project registers by its git URL too** ([`remotes`]): the service clones one branch of
 //!   it, and fetches it when asked, on the interval reef's config sets, and on each delivery to
 //!   its push webhook that its push secret signed ([`pushes`]). A private one fetches with a

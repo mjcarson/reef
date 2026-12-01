@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::schema::{
-    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, LoopRow, NodeKey, NodeRow,
-    PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow, RemoteRow,
-    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow, UserRow,
-    WorkRow,
+    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
+    NodeKey, NodeRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow,
+    RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow,
+    UserRow, WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
@@ -79,6 +79,8 @@ struct Tables {
     test_commands: BTreeMap<String, BTreeMap<String, TestCommandRow>>,
     /// Each node's tests' last results, by their keys
     test_results: BTreeMap<NodePartition, BTreeMap<String, TestResultRow>>,
+    /// Each project's preferences for everyone working it or its plans, by plan name
+    everyone_preferences: BTreeMap<String, BTreeMap<String, EveryonePreferencesRow>>,
 }
 
 /// Removes a row from a table by its partition and sort key, and the partition with it once
@@ -1216,6 +1218,9 @@ impl Backend for MemoryBackend {
                 RowKey::PlanDocs { project, plan } => {
                     remove_from(&mut tables.plan_docs, &project, &plan);
                 }
+                RowKey::EveryonePreferences { project, plan } => {
+                    remove_from(&mut tables.everyone_preferences, &project, &plan);
+                }
                 RowKey::Plan { project, name } => {
                     remove_from(&mut tables.plans, &project, &name);
                 }
@@ -1683,5 +1688,55 @@ impl Backend for MemoryBackend {
                 .insert(row.key.clone(), row);
         }
         Ok(())
+    }
+
+    /// Reads the rows of the preferences set for everyone working a project or its plans, in
+    /// plan order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    async fn everyone_preferences(
+        &self,
+        project: &str,
+    ) -> anyhow::Result<Vec<EveryonePreferencesRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        // read every row in the project's own partition, or none if it has no partition yet
+        Ok(tables
+            .everyone_preferences
+            .get(project)
+            .map(|partition| partition.values().cloned().collect())
+            .unwrap_or_default())
+    }
+
+    /// Writes one row of the preferences set for everyone, if the condition holds of the row
+    /// stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    async fn write_everyone_preferences(
+        &self,
+        row: EveryonePreferencesRow,
+        expect: Expect,
+    ) -> anyhow::Result<Written> {
+        // lock the tables for the write
+        let mut tables = self.tables();
+        // find the row's own partition by its project, making it if this is its first row
+        let partition = tables
+            .everyone_preferences
+            .entry(row.project.clone())
+            .or_default();
+        // check the condition against the version stored under the row's plan, refusing the
+        // write if it doesn't hold
+        let stored = partition.get(&row.plan).map(|stored| stored.version);
+        if let Err(refusal) = holds(stored, expect) {
+            return Ok(Written::Refused(refusal));
+        }
+        // store the row under its plan, over any row there
+        partition.insert(row.plan.clone(), row);
+        Ok(Written::Applied)
     }
 }
