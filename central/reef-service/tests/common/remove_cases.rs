@@ -435,6 +435,20 @@ async fn fill<B: Backend + 'static>(ax: &Ax<B>) -> anyhow::Result<Filled> {
     };
     let (status, edited): (_, PageEdited) = ax.client.post(&paths::pages(&central), &page).await?;
     assert_eq!(status, StatusCode::OK, "{edited:?}");
+    // a note linking the page (C167)
+    let note = reef_api::NoteEdit::Put {
+        note: reef_model::NoteSpec {
+            name: "a-trap".to_string(),
+            note_type: "gotcha".to_string(),
+            description: "A trap".to_string(),
+            links: vec!["docs/intro.md".to_string()],
+            ..reef_model::NoteSpec::default()
+        },
+        read: None,
+    };
+    let (status, noted): (_, reef_api::NoteEdited) =
+        ax.client.post(&paths::notes(&central), &note).await?;
+    assert_eq!(status, StatusCode::OK, "{noted:?}");
     let docs = PlanDocs {
         docs: Some("docs/".to_string()),
     };
@@ -567,9 +581,10 @@ pub async fn a_removed_project_takes_every_row_with_it<B: Backend + 'static>(
     for object in &filled.objects {
         assert_eq!(backend.get_object(object).await?, None, "{object}");
     }
-    // nor its comments, its plans' activity, or any of its histories
+    // nor its comments, its notes, its plans' activity, or any of its histories
     for plan in [central, side] {
         assert!(backend.comments("reef", &plan.plan, None).await?.is_empty());
+        assert!(backend.notes("reef", &plan.plan, None).await?.is_empty());
         assert!(backend.activity(plan, None, 10).await?.is_empty(), "{plan}");
     }
     let subjects = [
@@ -578,6 +593,7 @@ pub async fn a_removed_project_takes_every_row_with_it<B: Backend + 'static>(
         "node/central/C3",
         "node/side/X",
         "page/central/docs/intro.md",
+        "note/central/a-trap",
         "plan/central",
         "plan/side",
         "queue/central",
@@ -867,8 +883,10 @@ pub async fn a_removed_plan_takes_every_row_with_it<B: Backend + 'static>(
     for object in &filled.objects {
         assert_eq!(backend.get_object(object).await?, None, "{object}");
     }
-    // nor its comments, activity or histories, while the other plan's and the project's stay
+    // nor its comments, notes, activity or histories, while the other plan's and the project's
+    // stay
     assert!(backend.comments("reef", "central", None).await?.is_empty());
+    assert!(backend.notes("reef", "central", None).await?.is_empty());
     assert!(backend.activity(central, None, 10).await?.is_empty());
     assert!(!backend.comments("reef", "side", None).await?.is_empty());
     assert!(!backend.activity(side, None, 10).await?.is_empty());
@@ -877,6 +895,7 @@ pub async fn a_removed_plan_takes_every_row_with_it<B: Backend + 'static>(
         "node/central/C2",
         "node/central/C3",
         "page/central/docs/intro.md",
+        "note/central/a-trap",
         "plan/central",
         "queue/central",
     ] {

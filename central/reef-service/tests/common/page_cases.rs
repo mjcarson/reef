@@ -38,6 +38,7 @@ fn whole(ids: &[&str], pages: &[(&str, &str)]) -> PlanWrite {
                 .map(|(path, text)| PageWrite::new(*path, *text))
                 .collect(),
         ),
+        notes: None,
     }
 }
 

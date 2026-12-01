@@ -32,6 +32,9 @@
 //! | `GET`, `POST` | [`PAGES`] |
 //! | `GET` | [`PAGE`] |
 //! | `GET ?older=&limit=` | [`PAGE_HISTORY`] |
+//! | `GET`, `POST` | [`NOTES`] |
+//! | `GET` | [`NOTE`] |
+//! | `GET ?older=&limit=` | [`NOTE_HISTORY`] |
 //! | `GET ?older=&limit=` | [`PLAN_ACTIVITY`] |
 //! | `GET ?by=&tz=&from=&to=` | [`PLAN_ACTIVITY_COUNTS`] |
 //! | `GET` | [`PLAN_ATTACHMENTS`] |
@@ -189,6 +192,16 @@ pub const PAGE: &str = "/api/v1/projects/{project}/plans/{plan}/pages/{*path}";
 ///
 /// It sits beside the pages, not under one, since a page's path is the route's last part.
 pub const PAGE_HISTORY: &str = "/api/v1/projects/{project}/plans/{plan}/page-history/{*path}";
+
+/// A plan's notes: listed by `GET`, edited a note at a time by `POST` (C167)
+pub const NOTES: &str = "/api/v1/projects/{project}/plans/{plan}/notes";
+
+/// One of a plan's notes, by its name: `rustfmt-scope`
+pub const NOTE: &str = "/api/v1/projects/{project}/plans/{plan}/notes/{name}";
+
+/// One of a plan's notes' history, by its name: who edited it and when, newest first, a page
+/// at a time ([`history_page`])
+pub const NOTE_HISTORY: &str = "/api/v1/projects/{project}/plans/{plan}/notes/{name}/history";
 
 /// Every attachment of a plan's nodes, listed by `GET`, as export reads them (C133)
 pub const PLAN_ATTACHMENTS: &str = "/api/v1/projects/{project}/plans/{plan}/attachments";
@@ -775,6 +788,71 @@ pub fn page(plan: &PlanName, path: &str) -> String {
     format!("{}/{}", pages(plan), parts.join("/"))
 }
 
+/// The path of a plan's notes, which lists them and takes an edit of one (C167)
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(paths::notes(&plan), "/api/v1/projects/reef/plans/central/notes");
+/// ```
+pub fn notes(plan: &PlanName) -> String {
+    format!("{}/notes", self::plan(plan))
+}
+
+/// The path of one of a plan's notes
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+/// * `name` - The note's name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(
+///     paths::note(&plan, "rustfmt-scope"),
+///     "/api/v1/projects/reef/plans/central/notes/rustfmt-scope"
+/// );
+/// ```
+pub fn note(plan: &PlanName, name: &str) -> String {
+    format!("{}/{}", notes(plan), encode(name))
+}
+
+/// The path of one of a plan's notes' history
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+/// * `name` - The note's name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(
+///     paths::note_history(&plan, "rustfmt-scope"),
+///     "/api/v1/projects/reef/plans/central/notes/rustfmt-scope/history"
+/// );
+/// ```
+pub fn note_history(plan: &PlanName, name: &str) -> String {
+    format!("{}/history", note(plan, name))
+}
+
 /// The path every attachment of a plan's nodes is under, ending in `/`
 ///
 /// A payload's attachments start from it, each as `<id>/<name>`, as a book's start from its
@@ -1198,6 +1276,22 @@ mod tests {
             .replace("{plan}", "central")
             .replace("{*path}", "design/app.md");
         assert_eq!(super::page_history(&plan, "design/app.md"), history);
+        // a plan's notes, one of them and its history fill in theirs (C167)
+        let filled_note = |template: &str| {
+            template
+                .replace("{project}", "reef")
+                .replace("{plan}", "central")
+                .replace("{name}", "rustfmt-scope")
+        };
+        assert_eq!(super::notes(&plan), filled_note(super::NOTES));
+        assert_eq!(
+            super::note(&plan, "rustfmt-scope"),
+            filled_note(super::NOTE)
+        );
+        assert_eq!(
+            super::note_history(&plan, "rustfmt-scope"),
+            filled_note(super::NOTE_HISTORY)
+        );
         let node: reef_model::NodeName = "reef/central/C50".parse().unwrap();
         assert_eq!(
             super::node_history(&node),

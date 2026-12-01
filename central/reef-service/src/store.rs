@@ -67,6 +67,7 @@ mod follow;
 mod history;
 mod loops;
 mod moving;
+mod note;
 mod remotes;
 mod removing;
 mod revision;
@@ -81,6 +82,7 @@ pub use counts::BadCounts;
 pub use docs::{DocsProposal, DocsSet, KeptDocs, StoredDocs};
 pub use history::BadCursor;
 pub use moving::{MoveProposal, MoveSet};
+pub use note::{NOTE_MAX_BYTES, PLAN_NOTES_MAX_BYTES, check_note};
 pub use remotes::{KeptRemote, SealedToken, StoredRemote};
 pub use removing::PlanRemoval;
 pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
@@ -103,7 +105,7 @@ pub use reef_api::{
     Comment, Commented, MarkReview, MarkThread, Marked, NewReply, NewThread, Resolution,
     ResolveThread, Resolved, Resolves, Review, ReviewState, Reviewed, Thread, TrailerRead,
 };
-use reef_model::{Diagnostic, NodeName, PlanName, Record};
+use reef_model::{Diagnostic, NodeName, NoteSpec, PlanName, Record};
 use reef_render::KnownAttachments;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -154,6 +156,11 @@ pub struct Proposal {
     /// The attachments of each node the write puts that names any, read under the same lock,
     /// which the check judges the names against; a node left out isn't judged (C133)
     pub attachments: KnownAttachments,
+    /// The plan's notes as they stand, read under the same lock (C167)
+    pub notes: Vec<NoteSpec>,
+    /// The plan's notes as the write would leave them, or `None` for a write that leaves them as
+    /// they stand
+    pub notes_after: Option<Vec<NoteSpec>>,
 }
 
 /// What came of a put
@@ -866,11 +873,18 @@ impl<B: Backend> Store<B> {
     /// * `write` - Every node of the plan, each a node of its own, and its pages if they change
     #[instrument(name = "Store::write_plan", skip_all, err(Debug))]
     pub async fn write_plan(&self, plan: &PlanName, write: PlanWrite) -> anyhow::Result<Rewritten> {
-        let PlanWrite { nodes, pages } = write;
-        // every node and page must be one the store can keep, under a name no other has
+        let PlanWrite {
+            nodes,
+            pages,
+            notes,
+        } = write;
+        // every node, page and note must be one the store can keep, under a name no other has
         check_plan_nodes(plan, &nodes)?;
         if let Some(pages) = &pages {
             check_pages(pages)?;
+        }
+        if let Some(notes) = &notes {
+            note::check_notes(notes)?;
         }
         // one write to this plan at a time
         let _write = self.writing(plan).await;
@@ -892,8 +906,14 @@ impl<B: Backend> Store<B> {
             None => None,
         };
         // 3 to 6. write the new revision, make it current and prune the old one
-        self.rewrite(plan, row, recovered, moved_on(nodes, &old), pages)
-            .await
+        let rewritten = self
+            .rewrite(plan, row, recovered, moved_on(nodes, &old), pages)
+            .await?;
+        // then its notes, if it carries them (C167)
+        if let Some(notes) = notes {
+            self.replace_notes(plan, notes, &mut Vec::new()).await?;
+        }
+        Ok(rewritten)
     }
 
     /// Writes a whole plan as a new revision, if a check finds no problem it would add
@@ -927,11 +947,18 @@ impl<B: Backend> Store<B> {
         F: FnOnce(Proposal) -> Fut + Send,
         Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
     {
-        let PlanWrite { mut nodes, pages } = write;
-        // every node and page must be one the store can keep, under a name no other has
+        let PlanWrite {
+            mut nodes,
+            pages,
+            notes,
+        } = write;
+        // every node, page and note must be one the store can keep, under a name no other has
         check_plan_nodes(plan, &nodes)?;
         if let Some(pages) = &pages {
             check_pages(pages)?;
+        }
+        if let Some(notes) = &notes {
+            note::check_notes(notes)?;
         }
         // one write to this plan at a time, so the check judges the plan this lands on
         let _write = self.writing(plan).await;
@@ -967,6 +994,9 @@ impl<B: Backend> Store<B> {
             // a whole plan is checked as its book was, against the book's own attachments, which
             // its import puts once its nodes are in
             attachments: KnownAttachments::new(),
+            // and against its notes, those it carries or else those it has (C167)
+            notes: self.note_specs(plan).await?,
+            notes_after: notes.clone(),
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -983,10 +1013,18 @@ impl<B: Backend> Store<B> {
             .into_iter()
             .map(|page| (page.path.clone(), page))
             .collect();
-        let edits = history::plan_edits(plan, &before, &nodes, &pages_before, pages.as_deref())?;
+        let mut edits =
+            history::plan_edits(plan, &before, &nodes, &pages_before, pages.as_deref())?;
         // write the new revision, make it current and prune the old one
         let rewritten = self.rewrite(plan, row, recovered, nodes, pages).await?;
+        // then its notes, if it carries them, each kept beside its nodes and pages (C167)
+        let noted = match notes {
+            Some(notes) => self.replace_notes(plan, notes, &mut edits).await,
+            None => Ok(()),
+        };
+        // what landed is kept, the notes written before any that failed among it
         self.keep_edits(&plan.project, author, true, edits).await;
+        noted?;
         Ok(Rewrite::Applied(rewritten))
     }
 
@@ -1242,6 +1280,10 @@ impl<B: Backend> Store<B> {
             branch: self.plan_branch(plan).await?,
             docs: self.plan_docs(plan).await?,
             attachments,
+            // and the notes, which a batch leaves as they are, but which its nodes' links and
+            // their links are judged against
+            notes: self.note_specs(plan).await?,
+            notes_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
@@ -1419,6 +1461,9 @@ impl<B: Backend> Store<B> {
             docs: self.plan_docs(plan).await?,
             // a page edit leaves every node's text as it was
             attachments: KnownAttachments::new(),
+            // and the notes as they are, whose links to pages it may break
+            notes: self.note_specs(plan).await?,
+            notes_after: None,
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {

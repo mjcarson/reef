@@ -388,6 +388,81 @@ async fn a_kind_put_through_the_tools_is_got_back() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The `notes` and `note` tools print what `reef note` does: a note put through `note` is got
+/// back, listed by type and its history read through `notes`, its edits Claude's for the user
+/// signed in, and a put that breaks the plan comes back as a tool error with check's message
+/// (C167)
+#[tokio::test]
+async fn the_note_tools_print_what_note_prints() -> anyhow::Result<()> {
+    // a twin asking every caller to sign in, and ada, its first user, signed in
+    let ax = common::Fx::memory("mcp-note-tools")
+        .await?
+        .api_signing_in()
+        .await?;
+    common::sign_in_cases::first_admin(&ax, "ada").await?;
+    let request = reef_api::SignIn {
+        name: "ada".to_string(),
+        password: common::sign_in_cases::PASSWORD.to_string(),
+        label: Some("a case".to_string()),
+    };
+    let (_, issued): (_, reef_api::IssuedToken) =
+        ax.client.post(reef_api::paths::TOKENS, &request).await?;
+    let mut session =
+        Session::open_over(&ax, signed_client_of(&ax, "ada", &issued.token)?, None).await?;
+    let client = signed_client_of(&ax, "ada", &issued.token)?;
+    // a plan with no notes says so, as the command does
+    let (none, failed) = session.call("notes", json!({})).await?;
+    assert!(!failed, "{none}");
+    assert_eq!(none, "the plan keeps no notes\n");
+    // a note put through the tool
+    let text = "---\nname: a-trap\ntype: gotcha\ndescription: A trap\n---\nIt bites.\n";
+    let (put, failed) = session.call("note", json!({"text": text})).await?;
+    assert!(!failed, "{put}");
+    assert_eq!(put, "put note `a-trap` at version 1\n");
+    // is listed by type and got back, each as the command prints it
+    let (listed, failed) = session.call("notes", json!({"type": "gotcha"})).await?;
+    assert!(!failed, "{listed}");
+    let mut printed = Vec::new();
+    reef::note::ls(&client, &ax.plan, Some("gotcha"), &mut printed).await?;
+    assert_eq!(listed, String::from_utf8(printed)?);
+    assert_eq!(listed, "gotcha\n  a-trap: A trap\n");
+    let (got, failed) = session.call("notes", json!({"name": "a-trap"})).await?;
+    assert!(!failed, "{got}");
+    assert_eq!(got, format!("---\n# version: 1\n{}", &text[4..]));
+    // put back with its body edited, over the version got
+    let edited = got.replace("It bites.", "It bites twice.");
+    let (put, failed) = session.call("note", json!({"text": edited})).await?;
+    assert!(!failed, "{put}");
+    // and its history names each edit Claude's for ada
+    let (told, failed) = session
+        .call("notes", json!({"name": "a-trap", "log": true}))
+        .await?;
+    assert!(!failed, "{told}");
+    let mut printed = Vec::new();
+    reef::history::note(&client, &ax.plan, "a-trap", None, false, &mut printed).await?;
+    assert_eq!(told, String::from_utf8(printed)?);
+    let lines: Vec<&str> = told.lines().collect();
+    assert_eq!(lines.len(), 2, "{told}");
+    assert!(
+        lines[0].ends_with("  Claude, for ada: edited the body"),
+        "{told}"
+    );
+    assert!(lines[1].ends_with("  Claude, for ada: added"), "{told}");
+    // a note linking a node the plan lacks is a tool error carrying check's message
+    let broken = "name: b-run\ntype: recipe\ndescription: How\nlinks: [node:Z9]\n";
+    let (refused, failed) = session.call("note", json!({"text": broken})).await?;
+    assert!(failed, "{refused}");
+    assert!(
+        refused.contains("note `b-run`: the link `node:Z9` names `Z9`, which is not a node"),
+        "{refused}"
+    );
+    // and the tool removes one, as `reef note rm` does
+    let (removed, failed) = session.call("note", json!({"remove": "a-trap"})).await?;
+    assert!(!failed, "{removed}");
+    assert_eq!(removed, "removed note `a-trap`\n");
+    Ok(())
+}
+
 /// Exactly the tools that only read say so, the tools say what the CLI does, and a put that
 /// breaks the plan comes back as a tool error with check's message
 #[tokio::test]
@@ -417,6 +492,8 @@ async fn read_only_tools_say_so_and_writes_say_why_they_fail() -> anyhow::Result
         ("history", true),
         ("next", true),
         ("next_task", false),
+        ("note", false),
+        ("notes", true),
         ("put", false),
         ("reply", false),
         ("resolve", false),

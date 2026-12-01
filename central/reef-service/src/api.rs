@@ -40,6 +40,10 @@
 //! | `GET …/plans/{plan}/pages` | `pages` | its own pages: [`PageListing`] |
 //! | `POST …/plans/{plan}/pages` | `edit_page` | [`PageEdited`]: 200, 409 if stale, 422 if refused |
 //! | `GET …/plans/{plan}/pages/{*path}` | `page` | the [`StoredPage`], or 404 |
+//! | `GET …/plans/{plan}/notes` | `notes` | its notes: a [`NoteListing`] |
+//! | `POST …/plans/{plan}/notes` | `edit_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, 400 for a name that isn't kebab-case |
+//! | `GET …/plans/{plan}/notes/{name}` | `note` | the [`StoredNote`], or 404 |
+//! | `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | `note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}/attachments` | `plan_attachments` | every [`Attachment`](reef_api::Attachment) of its nodes: an [`AttachmentListing`] |
 //! | `GET …/plans/{plan}/attachments/{id}` | `attachments` | the node's [`AttachmentListing`] |
 //! | `GET …/plans/{plan}/attachments/{id}/{name}` | `attachment` | its bytes as their kind, 304 if its `ETag` matches, or 404 |
@@ -158,7 +162,10 @@ use reef_api::{
     SessionActed, SignIn, SignedOut, StartWork, Started, StoredNode, StoredPage, Thread, TokenKind,
     Transcript, User, UserAdded, WRITE_BODY_MAX, WorkRecord, paths,
 };
-use reef_model::{AttachmentError, Book, Diagnostic, NameError, Next, NodeName, Payload, PlanName};
+use reef_api::{NoteEdit, NoteEdited, NoteListing, StoredNote};
+use reef_model::{
+    AttachmentError, Book, Diagnostic, NameError, Next, NodeName, NoteNameError, Payload, PlanName,
+};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::convert::Infallible;
@@ -287,6 +294,14 @@ pub fn router<S: Serves>(serves: S) -> Router {
         )
         .route(paths::PAGE, get(page::<S>))
         .route(paths::PAGE_HISTORY, get(page_history::<S>))
+        .route(
+            paths::NOTES,
+            get(notes::<S>)
+                .post(edit_note::<S>)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(paths::NOTE, get(note::<S>))
+        .route(paths::NOTE_HISTORY, get(note_history::<S>))
         .route(paths::PLAN_ATTACHMENTS, get(plan_attachments::<S>))
         .route(paths::NODE_ATTACHMENTS, get(attachments::<S>))
         .route(
@@ -668,7 +683,9 @@ impl From<anyhow::Error> for Failure {
                 AttachmentError::TooLarge { .. } => ErrorCode::TooLarge,
                 AttachmentError::Kind { .. } => ErrorCode::Unsupported,
             }
-        } else if error.downcast_ref::<NameError>().is_some() {
+        } else if error.downcast_ref::<NameError>().is_some()
+            || error.downcast_ref::<NoteNameError>().is_some()
+        {
             ErrorCode::BadName
         } else if error.downcast_ref::<Unkeepable>().is_some()
             || error.downcast_ref::<BadRemote>().is_some()
@@ -971,6 +988,17 @@ struct PageSegments {
     plan: String,
     /// The page's path
     path: String,
+}
+
+/// The segments of a route to one of a plan's notes
+#[derive(Deserialize)]
+struct NoteSegments {
+    /// The project the plan belongs to
+    project: String,
+    /// The plan's name within its project
+    plan: String,
+    /// The note's name
+    name: String,
 }
 
 /// The query of the route that finds a directory's project: one `dir`, and a `remote` for each
@@ -2133,6 +2161,97 @@ async fn page<S: Serves>(
             format!("no page `{}` in `{plan}`", segments.path),
         )),
     }
+}
+
+/// Lists a plan's notes, by name (C167)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name
+#[instrument(name = "api::notes", skip_all, err(Debug))]
+async fn notes<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<PlanSegments>,
+) -> Result<Json<NoteListing>, Failure> {
+    let plan = segments.name()?;
+    // every note as it stands, each at the version an edit of it names
+    let notes = serves.service().notes(&plan).await?;
+    Ok(Json(NoteListing { notes }))
+}
+
+/// Writes or takes out one of a plan's notes: 200 if written, 409 if stale, 422 if refused
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the write names as its author
+/// * `segments` - The plan's project and name
+/// * `edit` - The note to write or take out, with the version its writer read
+#[instrument(name = "api::edit_note", skip_all, err(Debug))]
+async fn edit_note<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<PlanSegments>,
+    Body(edit): Body<NoteEdit>,
+) -> Result<(StatusCode, Json<NoteEdited>), Failure> {
+    let plan = segments.name()?;
+    // checked against the whole plan, under its write lock
+    let edited = serves
+        .service()
+        .edit_note(&plan, edit, &caller.author())
+        .await?;
+    let status = match edited {
+        NoteEdited::Applied { .. } => StatusCode::OK,
+        NoteEdited::Stale { .. } => StatusCode::CONFLICT,
+        NoteEdited::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    Ok((status, Json(edited)))
+}
+
+/// Gets one of a plan's notes, at the version an edit of it names
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name, and the note's name
+#[instrument(name = "api::note", skip_all, err(Debug))]
+async fn note<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<NoteSegments>,
+) -> Result<Json<StoredNote>, Failure> {
+    let plan = PlanName::new(segments.project, segments.plan)?;
+    // the note as it stands, or a 404 naming it
+    match serves.service().note(&plan, &segments.name).await? {
+        Some(note) => Ok(Json(note)),
+        None => Err(Failure::new(
+            ErrorCode::NotFound,
+            format!("no note `{}` in `{plan}`", segments.name),
+        )),
+    }
+}
+
+/// Reads one of a plan's notes' history: who edited it, what the edit did and when, newest
+/// first, a note taken out included
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name, and the note's name
+/// * `query` - Which page of the history to read: the newest, or the one older than a cursor
+#[instrument(name = "api::note_history", skip_all, err(Debug))]
+async fn note_history<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<NoteSegments>,
+    Params(query): Params<HistoryQuery>,
+) -> Result<Json<HistoryPage>, Failure> {
+    let plan = PlanName::new(segments.project, segments.plan)?;
+    // none for a note never edited
+    let history = serves
+        .service()
+        .note_history(&plan, &segments.name, &query)
+        .await?;
+    Ok(Json(history))
 }
 
 /// Reads one of a plan's own pages' history: who edited it, what the edit did and when, newest

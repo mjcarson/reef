@@ -110,6 +110,7 @@ fn the_timeline_says_who_changed_what() {
                 version: Some(2),
                 edits: vec![Edited::Text],
             }],
+            notes: Vec::new(),
             done: vec!["C1".to_string()],
         },
         Wrote {
@@ -122,6 +123,7 @@ fn the_timeline_says_who_changed_what() {
                 edits: vec![Edited::Removed],
             }],
             pages: Vec::new(),
+            notes: Vec::new(),
             done: Vec::new(),
         },
     ];

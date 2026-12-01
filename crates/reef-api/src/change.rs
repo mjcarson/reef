@@ -219,6 +219,14 @@ pub enum Change {
         /// The attachment's name
         name: String,
     },
+    /// One of a plan's notes was put or removed, alone or by a whole-plan write (C167)
+    NotesChanged {
+        /// The plan
+        plan: PlanName,
+        /// The note's name, or `None` when a whole-plan write replaced its notes
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// A runner's session attached, reported, was acted on, or let go
     SessionChanged {
         /// The project its runner takes nodes from
@@ -268,6 +276,7 @@ impl Change {
             Change::LoopChanged { .. } => "loop-changed",
             Change::DecisionsRecorded { .. } => "decisions-recorded",
             Change::AttachmentsChanged { .. } => "attachments-changed",
+            Change::NotesChanged { .. } => "notes-changed",
             Change::SessionChanged { .. } => "session-changed",
             Change::TestRunChanged { .. } => "test-run-changed",
             Change::Missed { .. } => "missed",
@@ -284,6 +293,7 @@ impl Change {
             | Change::PlanDocsNamed { plan, .. }
             | Change::NodesPut { plan, .. }
             | Change::PagesPut { plan, .. }
+            | Change::NotesChanged { plan, .. }
             | Change::PlanWritten { plan, .. } => Some(plan.project.as_str()),
             Change::QueueChanged { project, .. }
             | Change::ProjectRemoved { project }
@@ -318,6 +328,7 @@ impl Change {
             | Change::PlanDocsNamed { plan, .. }
             | Change::NodesPut { plan, .. }
             | Change::PagesPut { plan, .. }
+            | Change::NotesChanged { plan, .. }
             | Change::PlanWritten { plan, .. } => Some(plan),
             Change::WorkRecorded { node, .. }
             | Change::RevisionCaptured { node, .. }
@@ -470,6 +481,10 @@ mod tests {
                     version: 2,
                 }],
                 removed: Vec::new(),
+            },
+            Change::NotesChanged {
+                plan: plan.clone(),
+                name: Some("rustfmt-scope".to_string()),
             },
             Change::PlanWritten { plan, revision: 4 },
             Change::QueueChanged {

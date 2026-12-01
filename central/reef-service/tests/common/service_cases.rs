@@ -1150,6 +1150,204 @@ async fn put_page<B: Backend>(
 /// A page with a why and a what of its own under its `Rows` heading
 const PAGE: &str = "# The page\n\n## Rows\n\n### Context\n\nPages are kept.\n\n### What it does\n\nPages go with the plan.\n";
 
+/// A note, as a check judges it: a gotcha linking what it is given
+///
+/// # Arguments
+///
+/// * `name` - The note's name
+/// * `links` - What it links
+fn noting(name: &str, links: &[&str]) -> reef_model::NoteSpec {
+    reef_model::NoteSpec {
+        name: name.to_string(),
+        note_type: "gotcha".to_string(),
+        description: format!("What {name} says"),
+        links: links.iter().map(|link| link.to_string()).collect(),
+        ..reef_model::NoteSpec::default()
+    }
+}
+
+/// Edits a note through the service, as nobody
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+/// * `edit` - The note to put or take out
+async fn edit_note<B: Backend>(
+    sx: &Sx<B>,
+    edit: reef_api::NoteEdit,
+) -> anyhow::Result<reef_api::NoteEdited> {
+    sx.service
+        .edit_note(&sx.plan, edit, &reef_api::NOBODY)
+        .await
+}
+
+/// The problems of an edit the check refused, or a panic naming what came of it
+///
+/// # Arguments
+///
+/// * `edited` - What came of the edit
+fn refused(edited: reef_api::NoteEdited) -> Vec<String> {
+    match edited {
+        reef_api::NoteEdited::Refused(problems) => {
+            problems.iter().map(ToString::to_string).collect()
+        }
+        edited => panic!("the edit wasn't refused: {edited:?}"),
+    }
+}
+
+/// A note's links are checked against the plan, and so is every write that would leave one
+/// leading nowhere: taking out the page or the heading a note links, or the node, and taking out
+/// a note a node's text links (C167)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn notes_are_checked_against_the_plan<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    use reef_api::{NoteEdit, NoteEdited};
+    // a page with a heading, and a node
+    put_page(&sx, "design.md", PAGE, None).await?;
+    sx.service
+        .put(&sx.plan, new(vec![work("A", 0)]), &reef_api::NOBODY)
+        .await?;
+    let mut changes = sx.service.changes();
+    // a note linking the node, the heading and a note the plan lacks is refused, writing nothing
+    let links = [
+        "node:A",
+        "design.md#rows",
+        "note:b-run",
+        "src/never-checked.rs",
+    ];
+    let put = |note, read| NoteEdit::Put { note, read };
+    let answer = edit_note(&sx, put(noting("a-trap", &links), None)).await?;
+    assert_eq!(
+        refused(answer),
+        ["note `a-trap`: the link `note:b-run` names `b-run`, which is not a note"]
+    );
+    assert!(sx.service.note(&sx.plan, "a-trap").await?.is_none());
+    // and so are an unknown type and a link to a missing node, page and heading
+    let mut typed = noting("c-typed", &["node:Z", "gone.md", "design.md#cols"]);
+    typed.note_type = "tip".to_string();
+    let answer = edit_note(&sx, put(typed, None)).await?;
+    assert_eq!(
+        refused(answer),
+        [
+            "note `c-typed`: its type `tip` is not one of gotcha, recipe, finding, decision, reference, feedback",
+            "note `c-typed`: the link `node:Z` names `Z`, which is not a node",
+            "note `c-typed`: doc `gone.md` not found (looked for gone.md)",
+            "note `c-typed`: doc `design.md#cols`: design.md has no heading with the id `cols`",
+        ]
+    );
+    // with the note it links put first, it is kept, and the change stream hears of it
+    let answer = edit_note(&sx, put(noting("b-run", &[]), None)).await?;
+    assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    let answer = edit_note(&sx, put(noting("a-trap", &links), None)).await?;
+    assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    let heard = tokio::time::timeout(Duration::from_secs(5), changes.recv()).await??;
+    assert_eq!(
+        heard,
+        Change::NotesChanged {
+            plan: sx.plan.clone(),
+            name: Some("b-run".to_string())
+        }
+    );
+    // taking out the page it links is refused, as for a node's doc link
+    let remove = PageEdit::Remove {
+        path: "design.md".to_string(),
+        read: 1,
+    };
+    let answer = sx
+        .service
+        .edit_page(&sx.plan, remove, &reef_api::NOBODY)
+        .await?;
+    let PageEdited::Refused(problems) = answer else {
+        panic!("a page a note links was taken out: {answer:?}");
+    };
+    let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        problems,
+        ["note `a-trap`: doc `design.md#rows` not found (looked for design.md)"]
+    );
+    // and so is dropping the heading it links
+    let headless = PageEdit::Put {
+        page: PageWrite::new("design.md", "# The page\n\nNo rows.\n"),
+        read: Some(1),
+    };
+    let answer = sx
+        .service
+        .edit_page(&sx.plan, headless, &reef_api::NOBODY)
+        .await?;
+    let PageEdited::Refused(problems) = answer else {
+        panic!("a heading a note links was dropped: {answer:?}");
+    };
+    assert_eq!(
+        problems[0].to_string(),
+        "note `a-trap`: doc `design.md#rows`: design.md has no heading with the id `rows`"
+    );
+    // and removing the node it links
+    let gone = Puts::removing(vec![NodeRemove::new("A", 1)]);
+    let answer = sx.service.batch(&sx.plan, gone, &reef_api::NOBODY).await?;
+    let Checked::Refused(problems) = answer else {
+        panic!("a node a note links was removed: {answer:?}");
+    };
+    assert_eq!(
+        problems[0].to_string(),
+        "note `a-trap`: the link `node:A` names `A`, which is not a node"
+    );
+    // a node's body that links a note keeps it in, and one that links a missing note is refused
+    let mut linker = work("B", 1);
+    linker.body = "See [the trap](note:a-trap).\n".to_string();
+    sx.service
+        .put(&sx.plan, new(vec![linker.clone()]), &reef_api::NOBODY)
+        .await?;
+    linker.body = "See [nothing](note:z-none).\n".to_string();
+    let answer = sx
+        .service
+        .put(
+            &sx.plan,
+            vec![NodePut::new(linker, Some(1))],
+            &reef_api::NOBODY,
+        )
+        .await?;
+    assert_eq!(
+        answer,
+        Checked::Refused(vec![problem(
+            "B",
+            "the link `note:z-none` names `z-none`, which is not a note"
+        )])
+    );
+    let remove = NoteEdit::Remove {
+        name: "a-trap".to_string(),
+        read: 1,
+    };
+    let answer = edit_note(&sx, remove).await?;
+    assert_eq!(
+        refused(answer),
+        ["reef/central/B: the link `note:a-trap` names `a-trap`, which is not a note"]
+    );
+    // as does a page that links one, and a page at the path a note exports to is refused
+    let answer = sx
+        .service
+        .edit_page(
+            &sx.plan,
+            PageEdit::Put {
+                page: PageWrite::new("notes/b-run.md", "# B\n\nSee [it](note:b-run).\n"),
+                read: None,
+            },
+            &reef_api::NOBODY,
+        )
+        .await?;
+    let PageEdited::Refused(problems) = answer else {
+        panic!("a page at a note's path was put: {answer:?}");
+    };
+    assert_eq!(
+        problems[0].to_string(),
+        "note `b-run`: the page `notes/b-run.md` is where it is exported, so one of them must move"
+    );
+    // and the plan's check lists none of them, since nothing that adds one was written
+    assert_eq!(sx.service.check(&sx.plan).await?, Vec::new());
+    Ok(())
+}
+
 /// A doc link naming a plan's page is checked, briefed and served from the page, which hides
 /// the repo's file at its path
 ///

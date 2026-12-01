@@ -12,6 +12,8 @@
 //!   a put made after another writer's is refused as stale.
 //! - **Pages** ([`page`]): list, put, get and remove a plan's own markdown pages, which lie
 //!   over its repo's files, by version as nodes are.
+//! - **Notes** ([`note`]): list, put, get and remove a plan's notes, each one fact its sessions
+//!   and users want the next to know, by version as nodes are, and read each one's history.
 //! - **Work** ([`work`]): set a node's status and whether each criterion is met, check the plan,
 //!   and say what is ready to start, the user's queue first, and what the rest waits on.
 //! - **Starting work** ([`start`]): a node started in the working directory's checkout, its
@@ -78,8 +80,8 @@
 //! - **git** ([`git`]): the checkout a node's work happens in, read through gix, its worktree
 //!   written as a tree through git's CLI, its start pinned under `refs/reef/start/`, and its
 //!   diff, the carry of its start and its commits' trailers taken through gix.
-//! - **History** ([`history`]): `reef node log`, `page log` and `queue log`, who made each edit,
-//!   what it changed and when.
+//! - **History** ([`history`]): `reef node log`, `page log`, `note log` and `queue log`, who made
+//!   each edit, what it changed and when.
 //! - **The client** ([`client`]): one typed method a route. When nothing answers, it says where
 //!   it looked and how to start the service, rather than starting one itself.
 //! - **Config** ([`conf`]): `[api]`'s `address`, `url`, `ca` and `certs` alone, from the file the
@@ -117,6 +119,7 @@ pub mod login;
 pub mod loops;
 pub mod mcp;
 pub mod node;
+pub mod note;
 pub mod open;
 pub mod outline;
 pub mod page;

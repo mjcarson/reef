@@ -752,6 +752,111 @@ pub async fn page_routes_answer_with_their_status<B: Backend + 'static>(
     Ok(())
 }
 
+/// The note routes list, get and edit a plan's notes and read a note's history, each edit's
+/// outcome said by its status (C167)
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+pub async fn note_routes_answer_with_their_status<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{NoteEdit, NoteEdited, NoteListing, StoredNote};
+    use reef_model::NoteSpec;
+    let notes = paths::notes(&ax.plan);
+    // a plan's notes start empty
+    let (status, listing): (_, NoteListing) = ax.client.get(&notes).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(listing.notes.is_empty(), "{listing:?}");
+    // a new note is put, at version 1, and read back by its name
+    let note = |links: &[&str]| NoteSpec {
+        name: "a-trap".to_string(),
+        note_type: "gotcha".to_string(),
+        description: "A trap".to_string(),
+        links: links.iter().map(|link| link.to_string()).collect(),
+        body: "It bites.\n".to_string(),
+        ..NoteSpec::default()
+    };
+    let put = |note, read| NoteEdit::Put { note, read };
+    let (status, edited): (_, NoteEdited) = ax.client.post(&notes, &put(note(&[]), None)).await?;
+    assert_eq!(
+        (status, edited),
+        (StatusCode::OK, NoteEdited::Applied { version: Some(1) })
+    );
+    let (status, stored): (_, StoredNote) = ax.client.get(&paths::note(&ax.plan, "a-trap")).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((stored.note, stored.version), (note(&[]), 1));
+    // a stale edit is a conflict, and one linking a node the plan lacks unprocessable
+    let (status, edited): (_, NoteEdited) = ax.client.post(&notes, &put(note(&[]), None)).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        matches!(
+            edited,
+            NoteEdited::Stale {
+                refusal: Refusal::Exists,
+                ..
+            }
+        ),
+        "{edited:?}"
+    );
+    let (status, edited): (_, NoteEdited) = ax
+        .client
+        .post(&notes, &put(note(&["node:Z9"]), Some(1)))
+        .await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let NoteEdited::Refused(problems) = edited else {
+        panic!("a link to a missing node was kept: {edited:?}");
+    };
+    assert_eq!(
+        problems[0].to_string(),
+        "note `a-trap`: the link `node:Z9` names `Z9`, which is not a node"
+    );
+    // a name that isn't kebab-case is a bad name
+    let mut shouted = note(&[]);
+    shouted.name = "A_Trap".to_string();
+    let (status, error): (_, ApiError) = ax.client.post(&notes, &put(shouted, None)).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::BAD_REQUEST, ErrorCode::BadName)
+    );
+    // a note it doesn't keep is not found, and the notes of a plan no one listed not listed
+    let unlisted = PlanName::new("reef", "missing")?;
+    let cases = [
+        (paths::note(&ax.plan, "gone"), ErrorCode::NotFound),
+        (paths::notes(&unlisted), ErrorCode::NotListed),
+    ];
+    for (path, code) in cases {
+        let (status, error): (_, ApiError) = ax.client.get(&path).await?;
+        assert_eq!(
+            (status.as_u16(), error.code),
+            (code.status(), code),
+            "{path}"
+        );
+    }
+    // its removal over the version read is kept, and its history tells both, newest first
+    let remove = NoteEdit::Remove {
+        name: "a-trap".to_string(),
+        read: 1,
+    };
+    let (status, edited): (_, NoteEdited) = ax.client.post(&notes, &remove).await?;
+    assert_eq!(
+        (status, edited),
+        (StatusCode::OK, NoteEdited::Applied { version: None })
+    );
+    let (status, history): (_, HistoryPage) = ax
+        .client
+        .get(&paths::note_history(&ax.plan, "a-trap"))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let told: Vec<String> = history
+        .edits
+        .iter()
+        .map(|logged| logged.describe())
+        .collect();
+    assert_eq!(told, ["removed", "added"]);
+    Ok(())
+}
+
 /// The smallest PNG a browser draws: one transparent pixel
 pub const PIXEL_PNG: &[u8] = &[
     0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -954,6 +1059,7 @@ pub async fn whole_plan_write_over_two_mebibytes_is_taken<B: Backend + 'static>(
                 .map(|path| PageWrite::new(path, big.as_str()))
                 .collect(),
         ),
+        notes: None,
     };
     let (status, rewrite): (_, Rewrite) = ax.client.put(&paths::revision(&ax.plan), &write).await?;
     assert_eq!(status, StatusCode::OK, "{rewrite:?}");

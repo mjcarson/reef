@@ -54,6 +54,7 @@
   - [Your preferences](central/using/preferences.md)
   - [Finding work](central/using/finding-work.md)
   - [Changing the plan](central/using/changing.md)
+  - [Notes](central/using/notes.md)
   - [Recording work](central/using/recording.md)
   - [The app](central/using/app.md)
   - [With Claude Code](central/using/claude-code.md)

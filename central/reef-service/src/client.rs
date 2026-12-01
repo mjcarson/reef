@@ -28,17 +28,18 @@ use crate::schema::{
     DecisionRowGet, EditRow, EditRowDelete, EditRowGet, EveryonePreferencesRow,
     EveryonePreferencesRowDelete, EveryonePreferencesRowFilter, EveryonePreferencesRowGet, LOOPS,
     LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, NodeKey, NodeRow, NodeRowDelete,
-    NodeRowFilter, NodeRowGet, PROJECTS, PageKey, PageRow, PageRowDelete, PageRowFilter,
-    PageRowGet, PlanBranchRow, PlanBranchRowDelete, PlanBranchRowFilter, PlanBranchRowGet,
-    PlanDocsRow, PlanDocsRowDelete, PlanDocsRowFilter, PlanDocsRowGet, PlanRow, PlanRowDelete,
-    PlanRowFilter, PlanRowGet, PlanRowUpdate, ProjectRow, ProjectRowDelete, ProjectRowGet,
-    QueueRow, QueueRowDelete, QueueRowFilter, QueueRowGet, REMOTES, ReefClient, ReefQueryKinds,
-    RemoteRow, RemoteRowDelete, RemoteRowFilter, RemoteRowGet, RevisionFileRow,
-    RevisionFileRowDelete, RevisionFileRowGet, RevisionRow, RevisionRowDelete, RevisionRowFilter,
-    RevisionRowGet, TOKENS, TestCommandRow, TestCommandRowDelete, TestCommandRowGet, TestResultRow,
-    TestResultRowDelete, TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TokenRow,
-    TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow, UserRowDelete, UserRowFilter,
-    UserRowGet, WorkRow, WorkRowDelete, WorkRowFilter, WorkRowGet, test_leaf_range,
+    NodeRowFilter, NodeRowGet, NoteRow, NoteRowDelete, NoteRowFilter, NoteRowGet, PROJECTS,
+    PageKey, PageRow, PageRowDelete, PageRowFilter, PageRowGet, PlanBranchRow, PlanBranchRowDelete,
+    PlanBranchRowFilter, PlanBranchRowGet, PlanDocsRow, PlanDocsRowDelete, PlanDocsRowFilter,
+    PlanDocsRowGet, PlanRow, PlanRowDelete, PlanRowFilter, PlanRowGet, PlanRowUpdate, ProjectRow,
+    ProjectRowDelete, ProjectRowGet, QueueRow, QueueRowDelete, QueueRowFilter, QueueRowGet,
+    REMOTES, ReefClient, ReefQueryKinds, RemoteRow, RemoteRowDelete, RemoteRowFilter, RemoteRowGet,
+    RevisionFileRow, RevisionFileRowDelete, RevisionFileRowGet, RevisionRow, RevisionRowDelete,
+    RevisionRowFilter, RevisionRowGet, TOKENS, TestCommandRow, TestCommandRowDelete,
+    TestCommandRowGet, TestResultRow, TestResultRowDelete, TestResultRowGet, TestRunRow,
+    TestRunRowDelete, TestRunRowGet, TokenRow, TokenRowDelete, TokenRowFilter, TokenRowGet, USERS,
+    UserRow, UserRowDelete, UserRowFilter, UserRowGet, WorkRow, WorkRowDelete, WorkRowFilter,
+    WorkRowGet, test_leaf_range,
 };
 
 #[cfg(feature = "embedded")]
@@ -1125,6 +1126,13 @@ impl Backend for ShoalBackend {
                 RowKey::EveryonePreferences { project, plan } => {
                     bundle.add_mut(EveryonePreferencesRowDelete::new(project, plan));
                 }
+                RowKey::Note {
+                    project,
+                    plan,
+                    name,
+                } => {
+                    bundle.add_mut(NoteRowDelete::new(project, plan, name));
+                }
                 RowKey::Plan { project, name } => {
                     bundle.add_mut(PlanRowDelete::new(project, name));
                 }
@@ -1621,6 +1629,65 @@ impl Backend for ShoalBackend {
             }
         };
         written(sent)
+    }
+
+    /// Reads the note rows stored in a plan's partition, in name order, or the one of a name
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name within its project
+    /// * `name` - The one note's name, or `None` for all of them
+    #[instrument(name = "ShoalBackend::notes", skip_all, err(Debug))]
+    async fn notes(
+        &self,
+        project: &str,
+        plan: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<Vec<NoteRow>> {
+        // a plan's notes sit in the plan's partition
+        let mut get = NoteRowGet::new(vec![(project.to_string(), plan.to_string())]);
+        if let Some(name) = name {
+            get = get.sort_keys(vec![name.to_string()]);
+        }
+        self.read::<_, NoteRow>(get).await
+    }
+
+    /// Writes one note row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    #[instrument(name = "ShoalBackend::write_note", skip_all, err(Debug))]
+    async fn write_note(&self, row: NoteRow, expect: Expect) -> anyhow::Result<Written> {
+        // each write is sent alone and its answer checked, never drained from a stream
+        let sent = match expect {
+            Expect::Absent => self.client.send_one(row.if_absent()).await,
+            Expect::Version(read) => {
+                // only over the version read
+                let filter = NoteRowFilter {
+                    version: Some(vec![read]),
+                };
+                self.client.send_one(row.if_matches(filter)).await
+            }
+        };
+        written(sent)
+    }
+
+    /// Deletes one note row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    #[instrument(name = "ShoalBackend::delete_note", skip_all, err(Debug))]
+    async fn delete_note(&self, row: &NoteRow) -> anyhow::Result<Written> {
+        // the row under its name, only if no write moved it on since the read
+        let delete = NoteRowDelete::new(row.project.clone(), row.plan.clone(), row.name.clone());
+        let filter = NoteRowFilter {
+            version: Some(vec![row.version]),
+        };
+        written(self.client.send_one(delete.if_matches(filter)).await)
     }
 }
 

@@ -18,7 +18,7 @@
 //! [`Proposal::branch`]: super::Proposal::branch
 
 use reef_api::{Author, Edited, NodeWrite, PageWrite, records};
-use reef_model::{Diagnostic, PlanName, Record};
+use reef_model::{Diagnostic, NoteSpec, PlanName, Record};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::future::Future;
@@ -64,6 +64,9 @@ pub struct BranchProposal {
     /// The docs it names, read under the same lock, whose chapters must still be there at the
     /// new branch, or `None` for none (C122)
     pub docs: Option<String>,
+    /// The plan's notes, read under the same lock, whose links to pages must still lead
+    /// somewhere at the new branch (C167)
+    pub notes: Vec<NoteSpec>,
 }
 
 /// What came of a change to a plan's branch that the store judged
@@ -214,6 +217,7 @@ impl<B: Backend> Store<B> {
             from: from.clone(),
             to: branch.clone(),
             docs: self.plan_docs(plan).await?,
+            notes: self.note_specs(plan).await?,
         };
         // judged at both branches, and nothing written if the new one adds a problem
         let problems = check(proposal).await?;

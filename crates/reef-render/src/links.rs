@@ -524,6 +524,42 @@ pub fn node_links(md: &str) -> Vec<String> {
         .collect()
 }
 
+/// The notes markdown links, by name, in the order it links them (C167)
+///
+/// Each is a link whose destination is `note:<name>`; an autolink names none.
+///
+/// # Arguments
+///
+/// * `md` - The markdown to look in
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::links::note_links;
+///
+/// let md = "See [the scope](note:rustfmt-scope), [f](f.md) and [r].\n\n[r]: note:clippy-baseline\n";
+/// assert_eq!(note_links(md), ["rustfmt-scope", "clippy-baseline"]);
+/// ```
+pub fn note_links(md: &str) -> Vec<String> {
+    // markdown that never names the scheme links no note
+    if !md.contains(reef_model::NOTE_SCHEME) {
+        return Vec::new();
+    }
+    Parser::new_ext(md, md_options())
+        .filter_map(|event| match event {
+            // a link written with a destination, not an autolink, that names a note
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) if !matches!(link_type, LinkType::Autolink | LinkType::Email) => {
+                reef_model::note_link(&dest_url).map(str::to_string)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The attachments a node's markdown names, by name, in the order it names them (C133)
 ///
 /// Each is a link or an image whose destination is `attach:<name>`; an autolink names none.

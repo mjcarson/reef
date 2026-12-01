@@ -138,6 +138,7 @@ use crate::login;
 use crate::loops;
 use crate::mcp::{self, Tools};
 use crate::node;
+use crate::note;
 use crate::open;
 use crate::page;
 use crate::preference::{self, ScopePick};
@@ -322,6 +323,13 @@ pub enum Command {
     /// A plan's pages lie over its repo's files, and nodes link to them as they do to the repo's.
     #[command(subcommand)]
     Page(PageCommand),
+    /// List, put, get and remove a plan's notes, each one fact its sessions and users want the
+    /// next to know
+    ///
+    /// A note is a gotcha, recipe, finding, decision, reference or feedback, with links to the
+    /// nodes, pages, notes and files it bears on. Markdown links one as `note:<name>`.
+    #[command(subcommand)]
+    Note(NoteCommand),
     /// List, put, get and remove a node's attachments: screenshots and asciinema casts
     ///
     /// A node's text draws one as `![alt](attach:<name>)`, and a criterion names those that show
@@ -1343,6 +1351,61 @@ pub enum PageCommand {
     },
 }
 
+/// What can be done with a plan's notes (C167)
+#[derive(Debug, Subcommand)]
+pub enum NoteCommand {
+    /// List the plan's notes under their types, each by name with its description
+    Ls {
+        /// The one type to list: gotcha, recipe, finding, decision, reference or feedback
+        #[arg(long = "type", value_name = "TYPE")]
+        note_type: Option<String>,
+        /// The plan whose notes to list, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Print a note as a file: its keys as frontmatter, the `# version:` line a put of it keeps
+    /// first, then its body
+    Get {
+        /// The note's name
+        name: String,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Put a note, unless it is stale or breaks the plan
+    ///
+    /// A note whose frontmatter has the `# version:` line `get` printed changes the note got; one
+    /// without it is a new note. A note is a file, its keys as frontmatter and its body after, or
+    /// YAML alone, its body as a `body` key.
+    Put {
+        /// The note to put, else standard input, which `-` names too
+        #[arg(value_name = "FILE")]
+        file: Option<PathBuf>,
+        /// The plan to put it in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Take a note out of the plan, unless a node's or a page's text still links it
+    Rm {
+        /// The note's name
+        name: String,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Print a note's history: who edited it and when, newest first, 200 edits at a time
+    Log {
+        /// The note's name
+        name: String,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+        /// How far back to print
+        #[command(flatten)]
+        paging: Paging,
+    },
+}
+
 /// What can be done with a node's attachments
 #[derive(Debug, Subcommand)]
 pub enum AttachmentCommand {
@@ -1709,6 +1772,29 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let plan = picked_plan(&client, cwd, &pick).await?;
             let older = paging.older.as_deref();
             history::page(&client, &plan, &path, older, paging.all, out).await
+        }
+        Command::Note(NoteCommand::Ls { note_type, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            note::ls(&client, &plan, note_type.as_deref(), out).await
+        }
+        Command::Note(NoteCommand::Get { name, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            note::get(&client, &plan, &name, out).await
+        }
+        Command::Note(NoteCommand::Put { file, pick }) => {
+            // the note first, so a file that can't be read asks nothing of the service
+            let text = node::read_input(cwd, file.as_deref())?;
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            note::put(&client, &plan, &text, out).await
+        }
+        Command::Note(NoteCommand::Rm { name, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            note::rm(&client, &plan, &name, out).await
+        }
+        Command::Note(NoteCommand::Log { name, pick, paging }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            let older = paging.older.as_deref();
+            history::note(&client, &plan, &name, older, paging.all, out).await
         }
         Command::Attachment(AttachmentCommand::Ls { id, pick }) => {
             let plan = picked_plan(&client, cwd, &pick).await?;

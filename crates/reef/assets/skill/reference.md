@@ -184,6 +184,33 @@ A plan's book ends with a Registers part, a chapter for each kind its nodes have
 `registers/<kind>.md`, which a plan page at that path replaces. `reef export` writes them,
 listed last in its summary.
 
+## A note's keys
+
+A note is one fact a session or a user wants the next to know, kept with the plan: a file, its
+keys as frontmatter after the `# version:` line `get` prints, and its body after them.
+
+```markdown
+---
+# version: 2                   # the version it was read at; leave it out for a new note
+name: rustfmt-scope            # kebab-case, unique in the plan; `note:rustfmt-scope` links it
+type: gotcha                   # gotcha | recipe | finding | decision | reference | feedback
+description: Never cargo fmt in either workspace   # one line, which a listing shows
+links:                         # what it bears on, each checked but a repo path
+- node:C167                    # a node
+- note:clippy-baseline         # another note
+- design/knowledge.md#notes    # a page, a `.md` path with an optional heading
+- central/reef-service/src/schema.rs   # a file of the repo, never checked
+promote: true                  # promoted to the project when its plan merges (default: false)
+---
+Format each touched file through stdin, never the workspace.
+```
+
+- A link to a node, note, page or heading the plan lacks is a problem, and so is an unknown
+  type or a description of more than a line. A page or heading a note links can't be taken out.
+- A node's or a page's markdown links a note as `[the scope](note:rustfmt-scope)`, and a note
+  so linked can't be taken out.
+- `reef export` writes each note to `notes/<name>.md`, and `reef import` reads them back.
+
 ## Tools
 
 Claude Code names reef's MCP tools `mcp__reef__<name>`. Each but next_task takes a `plan` where
@@ -203,6 +230,8 @@ carrying the message, and writes nothing.
 | `mcp__reef__status` | writes | `id`, `status` | `reef status <ID> <STATUS>` |
 | `mcp__reef__accept` | writes | `id`, `criterion`, `status`, `test`; `attach`, files from the repo's root shown as its evidence | `reef accept <ID> <N> met --test <TEST> --attach <FILE>` |
 | `mcp__reef__attach` | writes | `id`, `file`, the path from the repo's root; `name` | `reef attachment put <ID> <FILE>` |
+| `mcp__reef__notes` | reads | nothing for every note, or `type`; `name` for one; `name` and `log` for its history, `older` | `reef note ls`, `reef note get <NAME>`, `reef note log <NAME>` |
+| `mcp__reef__note` | writes | `text`, the note's file or YAML, or `remove`, a note's name | `reef note put <FILE>`, `reef note rm <NAME>` |
 | `mcp__reef__comments` | reads | `id`, else the plan's; `all` for resolved ones too | `reef comment ls` |
 | `mcp__reef__reply` | writes, as Claude | `thread`, `body` | `reef comment reply <N> <TEXT>` |
 | `mcp__reef__resolve` | writes, as Claude | `thread`, `reply` | `reef comment resolve <N> --reply <TEXT>` |
@@ -238,6 +267,12 @@ reef work                            # the node this worktree is on, and what it
 reef page ls                         # the plan's own pages, each at its version
 reef page get design/feed-loop.md    # a page's markdown, after its `<!-- version: N -->` line
 reef page put design/feed-loop.md feed-loop.md   # put it back, keeping that line
+reef note ls                         # the plan's notes under their types, each with its description
+reef note ls --type gotcha           # only one type's
+reef note get rustfmt-scope          # a note as a file, its `# version:` line first
+reef note put scope.md               # put a note, new or got, keeping that line
+reef note rm rustfmt-scope           # take out a note no node's or page's text links
+reef note log rustfmt-scope          # who changed a note, and how
 reef queue ls                        # the user's order, and what next makes of each entry
 reef start                           # start this pane's loop on the queue, typed as `! reef start`
 reef take                            # the loop's next node, started here, as next_task takes it

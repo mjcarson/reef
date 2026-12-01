@@ -23,6 +23,8 @@ pub use super::loop_cases::*;
 #[allow(unused_imports)]
 pub use super::move_cases::*;
 #[allow(unused_imports)]
+pub use super::note_cases::*;
+#[allow(unused_imports)]
 pub use super::page_cases::*;
 #[allow(unused_imports)]
 pub use super::queue_cases::*;

@@ -53,6 +53,14 @@ reef test -p reef-service --features embedded --test store -- --include-ignored 
   the revisions it doesn't read. A page edit (`Store::edit_page_checked`) is one row's
   conditional write in the pages' revision. A plan's pages hold at most 32 MiB, and a bulk write
   is sent in bundles of at most 256 rows and 16 MiB, under shoal's 64 MiB frame.
+- **A plan's notes are a row each** (`Store::edit_note_checked`, C167), in the plan's partition
+  by name, outside its revisions, so an edit of one is one row's conditional write over the
+  version read, judged with the plan's nodes, pages and notes under its write lock. Every
+  other checked write reads the notes under the same lock, so a page, heading or node a note
+  links can't be taken out. A whole-plan write that carries notes writes them once its revision
+  is current: each new or changed note put, each it lacks deleted. A write killed partway
+  leaves the notes it wrote, and running it again writes the rest. Each edit is kept under
+  `note/<plan>/<name>` and in the plan's activity.
 - **A project's queue is one row an entry** (`Store::edit_queue`), sorted by a rank string
   (`rank`), so an edit writes one row. A move writes its new row, then deletes its old one; of a
   node's two rows the later write wins, and the next edit prunes the other. A rank grown past 32

@@ -25,6 +25,7 @@ pub mod extract;
 pub mod highlight;
 pub mod links;
 pub mod markdown;
+pub mod notes;
 pub mod paths;
 pub mod registers;
 pub mod source;

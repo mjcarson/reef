@@ -2,7 +2,7 @@
 //! source of docs, and rendering the plan for the viewer.
 
 use crate::extract::{self, has_text, Section};
-use crate::links::{attachment_links, node_links};
+use crate::links::{attachment_links, node_links, note_links};
 use crate::markdown::{attachment_url, heading_spans, inline_html, render_node, HeadingSpan, ROOT};
 use crate::paths::{self, Target};
 use crate::source::{doc_body, DocSource};
@@ -69,6 +69,8 @@ pub struct Renderer<S: DocSource> {
     docs: RefCell<HashMap<String, Option<Arc<Doc>>>>,
     /// The attachments of the nodes whose names are checked
     attachments: KnownAttachments,
+    /// The plan's notes by name, where they are known, so the notes a node links are checked
+    notes: Option<BTreeSet<String>>,
 }
 
 impl<S: DocSource> Renderer<S> {
@@ -90,7 +92,7 @@ impl<S: DocSource> Renderer<S> {
     /// assert_eq!(link.href, "reef-root:/f.html#design");
     /// ```
     pub fn new(source: S, sections: Sections) -> Self {
-        Renderer { source, sections, docs: RefCell::default(), attachments: KnownAttachments::new() }
+        Renderer { source, sections, docs: RefCell::default(), attachments: KnownAttachments::new(), notes: None }
     }
 
     /// Check the attachments the nodes name against those they have, for each node the map
@@ -116,6 +118,36 @@ impl<S: DocSource> Renderer<S> {
     pub fn with_attachments(mut self, attachments: KnownAttachments) -> Self {
         self.attachments = attachments;
         self
+    }
+
+    /// Check the notes the nodes link against those the plan has (C167)
+    ///
+    /// A renderer given no notes, as a book's is, leaves its nodes' links to notes unchecked.
+    ///
+    /// # Arguments
+    ///
+    /// * `notes` - The name of each note the plan has
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::{Graph, Node};
+    /// use reef_render::{MemSource, Renderer, Sections};
+    ///
+    /// let body = "See [the scope](note:rustfmt-scope).".to_string();
+    /// let (mut graph, _) = Graph::build(vec![Node { id: "C167".into(), body, ..Node::default() }]);
+    /// let renderer = Renderer::new(MemSource::new(), Sections::default()).with_notes(Default::default());
+    /// let problems = renderer.prepare(&mut graph);
+    /// assert!(problems[0].message.contains("`rustfmt-scope`, which is not a note"));
+    /// ```
+    pub fn with_notes(mut self, notes: BTreeSet<String>) -> Self {
+        self.notes = Some(notes);
+        self
+    }
+
+    /// The plan's notes by name, if they are known
+    pub fn notes(&self) -> Option<&BTreeSet<String>> {
+        self.notes.as_ref()
     }
 
     /// Where the docs are read from
@@ -188,7 +220,7 @@ impl<S: DocSource> Renderer<S> {
 
     /// Check a built plan's doc links and fill in every node's brief form, returning the
     /// problems found: each doc link that doesn't resolve, then each link naming a node that
-    /// the plan doesn't have, then each piece of work that does not say why it is needed or
+    /// the plan doesn't have, then each link naming a note it doesn't have, then each piece of work that does not say why it is needed or
     /// what finishing it will do
     ///
     /// # Arguments
@@ -210,6 +242,16 @@ impl<S: DocSource> Renderer<S> {
             for link in written_markdown(n).into_iter().flat_map(node_links) {
                 if let Some(msg) = unknown_node(graph, &link) {
                     diags.push(n.origin.diagnostic(msg));
+                }
+            }
+        }
+        // every note a node's markdown links is one of the plan's, where its notes are known
+        if let Some(notes) = &self.notes {
+            for n in &graph.nodes {
+                for name in written_markdown(n).into_iter().flat_map(note_links) {
+                    if !notes.contains(&name) {
+                        diags.push(n.origin.diagnostic(crate::notes::unknown_note(&name)));
+                    }
                 }
             }
         }

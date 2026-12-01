@@ -1399,6 +1399,7 @@ nodes:
   - id: C167
     kind: feature
     title: A plan's notes
+    status: done
     docs:
     - design/knowledge.md#notes
     description:
@@ -1406,9 +1407,17 @@ nodes:
       what: A plan keeps notes, each one fact with a name, type, description, body and links, put, read, listed and removed by CLI, MCP tool and route, with history.
     acceptance:
     - unit: A note's YAML reads back as written, and an unknown type, a taken name and a link to a missing node, page or note are each a problem `check` lists
+      status: met
+      test: crates/reef-model/src/note.rs::a_note_reads_back_as_written, crates/reef-render/src/notes.rs::each_problem_of_a_note_is_its_own
     - integration: A note put through `reef note put` and the MCP tool is got back, listed by type, and its history names who changed what
+      status: met
+      test: central/reef-service/tests/cli.rs::note_commands_put_get_list_and_log, central/reef-service/tests/mcp.rs::the_note_tools_print_what_note_prints
     - integration: Taking out a page or heading a note links is refused, as for a node's doc link
+      status: met
+      test: central/reef-service/tests/common/service_cases.rs::notes_are_checked_against_the_plan
     - integration: '`reef export` writes each note to `notes/<name>.md` with its frontmatter, and import reads it back with nothing added'
+      status: met
+      test: central/reef-service/tests/cli.rs::export_writes_notes_and_import_reads_them_back
   - id: C168
     kind: feature
     title: Project and personal notes
@@ -1493,10 +1502,11 @@ nodes:
     - design/knowledge.md#in-the-app
     description:
       why: The app shows no notes, and its only search is the canvas's id-and-title box, so a user can't search the docs, notes or decisions from it.
-      what: The Docs pane holds a Notes part, a node's sidebar lists the notes that link it, and a search panel with a grep mode opens each hit's node, page section or note.
+      what: The Docs pane holds a Notes part, a node's sidebar lists the notes that link it, a `note:<name>` link opens its note, and a search panel with a grep mode opens each hit's node, page section or note.
     acceptance:
     - feature: The Notes part lists the plan's, the project's and the user's notes by type, and follows writes without a reload
     - feature: A node's sidebar lists the notes that link it
+    - feature: A `note:<name>` link in a node's or a page's text, in the app and in an exported book, opens the note it names
     - feature: A search's hit opens its node, page section or note, and the panel follows writes live
   - id: C174
     kind: feature

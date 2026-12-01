@@ -298,6 +298,9 @@ impl<B: Backend> Store<B> {
                 docs: self.plan_docs(from).await?,
                 // a move leaves every node's text as it was, and its attachments go with it
                 attachments: Default::default(),
+                // while each plan's notes stay, judged against the nodes it is left with (C167)
+                notes: self.note_specs(from).await?,
+                notes_after: None,
             },
             to: Proposal {
                 before: records(to, there.iter().cloned().map(NodeWrite::from).collect())?,
@@ -307,6 +310,8 @@ impl<B: Backend> Store<B> {
                 branch: self.plan_branch(to).await?,
                 docs: self.plan_docs(to).await?,
                 attachments: Default::default(),
+                notes: self.note_specs(to).await?,
+                notes_after: None,
             },
         };
         // judged on both, and nothing moved if either gains a problem

@@ -195,8 +195,8 @@ where
 }
 
 /// Prints a page of a plan's writes, newest first: a line of when and who for each, then a line
-/// for each node and page it wrote, or says there is none, then the cursor onto its older writes
-/// if any are kept
+/// for each node, page and note it wrote, or says there is none, then the cursor onto its older
+/// writes if any are kept
 ///
 /// # Arguments
 ///
@@ -217,6 +217,10 @@ pub fn show_writes<W: Write>(page: &ActivityPage, none: &str, out: &mut W) -> an
         for touched in &wrote.pages {
             let page = format!("page {}", touched.name);
             writeln!(out, "  {}", touched_line(&page, touched))?;
+        }
+        for touched in &wrote.notes {
+            let note = format!("note {}", touched.name);
+            writeln!(out, "  {}", touched_line(&note, touched))?;
         }
     }
     // and older writes, if any are kept, are a cursor away
@@ -245,12 +249,13 @@ fn write_line(wrote: &Wrote) -> String {
     line
 }
 
-/// A node's or a page's line under its write: its name, the version the write left it at if it
-/// left one, and what it changed
+/// A node's, a page's or a note's line under its write: its name, the version the write left it
+/// at if it left one, and what it changed
 ///
 /// # Arguments
 ///
-/// * `name` - What to call it: a node's id, or `page` and a page's path
+/// * `name` - What to call it: a node's id, `page` and a page's path, or `note` and a note's
+///   name
 /// * `touched` - What the write changed of it
 fn touched_line(name: &str, touched: &reef_api::Touched) -> String {
     // its name, then the version it was left at, if one was
@@ -333,6 +338,31 @@ pub async fn page<W: Write>(
     })
     .await?;
     show(&page, &format!("no edit of page `{path}` is kept"), out)
+}
+
+/// Prints one of a plan's notes' history, newest first (C167)
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan's full name
+/// * `name` - The note's name
+/// * `older` - The cursor a page named, to print the page older than it, or `None` for the newest
+/// * `all` - Whether to print every page from there on
+/// * `out` - Where to print it
+pub async fn note<W: Write>(
+    client: &Client,
+    plan: &PlanName,
+    name: &str,
+    older: Option<&str>,
+    all: bool,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    let page = pages(older, all, |older| async move {
+        client.note_history(plan, name, older.as_deref()).await
+    })
+    .await?;
+    show(&page, &format!("no edit of note `{name}` is kept"), out)
 }
 
 /// Prints a plan's queue's history, or its project's whole queue's, newest first
@@ -538,8 +568,8 @@ mod tests {
         assert_eq!((times(&page), page.older), (vec![6, 5, 4, 3, 2], None));
     }
 
-    /// A plan's write is a line of when and who, then a line for each node and page it wrote,
-    /// each at the version it left, then the cursor onto older writes
+    /// A plan's write is a line of when and who, then a line for each node, page and note it
+    /// wrote, each at the version it left, then the cursor onto older writes
     #[test]
     fn writes_print_a_line_and_one_for_each_node_and_page() {
         let ada = Author {
@@ -575,6 +605,11 @@ mod tests {
                         version: Some(2),
                         edits: vec![Edited::Text],
                     }],
+                    notes: vec![Touched {
+                        name: "a-trap".to_string(),
+                        version: Some(1),
+                        edits: vec![Edited::Added],
+                    }],
                     done: vec!["C1".to_string()],
                 },
                 Wrote {
@@ -597,6 +632,7 @@ mod tests {
              \x20 C1 v5: status in-progress → done\n\
              \x20 C2: removed\n\
              \x20 page design/a.md v2: edited the text\n\
+             \x20 note a-trap v1: added\n\
              1970-01-01 00:00:00 +0000 (the whole plan written)\n\
              \x20 C3: its edit wasn't kept\n\
              older writes are kept: pass --older cursor\n"

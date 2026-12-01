@@ -34,6 +34,10 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST …/plans/{plan}/pages` `PageEdit` | `PageEdited`: 200, 409 if stale, 422 if it would add a problem |
 | `GET …/plans/{plan}/pages/{*path}` | the `StoredPage`, or 404 |
 | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | a `HistoryPage` of the page's `Logged` edits, newest first |
+| `GET …/plans/{plan}/notes` | its notes: a `NoteListing` of each `StoredNote`, by name (C167) |
+| `POST …/plans/{plan}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, 400 for a name that isn't kebab-case |
+| `GET …/plans/{plan}/notes/{name}` | the `StoredNote`, or 404 |
+| `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's `Logged` edits, newest first |
 | `GET …/plans/{plan}/activity?older=&limit=` | an `ActivityPage` of the plan's writes, newest first, 200 at a time: each a `Wrote` of when, who, and a `Touched` for each node and page it wrote, saying what it changed of it |
 | `GET …/plans/{plan}/activity/counts?by=&tz=&from=&to=` | `ActivityCounts` of the plan's node changes, an `ActivityCell` a day (`by=day`, the default) or an hour (`by=hour`) of a window of days in an IANA time zone (`tz`, UTC by default), each with its span; `from` and `to` are local `YYYY-MM-DD`, by default the 53 weeks from a Sunday, or the 28 days, ending today; 400 for a zone reef doesn't know, a day that isn't one, or a window backwards or past 1,100 days by day or 100 by hour |
 | `GET …/plans/{plan}/attachments` | every `Attachment` of its nodes, by node in written order, then by name: an `AttachmentListing` |
@@ -98,15 +102,15 @@ that `Service::shared` opens. Every route is one service call, and every body an
   and `older`, a cursor, when older ones are kept. `?older=` hands the cursor back for the next
   page, which starts past the last's last edit, and `?limit=` asks for fewer a page. A cursor no
   page named is `bad-request`.
-- **A whole plan or a page is a big body.** `PUT …/revision` and `POST …/pages` take up to
-  48 MiB, past axum's default of 2 MiB, which the example book's pages alone exceed.
+- **A whole plan or a page is a big body.** `PUT …/revision`, `POST …/pages` and
+  `POST …/notes` take up to 48 MiB, past axum's default of 2 MiB, which the example book's pages alone exceed.
 - **An attachment is its bytes** (C133). Its `PUT` sends the file itself, at most 8 MiB, and its
   `GET` answers them with `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and a
   policy that runs nothing. A payload names each attachment it draws under
   `…/plans/{plan}/attachments/`, so a sidebar's image or player loads it from there.
 - **The change stream** sends each change as an event named by its kind (`project-added`,
   `project-removed`, `project-fetched`, `plan-added`, `plan-removed`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
-  `queue-changed`, `work-recorded`, `attachments-changed`, `test-run-changed`), its data the change as JSON. It is live only: a client reads
+  `queue-changed`, `work-recorded`, `attachments-changed`, `notes-changed`, `test-run-changed`), its data the change as JSON. It is live only: a client reads
   what it needs, then follows. One that falls behind by more than 256 changes is sent `missed`,
   with how many, and should read again. `plan` narrows it within a `project`, and a project's
   own changes reach it only if they concern that plan: a `project-fetched` names the branch that

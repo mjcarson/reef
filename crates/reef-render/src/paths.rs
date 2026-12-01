@@ -22,14 +22,15 @@ pub enum Target {
 /// * `link` - The link as written
 pub fn resolve(from: &str, link: &str) -> Target {
     let link = link.trim();
-    // a link naming a node or one of its attachments names no file, so it leads the same place
-    // from anywhere
+    // a link naming a node, one of its attachments or a note names no file, so it leads the
+    // same place from anywhere
     if link.contains("://")
         || link.starts_with("mailto:")
         || link.starts_with('/')
         || link.starts_with("data:")
         || link.starts_with(NODE_SCHEME)
         || link.starts_with(reef_model::ATTACH_SCHEME)
+        || link.starts_with(reef_model::NOTE_SCHEME)
     {
         return Target::External(link.to_string());
     }

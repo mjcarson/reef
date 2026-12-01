@@ -1747,6 +1747,235 @@ async fn export_writes_attachments() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A note is put from a file, got back as a file after its version, listed under its type, put
+/// again over that version and taken out, and its history names who changed what (C167)
+#[tokio::test]
+async fn note_commands_put_get_list_and_log() -> anyhow::Result<()> {
+    let cx = Cx::signing_in("note-commands").await?;
+    let repo = cx.ax.repo.clone();
+    let password = cx.ax.dir.join("password");
+    std::fs::write(&password, "correct horse battery\n")?;
+    let password = password.to_str().expect("the case's dir is utf-8");
+    // ada, the first user, logged in, and bob added by her
+    cx.reef(&repo, &["user", "add", "ada", "--password-file", password])
+        .await?;
+    let login = |user: &'static str| {
+        let cx = &cx;
+        let repo = &repo;
+        async move {
+            cx.reef(
+                repo,
+                &["login", "--user", user, "--password-file", password],
+            )
+            .await
+        }
+    };
+    login("ada").await?;
+    cx.reef(&repo, &["user", "add", "bob", "--password-file", password])
+        .await?;
+    // a plan keeps no notes at first
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(ls, "the plan keeps no notes\n");
+    // ada's gotcha and recipe are put from files
+    let trap =
+        "---\nname: a-trap\ntype: gotcha\ndescription: A trap\nlinks:\n- node:C1\n---\nIt bites.\n";
+    cx.put("c1.yml", &work("C1", &[])).await?;
+    let file = cx.yaml("trap.md", trap)?;
+    let put = cx.reef(&repo, &["note", "put", &file]).await?;
+    assert_eq!(put, "put note `a-trap` at version 1\n");
+    let file = cx.yaml(
+        "run.yml",
+        "name: b-run\ntype: recipe\ndescription: How to run it\nbody: Run it.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &file]).await?;
+    // listed under their types, the reference's order, or one type alone
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "gotcha\n  a-trap: A trap\nrecipe\n  b-run: How to run it\n"
+    );
+    let ls = cx.reef(&repo, &["note", "ls", "--type", "recipe"]).await?;
+    assert_eq!(ls, "recipe\n  b-run: How to run it\n");
+    let (_, error) = cx.failing(&repo, &["note", "ls", "--type", "tip"]).await?;
+    assert!(error.contains("`tip` is no note's type"), "{error}");
+    // got back as a file, its version first
+    let got = cx.reef(&repo, &["note", "get", "a-trap"]).await?;
+    assert_eq!(got, format!("---\n# version: 1\n{}", &trap[4..]));
+    // put again as new it is refused as taken
+    let file = cx.yaml("trap.md", trap)?;
+    let (_, error) = cx.failing(&repo, &["note", "put", &file]).await?;
+    assert!(
+        error.contains("to change it, put what `reef note get a-trap` prints"),
+        "{error}"
+    );
+    // bob puts back what he got, its body edited, over the version it read
+    login("bob").await?;
+    let file = cx.yaml("v1.md", &got.replace("It bites.", "It bites twice."))?;
+    let put = cx.reef(&repo, &["note", "put", &file]).await?;
+    assert_eq!(put, "put note `a-trap` at version 2\n");
+    // and put again at that version it is stale
+    let (_, error) = cx.failing(&repo, &["note", "put", &file]).await?;
+    assert!(
+        error.contains("`reef note get a-trap` prints it as it stands"),
+        "{error}"
+    );
+    // its history names who changed what, newest first
+    let log = cx.reef(&repo, &["note", "log", "a-trap"]).await?;
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines.len(), 2, "{log}");
+    assert!(
+        lines[0].starts_with("v2 ") && lines[0].ends_with("  bob: edited the body"),
+        "{log}"
+    );
+    assert!(
+        lines[1].starts_with("v1 ") && lines[1].ends_with("  ada: added"),
+        "{log}"
+    );
+    // and the plan's log names the note it touched
+    let plan_log = cx.reef(&repo, &["plan", "log"]).await?;
+    assert!(
+        plan_log.contains("  note a-trap v2: edited the body\n"),
+        "{plan_log}"
+    );
+    // a removal takes it out, and a note it doesn't keep is not found
+    let rm = cx.reef(&repo, &["note", "rm", "b-run"]).await?;
+    assert_eq!(rm, "removed note `b-run`\n");
+    let (_, error) = cx.failing(&repo, &["note", "get", "b-run"]).await?;
+    assert!(error.contains("no note `b-run`"), "{error}");
+    Ok(())
+}
+
+/// `reef export` writes each note to `notes/<name>.md` with its frontmatter, which the book's
+/// check leaves be, and `reef import` reads them back with nothing added: the same notes, and no
+/// page for any (C167)
+#[tokio::test]
+async fn export_writes_notes_and_import_reads_them_back() -> anyhow::Result<()> {
+    let cx = Cx::new("export-notes").await?;
+    let repo = cx.ax.repo.clone();
+    // a node, a page, and notes that link them and each other
+    cx.put("c1.yml", &work("C1", &[])).await?;
+    write_files(
+        &repo,
+        &[(
+            "scratch/design.md",
+            "# Design\n\n## Rows\n\nEach node a row.\n",
+        )],
+    )?;
+    cx.reef(&repo, &["page", "put", "design.md", "scratch/design.md"])
+        .await?;
+    let notes = [
+        (
+            "trap.md",
+            "---\nname: a-trap\ntype: gotcha\ndescription: A trap\nlinks:\n- node:C1\n- design.md#rows\n- note:b-run\n- src/lib.rs\npromote: true\n---\nIt bites.\n\nSee [the run](note:b-run).\n",
+        ),
+        (
+            "run.md",
+            "---\nname: b-run\ntype: recipe\ndescription: How to run it\nlinks:\n- note:a-trap\n---\nRun it.\n",
+        ),
+    ];
+    // b-run first, then a-trap, then b-run again with its link back
+    let run = cx.yaml(
+        "run0.md",
+        "---\nname: b-run\ntype: recipe\ndescription: How to run it\n---\nRun it.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &run]).await?;
+    let trap = cx.yaml(notes[0].0, notes[0].1)?;
+    cx.reef(&repo, &["note", "put", &trap]).await?;
+    let got = cx.reef(&repo, &["note", "get", "b-run"]).await?;
+    let linked = got.replace(
+        "description: How to run it\n",
+        "description: How to run it\nlinks:\n- note:a-trap\n",
+    );
+    let run = cx.yaml(notes[1].0, &linked)?;
+    cx.reef(&repo, &["note", "put", &run]).await?;
+    // exported, each note at its own path, its keys as frontmatter and its body after
+    let out = cx.reef(&repo, &["export", "book"]).await?;
+    assert!(
+        out.starts_with("exported 1 node and 1 page and 2 notes of `reef/central` to book"),
+        "{out}"
+    );
+    let src = repo.join("book/src");
+    assert_eq!(
+        std::fs::read_to_string(src.join("notes/a-trap.md"))?,
+        notes[0].1
+    );
+    assert_eq!(
+        std::fs::read_to_string(src.join("notes/b-run.md"))?,
+        notes[1].1
+    );
+    // listed in no summary, and the book checks clean
+    let summary = std::fs::read_to_string(src.join("SUMMARY.md"))?;
+    assert!(!summary.contains("notes/"), "{summary}");
+    let opened = reef::import::open_book(&repo.join("book"))?;
+    let plan = Plan::load(&opened.src, &opened.config);
+    assert!(plan.diags.is_empty(), "{}", plan.errors());
+    // imported into a plan of its own, the same notes, and no page for any
+    let out = cx
+        .reef(&repo, &["import", "book", "--plan", "again"])
+        .await?;
+    assert!(
+        out.starts_with("imported 1 node and 1 page and 2 notes from book into `reef/again`"),
+        "{out}"
+    );
+    let again = PlanName::new("reef", "again")?;
+    let read = |plan: PlanName| {
+        let cx = &cx;
+        async move {
+            let notes = cx.ax.service.notes(&plan).await?;
+            anyhow::Ok(
+                notes
+                    .into_iter()
+                    .map(|stored| stored.note)
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    assert_eq!(read(again.clone()).await?, read(cx.ax.plan.clone()).await?);
+    let pages: Vec<String> = cx
+        .ax
+        .service
+        .pages(&again)
+        .await?
+        .pages
+        .into_iter()
+        .map(|page| page.path)
+        .collect();
+    assert_eq!(pages, ["design.md"]);
+    // an export over the book writes nothing it has, the project's two plans named by one
+    let central = ["--plan", "central"];
+    let with = |args: &[&'static str]| [args, &central[..]].concat();
+    let out = cx
+        .reef(&repo, &with(&["export", "book", "--replace"]))
+        .await?;
+    assert!(out.contains(": 0 files written, "), "{out}");
+    // and once a note is gone, its file goes with it, and its link with it
+    let got = cx.reef(&repo, &with(&["note", "get", "a-trap"])).await?;
+    let unlinked = got
+        .replace("- note:b-run\n", "")
+        .replace("\n\nSee [the run](note:b-run).\n", "\n");
+    let trap = cx.yaml("trap2.md", &unlinked)?;
+    cx.reef(
+        &repo,
+        &[&with(&["note", "put"])[..], &[trap.as_str()]].concat(),
+    )
+    .await?;
+    let got = cx.reef(&repo, &with(&["note", "get", "b-run"])).await?;
+    let run = cx.yaml("run2.md", &got.replace("links:\n- note:a-trap\n", ""))?;
+    cx.reef(
+        &repo,
+        &[&with(&["note", "put"])[..], &[run.as_str()]].concat(),
+    )
+    .await?;
+    cx.reef(&repo, &with(&["note", "rm", "b-run"])).await?;
+    let out = cx
+        .reef(&repo, &with(&["export", "book", "--replace"]))
+        .await?;
+    assert!(out.contains("removed src/notes/b-run.md"), "{out}");
+    assert!(!src.join("notes/b-run.md").exists());
+    assert!(src.join("notes/a-trap.md").exists());
+    Ok(())
+}
+
 /// A book's attachments are put back by `reef import`, so a plan exported and imported again
 /// keeps them, byte for byte, and loses those the book doesn't have (C133)
 #[tokio::test]

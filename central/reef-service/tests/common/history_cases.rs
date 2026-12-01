@@ -253,6 +253,7 @@ pub async fn writes_log_only_what_they_changed<B: Reopen>(fx: Fx<B>) -> anyhow::
     let import = PlanWrite {
         nodes: vec![work("C1", 0), work("C2", 1)],
         pages: Some(vec![page.clone()]),
+        notes: None,
     };
     write_plan(&fx, import.clone()).await?;
     for id in ["C1", "C2"] {
@@ -314,6 +315,7 @@ pub async fn writes_log_only_what_they_changed<B: Reopen>(fx: Fx<B>) -> anyhow::
     let rewrite = PlanWrite {
         nodes: vec![changed, work("C3", 1)],
         pages: Some(Vec::new()),
+        notes: None,
     };
     write_plan(&fx, rewrite).await?;
     let newest = |id: &'static str| {
@@ -996,6 +998,7 @@ pub async fn a_plan_answers_its_last_update_and_its_nodes_done<B: Reopen>(
             PlanWrite {
                 nodes: write,
                 pages: None,
+                notes: None,
             },
             &ada,
             no_problems,
@@ -1345,6 +1348,7 @@ pub async fn a_write_of_two_nodes_is_one_entry<B: Reopen>(fx: Fx<B>) -> anyhow::
         PlanWrite {
             nodes: write,
             pages: None,
+            notes: None,
         },
     )
     .await?;

@@ -10,9 +10,9 @@ use std::future::Future;
 
 use crate::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
-    NodeKey, NodeRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow,
-    RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow,
-    UserRow, WorkRow,
+    NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
+    QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow,
+    TokenRow, UserRow, WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -150,6 +150,15 @@ pub enum RowKey {
         project: String,
         /// The plan's name within its project, or [`EVERY_PLAN`](crate::schema::EVERY_PLAN)
         plan: String,
+    },
+    /// One of a plan's notes (C167)
+    Note {
+        /// The project
+        project: String,
+        /// The plan's name within its project
+        plan: String,
+        /// The note's name
+        name: String,
     },
     /// The docs a plan names
     PlanDocs {
@@ -966,4 +975,38 @@ pub trait Backend: Send + Sync {
         row: EveryonePreferencesRow,
         expect: Expect,
     ) -> impl Future<Output = anyhow::Result<Written>> + Send;
+
+    /// Reads the note rows stored in a plan's partition, in name order, or the one of a name
+    /// (C167)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name within its project
+    /// * `name` - The one note's name, or `None` for all of them
+    fn notes(
+        &self,
+        project: &str,
+        plan: &str,
+        name: Option<&str>,
+    ) -> impl Future<Output = anyhow::Result<Vec<NoteRow>>> + Send;
+
+    /// Writes one note row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    fn write_note(
+        &self,
+        row: NoteRow,
+        expect: Expect,
+    ) -> impl Future<Output = anyhow::Result<Written>> + Send;
+
+    /// Deletes one note row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    fn delete_note(&self, row: &NoteRow) -> impl Future<Output = anyhow::Result<Written>> + Send;
 }

@@ -28,8 +28,8 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   `reef project fetch`; pushing is theirs to do.
 - **Tools first, the CLI where there are none.** Claude Code serves reef's tools as
   `mcp__reef__*` when the repo's `.mcp.json` runs `reef mcp`. Plan mode blocks Bash, but it
-  runs `mcp__reef__next`, `mcp__reef__get`, `mcp__reef__history`, `mcp__reef__check` and
-  `mcp__reef__comments` without a prompt, since they only read. The others write, so they wait until the plan is approved. Each tool's text is
+  runs `mcp__reef__next`, `mcp__reef__get`, `mcp__reef__history`, `mcp__reef__check`,
+  `mcp__reef__comments` and `mcp__reef__notes` without a prompt, since they only read. The others write, so they wait until the plan is approved. Each tool's text is
   what its command prints.
 - **With no `mcp__reef__*` tools, the repo isn't set up for them.** `reef claude install`, run
   from the repo's root, writes the MCP entry, Claude Code's and git's hooks and this skill. It
@@ -57,6 +57,8 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Run its tests, followed by central | | `reef test [ARGS]` |
   | Fetch a remote project's docs | | `reef project fetch` |
   | Read or change a page | | `reef page ls`, `reef page get <PATH>`, `reef page put <PATH> <FILE>` |
+  | Read the plan's notes | `mcp__reef__notes` | `reef note ls`, `reef note get <NAME>` |
+  | Put or remove a note | `mcp__reef__note` | `reef note put <FILE>`, `reef note rm <NAME>` |
   | See the user's order | | `reef queue ls` |
   | List open comments | `mcp__reef__comments` | `reef comment ls` |
   | Reply to a comment | `mcp__reef__reply` | `reef comment reply <N> <TEXT>` |

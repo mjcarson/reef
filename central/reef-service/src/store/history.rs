@@ -29,7 +29,7 @@ use reef_api::{
     PageEdit, PageWrite, Pane, Registered, RemovedPlan, RemovedProject, UserAct,
 };
 use reef_model::accept::Criterion;
-use reef_model::{Description, NodeName, NodeSpec, PlanName, Status};
+use reef_model::{Description, NodeName, NodeSpec, NoteSpec, PlanName, Status};
 use std::collections::{BTreeSet, HashMap};
 use tracing::instrument;
 
@@ -93,6 +93,16 @@ pub fn node_subject(node: &NodeName) -> String {
 /// * `path` - The page's path
 pub fn page_subject(plan: &PlanName, path: &str) -> String {
     format!("page/{}/{path}", plan.plan)
+}
+
+/// The subject a note's edits are kept under, which a note removed and added again shares (C167)
+///
+/// # Arguments
+///
+/// * `plan` - The plan the note is one of
+/// * `name` - The note's name
+pub fn note_subject(plan: &PlanName, name: &str) -> String {
+    format!("note/{}/{name}", plan.plan)
 }
 
 /// The subject a plan's queue's edits are kept under, beside the project's queue's, which
@@ -509,6 +519,43 @@ pub fn page_edit(before: Option<&str>, after: Option<&str>) -> Option<Edited> {
     }
 }
 
+/// What an edit of a note changes of it: added, its keys or its body edited, or removed, or
+/// nothing for one written again as it was (C167)
+///
+/// # Arguments
+///
+/// * `before` - The note as it stood, or `None` for a note not there
+/// * `after` - The note as the edit leaves it, or `None` for one taken out
+pub fn note_edits(before: Option<&NoteSpec>, after: Option<&NoteSpec>) -> Vec<Edited> {
+    match (before, after) {
+        (None, Some(_)) => vec![Edited::Added],
+        (Some(_), None) => vec![Edited::Removed],
+        (None, None) => Vec::new(),
+        (Some(old), Some(new)) => {
+            // each key edited, in the order a note writes them
+            let keys: Vec<String> = [
+                ("type", old.note_type != new.note_type),
+                ("description", old.description != new.description),
+                ("links", old.links != new.links),
+                ("promote", old.promote != new.promote),
+            ]
+            .into_iter()
+            .filter(|(_, edited)| *edited)
+            .map(|(key, _)| key.to_string())
+            .collect();
+            let mut edits = Vec::new();
+            if !keys.is_empty() {
+                edits.push(Edited::Keys { keys });
+            }
+            // and the body, if it was edited
+            if old.body != new.body {
+                edits.push(Edited::Body);
+            }
+            edits
+        }
+    }
+}
+
 /// What a page edit leaves the page's text at, or `None` for one that takes it out
 ///
 /// # Arguments
@@ -848,6 +895,24 @@ impl<B: Backend> Store<B> {
             .await
     }
 
+    /// Reads a page of a note's history, newest first, a note removed included (C167)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan the note is one of
+    /// * `name` - The note's name
+    /// * `query` - Which page of its history to read
+    #[instrument(name = "Store::note_history", skip_all, err(Debug))]
+    pub async fn note_history(
+        &self,
+        plan: &PlanName,
+        name: &str,
+        query: &HistoryQuery,
+    ) -> anyhow::Result<HistoryPage> {
+        self.history(&plan.project, &note_subject(plan, name), query)
+            .await
+    }
+
     /// Reads a page of one plan's queue's history, newest first
     ///
     /// Edits kept before each plan had a queue of its own are in its project's queue's history
@@ -960,10 +1025,10 @@ impl<B: Backend> Store<B> {
 
 #[cfg(test)]
 mod tests {
-    use super::{edit_key, is_cursor, node_edits, page_edit};
+    use super::{edit_key, is_cursor, node_edits, note_edits, page_edit};
     use reef_api::{Edited, NodeWrite};
     use reef_model::accept::{Criterion, Kind};
-    use reef_model::{Description, Met, NodeSpec, Status};
+    use reef_model::{Description, Met, NodeSpec, NoteSpec, Status};
 
     /// A node with a spec and a body
     ///
@@ -1086,6 +1151,37 @@ mod tests {
         assert_eq!(page_edit(Some("a"), Some("b")), Some(Edited::Text));
         assert_eq!(page_edit(Some("a"), Some("a")), None);
         assert_eq!(page_edit(Some("a"), None), Some(Edited::Removed));
+    }
+
+    /// A note is added, its keys or its body edited or removed, and one written again as it was
+    /// tells nothing (C167)
+    #[test]
+    fn note_edits_say_what_changed() {
+        let note = NoteSpec {
+            name: "a-trap".to_string(),
+            note_type: "gotcha".to_string(),
+            description: "A trap".to_string(),
+            ..NoteSpec::default()
+        };
+        assert_eq!(note_edits(None, Some(&note)), [Edited::Added]);
+        assert_eq!(note_edits(Some(&note), None), [Edited::Removed]);
+        assert_eq!(note_edits(Some(&note), Some(&note)), []);
+        // its type and links edited, then its body
+        let edited = NoteSpec {
+            note_type: "finding".to_string(),
+            links: vec!["node:C1".to_string()],
+            body: "Found.\n".to_string(),
+            ..note.clone()
+        };
+        assert_eq!(
+            note_edits(Some(&note), Some(&edited)),
+            [
+                Edited::Keys {
+                    keys: vec!["type".to_string(), "links".to_string()]
+                },
+                Edited::Body
+            ]
+        );
     }
 
     /// Keys count down as stamps go up, so a partition sorts newest first whatever store wrote

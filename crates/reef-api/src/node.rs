@@ -9,7 +9,7 @@
 //! `{"applied":{"versions":[1]}}` or `{"refused":[...]}`.
 
 use crate::page::PageWrite;
-use reef_model::{Diagnostic, NameError, NodeName, NodeSpec, Origin, PlanName, Record};
+use reef_model::{Diagnostic, NameError, NodeName, NodeSpec, NoteSpec, Origin, PlanName, Record};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -284,6 +284,9 @@ pub struct PlanWrite {
     /// Every page of the plan, replacing those it has, or `None` to keep them as they are
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<Vec<PageWrite>>,
+    /// Every note of the plan, replacing those it has, or `None` to keep them as they are (C167)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<Vec<NoteSpec>>,
 }
 
 impl From<Vec<NodeWrite>> for PlanWrite {
@@ -293,7 +296,11 @@ impl From<Vec<NodeWrite>> for PlanWrite {
     ///
     /// * `nodes` - Every node of the plan
     fn from(nodes: Vec<NodeWrite>) -> Self {
-        PlanWrite { nodes, pages: None }
+        PlanWrite {
+            nodes,
+            pages: None,
+            notes: None,
+        }
     }
 }
 
@@ -660,6 +667,7 @@ mod tests {
         let one = PlanWrite {
             nodes: Vec::new(),
             pages: Some(vec![PageWrite::new("plan.md", "# Plan\n")]),
+            notes: None,
         };
         let json = serde_json::to_value(&one).unwrap();
         assert_eq!(
@@ -667,5 +675,9 @@ mod tests {
             json!({"nodes": [], "pages": [{"path": "plan.md", "text": "# Plan\n"}]})
         );
         assert_eq!(serde_json::from_value::<PlanWrite>(json).unwrap(), one);
+        // and notes the same way: left out keeps them, named replaces them (C167)
+        assert_eq!(kept.notes, None);
+        let noted: PlanWrite = serde_json::from_value(json!({"nodes": [], "notes": []})).unwrap();
+        assert_eq!(noted.notes, Some(Vec::new()));
     }
 }

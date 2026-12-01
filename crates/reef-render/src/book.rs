@@ -6,12 +6,14 @@
 //! `book.toml` is left to each caller, which already has its own way to.
 
 use crate::markdown::ROOT;
+use crate::notes::{NOTES_DIR, note_path};
 use crate::paths;
 use crate::{DocSource, FsSource, KnownAttachments, Renderer, Sections};
+use reef_model::note::has_note_keys;
 use reef_model::spec::parse_node_file;
 use reef_model::{
-    Diagnostic, Graph, Node, NodeSpec, Origin, Payload, Record, check_attachment_name,
-    nodes_from_records,
+    Diagnostic, Graph, Node, NodeSpec, NoteSpec, Origin, Payload, Record, check_attachment_name,
+    nodes_from_records, parse_note_file,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -66,6 +68,89 @@ pub fn book_attachments(src: &Path) -> (KnownAttachments, Vec<Diagnostic>) {
         known.insert(id, names);
     }
     (known, diags)
+}
+
+/// Whether a book's file is a note, as `reef export` writes one: a markdown file right under
+/// `src/notes/` whose frontmatter has a `name` and a `type` and no `id` (C167)
+///
+/// Any other file there is a page, as it would be anywhere else in the book.
+///
+/// # Arguments
+///
+/// * `rel` - The file, relative to `src`
+/// * `text` - The file's text
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::book::is_note_file;
+///
+/// let note = "---\nname: a-trap\ntype: gotcha\n---\nIt bites.\n";
+/// assert!(is_note_file("notes/a-trap.md", note));
+/// assert!(!is_note_file("design/a-trap.md", note));
+/// assert!(!is_note_file("notes/index.md", "# Notes\n"));
+/// ```
+pub fn is_note_file(rel: &str, text: &str) -> bool {
+    // only a markdown file right under the notes' folder can be one
+    let in_folder = rel
+        .strip_prefix(NOTES_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|file| file.ends_with(".md") && !file.contains('/'));
+    if !in_folder {
+        return false;
+    }
+    // and only one whose frontmatter has a note's keys, and no node's
+    has_note_keys(text)
+}
+
+/// The notes a book holds, each read from its file under `src/notes/`, and the problems of any
+/// that doesn't read or is at a path other than its name's (C167)
+///
+/// # Arguments
+///
+/// * `src` - The book's `src` directory
+pub fn book_notes(src: &Path) -> (Vec<NoteSpec>, Vec<Diagnostic>) {
+    let mut notes = Vec::new();
+    let mut diags = Vec::new();
+    // a book with no folder of notes has none
+    let Ok(files) = std::fs::read_dir(src.join(NOTES_DIR)) else {
+        return (notes, diags);
+    };
+    // the files in name order, so the notes are read in the same order each time
+    let mut names: Vec<String> = files
+        .flatten()
+        .map(|file| file.file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    for name in names {
+        // each markdown file that is a note, read as one
+        let rel = format!("{NOTES_DIR}/{name}");
+        let Ok(text) = std::fs::read_to_string(src.join(&rel)) else {
+            continue;
+        };
+        if name.starts_with('.') || !is_note_file(&rel, &text) {
+            continue;
+        }
+        match parse_note_file(&text) {
+            // at the path its name gives it
+            Ok(note) if note_path(&note.name) == rel => notes.push(note),
+            Ok(note) => diags.push(Diagnostic {
+                source: rel,
+                line: None,
+                message: format!(
+                    "the note `{}` is written at a path other than its own, `{}`",
+                    note.name,
+                    note_path(&note.name)
+                ),
+            }),
+            Err(error) => diags.push(Diagnostic {
+                source: rel,
+                line: error.line,
+                message: error.message,
+            }),
+        }
+    }
+    (notes, diags)
 }
 
 /// `[preprocessor.reef]` in `book.toml`

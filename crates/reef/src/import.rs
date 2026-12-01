@@ -13,8 +13,11 @@
 //!   node, then its members, depth first. A file's body goes on its own node, and a member's
 //!   `body:` stays in its spec, where it was written.
 //! - **The book's pages are the plan's.** Every markdown file in the book's `src` that isn't a
-//!   node file is kept with the plan as a page, at its path from `src`: the book's
+//!   node file or a note's is kept with the plan as a page, at its path from `src`: the book's
 //!   `design/app.md` is the plan's page `design/app.md`, so the book can go once it is imported.
+//! - **The book's notes are the plan's.** Each note's file under `src/notes/`, as export writes
+//!   it, is one of the plan's notes, in the same write as its nodes and pages, so notes that link
+//!   each other or the nodes it adds are judged together (C167).
 //! - **Links lead where they did.** A stored node's links are read from its repo's root, over
 //!   which the plan's pages lie, so each link written in a node, in its doc links or in any of
 //!   its markdown, is rewritten to lead to the same page, file and heading from there. A page
@@ -40,7 +43,8 @@ use reef_api::{
 use reef_model::PlanName;
 use reef_model::spec::{frontmatter_is_yaml, parse_node_file};
 use reef_render::book::{
-    ATTACHMENTS_DIR, BookNode, Config, Plan, book_attachments, markdown_files, read_nodes,
+    ATTACHMENTS_DIR, BookNode, Config, Plan, book_attachments, book_notes, is_note_file,
+    markdown_files, read_nodes,
 };
 use reef_render::links::{LinkError, rewrite_links, rewrite_spec};
 use reef_render::paths::Target;
@@ -439,17 +443,28 @@ impl BookLinks {
 /// * `src` - The book's `src`
 /// * `nodes` - The book's node files
 pub fn pages_of(src: &Path, nodes: &[BookNode]) -> anyhow::Result<Vec<String>> {
-    // every markdown file but the summary, wherever it is, less those that are nodes
+    // every markdown file but the summary, wherever it is, less those that are nodes or notes
     let nodes: BTreeSet<&str> = nodes.iter().map(|node| node.rel.as_str()).collect();
     let pages: Vec<String> = markdown_files(src, &[])
         .into_iter()
-        .filter(|rel| !nodes.contains(rel.as_str()) && !generated(src, rel))
+        .filter(|rel| !nodes.contains(rel.as_str()) && !generated(src, rel) && !noted(src, rel))
         .collect();
     // each at a path a page can have
     for rel in &pages {
         check_page_path(rel).map_err(|why| anyhow::anyhow!("{rel}: {why}"))?;
     }
     Ok(pages)
+}
+
+/// Whether a book's file is a note's, as export writes one, which is one of the plan's notes
+/// rather than a page (C167)
+///
+/// # Arguments
+///
+/// * `src` - The book's `src`
+/// * `rel` - The file, from its `src`
+fn noted(src: &Path, rel: &str) -> bool {
+    std::fs::read_to_string(src.join(rel)).is_ok_and(|text| is_note_file(rel, &text))
 }
 
 /// Whether a book's file is a register's chapter as export writes it, which the plan's book
@@ -643,6 +658,16 @@ pub async fn import<W: Write>(
     let links = BookLinks::new(prefix, pages_of(&opened.src, &files)?).with_nodes(heads);
     let rows = writes(files, &links, &plan)?;
     let pages = page_writes(&opened.src, &links)?;
+    // and its notes, each of which must read as one
+    let (notes, unread) = book_notes(&opened.src);
+    if !unread.is_empty() {
+        let lines: Vec<String> = unread.iter().map(|diag| format!("  {diag}")).collect();
+        anyhow::bail!(
+            "{}'s notes can't all be read, so nothing was imported:\n{}",
+            book.display(),
+            lines.join("\n")
+        );
+    }
     // a plan named is listed if it isn't
     let added = named && client.add_plan(&plan).await?.added;
     // a plan that has nodes or pages loses those the book doesn't have, so is replaced only
@@ -657,11 +682,23 @@ pub async fn import<W: Write>(
             nodes_and_pages(had.0, had.1)
         );
     }
-    // the whole plan, written as one revision
+    // a service older than notes keeps none, so a book with notes can't be imported whole
+    let keeps_notes = client.notes(&plan).await?.is_some();
+    if !keeps_notes && !notes.is_empty() {
+        anyhow::bail!(
+            "reef's service keeps no notes, so {}'s {} can't be imported: update reef-serve and \
+             import it again",
+            book.display(),
+            counted(notes.len(), "note")
+        );
+    }
+    // the whole plan, written as one revision, its notes in place of the plan's
     let count = nodes_and_pages(rows.len(), pages.len());
+    let noted = notes.len();
     let write = PlanWrite {
         nodes: rows,
         pages: Some(pages),
+        notes: keeps_notes.then_some(notes),
     };
     match client.write_plan(&plan, &write).await? {
         Rewrite::Applied(done) => {
@@ -669,10 +706,14 @@ pub async fn import<W: Write>(
             let attachments = put_attachments(client, &plan, &opened.src).await?;
             writeln!(
                 out,
-                "imported {count}{} from {} into `{plan}` at revision {}",
+                "imported {count}{}{} from {} into `{plan}` at revision {}",
                 match attachments {
                     0 => String::new(),
                     attachments => format!(" and {}", counted(attachments, "attachment")),
+                },
+                match noted {
+                    0 => String::new(),
+                    noted => format!(" and {}", counted(noted, "note")),
                 },
                 book.display(),
                 done.revision

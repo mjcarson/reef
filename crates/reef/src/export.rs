@@ -15,6 +15,10 @@
 //! - **Pages where they were.** Each page is written at its path under the book's `src`, and
 //!   listed in the summary after the node files, under `# Pages`, so its links to other pages
 //!   lead where they did, and a ```` ```reef ```` fence's `page` can name it.
+//! - **Notes as files of their own.** Each note is written to `notes/<name>.md`, its keys as
+//!   frontmatter and its body after, as written, and listed in no summary, so mdbook leaves them
+//!   be and grep finds them (C167). An export over a book writes each note whose text changed
+//!   and removes each one the plan no longer has, and never takes one for a page.
 //! - **The registers last.** Each kind the plan's nodes have, but generic, has a register
 //!   chapter at `registers/<kind>.md`, a ```` ```reef ```` fence naming its kind under its
 //!   title, listed under `# Registers` after the pages, which mdbook-reef draws (C148). A page
@@ -44,9 +48,10 @@
 use reef_api::{StoredNode, StoredPage};
 use reef_model::spec::{first_heading, frontmatter_is_yaml};
 use reef_model::{NodeKind, NodeSpec};
-use reef_render::book::{ATTACHMENTS_DIR, markdown_files, read_nodes};
+use reef_render::book::{ATTACHMENTS_DIR, is_note_file, markdown_files, read_nodes};
 use reef_render::doc_body;
 use reef_render::links::{LinkError, rewrite_links, rewrite_spec};
+use reef_render::notes::{NOTES_DIR, note_path};
 use reef_render::paths::{self, Target};
 use reef_render::registers;
 use std::cell::RefCell;
@@ -131,14 +136,20 @@ impl Layout {
             titles.insert(file.rel.clone(), node_title(&file.spec).to_string());
         }
         // and every other markdown file readable, so none is taken for a page by mistake
-        let markdown: BTreeSet<String> = markdown_files(src, &[]).into_iter().collect();
-        for rel in &markdown {
-            if !titles.contains_key(rel) && std::fs::read_to_string(src.join(rel)).is_err() {
+        let mut markdown = BTreeSet::new();
+        for rel in markdown_files(src, &[]) {
+            let text = std::fs::read_to_string(src.join(&rel));
+            if !titles.contains_key(&rel) && text.is_err() {
                 anyhow::bail!(
                     "{rel} can't be read as markdown, so the export would take it for a page the \
                      plan doesn't have and remove it: move it out of the book's src"
                 );
             }
+            // a note's file is the notes' to write and remove, never a page's (C167)
+            if text.is_ok_and(|text| is_note_file(&rel, &text)) {
+                continue;
+            }
+            markdown.insert(rel);
         }
         Ok(Layout {
             heads,
@@ -1209,20 +1220,108 @@ async fn write_book<W: Write>(
         std::fs::write(path, text)?;
     }
     std::fs::write(book.join("book.toml"), book_toml(&plan.to_string()))?;
-    // and its nodes' attachments, each in its node's folder
+    // and its nodes' attachments, each in its node's folder, and its notes, a file each
     let attachments = write_attachments(client, &plan, &book.join("src")).await?;
+    let notes = write_notes(client, &plan, &book.join("src")).await?;
     // the summary is no node's or page's file
     let what = nodes_and_pages(listing.nodes.len(), pages.len());
     writeln!(
         out,
-        "exported {what}{} of `{plan}` to {} in {}: `mdbook-reef install {}` puts in the viewer \
-         that draws it",
+        "exported {what}{}{} of `{plan}` to {} in {}: `mdbook-reef install {}` puts in the \
+         viewer that draws it",
         attachments.said(),
+        notes.said(),
         dir.display(),
         counted(written.len() - 1, "file"),
         dir.display()
     )?;
     Ok(())
+}
+
+/// What an export did with a plan's notes (C167)
+#[derive(Debug, Default)]
+struct NotesWritten {
+    /// How many were written, new or changed
+    written: usize,
+    /// How many the book had already, as they are
+    unchanged: usize,
+    /// Each one the book had that the plan doesn't, removed, from `src`
+    removed: Vec<String>,
+    /// Whether the service keeps none, being older than notes, so the book's were left
+    unkept: bool,
+}
+
+impl NotesWritten {
+    /// What it did, as a clause after the nodes, pages and attachments exported, or nothing if
+    /// the plan has none
+    fn said(&self) -> String {
+        match self.written + self.unchanged {
+            0 => String::new(),
+            total => format!(" and {}", counted(total, "note")),
+        }
+    }
+}
+
+/// Writes a plan's notes into a book's `src/notes/<name>.md`, each its keys as frontmatter and
+/// its body after, where the book's text differs, then removes each note's file there the plan
+/// doesn't have, and the folder if that leaves it empty (C167)
+///
+/// A file there that isn't a note's is a page's, and is left to the pages. A service older than
+/// notes keeps none, so the book's are left as they are.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan's full name
+/// * `src` - The book's `src`
+async fn write_notes(
+    client: &Client,
+    plan: &reef_model::PlanName,
+    src: &Path,
+) -> anyhow::Result<NotesWritten> {
+    let mut done = NotesWritten::default();
+    // a service with no route for them keeps none
+    let Some(listing) = client.notes(plan).await? else {
+        done.unkept = true;
+        return Ok(done);
+    };
+    let mut kept: HashSet<String> = HashSet::new();
+    for stored in &listing.notes {
+        // one the book has as it is, is left as it is
+        let rel = note_path(&stored.note.name);
+        let text = stored.note.to_file();
+        let path = src.join(&rel);
+        kept.insert(rel);
+        if std::fs::read(&path).is_ok_and(|was| was == text.as_bytes()) {
+            done.unchanged += 1;
+            continue;
+        }
+        write_whole(&path, &text)?;
+        done.written += 1;
+    }
+    // each note's file there the plan no longer has
+    let folder = src.join(NOTES_DIR);
+    let Ok(files) = std::fs::read_dir(&folder) else {
+        return Ok(done);
+    };
+    for file in files.flatten() {
+        let rel = format!("{NOTES_DIR}/{}", file.file_name().to_string_lossy());
+        if kept.contains(&rel) {
+            continue;
+        }
+        let is_note =
+            std::fs::read_to_string(file.path()).is_ok_and(|text| is_note_file(&rel, &text));
+        if is_note {
+            std::fs::remove_file(file.path())?;
+            done.removed.push(rel);
+        }
+    }
+    // and the folder, if that left it empty
+    if std::fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_none()) {
+        std::fs::remove_dir(&folder)?;
+    }
+    done.removed.sort();
+    Ok(done)
 }
 
 /// What an export did with a plan's attachments
@@ -1396,31 +1495,44 @@ async fn write_over<W: Write>(
             parent = emptied.parent();
         }
     }
-    // and its nodes' attachments, each in its node's folder
+    // and its nodes' attachments, each in its node's folder, and its notes, a file each
     let attachments = write_attachments(client, &plan, &opened.src).await?;
+    let notes = write_notes(client, &plan, &opened.src).await?;
     // what was written, then each file added and removed, from the book's directory
     let src = prefix(&opened.dir, &opened.src)?;
     writeln!(
         out,
-        "exported {}{} of `{plan}` over the book in {}: {} written, {} unchanged, {} removed",
+        "exported {}{}{} of `{plan}` over the book in {}: {} written, {} unchanged, {} removed",
         nodes_and_pages(listing.nodes.len(), pages.len()),
         attachments.said(),
+        notes.said(),
         dir.display(),
-        counted(written + attachments.written, "file"),
-        unchanged + attachments.unchanged,
-        kept.removed.len() + attachments.removed.len()
+        counted(written + attachments.written + notes.written, "file"),
+        unchanged + attachments.unchanged + notes.unchanged,
+        kept.removed.len() + attachments.removed.len() + notes.removed.len()
     )?;
     for rel in &kept.added {
         writeln!(out, "  added {}", paths::join(&src, rel))?;
     }
-    for rel in kept.removed.iter().chain(&attachments.removed) {
+    for rel in kept
+        .removed
+        .iter()
+        .chain(&attachments.removed)
+        .chain(&notes.removed)
+    {
         writeln!(out, "  removed {}", paths::join(&src, rel))?;
     }
-    // a service older than attachments left the book's as they were
+    // a service older than attachments or notes left the book's as they were
     if attachments.unkept {
         writeln!(
             out,
             "  reef's service keeps no attachments, so the book's were left as they are"
+        )?;
+    }
+    if notes.unkept {
+        writeln!(
+            out,
+            "  reef's service keeps no notes, so the book's were left as they are"
         )?;
     }
     Ok(())

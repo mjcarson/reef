@@ -7,7 +7,8 @@
 //!   those any revision its row names lists, and those its activity, comments, work records,
 //!   queue and its project's loops name, so a node removed from its plan that kept its work,
 //!   attachments or history is found as well. A plan's pages are those its revisions list and
-//!   those its activity names.
+//!   those its activity names, and its notes those its partition holds and those its activity
+//!   names (C167).
 //! - **What names a row goes after the rows it names.** A node's and a page's own rows go first,
 //!   then the rows their names were found in, then the plans' rows, and for a project the clone,
 //!   the remote's row and the project's row last of all. So a removal killed partway leaves the
@@ -53,6 +54,10 @@ struct Named {
     activity: Vec<String>,
     /// The sort key of each of its comments
     comments: Vec<String>,
+    /// Each note's name: those its plan keeps, and those its activity says it had (C167)
+    notes: BTreeSet<String>,
+    /// The name of each note its plan keeps a row of
+    note_rows: Vec<String>,
 }
 
 /// What a removal found from the names of the plans it removes: what each names, the rows
@@ -447,8 +452,8 @@ impl<B: Backend> Store<B> {
         Ok(found)
     }
 
-    /// Reads the keys of every row found only through a node's or a page's name a removal
-    /// found, and of the plans' own histories: their listing's and their queues'
+    /// Reads the keys of every row found only through a node's, a page's or a note's name a
+    /// removal found, and of the plans' own histories: their listing's and their queues'
     ///
     /// An attachment's object is deleted as its row is found, before its row is.
     ///
@@ -469,6 +474,10 @@ impl<B: Backend> Store<B> {
                 self.edit_rows(project, &history::page_subject(&plan, path), &mut gone)
                     .await?;
             }
+            for name in &named.notes {
+                self.edit_rows(project, &history::note_subject(&plan, name), &mut gone)
+                    .await?;
+            }
             self.edit_rows(project, &history::plan_subject(&plan), &mut gone)
                 .await?;
             self.edit_rows(project, &history::queue_subject(&plan), &mut gone)
@@ -477,8 +486,8 @@ impl<B: Backend> Store<B> {
         Ok(gone)
     }
 
-    /// The keys of the rows a removal found its plans' nodes and pages named in: their activity,
-    /// their comments and their nodes' work records
+    /// The keys of the rows a removal found its plans' nodes, pages and notes named in: their
+    /// activity, their comments, their notes' own rows and their nodes' work records
     ///
     /// # Arguments
     ///
@@ -497,6 +506,11 @@ impl<B: Backend> Store<B> {
                 project: project.to_string(),
                 plan: plan.clone(),
                 number: number.clone(),
+            }));
+            naming.extend(named.note_rows.iter().map(|name| RowKey::Note {
+                project: project.to_string(),
+                plan: plan.clone(),
+                name: name.clone(),
             }));
         }
         // and the work records found
@@ -663,6 +677,11 @@ impl<B: Backend> Store<B> {
             named.comments.push(number);
             named.nodes.insert(node);
         }
+        // the notes it keeps
+        for row in self.note_rows(plan, None).await? {
+            named.notes.insert(row.name.clone());
+            named.note_rows.push(row.name);
+        }
         // and the nodes and pages each write in its activity touched, from the newest back
         let mut older: Option<String> = None;
         loop {
@@ -674,6 +693,7 @@ impl<B: Backend> Store<B> {
             for (key, entry) in page {
                 named.nodes.extend(entry.nodes);
                 named.pages.extend(entry.pages);
+                named.notes.extend(entry.notes);
                 named.activity.push(key);
             }
             if ended || older.is_none() {

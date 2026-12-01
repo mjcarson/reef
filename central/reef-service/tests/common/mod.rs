@@ -23,6 +23,7 @@ pub mod history_cases;
 pub mod http;
 pub mod loop_cases;
 pub mod move_cases;
+pub mod note_cases;
 pub mod page_cases;
 pub mod queue_cases;
 pub mod remove_cases;

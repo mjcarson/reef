@@ -145,6 +145,7 @@ async fn bench<B: Backend + 'static>(
     let write = PlanWrite {
         nodes: book.nodes.to_vec(),
         pages: Some(book.pages.to_vec()),
+        notes: None,
     };
     service.store().write_plan(&paged, write).await?;
     // served over plain HTTP on a loopback port of its own, as only a bench is, so the figures

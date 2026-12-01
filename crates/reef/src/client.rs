@@ -36,6 +36,7 @@ use reef_api::{
     Build, DocsNamed, MoveNodes, Moved, NewToken, OpenRun, PlanDocs, PlanSummary, Preferences,
     PushSecret, RunReport, SetPreference, TestRun, TokenSet,
 };
+use reef_api::{NoteEdit, NoteEdited, NoteListing, StoredNote};
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
 use std::path::Path;
@@ -679,8 +680,17 @@ impl Client {
         &self,
         plan: &PlanName,
     ) -> anyhow::Result<Option<AttachmentListing>> {
-        let path = paths::plan_attachments(plan);
-        let (request, token) = self.signed(self.http.get(self.url(&path)))?;
+        self.get_if_served(&paths::plan_attachments(plan)).await
+    }
+
+    /// Gets a route's answer, or `None` from a service older than the route, which has no route
+    /// for it, or serves the app's page in its place
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The route's path
+    async fn get_if_served<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Option<T>> {
+        let (request, token) = self.signed(self.http.get(self.url(path)))?;
         let response = request
             .send()
             .await
@@ -696,12 +706,49 @@ impl Client {
             return Err(signed_out(&self.base, held).into());
         }
         match status {
-            // a listing, or the app's page that a service older than the route serves for it
+            // an answer, or the app's page that a service older than the route serves for it
             200 => Ok(serde_json::from_str(&text).ok()),
             // no route at all, which says nothing, or the app's page for one
             404 if serde_json::from_str::<ApiError>(&text).is_err() => Ok(None),
-            _ => decode::<AttachmentListing>(status, &path, &text).map(Some),
+            _ => decode::<T>(status, path, &text).map(Some),
         }
+    }
+
+    /// Lists a plan's notes, by name, each at the version an edit of it names, or `None` from a
+    /// service older than notes, which has no route for them (C167)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    pub async fn notes(&self, plan: &PlanName) -> anyhow::Result<Option<NoteListing>> {
+        self.get_if_served(&paths::notes(plan)).await
+    }
+
+    /// Gets one of a plan's notes, at the version an edit of it names (C167)
+    ///
+    /// A note the plan doesn't keep comes back as a `not-found` error naming it.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `name` - The note's name
+    pub async fn note(&self, plan: &PlanName, name: &str) -> anyhow::Result<StoredNote> {
+        let path = paths::note(plan, name);
+        self.send(self.http.get(self.url(&path)), &path).await
+    }
+
+    /// Writes or takes out one of a plan's notes, checked against the whole plan (C167)
+    ///
+    /// A stale or refused edit is an answer, not an error, and writes nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `edit` - The note to write or take out, with the version its writer read
+    pub async fn edit_note(&self, plan: &PlanName, edit: &NoteEdit) -> anyhow::Result<NoteEdited> {
+        let path = paths::notes(plan);
+        let request = self.http.post(self.url(&path)).json(edit);
+        self.send(request, &path).await
     }
 
     /// Reads one of a node's attachments, its bytes as they were put (C133)
@@ -901,6 +948,23 @@ impl Client {
         older: Option<&str>,
     ) -> anyhow::Result<HistoryPage> {
         let path = paths::history_page(&paths::node_history(node), older);
+        self.send(self.http.get(self.url(&path)), &path).await
+    }
+
+    /// Reads a page of one of a plan's notes' history, newest first (C167)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `name` - The note's name
+    /// * `older` - The cursor a page named, to read the one older than it, or `None` for the newest
+    pub async fn note_history(
+        &self,
+        plan: &PlanName,
+        name: &str,
+        older: Option<&str>,
+    ) -> anyhow::Result<HistoryPage> {
+        let path = paths::history_page(&paths::note_history(plan, name), older);
         self.send(self.http.get(self.url(&path)), &path).await
     }
 

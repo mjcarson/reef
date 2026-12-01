@@ -1,8 +1,8 @@
 //! The model behind reef planning graphs: what an author writes (`spec`), the kind of work each
 //! node is (`kind`), the plan as one checked graph (`graph`) built from what a plan keeps
 //! (`record`), what it says to do next (`next`), in the user's order first (`queue`), what a
-//! view of it shows (`view`), the names that hold across projects and plans (`name`), and its
-//! docs read as a book (`chapters`).
+//! view of it shows (`view`), the names that hold across projects and plans (`name`), the facts
+//! it keeps beside its work (`note`), and its docs read as a book (`chapters`).
 
 pub mod accept;
 pub mod attachment;
@@ -11,6 +11,7 @@ pub mod graph;
 pub mod kind;
 pub mod name;
 pub mod next;
+pub mod note;
 pub mod perf;
 pub mod queue;
 pub mod record;
@@ -27,6 +28,12 @@ pub use graph::{Diagnostic, EdgeKind, Graph, Link, Node, PerfDoc, Unmet};
 pub use kind::{NodeKind, Numbered};
 pub use name::{NameError, NodeName, PlanName};
 pub use next::{Next, Ready, Waiting, WaitsOn};
+#[cfg(feature = "parse")]
+pub use note::parse_note_file;
+pub use note::{
+    NOTE_NAME_MAX, NOTE_SCHEME, NOTE_TYPES, NoteLink, NoteNameError, NoteSpec, NoteType,
+    check_note_name, note_link,
+};
 pub use perf::{Better, Metric, Performance, Value};
 pub use queue::{EntryState, PlanGraph, QueueEntry};
 pub use record::{Origin, Record, nodes_from_records};

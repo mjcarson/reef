@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
-    NodeKey, NodeRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow,
-    RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow,
-    UserRow, WorkRow,
+    NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
+    QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow,
+    TokenRow, UserRow, WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
@@ -81,6 +81,8 @@ struct Tables {
     test_results: BTreeMap<NodePartition, BTreeMap<String, TestResultRow>>,
     /// Each project's preferences for everyone working it or its plans, by plan name
     everyone_preferences: BTreeMap<String, BTreeMap<String, EveryonePreferencesRow>>,
+    /// Each plan's notes, by name
+    notes: BTreeMap<PlanPartition, BTreeMap<String, NoteRow>>,
 }
 
 /// Removes a row from a table by its partition and sort key, and the partition with it once
@@ -1221,6 +1223,13 @@ impl Backend for MemoryBackend {
                 RowKey::EveryonePreferences { project, plan } => {
                     remove_from(&mut tables.everyone_preferences, &project, &plan);
                 }
+                RowKey::Note {
+                    project,
+                    plan,
+                    name,
+                } => {
+                    remove_from(&mut tables.notes, &(project, plan), &name);
+                }
                 RowKey::Plan { project, name } => {
                     remove_from(&mut tables.plans, &project, &name);
                 }
@@ -1737,6 +1746,81 @@ impl Backend for MemoryBackend {
         }
         // store the row under its plan, over any row there
         partition.insert(row.plan.clone(), row);
+        Ok(Written::Applied)
+    }
+
+    /// Reads the note rows stored in a plan's partition, in name order, or the one of a name
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name within its project
+    /// * `name` - The one note's name, or `None` for all of them
+    async fn notes(
+        &self,
+        project: &str,
+        plan: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<Vec<NoteRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        // the plan's partition, whole or the one row of it
+        let key = (project.to_string(), plan.to_string());
+        let Some(partition) = tables.notes.get(&key) else {
+            return Ok(Vec::new());
+        };
+        Ok(match name {
+            Some(name) => partition.get(name).cloned().into_iter().collect(),
+            None => partition.values().cloned().collect(),
+        })
+    }
+
+    /// Writes one note row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    async fn write_note(&self, row: NoteRow, expect: Expect) -> anyhow::Result<Written> {
+        // lock the tables for the write
+        let mut tables = self.tables();
+        // the row's own partition, as its keys hash
+        let key = (row.project.clone(), row.plan.clone());
+        let partition = tables.notes.entry(key).or_default();
+        // judge the condition against the row stored under its name
+        let stored = partition.get(&row.name).map(|stored| stored.version);
+        if let Err(refusal) = holds(stored, expect) {
+            return Ok(Written::Refused(refusal));
+        }
+        partition.insert(row.name.clone(), row);
+        Ok(Written::Applied)
+    }
+
+    /// Deletes one note row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    async fn delete_note(&self, row: &NoteRow) -> anyhow::Result<Written> {
+        // lock the tables for the delete
+        let mut tables = self.tables();
+        let key = (row.project.clone(), row.plan.clone());
+        let Some(partition) = tables.notes.get_mut(&key) else {
+            return Ok(Written::Refused(Refusal::Missing));
+        };
+        // judged as `if_matches` judges it: a row must be stored, and at the version read
+        match partition.get(&row.name) {
+            None => return Ok(Written::Refused(Refusal::Missing)),
+            Some(stored) if stored.version != row.version => {
+                return Ok(Written::Refused(Refusal::Moved));
+            }
+            Some(_) => {}
+        }
+        partition.remove(&row.name);
+        // and a partition left empty is gone, as it never existed
+        if partition.is_empty() {
+            tables.notes.remove(&key);
+        }
         Ok(Written::Applied)
     }
 }

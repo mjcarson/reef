@@ -155,6 +155,9 @@ pub struct Activity {
     /// The paths of the pages it added, edited or removed
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<String>,
+    /// The names of the notes it added, edited or removed (C167)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// One page of a plan's activity: its writes, newest first, each with what it changed of each
@@ -284,15 +287,18 @@ pub struct Wrote {
     /// What it changed of each page it added, edited or removed
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<Touched>,
+    /// What it changed of each note it added, edited or removed (C167)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Touched>,
     /// The ids of the nodes it took to done: set done, or added done
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub done: Vec<String>,
 }
 
-/// What one write changed of one node or page of a plan (C140)
+/// What one write changed of one node, page or note of a plan (C140)
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Touched {
-    /// The node's id, or the page's path
+    /// The node's id, the page's path or the note's name
     pub name: String,
     /// The version it left it at, or `None` for a removal, an act that leaves none, or an edit
     /// its history didn't keep
@@ -1092,6 +1098,11 @@ mod tests {
                     version: Some(2),
                     edits: vec![Edited::Text],
                 }],
+                notes: vec![Touched {
+                    name: "a-trap".to_string(),
+                    version: Some(1),
+                    edits: vec![Edited::Added],
+                }],
                 done: vec!["C1".to_string()],
             }],
             older: Some("cursor".to_string()),
@@ -1110,6 +1121,7 @@ mod tests {
                         {"name": "C2", "edits": [{"edit": "removed"}]},
                     ],
                     "pages": [{"name": "design/a.md", "version": 2, "edits": [{"edit": "text"}]}],
+                    "notes": [{"name": "a-trap", "version": 1, "edits": [{"edit": "added"}]}],
                     "done": ["C1"],
                 }],
                 "older": "cursor",

@@ -8,11 +8,12 @@
 //! the CLI, and `--project` and `--plan` name one instead. Each tool takes a `plan` of its own
 //! too.
 //!
-//! - **Read-only tools are marked `readOnlyHint`:** `get`, `history`, `check`, `next` and
-//!   `comments`. Plan mode runs them without a prompt, and asks for every other tool, so nothing
-//!   Claude needs while it plans writes (X4).
-//! - **Writes are the CLI's:** `put` takes a node's YAML, as `reef node put` does, and
-//!   `status` and `accept` set a node's status and a criterion's.
+//! - **Read-only tools are marked `readOnlyHint`:** `get`, `history`, `check`, `next`,
+//!   `comments` and `notes`. Plan mode runs them without a prompt, and asks for every other tool,
+//!   so nothing Claude needs while it plans writes (X4).
+//! - **Writes are the CLI's:** `put` takes a node's YAML, as `reef node put` does, `status` and
+//!   `accept` set a node's status and a criterion's, and `note` puts a note or takes one out, as
+//!   `reef note put` and `rm` do (C167).
 //! - **Comments are answered as Claude's.** `comments` lists open threads as `reef comment ls`
 //!   does. `reply` keeps a reply in one, which leaves it waiting on the user, and `resolve`
 //!   resolves one answered without a change, linking its own node's latest revision. Both write
@@ -43,7 +44,7 @@ use crate::attachment::{self, Upload};
 use crate::cli::{Pick, PlanPick, moved_here, next_plan, picked, picked_plan};
 use crate::client::Client;
 use crate::comment::{self, Answering};
-use crate::{history, node, open, task, work};
+use crate::{history, node, note, open, task, work};
 use reef_api::Writer;
 
 /// The tools one session's server offers, over the service reef's config names
@@ -259,6 +260,41 @@ pub struct AttachArgs {
     pub file: String,
     /// The name to attach it under, ending in its kind's extension, else the file's name
     pub name: Option<String>,
+    /// The plan's name within the project, such as `central`, if the project has several and
+    /// neither the server nor this session's loop names one
+    pub plan: Option<String>,
+}
+
+/// Reads a plan's notes: their listing, one note, or one note's history (C167)
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct NotesArgs {
+    /// The one note to read, by its name, such as `rustfmt-scope`; none lists the plan's notes
+    /// under their types
+    pub name: Option<String>,
+    /// The one type to list: gotcha, recipe, finding, decision, reference or feedback
+    #[serde(rename = "type")]
+    pub note_type: Option<String>,
+    /// Whether to read the named note's history, newest first, rather than the note
+    #[serde(default)]
+    pub log: bool,
+    /// The cursor a page of history ended by naming, after `--older`, to read the 200 edits
+    /// older than it; none for the newest 200
+    pub older: Option<String>,
+    /// The plan's name within the project, such as `central`, if the project has several and
+    /// neither the server nor this session's loop names one
+    pub plan: Option<String>,
+}
+
+/// Puts a note, or takes one out (C167)
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct NoteArgs {
+    /// The note to put: a file, its keys (`name`, `type`, `description`, `links`, `promote`) as
+    /// frontmatter and its body after, or YAML with its body as `body`. Text that `notes`
+    /// returned keeps its `# version:` line, so a put over another writer's change is refused;
+    /// text without one is a new note.
+    pub text: Option<String>,
+    /// The name of a note to take out, in place of a put
+    pub remove: Option<String>,
     /// The plan's name within the project, such as `central`, if the project has several and
     /// neither the server nor this session's loop names one
     pub plan: Option<String>,
@@ -672,6 +708,71 @@ impl Tools {
         .await;
         said(out, done)
     }
+
+    /// Reads a plan's notes: their listing, one note, or one note's history
+    #[tool(
+        description = "Read a reef plan's notes, the facts its sessions and users keep for the \
+                       next: with no `name`, each note under its type (gotcha, recipe, finding, \
+                       decision, reference, feedback) with its one-line description, or only \
+                       `type`'s; with `name`, that note as a file, its keys as frontmatter after \
+                       a `# version: N` line and its body after; with `name` and `log`, its \
+                       history, newest first, as `reef note log` prints it.",
+        annotations(read_only_hint = true)
+    )]
+    async fn notes(&self, Parameters(args): Parameters<NotesArgs>) -> Result<String, String> {
+        // as `reef note ls`, `get` or `log` prints it
+        let mut out = Vec::new();
+        let done = async {
+            let plan = self.plan(args.plan).await?;
+            match (args.name, args.log) {
+                // the listing, or one type's part of it
+                (None, false) => {
+                    note::ls(&self.client, &plan, args.note_type.as_deref(), &mut out).await
+                }
+                (None, true) => {
+                    anyhow::bail!("`log` reads one note's history, so it takes the note's `name`")
+                }
+                // one note as a file
+                (Some(name), false) => note::get(&self.client, &plan, &name, &mut out).await,
+                // or its history, a page at a time
+                (Some(name), true) => {
+                    let older = args.older.as_deref();
+                    history::note(&self.client, &plan, &name, older, false, &mut out).await
+                }
+            }
+        }
+        .await;
+        said(out, done)
+    }
+
+    /// Puts a note, or takes one out
+    #[tool(
+        description = "Put a reef note, or take one out with `remove`, checked against the whole \
+                       plan: its links (`node:<ID>`, `note:<name>`, a page's `path.md#anchor`, or \
+                       a repo path) must lead to what the plan has. A put over a version since \
+                       changed is refused as stale, and one that adds a problem is refused with \
+                       check's messages; either writes nothing. Markdown links a note as \
+                       `note:<name>`."
+    )]
+    async fn note(&self, Parameters(args): Parameters<NoteArgs>) -> Result<String, String> {
+        // as `reef note put` or `rm` does
+        let mut out = Vec::new();
+        let done = async {
+            let plan = self.plan(args.plan).await?;
+            match (args.text, args.remove) {
+                (Some(text), None) => note::put(&self.client, &plan, &text, &mut out).await,
+                (None, Some(name)) => note::rm(&self.client, &plan, &name, &mut out).await,
+                (Some(_), Some(_)) => {
+                    anyhow::bail!("give `text` to put a note or `remove` to take one out, not both")
+                }
+                (None, None) => {
+                    anyhow::bail!("give `text` to put a note, or `remove` to take one out")
+                }
+            }
+        }
+        .await;
+        said(out, done)
+    }
 }
 
 #[tool_handler(
@@ -684,8 +785,9 @@ impl Tools {
                     and starts it, before plan mode, or a done node again for a round of its \
                     open comments. `put` writes a node's YAML, `status` sets where its work \
                     stands and `accept` whether a criterion is met, with the screenshots or \
-                    casts that show it, which `attach` attaches to a node's text too. `reply` \
-                    answers a comment \
+                    casts that show it, which `attach` attaches to a node's text too. `notes` \
+                    reads the plan's notes, the facts its sessions keep for the next, and only \
+                    reads, and `note` puts or removes one. `reply` answers a comment \
                     and `resolve` resolves one answered without a change. Every write is checked \
                     against the whole plan, and one that is stale or adds a problem writes \
                     nothing and says why."

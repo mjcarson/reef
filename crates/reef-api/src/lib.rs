@@ -14,6 +14,8 @@
 //!   tells them, and what came of a put or a removal of one.
 //! - **Pages** ([`page`]): a plan's own markdown docs, as read and as written, an edit of one,
 //!   what came of it, and the paths a page can have.
+//! - **Notes** ([`note`]): the facts a plan keeps beside its work, as read, an edit of one, and
+//!   what came of it.
 //! - **The queue** ([`queue`]): a project's order of work, where an edit puts an entry, and
 //!   what came of one.
 //! - **Work records** ([`work`]): where a node's work happens and what it started from, as
@@ -64,6 +66,7 @@ pub mod error;
 pub mod history;
 pub mod loops;
 pub mod node;
+pub mod note;
 pub mod outline;
 pub mod page;
 pub mod paths;
@@ -103,6 +106,7 @@ pub use node::{
     Checked, Listing, MoveNodes, Moved, NodePut, NodeRemove, NodeWrite, PlanWrite, Puts, Refusal,
     Renumbered, Rewrite, Rewritten, StalePut, StoredNode, lift, puts_for, records,
 };
+pub use note::{NoteEdit, NoteEdited, NoteListing, StoredNote};
 pub use outline::{Group, Item, ItemChange, ItemKind, Outline, Owner, Segment, Span};
 pub use page::{
     PLAN_PAGES_MAX_BYTES, PageEdit, PageEdited, PageListing, PageWrite, StoredPage, WRITE_BODY_MAX,

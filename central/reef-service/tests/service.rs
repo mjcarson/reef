@@ -70,6 +70,7 @@ suite!(
     plan_pages_are_docs_over_the_repo,
     a_plans_book_ends_with_its_registers,
     page_edits_are_checked,
+    notes_are_checked_against_the_plan,
     each_plan_reads_its_own_pages,
     the_first_user_needs_this_host,
     remotes_come_from_the_hosts_listed,

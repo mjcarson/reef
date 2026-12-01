@@ -62,18 +62,29 @@ how the user wants work done.
   - `promote`.
 - **Six types:** `gotcha`, `recipe`, `finding`, `decision`, `reference` and `feedback`. An
   unknown type is a problem.
-- **Links name what it bears on:** node ids, page paths with an optional anchor, repo paths,
-  and other notes. A link to a missing node, page, heading or note is a problem. Taking out a
-  page or heading that a note links is refused, as it is for a node's doc link. A repo path
-  isn't checked, since a note may outlive it ([C177](../overview.md)).
-- **Linked as `note:<name>`** in a node's or a page's markdown, as `node:<ID>` links a node.
-- **Put, read, listed and removed** by `reef note`, an MCP tool and a route. Each write is
-  checked against the whole plan, as a node's put is.
+- **Links name what it bears on, in markdown's own schemes:** `node:<ID>` a node, `note:<name>`
+  another note, a path ending `.md`, with an optional `#anchor`, a page, and any other path a
+  file of the repo. A link to a missing node, page, heading or note is a problem. Taking out a
+  page or heading that a note links is refused, as it is for a node's doc link, and so is
+  removing a node it links. A repo path isn't checked, since a note may outlive it
+  ([C177](../overview.md)).
+- **Linked as `note:<name>`** in a node's or a page's markdown, as `node:<ID>` links a node. A
+  link to a missing note is a problem, so a note so linked can't be taken out. Drawing it as a
+  link that opens the note waits for the app's notes ([C173](../overview.md)).
+- **Put, read, listed and removed** by `reef note`, two MCP tools and a route. `notes` reads,
+  so plan mode runs it without a prompt, and `note` puts or removes one. Each write is checked
+  against the whole plan, as a node's put is, and every other write is checked beside the
+  plan's notes, read under the same lock.
+- **A whole plan's write carries them.** An import's notes are judged with its nodes and pages
+  in one write, so notes that link each other, or the nodes the import adds, land together. They
+  are written once the revision is current, and a write killed partway is finished by running
+  it again.
 - **Kept in history** under `note/<name>`, as a node's is under its id, and in the plan's
   activity.
-- **Exported as files.** `reef export` writes each note to `notes/<name>.md`, with its keys as
-  frontmatter and its body after. Import reads them back, so plain grep on a checkout finds
-  them too.
+- **Exported as files.** `reef export` writes each note to `src/notes/<name>.md`, with its
+  keys as frontmatter and its body after, listed in no summary, so mdbook leaves it be. Import
+  reads them back as notes, never as pages, so plain grep on a checkout finds them too. A page
+  at a note's path is a problem, since both would be written there.
 - **A fact, not work.** Work found along the way is still a node. A note says what is so.
 
 ## Scopes

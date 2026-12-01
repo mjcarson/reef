@@ -72,17 +72,18 @@ use reef_api::{
     check_page_path, paths,
 };
 use reef_model::{
-    Book, ChapterText, Diagnostic, Graph, Next, NodeName, Payload, PlanGraph, PlanName, Record,
-    Run, nodes_from_records,
+    Book, ChapterText, Diagnostic, Graph, Next, NodeName, NoteSpec, Payload, PlanGraph, PlanName,
+    Record, Run, nodes_from_records,
 };
 use reef_render::chapters::{plan_book, read_book};
 use reef_render::docs::page_node_problems;
+use reef_render::notes::note_problems;
 use reef_render::registers::{self, WithRegisters};
 use reef_render::{
     Cached, DocSource, Layered, MemSource, ROOT, Renderer, Sections, doc_body, page_title,
     render_page, render_runs_in,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -110,6 +111,7 @@ mod docs;
 mod history;
 mod loops;
 mod moving;
+mod notes;
 mod preferences;
 mod pushes;
 mod remotes;
@@ -603,6 +605,7 @@ impl<B: Backend> Service<B> {
         // the plan's docs are its pages over its project's repo, at the branch it follows
         let project = self.project_named(&plan.project).await?;
         let sections = self.sections.clone();
+        let notes = write.notes.is_some();
         // judged under the plan's write lock, against the plan it replaces
         let rewrite = self
             .store
@@ -610,12 +613,19 @@ impl<B: Backend> Service<B> {
                 added_at(project, sections, proposal)
             })
             .await?;
-        // tell the change stream of the revision readers now load
+        // tell the change stream of the revision readers now load, and of its notes if it
+        // replaced them
         if let Rewrite::Applied(rewritten) = &rewrite {
             self.publish(Change::PlanWritten {
                 plan: plan.clone(),
                 revision: rewritten.revision,
             });
+            if notes {
+                self.publish(Change::NotesChanged {
+                    plan: plan.clone(),
+                    name: None,
+                });
+            }
         }
         Ok(rewrite)
     }
@@ -721,12 +731,21 @@ impl<B: Backend> Service<B> {
                 .collect();
             attachments.insert(record.spec.id.clone(), names);
         }
+        // and its notes, whose links and the links to them are checked (C167)
+        let notes: Vec<NoteSpec> = self
+            .store
+            .notes(plan)
+            .await?
+            .into_iter()
+            .map(|stored| stored.note)
+            .collect();
         let sections = self.sections.clone();
         // build it off the async threads, since its docs are files or git's objects
         let problems = tokio::task::spawn_blocking(move || {
             let renderer = Renderer::new(Layered::new(&pages, docs.source()?), sections)
-                .with_attachments(attachments);
-            anyhow::Ok(checked(&renderer, records, &pages, named.as_deref()).1)
+                .with_attachments(attachments)
+                .with_notes(note_names(&notes));
+            anyhow::Ok(checked(&renderer, records, &pages, Some(&notes), named.as_deref()).1)
         })
         .await??;
         Ok(problems)
@@ -974,7 +993,8 @@ impl<B: Backend> Service<B> {
                         .find_map(|(opened, repo)| (*opened == docs).then_some(repo))
                         .expect("every plan's source was opened");
                     let renderer = Renderer::new(Layered::new(&pages, repo), sections.clone());
-                    let (graph, problems) = checked(&renderer, records, &pages, book.as_deref());
+                    let (graph, problems) =
+                        checked(&renderer, records, &pages, None, book.as_deref());
                     PlanGraph {
                         name,
                         graph,
@@ -1350,28 +1370,36 @@ fn build<S: DocSource>(renderer: &Renderer<S>, records: Vec<Record>) -> (Graph, 
     (graph, problems)
 }
 
-/// Builds a plan as check does, its pages with it: the checked graph, then each node briefed
-/// from its docs, then each link of a page that names a node the plan doesn't have, then the
-/// book of the docs it names
+/// Builds a plan as check does, its pages and notes with it: the checked graph, then each node
+/// briefed from its docs, then each link of a page that names a node the plan doesn't have,
+/// then its notes' problems, then the book of the docs it names
 ///
-/// Returns the graph and its problems, the nodes' first, then the pages', then the book's.
+/// Returns the graph and its problems, the nodes' first, then the pages', then the notes', then
+/// the book's.
 ///
 /// # Arguments
 ///
-/// * `renderer` - Reads the docs the nodes link to, the plan's pages over its repo
+/// * `renderer` - Reads the docs the nodes link to, the plan's pages over its repo, and knows
+///   the plan's notes where they are given
 /// * `records` - The plan's records, in written order
-/// * `pages` - The plan's pages, whose links to nodes are checked
+/// * `pages` - The plan's pages, whose links to nodes and notes are checked
+/// * `notes` - The plan's notes, which are checked, or `None` to leave notes unchecked
 /// * `docs` - The folder or summary the plan names, whose chapters must be there, if any
 fn checked<S: DocSource>(
     renderer: &Renderer<S>,
     records: Vec<Record>,
     pages: &MemSource,
+    notes: Option<&[NoteSpec]>,
     docs: Option<&str>,
 ) -> (Graph, Vec<Diagnostic>) {
     // the nodes as check builds them
     let (graph, mut problems) = build(renderer, records);
     // and each page's links to nodes, against the nodes built
     problems.extend(page_node_problems(&graph, pages.iter()));
+    // then the notes, against the nodes, pages and docs, and the pages' links to them (C167)
+    if let Some(notes) = notes {
+        problems.extend(note_problems(renderer, &graph, notes, pages.iter()));
+    }
     // check that every chapter of the book the plan names is there, read over the same docs
     // with its register chapters under them, which a summary may list (C148)
     if let Some(docs) = docs {
@@ -1405,32 +1433,46 @@ async fn added(
         pages_after,
         docs: named,
         attachments,
+        notes,
+        notes_after,
         ..
     } = proposal;
     // its docs are files or git's objects, so build both sides off the async threads
     let added = tokio::task::spawn_blocking(move || {
         let repo = Cached::new(docs.source()?);
         let pages = page_source(pages);
-        let (before, after) = match pages_after {
-            // the same docs on both sides, each read once
-            None => {
+        let (before, after) = match (pages_after, notes_after) {
+            // the same docs and notes on both sides, each doc read once
+            (None, None) => {
                 let renderer = Renderer::new(Layered::new(&pages, &repo), sections)
-                    .with_attachments(attachments);
+                    .with_attachments(attachments)
+                    .with_notes(note_names(&notes));
                 (
-                    checked(&renderer, before, &pages, named.as_deref()).1,
-                    checked(&renderer, after, &pages, named.as_deref()).1,
+                    checked(&renderer, before, &pages, Some(&notes), named.as_deref()).1,
+                    checked(&renderer, after, &pages, Some(&notes), named.as_deref()).1,
                 )
             }
-            // each side over its own pages, the repo read once for both
-            Some(pages_after) => {
-                let pages_after = page_source(pages_after);
+            // each side over its own pages and notes, the repo read once for both
+            (pages_after, notes_after) => {
+                let pages_after = pages_after.map(page_source);
+                let left_pages = pages_after.as_ref().unwrap_or(&pages);
+                let notes_after = notes_after.unwrap_or_else(|| notes.clone());
                 let stood = Renderer::new(Layered::new(&pages, &repo), sections.clone())
-                    .with_attachments(attachments.clone());
-                let left = Renderer::new(Layered::new(&pages_after, &repo), sections)
-                    .with_attachments(attachments);
+                    .with_attachments(attachments.clone())
+                    .with_notes(note_names(&notes));
+                let left = Renderer::new(Layered::new(left_pages, &repo), sections)
+                    .with_attachments(attachments)
+                    .with_notes(note_names(&notes_after));
                 (
-                    checked(&stood, before, &pages, named.as_deref()).1,
-                    checked(&left, after, &pages_after, named.as_deref()).1,
+                    checked(&stood, before, &pages, Some(&notes), named.as_deref()).1,
+                    checked(
+                        &left,
+                        after,
+                        left_pages,
+                        Some(&notes_after),
+                        named.as_deref(),
+                    )
+                    .1,
                 )
             }
         };
@@ -1556,6 +1598,7 @@ pub(crate) async fn added_across(
         records,
         pages,
         docs: named,
+        notes,
         ..
     } = proposal;
     // both sides are files or git's objects, so build them off the async threads
@@ -1565,18 +1608,36 @@ pub(crate) async fn added_across(
         let before = match from.source() {
             Ok(source) => {
                 let renderer =
-                    Renderer::new(Layered::new(&pages, Cached::new(source)), sections.clone());
-                checked(&renderer, records.clone(), &pages, named.as_deref()).1
+                    Renderer::new(Layered::new(&pages, Cached::new(source)), sections.clone())
+                        .with_notes(note_names(&notes));
+                checked(
+                    &renderer,
+                    records.clone(),
+                    &pages,
+                    Some(&notes),
+                    named.as_deref(),
+                )
+                .1
             }
             Err(_) => Vec::new(),
         };
         // and as it would read at the new branch
-        let renderer = Renderer::new(Layered::new(&pages, Cached::new(to.source()?)), sections);
-        let after = checked(&renderer, records, &pages, named.as_deref()).1;
+        let renderer = Renderer::new(Layered::new(&pages, Cached::new(to.source()?)), sections)
+            .with_notes(note_names(&notes));
+        let after = checked(&renderer, records, &pages, Some(&notes), named.as_deref()).1;
         anyhow::Ok(new_problems(&before, after))
     })
     .await??;
     Ok(added)
+}
+
+/// The name of each of a plan's notes, which a renderer judges its nodes' links to notes by
+///
+/// # Arguments
+///
+/// * `notes` - The plan's notes
+fn note_names(notes: &[NoteSpec]) -> BTreeSet<String> {
+    notes.iter().map(|note| note.name.clone()).collect()
 }
 
 /// The problems found after a write that weren't found before it, in the order found after

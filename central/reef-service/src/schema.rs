@@ -558,7 +558,7 @@ pub struct EditRow {
     /// The project the subject belongs to
     #[shoal(partition)]
     pub project: String,
-    /// What was edited: `node/<plan>/<id>`, `page/<plan>/<path>`, `plan/<plan>`,
+    /// What was edited: `node/<plan>/<id>`, `page/<plan>/<path>`, `note/<plan>/<name>`, `plan/<plan>`,
     /// [`QUEUE_SUBJECT`], [`PROJECT_SUBJECT`], [`LOOPS_SUBJECT`] or, under [`SERVER_PROJECT`],
     /// [`USERS_SUBJECT`]
     #[shoal(partition)]
@@ -790,6 +790,34 @@ pub struct EveryonePreferencesRow {
     pub record: String,
 }
 
+/// One of a plan's notes: a fact a session or a user wants the next to know (C167)
+///
+/// A plan's notes share its partition, sorted by name, so the plan's are read as one partition,
+/// as its comments are. The note is one JSON field, its body with it, as a node's spec is, so a
+/// key a note gains later changes no table. It is written `if_absent` when new and over the
+/// version read to change it, and is deleted over that version too.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct NoteRow {
+    /// The project the plan belongs to
+    #[shoal(partition)]
+    pub project: String,
+    /// The plan's name within its project
+    #[shoal(partition)]
+    pub plan: String,
+    /// The note's name, unique in its plan, which sorts the partition
+    #[shoal(sort)]
+    pub name: String,
+    /// Bumped by every write of this row, so a later write can name the one it read
+    #[shoal(filter)]
+    pub version: u64,
+    /// The note as JSON: its keys and its body, its name with them
+    pub spec: String,
+}
+
 /// reef's database
 ///
 /// With `embedded` this is the full schema, which also generates the client. Without it only the
@@ -847,6 +875,8 @@ pub struct Reef {
     pub test_results: PersistentSortedTable<TestResultRow, FileSystem>,
     /// Each project's preferences for everyone working it or one of its plans, by plan
     pub everyone_preferences: PersistentSortedTable<EveryonePreferencesRow, FileSystem>,
+    /// Each plan's notes, by name
+    pub notes: PersistentSortedTable<NoteRow, FileSystem>,
 }
 
 #[cfg(test)]
@@ -855,7 +885,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 10812648101066159485;
+    const SCHEMA_ID: u64 = 3669851495795976637;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -884,6 +914,7 @@ mod tests {
         ("TestCommandRow", 3694533156267621629),
         ("TestResultRow", 8768171402221759816),
         ("EveryonePreferencesRow", 2207494900162429368),
+        ("NoteRow", 4746588826322137848),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

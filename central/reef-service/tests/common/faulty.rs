@@ -7,9 +7,9 @@
 use reef_model::PlanName;
 use reef_service::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
-    NodeKey, NodeRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, QueueRow,
-    RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TokenRow,
-    UserRow, WorkRow,
+    NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
+    QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow,
+    TokenRow, UserRow, WorkRow,
 };
 use reef_service::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,6 +69,8 @@ pub struct Faults {
     fail_edit_write: AtomicBool,
     /// Fail the next write of an attachment row, before writing it, its object already written
     fail_attachment_write: AtomicBool,
+    /// Let this many writes of a note row through, then fail the next before writing it (C167)
+    note_writes_left: Mutex<Option<usize>>,
 }
 
 impl Faults {
@@ -153,6 +155,16 @@ impl Faults {
     /// killed after its object was written would be
     pub fn fail_next_attachment_write(&self) {
         self.fail_attachment_write.store(true, Ordering::SeqCst);
+    }
+
+    /// Lets `writes` writes of a note row through, then fails the next before it is written, as
+    /// a note's put, or a whole plan's write of its notes, killed partway would be (C167)
+    ///
+    /// # Arguments
+    ///
+    /// * `writes` - How many note rows to write before failing
+    pub fn fail_note_write_after(&self, writes: usize) {
+        *self.note_writes_left.lock().unwrap() = Some(writes);
     }
 
     /// Refuses the next write of a comment row as moved, as a write from another process between
@@ -1064,5 +1076,52 @@ impl<B: Backend> Backend for Faulty<B> {
         expect: Expect,
     ) -> anyhow::Result<Written> {
         self.inner.write_everyone_preferences(row, expect).await
+    }
+
+    /// Reads the note rows stored in a plan's partition
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name within its project
+    /// * `name` - The one note's name, or `None` for all of them
+    async fn notes(
+        &self,
+        project: &str,
+        plan: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<Vec<NoteRow>> {
+        self.inner.notes(project, plan, name).await
+    }
+
+    /// Writes one note row, unless a fault armed for it stops it first
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    async fn write_note(&self, row: NoteRow, expect: Expect) -> anyhow::Result<Written> {
+        // a fault armed for this write lets its count through, then stops the next
+        {
+            let mut left = self.faults.note_writes_left.lock().unwrap();
+            match *left {
+                Some(0) => {
+                    *left = None;
+                    anyhow::bail!("killed before writing note `{}`", row.name);
+                }
+                Some(writes) => *left = Some(writes - 1),
+                None => {}
+            }
+        }
+        self.inner.write_note(row, expect).await
+    }
+
+    /// Deletes one note row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    async fn delete_note(&self, row: &NoteRow) -> anyhow::Result<Written> {
+        self.inner.delete_note(row).await
     }
 }

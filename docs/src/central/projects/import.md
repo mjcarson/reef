@@ -14,6 +14,9 @@ reef import docs --plan launch     # the book's directory, which holds its book.
   the book doesn't have.
 - **The book's other markdown becomes the plan's pages,** at their paths from the book's `src`.
   The book can go once it is imported.
+- **Its notes come in with its nodes:** each note's file in `src/notes/`, as `reef export` writes
+  it, is one of the plan's notes, in place of those the plan had, and not a page
+  ([Notes](../using/notes.md)).
 - **Its attachments come in after its nodes:** each file in `src/attachments/<ID>/` is put on
   its node, and each the plan's nodes had that the book doesn't is removed
   ([Screenshots and casts](../../book/attachments.md)).

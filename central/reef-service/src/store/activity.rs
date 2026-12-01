@@ -203,20 +203,23 @@ fn told_rows(project: &str, plan: &str, told: Vec<Told>) -> Vec<ActivityRow> {
         .collect()
 }
 
-/// What a subject of a write is of its plan: one of its nodes, or one of its pages
+/// What a subject of a write is of its plan: one of its nodes, pages or notes
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Touched<'a> {
     /// A node, by its id
     Node(&'a str),
     /// A page, by its path
     Page(&'a str),
+    /// A note, by its name (C167)
+    Note(&'a str),
 }
 
-/// The plan a subject's edits belong to, and what of it they touched, for a node's or a page's
-/// subject; `None` for any other
+/// The plan a subject's edits belong to, and what of it they touched, for a node's, a page's or
+/// a note's subject; `None` for any other
 ///
-/// It undoes `history::node_subject` and `history::page_subject`: a plan's name and a node's id
-/// never hold a `/`, so the first two split them, and a page's path keeps the rest.
+/// It undoes `history::node_subject`, `history::page_subject` and `history::note_subject`: a
+/// plan's name and a node's id never hold a `/`, so the first two split them, and a page's path
+/// keeps the rest.
 ///
 /// # Arguments
 ///
@@ -228,6 +231,7 @@ fn touched(subject: &str) -> Option<(&str, Touched<'_>)> {
     match kind {
         "node" => Some((plan, Touched::Node(tail))),
         "page" => Some((plan, Touched::Page(tail))),
+        "note" => Some((plan, Touched::Note(tail))),
         _ => None,
     }
 }
@@ -290,7 +294,7 @@ pub(super) fn activity_rows(
     // each plan's entry, its nodes and pages in the order the write told them
     let mut plans: BTreeMap<&str, Activity> = BTreeMap::new();
     for part in pending {
-        // only a node's or a page's subject is a plan's
+        // only a node's, a page's or a note's subject is a plan's
         let Some((plan, touched)) = touched(&part.subject) else {
             continue;
         };
@@ -317,6 +321,7 @@ pub(super) fn activity_rows(
                 }
             }
             Touched::Page(path) => entry.pages.push(path.to_string()),
+            Touched::Note(name) => entry.notes.push(name.to_string()),
         }
     }
     // each kept as JSON under the write's own key
@@ -465,7 +470,7 @@ impl<B: Backend> Store<B> {
         key: String,
         entry: Activity,
     ) -> anyhow::Result<Wrote> {
-        // the subject of each node and page it names, in its order
+        // the subject of each node, page and note it names, in its order
         let nodes = entry
             .nodes
             .iter()
@@ -476,8 +481,13 @@ impl<B: Backend> Store<B> {
             .iter()
             .map(|path| history::page_subject(plan, path))
             .collect();
+        let notes: Vec<String> = entry
+            .notes
+            .iter()
+            .map(|name| history::note_subject(plan, name))
+            .collect();
         // the edit rows its write kept under its key, one get over them all
-        let wanted: HashSet<&String> = nodes.iter().chain(&pages).collect();
+        let wanted: HashSet<&String> = nodes.iter().chain(&pages).chain(&notes).collect();
         let subjects = wanted.iter().map(|subject| (*subject).clone()).collect();
         let rows = self.backend.edits_at(&plan.project, &key, subjects).await?;
         // each by its subject, a row of another project, subject or key being a collision
@@ -496,7 +506,8 @@ impl<B: Backend> Store<B> {
             })?;
             kept.insert(row.subject, logged);
         }
-        // each node and page in the order the entry names them, with what the write changed
+        // each node, page and note in the order the entry names them, with what the write
+        // changed
         let nodes = entry
             .nodes
             .iter()
@@ -509,12 +520,19 @@ impl<B: Backend> Store<B> {
             .zip(&pages)
             .map(|(path, subject)| touched_in(path, subject, &kept))
             .collect();
+        let notes = entry
+            .notes
+            .iter()
+            .zip(&notes)
+            .map(|(name, subject)| touched_in(name, subject, &kept))
+            .collect();
         Ok(Wrote {
             at: entry.at,
             author: entry.author,
             whole_plan: entry.whole_plan,
             nodes,
             pages,
+            notes,
             done: entry.done,
         })
     }
@@ -832,6 +850,7 @@ mod tests {
             part("node/central/C3", vec![started]),
             part("page/central/design/a.md", vec![Edited::Text]),
             part("node/side/C9", vec![Edited::Removed]),
+            part("note/central/a-trap", vec![Edited::Added]),
             part("queue", vec![Edited::Removed]),
         ];
         let rows = activity_rows("reef", "k", 7, &ada, false, &pending);
@@ -851,12 +870,13 @@ mod tests {
                 nodes: vec!["C1".to_string(), "C2".to_string()],
                 done: vec!["C1".to_string()],
                 pages: vec!["design/a.md".to_string()],
+                notes: vec!["a-trap".to_string()],
             }
         );
         let side: Activity = serde_json::from_str(&rows[1].record).expect("it reads back");
         assert_eq!(side.nodes, ["C9"]);
         // and a write of none of a plan's keeps none
-        let queued = activity_rows("reef", "k", 7, &ada, false, &pending[5..]);
+        let queued = activity_rows("reef", "k", 7, &ada, false, &pending[6..]);
         assert!(queued.is_empty());
     }
 
@@ -1044,6 +1064,7 @@ mod tests {
                 nodes: vec!["C1".to_string(), "C2".to_string()],
                 done: Vec::new(),
                 pages: vec!["design/a.md".to_string()],
+                notes: Vec::new(),
             }
         );
     }
