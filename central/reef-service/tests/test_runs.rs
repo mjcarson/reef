@@ -524,27 +524,68 @@ async fn the_output_is_what_cargo_test_prints() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The words before each number of seconds that `timeless` evens out: cargo's and libtest's
+/// ` in 0.05s`, and the doc tests' `merged doctests compilation took 0.06s`
+const TIMED: [&str; 2] = [" in ", " took "];
+
 /// Output with how long each thing took left out, which differs between two runs
+///
+/// Each ` in <seconds>s` becomes ` in Ns`, and each ` took <seconds>s` ` took Ns`.
 ///
 /// # Arguments
 ///
 /// * `output` - The output
 fn timeless(output: &[u8]) -> String {
     let text = String::from_utf8_lossy(output);
+    // even out the seconds after each marker in turn, as no two of them overlap
+    TIMED
+        .iter()
+        .fold(text.into_owned(), |kept, marker| even_out(&kept, marker))
+}
+
+/// Text with each number of seconds after a marker made `N`, and all else kept as it is
+///
+/// # Arguments
+///
+/// * `text` - The text
+/// * `marker` - The words before each number of seconds, such as ` in `
+fn even_out(text: &str, marker: &str) -> String {
     let mut kept = String::with_capacity(text.len());
-    let mut rest: &str = &text;
-    // each ` in <seconds>s` becomes ` in Ns`
-    while let Some(at) = rest.find(" in ") {
-        kept.push_str(&rest[..at + 4]);
-        rest = &rest[at + 4..];
+    let mut rest = text;
+    // each `<marker><seconds>s` becomes `<marker>Ns`
+    while let Some(at) = rest.find(marker) {
+        // keep everything up to and including the marker
+        kept.push_str(&rest[..at + marker.len()]);
+        rest = &rest[at + marker.len()..];
+        // find how long the number after it runs
         let digits = rest
             .find(|c: char| !(c.is_ascii_digit() || c == '.'))
             .unwrap_or(rest.len());
+        // swap it for `N` only if it is a number of seconds
         if digits > 0 && rest[digits..].starts_with('s') {
             kept.push('N');
             rest = &rest[digits..];
         }
     }
+    // keep whatever follows the last marker
     kept.push_str(rest);
     kept
+}
+
+/// `timeless` evens out how long the doc tests took to compile as it does how long a run took
+#[test]
+fn timeless_evens_out_how_long_things_took() {
+    // two runs' doc tests that took different times to compile read the same
+    let one = timeless(b"merged doctests compilation took 0.06s");
+    let two = timeless(b"merged doctests compilation took 0.07s");
+    assert_eq!(one, two);
+    assert_eq!(one, "merged doctests compilation took Ns");
+    // as do cargo's and libtest's own times
+    assert_eq!(
+        timeless(b"target(s) in 0.05s\ntest result: ok. finished in 12.34s"),
+        "target(s) in Ns\ntest result: ok. finished in Ns"
+    );
+    // and a marker with no number of seconds after it is kept as it is
+    let untimed = "it took the lot in 3 parts, then took 5 tries";
+    assert_eq!(timeless(untimed.as_bytes()), untimed);
 }

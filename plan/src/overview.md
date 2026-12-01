@@ -1127,6 +1127,7 @@ nodes:
   acceptance:
   - integration: Both tests pass over this repo's own `plan/`, attachments and all
 - id: C165
+  kind: issue
   title: The plan page's bar stays one row with many plans
   status: done
   docs:
