@@ -23,8 +23,10 @@ reef user log                      # who added or removed each user, set a passw
 - **Every act on a user is logged,** for admins alone: adding and removing users, setting a
   password, revoking a token, a user setting or clearing one of their preferences
   ([Your preferences](../using/preferences.md)), and a recovery on the server, which names
-  nobody. So is each project removed, with its plans, since its own history goes with it
-  ([Removing a project](../projects/register.md#removing-a-project)). `reef user log`
+  nobody. So is each project removed, with its plans, and each plan removed, with how many nodes
+  it had, since their own history goes with them
+  ([Removing a project](../projects/register.md#removing-a-project),
+  [Removing a plan](../projects/plans.md#removing-a-plan)). `reef user log`
   prints it, newest first, 200 at a time (`--older`, `--all`), and the account page shows its
   newest 200. Signing in and out isn't logged.
 

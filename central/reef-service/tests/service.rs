@@ -74,4 +74,5 @@ suite!(
     the_first_user_needs_this_host,
     remotes_come_from_the_hosts_listed,
     a_removal_killed_partway_is_finished_again,
+    a_plan_removal_killed_partway_is_finished_again,
 );

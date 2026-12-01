@@ -80,6 +80,19 @@ impl Held {
         self.loaded.remove(project);
     }
 
+    /// Lets go of every run on a plan's nodes as it is removed, its project's commands' last runs
+    /// kept, since they are the project's (C164)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    fn drop_plan(&mut self, plan: &PlanName) {
+        // its runs alone, by the plan of the node each checkout was on
+        self.runs.retain(|_, run| {
+            run.project != plan.project || run.plan.as_deref() != Some(plan.plan.as_str())
+        });
+    }
+
     /// Keeps a run, estimated from its command's last finished run, and as the last of its
     /// command too if it finished, then lets go of its project's oldest runs and commands past
     /// what a project keeps, giving it back as it is kept with the commands let go of
@@ -196,6 +209,16 @@ impl TestRuns {
     /// * `project` - The project's name
     pub(super) fn drop_project(&self, project: &str) {
         self.with(|held| held.drop_project(project));
+    }
+
+    /// Lets go of every run on a plan's nodes as it is removed, so a later report of one is
+    /// refused rather than kept (C164)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    pub(super) fn drop_plan(&self, plan: &PlanName) {
+        self.with(|held| held.drop_plan(plan));
     }
 
     /// Runs a closure on the runs held, under their lock

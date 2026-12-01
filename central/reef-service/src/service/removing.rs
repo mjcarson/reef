@@ -1,5 +1,5 @@
 //! Removing a project, which only an admin may, with its plans and everything else it keeps
-//! (C79)
+//! (C79), or one plan of a project, with everything it keeps (C164)
 //!
 //! - **Judged before anything is said of it.** Nobody signed in is asked to sign in, and a user
 //!   who isn't an admin is refused, whether the project exists or not.
@@ -8,10 +8,14 @@
 //! - **What the service holds of it in memory goes too**: its test runs and its commands' last
 //!   runs, so a later report of one is refused rather than written back, and its runners'
 //!   sessions, each runner's wait for an order woken to find its session gone.
+//! - **A plan's removal lets go of what memory holds of it alone**: the runs on its nodes, and the
+//!   sessions of the loops held to it, which went with it. Its project's commands' last runs stay,
+//!   as their rows do.
 //! - **The admins' log keeps who removed it**, since its own history went with it, and every
-//!   follower of the project or of a plan of it hears that it went.
+//!   follower of the project, or of a plan of it, hears that it went.
 
-use reef_api::{Change, ProjectRemoved};
+use reef_api::{Change, PlanRemoved, ProjectRemoved};
+use reef_model::PlanName;
 use tracing::instrument;
 
 use super::Service;
@@ -64,5 +68,43 @@ impl<B: Backend> Service<B> {
             project: name.to_string(),
         });
         Ok(ProjectRemoved::Removed(removed))
+    }
+
+    /// Removes one plan of a project with everything it keeps, which only an admin may (C164)
+    ///
+    /// A removal killed partway leaves the plan listed, and removing it again finishes it. A
+    /// loop over every plan of its project that holds one of its nodes refuses it, naming its
+    /// pane.
+    ///
+    /// # Arguments
+    ///
+    /// * `asker` - Who asks
+    /// * `plan` - The plan's full name
+    #[instrument(name = "Service::remove_plan", skip_all, err(Debug))]
+    pub async fn remove_plan(
+        &self,
+        asker: Asker<'_>,
+        plan: &PlanName,
+    ) -> anyhow::Result<PlanRemoved> {
+        // an admin's to do, judged before anything is said of whether it exists
+        is_admin(&self.store.users().await?, asker, "remove a plan")?;
+        let removal = self.store.remove_plan(plan).await?;
+        let PlanRemoved::Removed(removed) = &removal.removed else {
+            return Ok(removal.removed);
+        };
+        // the runs on its nodes and its loops' sessions with it, then who removed it, then
+        // everyone following it told
+        self.test_runs.drop_plan(plan);
+        let sessions = self.sessions.drop_panes(&plan.project, &removal.panes);
+        tracing::info!(
+            plan = %plan,
+            nodes = removed.nodes,
+            loops = removal.panes.len(),
+            sessions,
+            "removed a plan"
+        );
+        self.store.keep_plan_removed(&asker.author(), removed).await;
+        self.publish(Change::PlanRemoved { plan: plan.clone() });
+        Ok(removal.removed)
     }
 }

@@ -20,7 +20,7 @@
 //! | `GET ?older=&limit=` | [`QUEUE_HISTORY`] |
 //! | `GET` | [`PROJECT_NEXT`] |
 //! | `GET` | [`WORK`] |
-//! | `GET` | [`PLAN`] |
+//! | `GET`, `DELETE` | [`PLAN`] |
 //! | `GET`, `POST` | [`NODES`] |
 //! | `GET` | [`NODE`] |
 //! | `PUT` | [`REVISION`] |
@@ -125,7 +125,8 @@ pub const PROJECT_NEXT: &str = "/api/v1/projects/{project}/next";
 /// Every work record of a project's nodes, across its plans
 pub const WORK: &str = "/api/v1/projects/{project}/work";
 
-/// One plan, and the revision readers load
+/// One plan, and the revision readers load, removed by `DELETE`, by an admin, with everything it
+/// keeps (C164)
 pub const PLAN: &str = "/api/v1/projects/{project}/plans/{plan}";
 
 /// The branch a plan follows, set, changed or dropped by `PUT`

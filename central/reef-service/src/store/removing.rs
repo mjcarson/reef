@@ -1,26 +1,32 @@
-//! Removing a project, with its plans and everything else it keeps (C79)
+//! Removing a project, with its plans and everything else it keeps (C79), or one plan of a
+//! project, with everything it keeps (C164)
 //!
-//! - **Everything is found from the project's name.** Shoal can't scan a table, so each row is
-//!   reached through a partition whose key the project's name gives, or its plans', nodes' or
-//!   pages' names do. Its plans are its own partition's rows. A plan's nodes are those any
-//!   revision its row names lists, and those its activity, comments, work records, queue and
-//!   loops name, so a node removed from its plan that kept its work, attachments or history is
-//!   found as well. A plan's pages are those its revisions list and those its activity names.
+//! - **Everything is found from the project's or the plan's name.** Shoal can't scan a table, so
+//!   each row is reached through a partition whose key the project's name gives, or its plans',
+//!   nodes' or pages' names do. A project's plans are its own partition's rows. A plan's nodes are
+//!   those any revision its row names lists, and those its activity, comments, work records,
+//!   queue and its project's loops name, so a node removed from its plan that kept its work,
+//!   attachments or history is found as well. A plan's pages are those its revisions list and
+//!   those its activity names.
 //! - **What names a row goes after the rows it names.** A node's and a page's own rows go first,
-//!   then the rows their names were found in, then the plans' rows, the clone, the remote's row
-//!   and the project's row last of all. So a removal killed partway leaves the project listed,
-//!   and removing it again finds what is left and finishes it, and a project registered later
-//!   under the name never meets a row a removal left.
-//! - **Under every lock a write to the project takes**, in the order the other writes take
-//!   them: the registrations' lock, the project's queue, work, comment and decision locks, each
-//!   plan's write lock by name, then the loops' and the users'. No write lands in the project
-//!   while it goes, and one that waited on a lock finds it gone.
-//! - **Only the project's own rows are deleted.** A row read from a partition whose key hashed
-//!   the same as another's is left where it is.
+//!   then the rows their names were found in, then the plans' rows, and for a project the clone,
+//!   the remote's row and the project's row last of all. So a removal killed partway leaves the
+//!   project or the plan listed, and removing it again finds what is left and finishes it, and
+//!   one registered or listed later under the name never meets a row a removal left.
+//! - **Under every lock a write to it takes**, in the order the other writes take them: the
+//!   registrations' lock, the project's queue, work, comment and decision locks, each plan's
+//!   write lock by name, then the loops' and the users'. No write lands in it while it goes, and
+//!   one that waited on a lock finds it gone.
+//! - **Only its own rows are deleted.** A row read from a partition whose key hashed the same as
+//!   another's is left where it is, and a plan's removal leaves its project's other plans' rows,
+//!   and the project's own, as they were, but for its copies in the project's queue log.
+//! - **A plan a loop over every plan holds a node of is left.** Its removal is refused, naming
+//!   the loop's pane, before anything is deleted, so a session at work on the node never finds it
+//!   gone. A loop held to the plan alone goes with it.
 //! - **A remote project's clone goes before its rows do**, and only if it is a clone the clones'
 //!   directory holds, so a local project's repo is never touched.
 
-use reef_api::{Loop, RemovedProject};
+use reef_api::{Edited, Loop, Pane, PlanRemoved, RemovedPlan, RemovedProject};
 use reef_model::{NodeName, PlanName};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -30,13 +36,13 @@ use super::attachment::object_of;
 use super::{BUNDLE_ROWS, Store, history};
 use crate::backend::{Backend, RowKey};
 use crate::remote;
-use crate::schema::{LOOPS_SUBJECT, PROJECT_SUBJECT, PlanRow, QUEUE_SUBJECT};
+use crate::schema::{LOOPS_SUBJECT, PROJECT_SUBJECT, PlanRow, QUEUE_SUBJECT, QueueRow, WorkRow};
 
 /// How many of a plan's activity entries are read at a time while its nodes and pages are found
 const ACTIVITY_PAGE: usize = 500;
 
-/// What one plan of a project being removed names: its nodes and pages, wherever they are named,
-/// and the rows they were found in
+/// What one plan being removed names: its nodes and pages, wherever they are named, and the
+/// rows they were found in
 #[derive(Debug, Default)]
 struct Named {
     /// Each node's id: those its plan has, and those it had that a row still names
@@ -47,6 +53,44 @@ struct Named {
     activity: Vec<String>,
     /// The sort key of each of its comments
     comments: Vec<String>,
+}
+
+/// What a removal found from the names of the plans it removes: what each names, the rows
+/// naming their nodes, and how many nodes they have now
+#[derive(Debug, Default)]
+struct Found {
+    /// What each plan names, by its name within its project
+    named: BTreeMap<String, Named>,
+    /// How many nodes the plans' current revisions have
+    nodes: usize,
+    /// The work records of the plans' nodes
+    work: Vec<WorkRow>,
+    /// The plans' queue entries
+    queue: Vec<QueueRow>,
+}
+
+/// What a plan's removal came to in the store, and the panes whose loops went with it (C164)
+#[derive(Debug)]
+pub struct PlanRemoval {
+    /// What came of it
+    pub removed: PlanRemoved,
+    /// The panes of the loops held to the plan, which went with it
+    pub panes: Vec<Pane>,
+}
+
+impl PlanRemoval {
+    /// A removal that removed nothing, for the reason given
+    ///
+    /// # Arguments
+    ///
+    /// * `removed` - Why nothing was removed
+    fn left(removed: PlanRemoved) -> Self {
+        // no loop went with it
+        PlanRemoval {
+            removed,
+            panes: Vec::new(),
+        }
+    }
 }
 
 /// The revisions of a plan's nodes its row names: current, and any a write left behind
@@ -87,6 +131,32 @@ fn loop_nodes(held: &Loop) -> impl Iterator<Item = &NodeName> {
         .chain(held.acted.iter())
         .chain(held.planned.iter().flatten())
         .chain(held.auto.iter())
+}
+
+/// The node an edit of a queue placed, moved or took off, or `None` for any other edit
+///
+/// # Arguments
+///
+/// * `edit` - The edit, as a queue's history keeps it
+fn queued_node(edit: &Edited) -> Option<&NodeName> {
+    // only a queue's own edits name a node of it
+    match edit {
+        Edited::Queued { node, .. } | Edited::Moved { node, .. } | Edited::Unqueued { node } => {
+            Some(node)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a removal takes a plan: every plan of the project, or only the one it names
+///
+/// # Arguments
+///
+/// * `only` - The one plan it takes, or `None` for every plan of the project
+/// * `plan` - The plan's name within the project
+fn takes(only: Option<&str>, plan: &str) -> bool {
+    // a project's removal takes all of them
+    only.is_none_or(|only| only == plan)
 }
 
 impl<B: Backend> Store<B> {
@@ -132,83 +202,22 @@ impl<B: Backend> Store<B> {
         }
         let _loops = self.loop_lock.lock().await;
         let _users = self.user_lock.lock().await;
-        // what each plan names, and how many nodes the plans have now
-        let mut named: BTreeMap<String, Named> = BTreeMap::new();
-        let mut nodes = 0;
-        for (plan, row) in plans.iter().zip(&rows) {
-            let (found, current) = self.named_in(plan, row).await?;
-            named.insert(plan.plan.clone(), found);
-            nodes += current;
-        }
-        // and every node the project's work records, queue and loops name
-        let work: Vec<_> = self
-            .backend
-            .work(name, None)
-            .await?
-            .into_iter()
-            .filter(|row| row.project == name)
-            .collect();
-        for row in &work {
-            if let Some((plan, id)) = row.node.split_once('/') {
-                let plan = named.entry(plan.to_string()).or_default();
-                plan.nodes.insert(id.to_string());
-            }
-        }
-        let queue = self.queue_rows(name).await?;
-        for row in &queue {
-            let plan = named.entry(row.plan.clone()).or_default();
-            plan.nodes.insert(row.id.clone());
-        }
+        // what each plan names, and every node the project's work records, queue and loops name
         let held: Vec<Loop> = self
             .loops()
             .await?
             .into_iter()
             .filter(|held| held.project == name)
             .collect();
-        for node in held.iter().flat_map(loop_nodes) {
-            if node.plan.project == name {
-                let plan = named.entry(node.plan.plan.clone()).or_default();
-                plan.nodes.insert(node.id.clone());
-            }
-        }
+        let found = self.find(name, &plans, &rows, &held, None).await?;
         // first the rows found only through a node's or a page's name, and every edit
-        let mut gone = Vec::new();
-        for (plan, found) in &named {
-            let plan = PlanName::new(name, plan)?;
-            for id in &found.nodes {
-                self.node_rows(&plan.node(id)?, &mut gone).await?;
-            }
-            for path in &found.pages {
-                self.edit_rows(name, &history::page_subject(&plan, path), &mut gone)
-                    .await?;
-            }
-            self.edit_rows(name, &history::plan_subject(&plan), &mut gone)
-                .await?;
-            self.edit_rows(name, &history::queue_subject(&plan), &mut gone)
-                .await?;
-        }
+        let mut gone = self.named_rows(name, &found).await?;
         for subject in [PROJECT_SUBJECT, QUEUE_SUBJECT, LOOPS_SUBJECT] {
             self.edit_rows(name, subject, &mut gone).await?;
         }
         self.delete_all(gone).await?;
-        // then the rows those names were found in
-        let mut naming = Vec::new();
-        for (plan, found) in &named {
-            naming.extend(found.activity.iter().map(|key| RowKey::Activity {
-                project: name.to_string(),
-                plan: plan.clone(),
-                key: key.clone(),
-            }));
-            naming.extend(found.comments.iter().map(|number| RowKey::Comment {
-                project: name.to_string(),
-                plan: plan.clone(),
-                number: number.clone(),
-            }));
-        }
-        naming.extend(work.iter().map(|row| RowKey::Work {
-            project: name.to_string(),
-            node: row.node.clone(),
-        }));
+        // then the rows those names were found in, and the project's commands' last runs
+        let mut naming = self.naming_rows(name, &found);
         let commands = self.backend.test_commands(name).await?;
         naming.extend(
             commands
@@ -219,42 +228,15 @@ impl<B: Backend> Store<B> {
                     command: row.command,
                 }),
         );
-        let branches = self.backend.plan_branches(name).await?;
-        naming.extend(
-            branches
-                .into_iter()
-                .filter(|row| row.project == name)
-                .map(|row| RowKey::PlanBranch {
-                    project: name.to_string(),
-                    plan: row.plan,
-                }),
-        );
-        let docs = self.backend.plan_docs(name).await?;
-        naming.extend(
-            docs.into_iter()
-                .filter(|row| row.project == name)
-                .map(|row| RowKey::PlanDocs {
-                    project: name.to_string(),
-                    plan: row.plan,
-                }),
-        );
+        naming.extend(self.settings_rows(name, None).await?);
         self.delete_all(naming).await?;
-        for row in &queue {
-            self.delete_row(row).await?;
-        }
-        for (plan, row) in plans.iter().zip(&rows) {
-            for revision in node_revisions(row) {
-                self.prune_nodes(plan, revision).await?;
-            }
-            for revision in page_revisions(row) {
-                self.prune_pages(plan, revision).await?;
-            }
-        }
+        self.drop_entries_and_revisions(&plans, &rows, &found)
+            .await?;
         // then its loops, and every user's overrides for it or its plans
         for held in &held {
             self.drop_loop_held(held).await?;
         }
-        self.drop_overrides_held(name).await?;
+        self.drop_overrides_held(name, None).await?;
         // then its plans' rows
         let listed = rows
             .iter()
@@ -295,10 +277,330 @@ impl<B: Backend> Store<B> {
         Ok(Some(RemovedProject {
             project: name.to_string(),
             plans: rows.into_iter().map(|row| row.name).collect(),
-            nodes,
+            nodes: found.nodes,
             remote,
             clone,
         }))
+    }
+
+    /// Removes one plan of a project with everything it keeps, answering what went, or why
+    /// nothing did, and the panes whose loops went with it (C164)
+    ///
+    /// Whoever may remove it is judged before this is called. A removal killed partway leaves
+    /// the plan listed, and removing it again finishes it. A loop over every plan of its project
+    /// that holds one of its nodes, as its own or a member's, refuses it before anything goes.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    #[instrument(name = "Store::remove_plan", skip_all, err(Debug))]
+    pub async fn remove_plan(&self, plan: &PlanName) -> anyhow::Result<PlanRemoval> {
+        let project = plan.project.as_str();
+        // one registration or removal at a time, so no plan is listed under the name meanwhile
+        let _registering = self.projects.lock().await;
+        let Some(row) = self
+            .plan_rows_of(project)
+            .await?
+            .into_iter()
+            .find(|row| row.name == plan.plan)
+        else {
+            return Ok(PlanRemoval::left(PlanRemoved::NoSuchPlan));
+        };
+        // the project's locks, then the plan's, then the loops' and the users', in the order the
+        // other writes take them, so none lands while the plan goes
+        let queue_lock = self.queue_lock(project);
+        let _queue = queue_lock.lock().await;
+        let work_lock = self.work_lock(project);
+        let _work = work_lock.lock().await;
+        let comment_lock = self.comment_lock(project);
+        let _comments = comment_lock.lock().await;
+        let decision_lock = self.decision_lock(project);
+        let _decisions = decision_lock.lock().await;
+        let _write = self.writing(plan).await;
+        let _loops = self.loop_lock.lock().await;
+        let _users = self.user_lock.lock().await;
+        // a loop over every plan that holds one of its nodes keeps it listed, nothing removed
+        let held: Vec<Loop> = self
+            .loops()
+            .await?
+            .into_iter()
+            .filter(|held| held.project == project)
+            .collect();
+        let holding = held
+            .iter()
+            .filter(|held| held.plan.is_none())
+            .find_map(|held| {
+                held.group()
+                    .find(|node| node.plan == *plan)
+                    .map(|node| (held.pane.clone(), node.clone()))
+            });
+        if let Some((pane, node)) = holding {
+            return Ok(PlanRemoval::left(PlanRemoved::Held { pane, node }));
+        }
+        // what it names, and every node its work records and queue and the project's loops name
+        let plans = [plan.clone()];
+        let rows = [row];
+        let found = self
+            .find(project, &plans, &rows, &held, Some(&plan.plan))
+            .await?;
+        // first the rows found only through a node's or a page's name, its own histories, and
+        // its queue's copies in the project's queue log
+        let mut gone = self.named_rows(project, &found).await?;
+        self.queue_copies(plan, &mut gone).await?;
+        self.delete_all(gone).await?;
+        // then the rows those names were found in, and the branch and docs it named
+        let mut naming = self.naming_rows(project, &found);
+        naming.extend(self.settings_rows(project, Some(&plan.plan)).await?);
+        self.delete_all(naming).await?;
+        self.drop_entries_and_revisions(&plans, &rows, &found)
+            .await?;
+        // then the loops held to it alone, and every user's overrides for it
+        let mut panes = Vec::new();
+        for held in held
+            .iter()
+            .filter(|held| held.plan.as_deref() == Some(plan.plan.as_str()))
+        {
+            self.drop_loop_held(held).await?;
+            panes.push(held.pane.clone());
+        }
+        self.drop_overrides_held(project, Some(&plan.plan)).await?;
+        // and its own row, last of all, so a removal killed before it is finished by another
+        let plan_row = RowKey::Plan {
+            project: project.to_string(),
+            name: plan.plan.clone(),
+        };
+        self.backend.delete_rows(vec![plan_row]).await?;
+        Ok(PlanRemoval {
+            removed: PlanRemoved::Removed(RemovedPlan {
+                plan: plan.clone(),
+                nodes: found.nodes,
+            }),
+            panes,
+        })
+    }
+
+    /// Finds what the plans a removal takes name: each plan's nodes and pages, and every node
+    /// their work records, queue entries and their project's loops name
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plans` - The full names of the plans it takes
+    /// * `rows` - Their rows, in the same order
+    /// * `held` - Every loop of the project's, as read under the loops' lock
+    /// * `only` - The one plan it takes, or `None` for every plan of the project
+    #[instrument(name = "Store::find", skip_all, err(Debug))]
+    async fn find(
+        &self,
+        project: &str,
+        plans: &[PlanName],
+        rows: &[PlanRow],
+        held: &[Loop],
+        only: Option<&str>,
+    ) -> anyhow::Result<Found> {
+        let mut found = Found::default();
+        // what each plan names, and how many nodes the plans have now
+        for (plan, row) in plans.iter().zip(rows) {
+            let (named, current) = self.named_in(plan, row).await?;
+            found.named.insert(plan.plan.clone(), named);
+            found.nodes += current;
+        }
+        // every node the plans' work records name, a project's removal taking all of its records
+        found.work = self
+            .backend
+            .work(project, None)
+            .await?
+            .into_iter()
+            .filter(|row| row.project == project)
+            .filter(|row| match only {
+                None => true,
+                Some(only) => row
+                    .node
+                    .split_once('/')
+                    .is_some_and(|(plan, _)| plan == only),
+            })
+            .collect();
+        for row in &found.work {
+            if let Some((plan, id)) = row.node.split_once('/') {
+                let plan = found.named.entry(plan.to_string()).or_default();
+                plan.nodes.insert(id.to_string());
+            }
+        }
+        // the plans' queue entries, and every node they name
+        found.queue = self
+            .queue_rows(project)
+            .await?
+            .into_iter()
+            .filter(|row| takes(only, &row.plan))
+            .collect();
+        for row in &found.queue {
+            let plan = found.named.entry(row.plan.clone()).or_default();
+            plan.nodes.insert(row.id.clone());
+        }
+        // and every node of theirs a loop of the project names
+        for node in held.iter().flat_map(loop_nodes) {
+            if node.plan.project == project && takes(only, &node.plan.plan) {
+                let plan = found.named.entry(node.plan.plan.clone()).or_default();
+                plan.nodes.insert(node.id.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Reads the keys of every row found only through a node's or a page's name a removal
+    /// found, and of the plans' own histories: their listing's and their queues'
+    ///
+    /// An attachment's object is deleted as its row is found, before its row is.
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `found` - What the removal found
+    #[instrument(name = "Store::named_rows", skip_all, err(Debug))]
+    async fn named_rows(&self, project: &str, found: &Found) -> anyhow::Result<Vec<RowKey>> {
+        let mut gone = Vec::new();
+        // each node's own rows and each page's history, then the plan's histories
+        for (plan, named) in &found.named {
+            let plan = PlanName::new(project, plan)?;
+            for id in &named.nodes {
+                self.node_rows(&plan.node(id)?, &mut gone).await?;
+            }
+            for path in &named.pages {
+                self.edit_rows(project, &history::page_subject(&plan, path), &mut gone)
+                    .await?;
+            }
+            self.edit_rows(project, &history::plan_subject(&plan), &mut gone)
+                .await?;
+            self.edit_rows(project, &history::queue_subject(&plan), &mut gone)
+                .await?;
+        }
+        Ok(gone)
+    }
+
+    /// The keys of the rows a removal found its plans' nodes and pages named in: their activity,
+    /// their comments and their nodes' work records
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `found` - What the removal found
+    fn naming_rows(&self, project: &str, found: &Found) -> Vec<RowKey> {
+        let mut naming = Vec::new();
+        // each plan's activity and comments
+        for (plan, named) in &found.named {
+            naming.extend(named.activity.iter().map(|key| RowKey::Activity {
+                project: project.to_string(),
+                plan: plan.clone(),
+                key: key.clone(),
+            }));
+            naming.extend(named.comments.iter().map(|number| RowKey::Comment {
+                project: project.to_string(),
+                plan: plan.clone(),
+                number: number.clone(),
+            }));
+        }
+        // and the work records found
+        naming.extend(found.work.iter().map(|row| RowKey::Work {
+            project: project.to_string(),
+            node: row.node.clone(),
+        }));
+        naming
+    }
+
+    /// Reads the keys of the branch and the docs each plan a removal takes follows
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `only` - The one plan the removal takes, or `None` for every plan of the project
+    #[instrument(name = "Store::settings_rows", skip_all, err(Debug))]
+    async fn settings_rows(
+        &self,
+        project: &str,
+        only: Option<&str>,
+    ) -> anyhow::Result<Vec<RowKey>> {
+        let mut rows = Vec::new();
+        // the branches the plans follow, each row checked against its full key
+        let branches = self.backend.plan_branches(project).await?;
+        rows.extend(
+            branches
+                .into_iter()
+                .filter(|row| row.project == project && takes(only, &row.plan))
+                .map(|row| RowKey::PlanBranch {
+                    project: project.to_string(),
+                    plan: row.plan,
+                }),
+        );
+        // and the docs they name
+        let docs = self.backend.plan_docs(project).await?;
+        rows.extend(
+            docs.into_iter()
+                .filter(|row| row.project == project && takes(only, &row.plan))
+                .map(|row| RowKey::PlanDocs {
+                    project: project.to_string(),
+                    plan: row.plan,
+                }),
+        );
+        Ok(rows)
+    }
+
+    /// Deletes the queue entries a removal found, then every revision of nodes and of pages the
+    /// plans' rows name
+    ///
+    /// # Arguments
+    ///
+    /// * `plans` - The full names of the plans it takes
+    /// * `rows` - Their rows, in the same order
+    /// * `found` - What the removal found
+    #[instrument(name = "Store::drop_entries_and_revisions", skip_all, err(Debug))]
+    async fn drop_entries_and_revisions(
+        &self,
+        plans: &[PlanName],
+        rows: &[PlanRow],
+        found: &Found,
+    ) -> anyhow::Result<()> {
+        // the queue's entries, each as read
+        for row in &found.queue {
+            self.delete_row(row).await?;
+        }
+        // then each revision the plans' rows name, of their nodes and of their pages
+        for (plan, row) in plans.iter().zip(rows) {
+            for revision in node_revisions(row) {
+                self.prune_nodes(plan, revision).await?;
+            }
+            for revision in page_revisions(row) {
+                self.prune_pages(plan, revision).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the keys of the project's queue log's entries that name only a plan's nodes to a
+    /// removal's, since each copies an entry of the plan's own queue log (C164)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `gone` - The keys of the rows the removal deletes
+    #[instrument(name = "Store::queue_copies", skip_all, err(Debug))]
+    async fn queue_copies(&self, plan: &PlanName, gone: &mut Vec<RowKey>) -> anyhow::Result<()> {
+        let project = plan.project.as_str();
+        // the whole log, an entry naming another plan's node, or none, left as it is
+        for (key, logged) in self.whole_history(project, QUEUE_SUBJECT).await? {
+            let only_its = !logged.edits.is_empty()
+                && logged
+                    .edits
+                    .iter()
+                    .all(|edit| queued_node(edit).is_some_and(|node| node.plan == *plan));
+            if only_its {
+                gone.push(RowKey::Edit {
+                    project: project.to_string(),
+                    subject: QUEUE_SUBJECT.to_string(),
+                    key,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Reads a project's plans' rows, by name, each checked against its full key
@@ -320,7 +622,7 @@ impl<B: Backend> Store<B> {
         Ok(rows)
     }
 
-    /// Finds what one plan of a project being removed names, answering it and how many nodes
+    /// Finds what one plan being removed names, answering it and how many nodes
     /// its current revision has
     ///
     /// # Arguments

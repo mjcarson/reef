@@ -38,6 +38,7 @@ pub use super::summary_cases::*;
 // the removals' cases over the API, run by the same suite (C79)
 #[allow(unused_imports)]
 pub use super::remove_cases::{
+    a_plan_a_wide_loop_holds_is_left, a_removed_plan_takes_every_row_with_it,
     a_removed_project_takes_every_row_with_it,
     a_removed_remote_project_is_listed_no_more_and_its_clone_is_gone,
 };

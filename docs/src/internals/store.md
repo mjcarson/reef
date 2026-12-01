@@ -183,3 +183,24 @@ meanwhile.
   project's fetch lock, drops its test runs and sessions from memory, keeps a
   `project-removed` entry in the admins' log (`users`, under the empty project) and publishes
   `Change::ProjectRemoved`.
+
+## Removing a plan
+
+`Store::remove_plan` (C164) removes one plan the same way, through the same steps
+(`Store::find`, `named_rows`, `naming_rows`, `settings_rows`, `drop_entries_and_revisions`),
+narrowed to the plan. It runs under the registrations' lock, the project's queue, work, comment
+and decision locks, the plan's write lock, then the loops' and the users'.
+
+- **Refused while a loop over every plan holds one of its nodes,** its own or a member's: before
+  anything goes, it answers `PlanRemoved::Held` naming the loop's pane and the node.
+- **Its rows are found as a project's plan's are,** its work records being those whose node is
+  `<plan>/…`, its queue rows those of the plan, and its nodes those the project's loops name in
+  it too. Its histories go (`node/<plan>/…`, `page/<plan>/…`, `plan/<plan>`, `queue/<plan>`),
+  and so does every entry of the project's `queue` history whose edits all name its nodes,
+  since each copies one of `queue/<plan>`. The project's `project` and `loops` histories and
+  its commands' last runs stay.
+- **Then the loops held to it alone and every user's overrides for it** (`Scope::Plan`), and
+  its row last, so a removal killed partway leaves it listed and removing it again finishes it.
+- **`Service::remove_plan`** drops the runs on its nodes and the sessions in the panes of the
+  loops that went from memory, keeps a `plan-removed` entry in the admins' log and publishes
+  `Change::PlanRemoved`, which the plan's followers and the project's hear.

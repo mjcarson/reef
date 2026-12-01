@@ -90,7 +90,7 @@ impl std::error::Error for NoAttachment {}
 /// The prefix every attachment's object path starts with
 const OBJECT_PREFIX: &str = "attachment/";
 
-/// The path of the object an attachment row names, for a removal of its project (C79)
+/// The path of the object an attachment row names, for a removal of its plan or project (C79)
 ///
 /// # Arguments
 ///

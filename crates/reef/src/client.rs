@@ -25,11 +25,11 @@ use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Checked, Commented,
     Decision, DecisionsRecorded, EditLoop, ErrorCode, Fetched, FileDiff, IssuedToken, Listing,
     Loop, LoopEdited, Me, NewPlan, NewProject, NewReply, NewUser, Ordered, PageEdit, PageEdited,
-    PageListing, PasswordChange, PasswordChanged, PlanBranch, PlanInfo, PlanWrite, Project,
-    ProjectRemoved, Puts, QueueEdit, QueueListing, Queued, RecordDecisions, Report, ResolveThread,
-    Resolved, Revision, Rewrite, Session, SessionAct, SessionActed, SignIn, SignedOut, StartWork,
-    Started, StoredNode, StoredPage, Thread, TokenInfo, Transcript, User, UserAdded, UserRemoved,
-    WRITER_HEADER, WorkRecord, Writer, paths,
+    PageListing, PasswordChange, PasswordChanged, PlanBranch, PlanInfo, PlanRemoved, PlanWrite,
+    Project, ProjectRemoved, Puts, QueueEdit, QueueListing, Queued, RecordDecisions, Report,
+    ResolveThread, Resolved, Revision, Rewrite, Session, SessionAct, SessionActed, SignIn,
+    SignedOut, StartWork, Started, StoredNode, StoredPage, Thread, TokenInfo, Transcript, User,
+    UserAdded, UserRemoved, WRITER_HEADER, WorkRecord, Writer, paths,
 };
 use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached};
 use reef_api::{
@@ -356,6 +356,16 @@ impl Client {
     /// * `project` - The project's name
     pub async fn remove_project(&self, project: &str) -> anyhow::Result<ProjectRemoved> {
         let path = paths::project(project);
+        self.send(self.http.delete(self.url(&path)), &path).await
+    }
+
+    /// Removes one plan of a project with everything it keeps, which only an admin may (C164)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    pub async fn remove_plan(&self, plan: &PlanName) -> anyhow::Result<PlanRemoved> {
+        let path = paths::plan(plan);
         self.send(self.http.delete(self.url(&path)), &path).await
     }
 

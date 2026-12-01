@@ -6,11 +6,12 @@
 //! plan's docs at the commit it last fetched of that plan's branch. A plan is listed in its
 //! project with an empty current revision, so a put always has somewhere to go.
 
-use reef_model::{Diagnostic, PlanName};
+use reef_model::{Diagnostic, NodeName, PlanName};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use crate::loops::Pane;
 use crate::session::SessionState;
 use crate::test_run::RunState;
 use crate::user::Author;
@@ -261,6 +262,55 @@ pub enum ProjectRemoved {
     Removed(RemovedProject),
     /// No project has that name
     NoSuchProject,
+}
+
+/// What a plan's removal took with it (C164)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedPlan {
+    /// The plan's full name
+    pub plan: PlanName,
+    /// How many nodes it had
+    pub nodes: usize,
+}
+
+impl RemovedPlan {
+    /// What went, as a reader is told: how many nodes it had
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::RemovedPlan;
+    /// use reef_model::PlanName;
+    ///
+    /// let removed = RemovedPlan {
+    ///     plan: PlanName::new("shop", "demo").unwrap(),
+    ///     nodes: 3,
+    /// };
+    /// assert_eq!(removed.describe(), "3 nodes");
+    /// ```
+    pub fn describe(&self) -> String {
+        // its nodes, as a project's removal counts its plans' nodes
+        let (_, nodes) = plans_and_nodes(&[], self.nodes);
+        nodes
+    }
+}
+
+/// What came of removing a plan (C164)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlanRemoved {
+    /// It was removed, with everything it kept
+    Removed(RemovedPlan),
+    /// A loop over every plan of its project holds one of its nodes, its own or a member's, so
+    /// nothing was removed
+    Held {
+        /// The pane the loop is kept by
+        pane: Pane,
+        /// The plan's node it holds
+        node: NodeName,
+    },
+    /// Its project lists no plan of that name
+    NoSuchPlan,
 }
 
 /// One of a project's plans, as its listing names it

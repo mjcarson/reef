@@ -483,6 +483,17 @@ pub enum Edited {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remote: Option<String>,
     },
+    /// A plan was removed from its project, with everything it kept, which the admins' log
+    /// keeps, since the plan's own history went with it (C164)
+    PlanRemoved {
+        /// The project it was a plan of
+        project: String,
+        /// The plan's name within it
+        plan: String,
+        /// How many nodes went with it
+        #[serde(default)]
+        nodes: usize,
+    },
     /// A kind of edit a newer reef kept, which this one can't read
     #[serde(other)]
     Other,
@@ -626,6 +637,15 @@ impl Edited {
                     ),
                     None => format!("removed project `{project}` with {plans} and {nodes}"),
                 }
+            }
+            Edited::PlanRemoved {
+                project,
+                plan,
+                nodes,
+            } => {
+                // the plan by its full name, and its nodes
+                let (_, nodes) = crate::project::plans_and_nodes(&[], *nodes);
+                format!("removed plan `{project}/{plan}` with {nodes}")
             }
             Edited::Other => "an edit this reef can't read".to_string(),
         }
@@ -1189,6 +1209,24 @@ mod tests {
             local.describe(),
             "removed project `notes` with 1 plan (main) and 1 node"
         );
+        // a plan's removal, named in full
+        let plan = Edited::PlanRemoved {
+            project: "shop".to_string(),
+            plan: "demo".to_string(),
+            nodes: 3,
+        };
+        let value = serde_json::to_value(&plan).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "edit": "plan-removed",
+                "project": "shop",
+                "plan": "demo",
+                "nodes": 3,
+            })
+        );
+        assert_eq!(serde_json::from_value::<Edited>(value).unwrap(), plan);
+        assert_eq!(plan.describe(), "removed plan `shop/demo` with 3 nodes");
     }
 
     /// Each act is told plainly, naming its pane or its user

@@ -76,6 +76,9 @@ code { font-size: 0.92em; }
 .reef-app-plan-state.s-testing { color: var(--reef-progress); border-color: var(--reef-progress); }
 .reef-app-plan-state.s-sessions { color: var(--links); border-color: var(--links); }
 .reef-app-listed { margin-left: auto; font-size: 0.8rem; color: var(--muted); }
+.reef-app-plan-acts { margin-left: auto; font-size: 0.8rem; }
+.reef-app-listed + .reef-app-plan-acts { margin-left: 0.4rem; }
+.reef-app-plan-said { margin: 0; font-size: 0.8rem; }
 .reef-app-plan-facts, .reef-app-plan-work { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; align-items: baseline; font-size: 0.8rem; color: var(--muted); }
 .reef-app-plan-work { color: var(--fg); }
 .reef-app-done-today.some { color: var(--reef-done); }
@@ -765,13 +768,33 @@ pub fn PlanPage(
             .await
             .map(|payload| -> Keyed { (name, payload) })
     });
-    // the project and its plans, each with the branch it follows, for the bar's switcher
-    let siblings = use_resource(move || calls::project_plans(project()));
+    // the project's own changes: its runners', which the bar counts and the sessions panel
+    // shows, its test runs', which the boxes, the Tests tab and the sessions panel show, and its
+    // plans' listings and removals, which the bar's switcher shows
+    let followed = use_project_changes(project);
+    // the project and its plans, each with the branch it follows, for the bar's switcher, read
+    // again as a plan is listed or removed
+    let siblings = use_resource(move || {
+        let _ = (followed.plans)();
+        calls::project_plans(project())
+    });
+    // a page whose plan, or project, was removed while it was open goes back to the explorer
+    use_effect(move || {
+        // only once a removal was heard, so a plan's address mistyped still says so
+        if (followed.plans)() == 0 {
+            return;
+        }
+        let gone = match &*siblings.read() {
+            Some(Ok(listing)) => !listing.plans.iter().any(|info| info.name.plan == plan()),
+            Some(Err(error)) => error.to_string().contains("is not registered"),
+            None => false,
+        };
+        if gone {
+            navigator().push(Route::Explorer {});
+        }
+    });
     // the plan's queue, which the panel shows and the sidebar edits
     use_queue(project, plan);
-    // the project's own changes: its runners', which the bar counts and the sessions panel
-    // shows, and its test runs', which the boxes, the Tests tab and the sessions panel show
-    let followed = use_project_changes(project);
     use_runners(project, followed.sessions);
     use_test_runs(project, plan, followed.runs);
     // what its panes show, as the browser kept them for the plan

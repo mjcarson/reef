@@ -96,3 +96,33 @@ a book of chapters, which `GET …/plans/{plan}/book` answers and the app draws.
   `reef check` lists, and the book reads it as a draft.
 - **Kept in the plan's history** under `plan/<plan>`, as a branch change is, and named in `reef
   plan ls`: ``revision 4, reads its project's working tree, docs `docs/` ``.
+
+## Removing a plan
+
+An admin removes a plan listed by mistake, or made for a demo, with everything it keeps, and
+its project's other plans keep theirs:
+
+```sh
+reef plan rm demo                  # asks for `demo` to be typed on the terminal first
+reef plan rm demo --yes            # with no terminal to type it on, as a script does
+reef plan rm demo --project shop   # a plan of another project than the working directory's
+```
+
+- **Everything of it goes:** its nodes and pages, those taken out of it included, its queue,
+  every work record, captured revision, comment, decision, attachment and test run, its
+  histories, its branch and docs, the loops held to it and every user's overrides for it. Its
+  queue's edits go from the project's queue log too, since each copied one of its own. It can't
+  be undone, so nothing goes until its name is typed or `--yes` is passed.
+- **The project keeps its own:** its other plans, its log, its loops' log and its commands'
+  last test runs.
+- **A loop over every plan that holds one of its nodes refuses it,** naming its pane, so a
+  session at work on the node never finds it gone. Stop that loop (`reef stop --pane KEY`), or
+  let go of the member it holds (`reef loop release ID`), then remove the plan.
+- **The app's front page** shows an admin **Remove** on each plan's row in its project's card,
+  which asks **Yes, remove** or **Keep** first. A page open on the plan goes back to the front
+  page, and every other plan's switch drops it.
+- **The admins' log keeps it.** `reef user log` says who removed it, and how many nodes went.
+- **Its name is free again.** A plan listed under it starts with none of the old one's nodes.
+  A checkout whose branch only that plan followed picks as one on a branch no plan follows.
+- **A removal cut off partway** leaves the plan listed, with what it hadn't reached yet: remove
+  it again to finish.

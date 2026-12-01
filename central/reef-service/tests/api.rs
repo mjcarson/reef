@@ -80,6 +80,8 @@ suite!(
     a_moved_node_takes_everything_with_it,
     a_removed_project_takes_every_row_with_it,
     a_removed_remote_project_is_listed_no_more_and_its_clone_is_gone,
+    a_removed_plan_takes_every_row_with_it,
+    a_plan_a_wide_loop_holds_is_left,
     a_subtree_moves_whole_and_groups_with_their_members,
     test_run_routes_answer_with_their_status,
     a_runs_eta_comes_from_its_commands_last_run,

@@ -26,7 +26,7 @@
 
 use reef_api::{
     Author, Edited, HistoryPage, HistoryQuery, Logged, LoopAct, NodePut, NodeRemove, NodeWrite,
-    PageEdit, PageWrite, Pane, Registered, RemovedProject, UserAct,
+    PageEdit, PageWrite, Pane, Registered, RemovedPlan, RemovedProject, UserAct,
 };
 use reef_model::accept::Criterion;
 use reef_model::{Description, NodeName, NodeSpec, PlanName, Status};
@@ -678,6 +678,30 @@ impl<B: Backend> Store<B> {
                 plans: removed.plans.clone(),
                 nodes: removed.nodes,
                 remote: removed.remote.clone(),
+            }],
+            went_done: false,
+        };
+        self.keep_edits(SERVER_PROJECT, author, false, vec![pending])
+            .await;
+    }
+
+    /// Keeps a plan's removal in the log of acts on users, which admins read, since the plan's
+    /// own history went with it (C164)
+    ///
+    /// # Arguments
+    ///
+    /// * `author` - Who removed it
+    /// * `removed` - What went with it
+    #[instrument(name = "Store::keep_plan_removed", skip_all)]
+    pub(crate) async fn keep_plan_removed(&self, author: &Author, removed: &RemovedPlan) {
+        // one entry in the users' subject, beside the acts on users, under no project's partition
+        let pending = Pending {
+            subject: USERS_SUBJECT.to_string(),
+            version: None,
+            edits: vec![Edited::PlanRemoved {
+                project: removed.plan.project.clone(),
+                plan: removed.plan.plan.clone(),
+                nodes: removed.nodes,
             }],
             went_done: false,
         };

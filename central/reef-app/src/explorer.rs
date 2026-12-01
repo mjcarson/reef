@@ -17,7 +17,9 @@
 //! `form`, so nothing typed is sent before the page's script runs.
 
 use dioxus::prelude::*;
-use reef_api::{Author, PlanState, PlanSummary, Project, ProjectRemoved, TokenSet, TokenShown};
+use reef_api::{
+    Author, PlanRemoved, PlanState, PlanSummary, Project, ProjectRemoved, TokenSet, TokenShown,
+};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -388,6 +390,7 @@ fn ProjectCard(
                             project: project.clone(),
                             summary,
                             now,
+                            admin,
                         }
                     }
                 }
@@ -410,8 +413,9 @@ fn ProjectCard(
 /// * `project` - The plan's project
 /// * `summary` - The plan summed up
 /// * `now` - The time, which its last update counts back from
+/// * `admin` - Whether the one viewing is an admin, who may remove the plan (C164)
 #[component]
-fn PlanRow(project: Project, summary: PlanSummary, now: ReadSignal<u64>) -> Element {
+fn PlanRow(project: Project, summary: PlanSummary, now: ReadSignal<u64>, admin: bool) -> Element {
     // the plan's page, what it follows, and who listed it
     let info = &summary.plan;
     let route = Route::PlanPage {
@@ -448,6 +452,33 @@ fn PlanRow(project: Project, summary: PlanSummary, now: ReadSignal<u64>) -> Elem
             .unwrap_or_default();
         (ago(now(), updated.at), when(updated.at), by)
     });
+    // an admin's removal of it, asked to be confirmed first, and why one didn't go, if it didn't
+    let mut confirming = use_signal(|| false);
+    let mut refused = use_signal(|| None::<String>);
+    let going = counted(summary.nodes.total(), "node", "nodes");
+    let remove = {
+        let name = info.name.clone();
+        move |_| {
+            let name = name.clone();
+            confirming.set(false);
+            spawn(async move {
+                // the row goes once the stream says the plan went, so only a miss is said
+                let removed = calls::remove_plan(name.project.clone(), name.plan.clone()).await;
+                let said = match removed {
+                    Ok(PlanRemoved::Removed(_)) => None,
+                    Ok(PlanRemoved::Held { pane, node }) => Some(format!(
+                        "The loop in {pane} holds {node}, so {} was left: stop it first.",
+                        name.plan
+                    )),
+                    Ok(PlanRemoved::NoSuchPlan) => {
+                        Some(format!("{} was removed already.", name.plan))
+                    }
+                    Err(error) => Some(format!("Removing {} failed: {error}", name.plan)),
+                };
+                refused.set(said);
+            });
+        }
+    };
     // each node in progress and who started it, each live session and its node, and each run
     let working: Vec<(String, String, String)> = summary
         .in_progress
@@ -497,6 +528,20 @@ fn PlanRow(project: Project, summary: PlanSummary, now: ReadSignal<u64>) -> Elem
                 if let Some(who) = listed {
                     span { class: "reef-app-listed", "listed by {who}" }
                 }
+                if admin {
+                    div { class: "reef-app-account-acts reef-app-plan-acts",
+                        if confirming() {
+                            span { "Remove {info.name.plan}, its {going} and all their history, for good? " }
+                            button { class: "reef-button", "data-act": "confirm-remove-plan", onclick: remove, "Yes, remove" }
+                            button { class: "reef-button", "data-act": "keep-plan", onclick: move |_| confirming.set(false), "Keep" }
+                        } else {
+                            button { class: "reef-button", "data-act": "remove-plan", onclick: move |_| confirming.set(true), "Remove" }
+                        }
+                    }
+                }
+            }
+            if let Some(said) = refused() {
+                p { class: "reef-app-error reef-app-plan-said", {said} }
             }
             div { class: "reef-app-plan-facts",
                 span { class: "reef-app-plan-done", "{done}" }

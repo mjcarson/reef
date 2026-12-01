@@ -78,6 +78,7 @@ pub use docs::{DocsProposal, DocsSet, KeptDocs, StoredDocs};
 pub use history::BadCursor;
 pub use moving::{MoveProposal, MoveSet};
 pub use remotes::{KeptRemote, SealedToken, StoredRemote};
+pub use removing::PlanRemoval;
 pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
 
 pub use revision::FILE_ROW_MAX;
@@ -579,7 +580,7 @@ impl<B: Backend> Store<B> {
     ///
     /// Returns whether it was added; a plan already listed is left as it is. Its project must
     /// be registered, which is judged under the registrations' lock, so a removal of the project
-    /// never leaves the plan behind.
+    /// never leaves the plan behind, and a removal of a plan of the name ends before it begins.
     ///
     /// # Arguments
     ///

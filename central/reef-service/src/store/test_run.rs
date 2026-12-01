@@ -59,7 +59,7 @@ impl<B: Backend> Store<B> {
     /// * `run` - The run, which a listing's summary of is kept
     #[instrument(name = "Store::keep_node_run", skip_all, err(Debug))]
     pub async fn keep_node_run(&self, node: &NodeName, run: &TestRun) -> anyhow::Result<()> {
-        // only while its plan is listed, under a lock a removal of its project holds
+        // only while its plan is listed, under a lock a removal of it or its project holds
         let _read = self.reading(&node.plan).await;
         self.plan_row(&node.plan).await?;
         // its summary under its own id, in its node's partition
@@ -179,7 +179,7 @@ impl<B: Backend> Store<B> {
         node: &NodeName,
         results: Vec<TestResult>,
     ) -> anyhow::Result<()> {
-        // only while its plan is listed, under a lock a removal of its project holds
+        // only while its plan is listed, under a lock a removal of it or its project holds
         let _read = self.reading(&node.plan).await;
         self.plan_row(&node.plan).await?;
         // a row each, a test told twice kept by its later result

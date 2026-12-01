@@ -17,6 +17,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST /api/v1/projects/{project}/plans` `NewPlan` | `AddedPlan`: 201, or 200 if it was listed |
 | `GET /api/v1/projects/{project}/plan-summaries` | every `PlanSummary`, in its listing's order: the plan's `PlanInfo`, the commit its docs are read at, its nodes by status with its groups left out, its last update, its nodes done in the last 24 hours, each node in progress with who started its work, its live sessions and runs, its state (`testing`, `sessions` or `no-sessions`) and whether it is `active` |
 | `GET …/plans/{plan}` | its `PlanInfo`, naming the revision readers load and the branch it follows |
+| `DELETE …/plans/{plan}` | `PlanRemoved`: 200 with how many nodes it had, 404 if its project lists no plan of the name, 409 if a loop over every plan of the project holds one of its nodes, naming its pane and the node, 401 or 403 unless an admin asks (C164) |
 | `PUT …/plans/{plan}/branch` `PlanBranch` | `Branched`: 200 if it follows the branch now, or 422 if the repo has no such branch or the plan's links would break there |
 | `GET …/plans/{plan}/nodes` | its `Listing` |
 | `POST …/plans/{plan}/nodes` `Puts` | `Checked`: 200, 409 if stale, 422 if it would add a problem |
@@ -104,14 +105,15 @@ that `Service::shared` opens. Every route is one service call, and every body an
   policy that runs nothing. A payload names each attachment it draws under
   `…/plans/{plan}/attachments/`, so a sidebar's image or player loads it from there.
 - **The change stream** sends each change as an event named by its kind (`project-added`,
-  `project-removed`, `project-fetched`, `plan-added`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
+  `project-removed`, `project-fetched`, `plan-added`, `plan-removed`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
   `queue-changed`, `work-recorded`, `attachments-changed`, `test-run-changed`), its data the change as JSON. It is live only: a client reads
   what it needs, then follows. One that falls behind by more than 256 changes is sent `missed`,
   with how many, and should read again. `plan` narrows it within a `project`, and a project's
   own changes reach it only if they concern that plan: a `project-fetched` names the branch that
   moved and the plans that follow it, and reaches only those, and a `queue-changed` names the
   plan whose queue it edited. One from an older service names no
-  plans, and reaches every plan, as a `project-removed` does.
+  plans, and reaches every plan, as a `project-removed` does. A `plan-removed` is the plan's own
+  change, so it reaches that plan's followers and the project's.
 - **One layer signs callers in.** `api::serve` wraps the router in `auth::guard`, as reef-app
   wraps its whole router. It reads a token from `Authorization: Bearer`, else the `reef_sign_in`
   cookie, and hands each route its `Caller`. Everything but signing in, saying who is calling,

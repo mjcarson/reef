@@ -81,6 +81,13 @@ pub enum Change {
         /// The plan's full name
         plan: PlanName,
     },
+    /// A plan was removed from its project, with everything it kept (C164)
+    ///
+    /// Every follower of its project, or of the plan itself, hears of it.
+    PlanRemoved {
+        /// The plan's full name
+        plan: PlanName,
+    },
     /// The branch a plan follows was set, changed or dropped, so its docs are read elsewhere
     PlanBranched {
         /// The plan's full name
@@ -245,6 +252,7 @@ impl Change {
             Change::ProjectRemoved { .. } => "project-removed",
             Change::ProjectFetched { .. } => "project-fetched",
             Change::PlanAdded { .. } => "plan-added",
+            Change::PlanRemoved { .. } => "plan-removed",
             Change::PlanBranched { .. } => "plan-branched",
             Change::PlanDocsNamed { .. } => "plan-docs-named",
             Change::NodesPut { .. } => "nodes-put",
@@ -271,6 +279,7 @@ impl Change {
         match self {
             Change::ProjectAdded { project } => Some(project.name.as_str()),
             Change::PlanAdded { plan }
+            | Change::PlanRemoved { plan }
             | Change::PlanBranched { plan, .. }
             | Change::PlanDocsNamed { plan, .. }
             | Change::NodesPut { plan, .. }
@@ -304,6 +313,7 @@ impl Change {
                 plan.as_ref()
             }
             Change::PlanAdded { plan }
+            | Change::PlanRemoved { plan }
             | Change::PlanBranched { plan, .. }
             | Change::PlanDocsNamed { plan, .. }
             | Change::NodesPut { plan, .. }
@@ -439,6 +449,7 @@ mod tests {
                 plans: None,
             },
             Change::PlanAdded { plan: plan.clone() },
+            Change::PlanRemoved { plan: plan.clone() },
             Change::PlanBranched {
                 plan: plan.clone(),
                 branch: Some("dev".to_string()),

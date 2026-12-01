@@ -137,14 +137,19 @@ const SESSION_KINDS: &[&str] = &["session-changed", "loop-changed", "missed"];
 /// The changes that mean reading a project's test runs again: a run opened or reported, or a gap
 const TEST_RUN_KINDS: &[&str] = &["test-run-changed", "missed"];
 
+/// The changes that mean reading a project's plans again, for a plan page's switcher: a plan
+/// listed or removed, the project removed, or a gap (C164)
+const PLANS_KINDS: &[&str] = &["plan-added", "plan-removed", "project-removed", "missed"];
+
 /// The changes that mean reading every project again: one registered or removed, or a gap, which
 /// may have dropped any project's changes
 const EXPLORER_KINDS: &[&str] = &["project-added", "project-removed", "missed"];
 
-/// The changes that mean reading one project's plans summed up again: a plan listed or moved, a
-/// fetch, a node or page written, a start, or a loop, session or test run that changed
+/// The changes that mean reading one project's plans summed up again: a plan listed, removed or
+/// moved, a fetch, a node or page written, a start, or a loop, session or test run that changed
 const SUMMARY_KINDS: &[&str] = &[
     "plan-added",
+    "plan-removed",
     "plan-branched",
     "project-fetched",
     "nodes-put",
@@ -275,24 +280,30 @@ pub struct ProjectChanges {
     pub sessions: ReadSignal<u64>,
     /// How many changes to its test runs have come, the stream's first opening among them
     pub runs: ReadSignal<u64>,
+    /// How many of its plans were listed or removed, or the project itself removed (C164)
+    pub plans: ReadSignal<u64>,
 }
 
-/// Counts the changes to a project's runners and loops, and to its test runs, announced since
-/// the page opened, on one stream followed again when the route names another project
+/// Counts the changes to a project's runners and loops, to its test runs and to its plans,
+/// announced since the page opened, on one stream followed again when the route names another
+/// project
 ///
 /// A resource that reads [`ProjectChanges::sessions`] reads the sessions, or a transcript, again
-/// after each change, and one that reads [`ProjectChanges::runs`] reads the test runs again. The
-/// stream follows the whole project, so it tells every plan's runs and those on no plan.
+/// after each change, one that reads [`ProjectChanges::runs`] reads the test runs again, and one
+/// that reads [`ProjectChanges::plans`] reads the project's plans again. The stream follows the
+/// whole project, so it tells every plan's runs and those on no plan, and every plan's removal.
 ///
 /// # Arguments
 ///
 /// * `project` - The project
 pub fn use_project_changes(project: ReadSignal<String>) -> ProjectChanges {
-    // how many changes have come to the sessions and to the runs, and the stream they come on
+    // how many changes have come to the sessions, the runs and the plans, and their stream
     let sessions = use_signal(|| 0u64);
     let runs = use_signal(|| 0u64);
+    let plans = use_signal(|| 0u64);
     let mut stream = use_signal(|| None::<Follow>);
-    // follow the project the route names, its runners' sessions and loops and its test runs
+    // follow the project the route names, its runners' sessions and loops, its test runs and
+    // its plans
     use_effect(move || {
         let url = reef_api::paths::changes(Some(&project()), None);
         let counters = [
@@ -310,12 +321,19 @@ pub fn use_project_changes(project: ReadSignal<String>) -> ProjectChanges {
                 docs: false,
                 opened: true,
             },
+            Counter {
+                kinds: PLANS_KINDS,
+                count: plans,
+                docs: false,
+                opened: false,
+            },
         ];
         stream.set(follow(&url, &counters));
     });
     ProjectChanges {
         sessions: sessions.into(),
         runs: runs.into(),
+        plans: plans.into(),
     }
 }
 

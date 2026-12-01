@@ -34,9 +34,9 @@ as the poster.
   copy has none of is read from reef's own plan: captured changes, test runs and a long history.
 - **The tutorial's writes go to `shoal/tour`,** a plan of its own the tour's cast makes.
 - **Both follow `main`.** shoal's own plan follows `ScanSupport`, so a checkout of that branch
-  still picks it, and every command against a copy names its plan (`--plan demo`). Plans can't
-  be removed, so once the recordings are made both are emptied with `reef node rm`, their queues
-  cleared, and `demo` removed with `reef user rm demo` ([Known limits](../central/limits.md)).
+  still picks it, and every command against a copy names its plan (`--plan demo`). Once the
+  recordings are made both are removed with `reef plan rm`, and the user `demo` with `reef user
+  rm demo` ([Removing a plan](../central/projects/plans.md#removing-a-plan)).
 - **The deploy scene's host** is a throwaway LXD container, `reef-demo`, reached through an
   `ssh` wrapper in the directory `REEF_DOCS_SSH` names, with a throwaway key. reefadm keeps its
   checkouts and per-CPU builds in the real `~/.local/share/reefadm`, so the deploy builds only

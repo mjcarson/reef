@@ -11,6 +11,7 @@
   design notes, and a page hides the repo's file at the same path.
 
 Projects and plans are added with the CLI. The app lists them and edits their nodes, but it
-can't add them; an admin can remove a project from its card on the app's front page
-([Removing a project](register.md#removing-a-project)). Run every command below from a checkout
+can't add them; an admin can remove a project from its card on the app's front page, or a plan
+from its row there ([Removing a project](register.md#removing-a-project),
+[Removing a plan](plans.md#removing-a-plan)). Run every command below from a checkout
 of the repo, or name the project with `--project`.

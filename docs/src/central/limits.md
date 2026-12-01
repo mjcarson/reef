@@ -30,11 +30,12 @@ What central reef can't do yet, and the plan's node for each where there is one.
   reached over ssh still needs the `reef` account's own key.
 - **A push past 2 MiB is refused.** A delivery whose body is larger is answered 413 and fetches
   nothing, so its push is seen at the next fetch on the interval.
-- **A removal finds what names its rows.** Removing a project deletes everything found from its
-  name, and the history of a node or page that was added and taken out before C119 is found by
-  nothing, so it stays. A project registered later under the same name, with a plan of the same
-  name, shows it for a node of the same id.
-- **Plans can't be removed or renamed.** Empty one with `reef node rm` instead.
+- **A removal finds what names its rows.** Removing a project or a plan deletes everything found
+  from its name, and the history of a node or page that was added and taken out before C119 is
+  found by nothing, so it stays. A project registered, or a plan listed, later under the same
+  name shows it for a node of the same id.
+- **Plans can't be renamed.** List a new one and move its nodes there with `reef node move`,
+  then remove the old one ([Removing a plan](projects/plans.md#removing-a-plan)).
 - **A plan follows one branch.** A plan can't link docs on two branches at once: list a plan
   for each line of work instead.
 - **No reverse proxy.** reef reads no forwarded headers

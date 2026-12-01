@@ -26,6 +26,7 @@
 //! | `GET …/projects/{project}/next` | `project_next` | its plans' ready work, the queue's first: [`Next`] |
 //! | `GET …/projects/{project}/work` | `work` | every [`WorkRecord`] of its nodes, by node |
 //! | `GET …/plans/{plan}` | `plans` | its [`PlanInfo`], or 404 |
+//! | `DELETE …/plans/{plan}` | `remove_plan` | [`PlanRemoved`]: 200, 404 if its project lists no plan of the name, 409 if a loop over every plan holds one of its nodes, and 401 or 403 unless an admin asks |
 //! | `GET …/plans/{plan}/nodes` | `list` | its [`Listing`] |
 //! | `POST …/plans/{plan}/nodes` | `put` | [`Checked`]: 200, 409 if stale, 422 if refused |
 //! | `GET …/plans/{plan}/nodes/{id}` | `get` | the [`StoredNode`], or 404 |
@@ -143,9 +144,9 @@ use axum::{Json, Router};
 use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
     ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
-    MoveNodes, Moved, NewToken, OpenRun, PasswordChange, PasswordChanged, PlanDocs, PlanSummary,
-    Preferences, ProjectRemoved, PushSecret, RunReport, SetPreference, TestRun, TokenInfo,
-    TokenSet, UserRemoved,
+    MoveNodes, Moved, NewToken, OpenRun, PasswordChange, PasswordChanged, PlanDocs, PlanRemoved,
+    PlanSummary, Preferences, ProjectRemoved, PushSecret, RunReport, SetPreference, TestRun,
+    TokenInfo, TokenSet, UserRemoved,
 };
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Change, Checked,
@@ -259,7 +260,7 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(paths::QUEUE_HISTORY, get(queue_history::<S>))
         .route(paths::PROJECT_NEXT, get(project_next::<S>))
         .route(paths::WORK, get(work::<S>))
-        .route(paths::PLAN, get(plan::<S>))
+        .route(paths::PLAN, get(plan::<S>).delete(remove_plan::<S>))
         .route(paths::BRANCHES, get(branches::<S>))
         .route(paths::PLAN_BRANCH, axum::routing::put(set_plan_branch::<S>))
         .route(paths::PLAN_QUEUE, get(plan_queue::<S>))
@@ -1263,6 +1264,31 @@ async fn remove_project<S: Serves>(
     let status = match removed {
         ProjectRemoved::Removed(_) => StatusCode::OK,
         ProjectRemoved::NoSuchProject => StatusCode::NOT_FOUND,
+    };
+    Ok((status, Json(removed)))
+}
+
+/// Removes one plan of a project with everything it keeps (C164): 200, 404 if its project
+/// lists no plan of the name, 409 if a loop over every plan of the project holds one of its
+/// nodes, and 401 or 403 unless an admin asks
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling
+/// * `segments` - The plan's project and name
+#[instrument(name = "api::remove_plan", skip_all, err(Debug))]
+async fn remove_plan<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<PlanSegments>,
+) -> Result<(StatusCode, Json<PlanRemoved>), Failure> {
+    let plan = segments.name()?;
+    let removed = serves.service().remove_plan(caller.asker(), &plan).await?;
+    let status = match removed {
+        PlanRemoved::Removed(_) => StatusCode::OK,
+        PlanRemoved::Held { .. } => StatusCode::CONFLICT,
+        PlanRemoved::NoSuchPlan => StatusCode::NOT_FOUND,
     };
     Ok((status, Json(removed)))
 }
@@ -3501,6 +3527,15 @@ mod tests {
         assert!(query(Some("reef"), None).follows(&removed));
         assert!(one.follows(&removed));
         assert!(!query(Some("shoal"), Some("central")).follows(&removed));
+        // a plan's removal reaches its project's followers and its own, and not its sibling's
+        let plan_removed = Change::PlanRemoved {
+            plan: PlanName::new("reef", "central").unwrap(),
+        };
+        assert!(all.follows(&plan_removed));
+        assert!(query(Some("reef"), None).follows(&plan_removed));
+        assert!(one.follows(&plan_removed));
+        assert!(!query(Some("reef"), Some("other")).follows(&plan_removed));
+        assert!(!query(Some("shoal"), None).follows(&plan_removed));
         // and a gap reaches everyone
         assert!(one.follows(&gap));
     }

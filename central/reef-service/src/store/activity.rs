@@ -651,8 +651,8 @@ impl<B: Backend> Store<B> {
             .into_iter()
             .filter(|row| !present.contains(&row.key))
             .collect();
-        // under the plan's read lock, and only while it is listed, so a plan its project's removal
-        // took gets no entry back
+        // under the plan's read lock, and only while it is listed, so a plan a removal took, its
+        // own or its project's, gets no entry back
         let _read = self.reading(plan).await;
         if self.backend.plan(plan).await?.is_none() {
             return Ok(0);

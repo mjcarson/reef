@@ -2306,3 +2306,86 @@ pub async fn only_an_admin_removes_a_project<B: Backend + 'static>(
     );
     Ok(())
 }
+
+/// Only an admin removes a plan: nobody signed in is told to sign in and a user who isn't an
+/// admin is refused, whether it is listed or not; an admin's removal drops every user's override
+/// for it, keeps their own, their project's and other plans', and is named in the admins' log
+/// (C164)
+///
+/// # Arguments
+///
+/// * `fx` - The fixture, its project `reef` and plan `central` listed, served asking callers to
+///   sign in
+pub async fn only_an_admin_removes_a_plan<B: Backend + 'static>(fx: Fx<B>) -> anyhow::Result<()> {
+    use reef_api::{
+        AddedPlan, Edited, HistoryPage, NewPlan, PlanRemoved, Preferences, Scope, SetPreference,
+    };
+    let ax = fx.api_signing_in().await?;
+    // ada, the first user and an admin, and bob, who isn't, with his own mode and overrides for
+    // the project and each of its two plans
+    first_admin(&ax, "ada").await?;
+    let ada = signed_in(&ax, "ada").await?;
+    add_by(&ada, "bob", false).await?;
+    let bob = signed_in(&ax, "bob").await?;
+    let (status, _): (_, AddedPlan) = ada
+        .post(&paths::plans("reef"), &NewPlan::new("side"))
+        .await?;
+    assert_eq!(status, StatusCode::CREATED);
+    let central = PlanName::new("reef", "central")?;
+    let side = PlanName::new("reef", "side")?;
+    let project = Scope::Project {
+        project: "reef".to_string(),
+    };
+    for (value, scope) in [
+        ("auto", Scope::Own),
+        ("plan", project.clone()),
+        ("auto", Scope::plan(&central)),
+        ("plan", Scope::plan(&side)),
+    ] {
+        let set = SetPreference {
+            key: "mode".to_string(),
+            value: Some(value.to_string()),
+            scope,
+        };
+        let (status, _): (_, Preferences) = bob.put(paths::PREFERENCES, &set).await?;
+        assert_eq!(status, StatusCode::OK);
+    }
+    // nobody signed in is told to sign in, and bob is refused, for a plan listed or not
+    for plan in [central.clone(), PlanName::new("reef", "nope")?] {
+        let request = ax.client.request(Method::DELETE, &paths::plan(&plan));
+        is_refused(ax.client.raw(request).await?, "an anonymous removal").await?;
+        let response = bob
+            .raw(bob.request(Method::DELETE, &paths::plan(&plan)))
+            .await?;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{plan}");
+        let error: ApiError = response.json().await?;
+        assert_eq!(error.code, ErrorCode::Forbidden);
+        assert!(error.message.contains("only an admin"), "{}", error.message);
+    }
+    let (status, _): (_, serde_json::Value) = ada.get(&paths::plan(&central)).await?;
+    assert_eq!(status, StatusCode::OK);
+    // ada removes it, and bob keeps his own mode and his overrides for the project and the
+    // other plan
+    let response = ada
+        .raw(ada.request(Method::DELETE, &paths::plan(&central)))
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let removed: PlanRemoved = response.json().await?;
+    assert!(matches!(removed, PlanRemoved::Removed(_)), "{removed:?}");
+    let (_, bobs): (_, Preferences) = bob.get(paths::PREFERENCES).await?;
+    let scopes: Vec<Scope> = bobs.set.into_iter().map(|kept| kept.scope).collect();
+    assert_eq!(scopes, [Scope::Own, project, Scope::plan(&side)]);
+    // and the admins' log names her removal
+    let (_, log): (_, HistoryPage) = ada.get(paths::USER_HISTORY).await?;
+    let newest = log.edits.first().expect("the log keeps the removal");
+    assert_eq!(newest.author.describe().as_deref(), Some("ada"));
+    assert_eq!(
+        newest.edits,
+        [Edited::PlanRemoved {
+            project: "reef".to_string(),
+            plan: "central".to_string(),
+            nodes: 0,
+        }]
+    );
+    Ok(())
+}

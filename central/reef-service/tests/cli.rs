@@ -3706,6 +3706,68 @@ async fn the_cli_removes_a_project() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `reef plan rm` removes a plan only once it is confirmed: with no terminal to type its name on,
+/// it says what would go and to pass `--yes`, and with `--yes` it removes it and says what went;
+/// a name its project lists no plan of is said so, and a checkout whose branch only that plan
+/// followed then picks as one on a branch no plan follows (C164)
+#[tokio::test]
+async fn the_cli_removes_a_plan() -> anyhow::Result<()> {
+    let cx = Cx::new("plan-rm").await?;
+    let repo = cx.ax.repo.clone();
+    // `other` follows `b3`, and `demo` follows `b2`, which a linked worktree has checked out, and
+    // holds B
+    git::run(&repo, &["branch", "b2"])?;
+    git::run(&repo, &["branch", "b3"])?;
+    let linked = cx.ax.dir.join("b2-checkout");
+    let linked_path = linked.to_str().expect("a utf-8 path");
+    git::run(&repo, &["worktree", "add", "-q", linked_path, "b2"])?;
+    cx.reef(&repo, &["plan", "new", "other", "--branch", "b3"])
+        .await?;
+    cx.reef(&repo, &["plan", "new", "demo", "--branch", "b2"])
+        .await?;
+    let b = cx.yaml("b.yml", &work("B", &[]))?;
+    cx.reef(&linked, &["node", "put", &b]).await?;
+    let got = cx.reef(&linked, &["node", "get", "B"]).await?;
+    assert!(got.contains("id: B"), "{got}");
+    // with nobody at a terminal and no --yes, nothing goes, and it says what would
+    let (_, error) = cx.failing(&repo, &["plan", "rm", "demo"]).await?;
+    assert!(
+        error.contains("removing plan `reef/demo` deletes its nodes and pages"),
+        "{error}"
+    );
+    assert!(error.contains("pass --yes"), "{error}");
+    let listed = cx.reef(&repo, &["plan", "ls"]).await?;
+    assert!(listed.contains("demo"), "{listed}");
+    // a name its project lists no plan of is said so
+    let (_, error) = cx.failing(&repo, &["plan", "rm", "nope", "--yes"]).await?;
+    assert!(
+        error.contains("no plan is named `nope` in `reef`"),
+        "{error}"
+    );
+    // with --yes it goes, saying what went, and is listed no more, its project's other plans
+    // still listed
+    let out = cx.reef(&repo, &["plan", "rm", "demo", "--yes"]).await?;
+    assert!(
+        out.starts_with("removed plan `demo` from `reef` at "),
+        "{out}"
+    );
+    assert!(out.contains(": 1 node"), "{out}");
+    let listed = cx.reef(&repo, &["plan", "ls"]).await?;
+    assert!(!listed.contains("demo"), "{listed}");
+    assert!(
+        listed.contains("central") && listed.contains("other"),
+        "{listed}"
+    );
+    // and the checkout on `b2` picks none of the plans left, naming each one's branch
+    let (_, error) = cx.failing(&linked, &["node", "get", "B"]).await?;
+    assert!(error.contains("`other` (follows `b3`)"), "{error}");
+    assert!(
+        error.contains("this checkout's `b2` picks none of them"),
+        "{error}"
+    );
+    Ok(())
+}
+
 /// A user's clone of a remote project's repo finds the project by its remote, apart from the
 /// service's own clone: it puts, starts and captures the project's nodes there, and a doc
 /// section it pushes can be linked once the project is fetched

@@ -8,6 +8,7 @@
 //! reef [--conf PATH] project show [--project NAME]
 //! reef [--conf PATH] plan new <NAME> [--project NAME]
 //! reef [--conf PATH] plan ls [--long] [--project NAME]
+//! reef [--conf PATH] plan rm <NAME> [--yes] [--project NAME]
 //! reef [--conf PATH] node put [FILE] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] node get <ID> [--md] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] node rm <ID>... [--project NAME] [--plan NAME]
@@ -111,8 +112,8 @@ use clap::{Args, Parser, Subcommand};
 use reef_api::work::on_worktree;
 use reef_api::{
     AddedProject, Attach, BranchFetched, Branched, DocsNamed, Fetched, NewToken, Pane, PlanInfo,
-    PlanSummary, Project, ProjectRemoved, PushSecret, SessionState, TokenSet, TokenShown,
-    WorkRecord, Writer,
+    PlanRemoved, PlanSummary, Project, ProjectRemoved, PushSecret, SessionState, TokenSet,
+    TokenShown, WorkRecord, Writer,
 };
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
@@ -779,6 +780,18 @@ pub enum PlanCommand {
         #[arg(long)]
         long: bool,
         /// The project whose plans to list, if not the working directory's
+        #[command(flatten)]
+        pick: Pick,
+    },
+    /// Remove a plan from its project, which only an admin may: its nodes, pages, queue, work,
+    /// comments and history, for good
+    Rm {
+        /// The plan's name within its project
+        name: String,
+        /// Remove it without typing its name to confirm, as a script with no terminal must
+        #[arg(long)]
+        yes: bool,
+        /// The project the plan is in, if not the working directory's
         #[command(flatten)]
         pick: Pick,
     },
@@ -1610,6 +1623,9 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         }
         Command::Plan(PlanCommand::Ls { long, pick }) => {
             plan_ls(&client, cwd, &pick, long, out).await
+        }
+        Command::Plan(PlanCommand::Rm { name, yes, pick }) => {
+            plan_rm(&client, cwd, &name, yes, interactive, &pick, out).await
         }
         Command::Plan(PlanCommand::Branch {
             name,
@@ -2692,13 +2708,86 @@ fn removal_warning(project: &Project, plans: &[String]) -> String {
     )
 }
 
-/// Asks the person at the terminal to type a project's name to remove it, answering what they
-/// typed, its line ending left off
+/// Removes one plan of a project, which only an admin may, once its name is typed on the
+/// terminal or `--yes` is passed, and says what went (C164)
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory
+/// * `name` - The plan's name within its project
+/// * `yes` - Whether to remove it without asking
+/// * `interactive` - Whether a person at a terminal can be asked to confirm
+/// * `pick` - The project the plan is in, if not the working directory's
+/// * `out` - Where to say what went
+async fn plan_rm<W: Write>(
+    client: &Client,
+    cwd: &Path,
+    name: &str,
+    yes: bool,
+    interactive: bool,
+    pick: &Pick,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the plan's full name, and that its project lists it, before anything is asked
+    let project = picked(client, cwd, pick).await?;
+    let plan = PlanName::new(project.name.clone(), name)?;
+    let missing = || {
+        anyhow::anyhow!(
+            "no plan is named `{name}` in `{}` at {}",
+            project.name,
+            client.base()
+        )
+    };
+    let plans = client.plans(&project.name).await?;
+    if !plans.iter().any(|listed| listed.name == plan) {
+        return Err(missing());
+    }
+    let going = format!(
+        "removing plan `{plan}` deletes its nodes and pages with every queue entry, work record,          comment, attachment and edit of theirs, for good"
+    );
+    // confirmed by its name typed, by --yes, or not at all
+    match (yes, interactive) {
+        (true, _) => {}
+        (false, true) => {
+            let typed = confirm_name(&going, name).await?;
+            if typed != name {
+                anyhow::bail!("`{typed}` isn't `{name}`, so nothing was removed");
+            }
+        }
+        (false, false) => anyhow::bail!(
+            "{going}, so it is removed only once its name is typed on a terminal: pass --yes to \
+             remove it with no terminal"
+        ),
+    }
+    match client.remove_plan(&plan).await? {
+        PlanRemoved::Removed(removed) => {
+            writeln!(
+                out,
+                "removed plan `{name}` from `{}` at {}: {}",
+                project.name,
+                client.base(),
+                removed.describe()
+            )?;
+            Ok(())
+        }
+        PlanRemoved::Held { pane, node } => anyhow::bail!(
+            "`{plan}` wasn't removed, since the loop in {pane} holds `{node}`: stop it with `reef \
+             stop --pane {pane}`, or let go of a member of its group with `reef loop release {}`, \
+             then remove the plan",
+            node.id
+        ),
+        PlanRemoved::NoSuchPlan => Err(missing()),
+    }
+}
+
+/// Asks the person at the terminal to type a project's or a plan's name to remove it, answering
+/// what they typed, its line ending left off
 ///
 /// # Arguments
 ///
 /// * `going` - What removing it takes with it
-/// * `name` - The project's name
+/// * `name` - The project's or the plan's name
 async fn confirm_name(going: &str, name: &str) -> anyhow::Result<String> {
     // asked on standard error, so standard output says only what was done
     let ask = format!("{going}.\nType `{name}` to remove it: ");

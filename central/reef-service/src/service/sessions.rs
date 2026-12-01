@@ -169,6 +169,35 @@ impl Sessions {
         })
     }
 
+    /// Lets go of every session of a project's on the panes whose loops went with a plan's
+    /// removal, waking each runner's wait for an order so it finds its session gone, and answers
+    /// how many went (C164)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `panes` - The panes whose loops went
+    pub(super) fn drop_panes(&self, project: &str, panes: &[Pane]) -> usize {
+        self.with(|sessions| {
+            // each of the project's on one of the panes taken out, its waits woken
+            let ids: Vec<String> = sessions
+                .iter()
+                .filter(|(_, kept)| {
+                    kept.session.project == project && panes.contains(&kept.session.pane)
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &ids {
+                if let Some(kept) = sessions.remove(id) {
+                    // the wait under way, and one about to begin, which the permit lets through
+                    kept.notify.notify_waiters();
+                    kept.notify.notify_one();
+                }
+            }
+            ids.len()
+        })
+    }
+
     /// Runs a closure on the sessions kept, under their lock
     ///
     /// # Arguments

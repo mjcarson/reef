@@ -6881,6 +6881,103 @@ def c79_an_admin_removes_a_project_from_its_card(page):
     check("C79 a user who isn't an admin sees no Remove on any card", removes == 0, {"removes": removes})
 
 
+
+def c164_an_admin_removes_a_plan_from_its_row(page):
+    """C164: an admin removes a plan from its row in its project's card once they confirm it, Keep leaving it be; the
+    row goes as the stream says the plan went, a page open on the plan goes back to the explorer, a page on another
+    plan of the project drops it from its plan switch, and a user who isn't an admin sees no Remove on a plan."""
+    # a project of its own, with two plans, `demo` holding a node
+    repo = WORK / "pruned"
+    if repo.exists():
+        shutil.rmtree(repo)
+    repo.mkdir(parents=True)
+    run("git", "-C", repo, "-c", "init.defaultBranch=main", "init", "-q")
+    run("git", "-C", repo, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+        "commit", "-q", "--allow-empty", "-m", "start")
+    reef("project", "add", "pruned", "--repo", str(repo))
+    reef("plan", "new", "main", "--project", "pruned")
+    reef("plan", "new", "demo", "--project", "pruned")
+    node = WORK / "pruned-d1.yml"
+    node.write_text("id: D1\ntitle: D1 A demo\ndescription:\n  why: Without D1, nothing shows.\n"
+                    "  what: With D1, it does.\n")
+    reef("node", "put", str(node), "--project", "pruned", "--plan", "demo")
+    # a page open on each plan, the one on `main` listing `demo` in its plan switch
+    on_demo = page.context.new_page()
+    on_main = page.context.new_page()
+    tab = ".reef-app-plan-switch a[href*='/plans/pruned/demo']"
+    try:
+        on_demo.goto(URL + "/plans/pruned/demo")
+        on_demo.wait_for_selector(".reef-app-plan-switch")
+        on_main.goto(URL + "/plans/pruned/main")
+        on_main.wait_for_selector(tab)
+        # the front page's row for `demo`, whose Remove asks to be confirmed once its script runs
+        row = ".reef-app-plan-row[data-plan='pruned/demo']"
+        page.goto(URL + "/")
+        page.wait_for_selector(row)
+        asked = None
+        for _ in range(40):
+            page.click(f"{row} button[data-act=remove-plan]")
+            if page.query_selector(f"{row} button[data-act=confirm-remove-plan]"):
+                asked = page.inner_text(f"{row} .reef-app-plan-acts")
+                break
+            time.sleep(0.25)
+        # Keep leaves it, Remove asks again, and Yes takes the row away
+        page.click(f"{row} button[data-act=keep-plan]")
+        kept = (page.query_selector(row) is not None
+                and page.query_selector(f"{row} button[data-act=remove-plan]") is not None)
+        page.click(f"{row} button[data-act=remove-plan]")
+        page.wait_for_selector(f"{row} button[data-act=confirm-remove-plan]")
+        page.screenshot(path=str(SHOTS / "reef-app-remove-plan.png"))
+        page.click(f"{row} button[data-act=confirm-remove-plan]")
+        gone = True
+        try:
+            page.wait_for_selector(row, state="detached", timeout=10000)
+        except Exception:
+            gone = False
+        listed = reef("plan", "ls", "--project", "pruned")
+        main_row = page.query_selector(".reef-app-plan-row[data-plan='pruned/main']") is not None
+        check("C164 an admin's Remove on a plan's row asks first, Keep leaves it, and Yes removes it and its row",
+              asked is not None and "Remove demo, its 1 node and all their history" in asked and kept and gone
+              and "pruned/demo" not in listed and "pruned/main" in listed and main_row,
+              {"asked": asked, "kept": kept, "gone": gone, "listed": listed, "main row": main_row})
+        # the page open on `demo` went back to the explorer, and the one on `main` dropped it from its switch
+        back = True
+        try:
+            on_demo.wait_for_url(URL + "/", timeout=10000)
+        except Exception:
+            back = False
+        dropped = True
+        try:
+            on_main.wait_for_selector(tab, state="detached", timeout=10000)
+        except Exception:
+            dropped = False
+        still = on_main.query_selector(".reef-app-plan-switch") is not None
+        check("C164 a page open on the removed plan goes back to the explorer, and another plan's switch drops it",
+              back and dropped and still,
+              {"demo page at": on_demo.url, "dropped": dropped, "main's switch": still})
+    finally:
+        on_demo.close()
+        on_main.close()
+    # a user who isn't an admin, signed in in a browser of their own, sees the plans with no Remove
+    password = WORK / "viewer-password"
+    viewing = WORK / "viewer-credentials.toml"
+    if not viewing.exists():
+        password.write_text(PASSWORD + "\n")
+        reef("user", "add", "viewer", "--password-file", str(password))
+        run(REEF / "target/debug/reef", "--conf", WORK / "reef.toml", "--credentials", viewing,
+            "login", "--user", "viewer", "--password-file", str(password), cwd=WORK / "repo")
+    viewer_token = tomllib.loads(viewing.read_text())["servers"][URL]["token"]
+    context = page.context.browser.new_context(ignore_https_errors=True)
+    context.add_cookies([{"name": "reef_sign_in", "value": viewer_token, "url": URL}])
+    viewer = context.new_page()
+    try:
+        viewer.goto(URL + "/")
+        viewer.wait_for_selector(".reef-app-plan-row[data-plan='pruned/main']")
+        removes = len(viewer.query_selector_all("button[data-act=remove-plan]"))
+    finally:
+        context.close()
+    check("C164 a user who isn't an admin sees no Remove on any plan", removes == 0, {"removes": removes})
+
 class Forge:
     """A forge for C159 that serves a bare repo over smart HTTP, `git http-backend` as CGI, to a caller whose basic auth
     carries its one token, with any username, as GitLab takes one; anyone else gets a 401 asking for basic auth."""
@@ -7155,6 +7252,7 @@ def main():
                 c166_a_picture_in_text_expands_in_the_app_and_a_book,
                 c165_the_bar_stays_one_row_with_many_plans,
                 c79_an_admin_removes_a_project_from_its_card,
+                c164_an_admin_removes_a_plan_from_its_row,
                 c159_a_registrant_sets_a_projects_token_from_its_card,
             ]
             for step in checks:

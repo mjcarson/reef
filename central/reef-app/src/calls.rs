@@ -6,11 +6,11 @@
 use dioxus::prelude::*;
 use reef_api::{
     ActivityCounts, ActivityPage, Branched, Commented, CountBy, Decision, FileDiff, HISTORY_MAX,
-    HistoryPage, Loop, Marked, Me, PasswordChange, PasswordChanged, PlanInfo, PlanSummary,
-    Preferences, Project, ProjectRemoved, QueueEdit, QueueListing, Queued, Review, ReviewState,
-    Reviewed, Revision, Session, SessionAct, SessionActed, SetPreference, SignedOut, Target,
-    TestResult, TestRun, Thread, ThreadState, TokenInfo, TokenSet, TokenShown, Transcript, User,
-    UserRemoved,
+    HistoryPage, Loop, Marked, Me, PasswordChange, PasswordChanged, PlanInfo, PlanRemoved,
+    PlanSummary, Preferences, Project, ProjectRemoved, QueueEdit, QueueListing, Queued, Review,
+    ReviewState, Reviewed, Revision, Session, SessionAct, SessionActed, SetPreference, SignedOut,
+    Target, TestResult, TestRun, Thread, ThreadState, TokenInfo, TokenSet, TokenShown, Transcript,
+    User, UserRemoved,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -237,6 +237,25 @@ pub async fn remove_user(name: String) -> Result<UserRemoved, ServerFnError> {
 pub async fn remove_project(name: String) -> Result<ProjectRemoved, ServerFnError> {
     crate::server::service()
         .remove_project(caller().asker(), &name)
+        .await
+        .map_err(failed)
+}
+
+/// Removes one plan of a project with everything it keeps, which only an admin may (C164)
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+/// * `plan` - The plan's name within it
+#[post("/app/plans/remove")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::remove_plan", skip_all, err(Debug))
+)]
+pub async fn remove_plan(project: String, plan: String) -> Result<PlanRemoved, ServerFnError> {
+    let plan = plan_name(project, plan)?;
+    crate::server::service()
+        .remove_plan(caller().asker(), &plan)
         .await
         .map_err(failed)
 }

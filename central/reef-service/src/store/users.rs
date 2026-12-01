@@ -435,22 +435,37 @@ impl<B: Backend> Store<B> {
         }
     }
 
-    /// Drops every user's overrides for a project or one of its plans, the users' lock held, as
-    /// the project is removed, answering how many users' rows were rewritten (C79)
+    /// Drops every user's overrides for a project or one of its plans as the project is removed
+    /// (C79), or for one plan alone as it is removed (C164), the users' lock held, answering how
+    /// many users' rows were rewritten
     ///
     /// # Arguments
     ///
     /// * `project` - The project's name
+    /// * `plan` - The one plan whose overrides to drop, or `None` for the project's and every
+    ///   plan's of it
     #[instrument(name = "Store::drop_overrides_held", skip_all, err(Debug))]
-    pub(super) async fn drop_overrides_held(&self, project: &str) -> anyhow::Result<usize> {
+    pub(super) async fn drop_overrides_held(
+        &self,
+        project: &str,
+        plan: Option<&str>,
+    ) -> anyhow::Result<usize> {
         let mut rewritten = 0;
         for stored in self.users().await? {
-            // the user's own preferences and other projects' overrides stay
-            let names = |scope: &Scope| match scope {
-                Scope::Own => false,
-                Scope::Project { project: named } | Scope::Plan { project: named, .. } => {
-                    named == project
-                }
+            // the user's own preferences, other projects' overrides and, for a plan, its
+            // project's and other plans' stay
+            let names = |scope: &Scope| match (scope, plan) {
+                (Scope::Own, _) => false,
+                (Scope::Project { project: named }, None) => named == project,
+                (Scope::Project { .. }, Some(_)) => false,
+                (Scope::Plan { project: named, .. }, None) => named == project,
+                (
+                    Scope::Plan {
+                        project: named,
+                        plan: of,
+                    },
+                    Some(plan),
+                ) => named == project && of == plan,
             };
             if !stored.preferences.set.iter().any(|kept| names(&kept.scope)) {
                 continue;

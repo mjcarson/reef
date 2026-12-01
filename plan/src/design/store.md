@@ -543,3 +543,33 @@ service's disk for good ([C79](../milestones/m10.md)). An admin now removes one 
   needs `--yes` without one, and the explorer's card asks **Yes, remove** or **Keep**.
 - **What it leaves.** The history of a node or page added and taken out before C119, which
   nothing else names, can't be found, so it stays.
+
+## Removing a plan
+
+A plan listed by mistake, or made for a demo, stayed in its project's plan switch and the
+explorer for good, emptied at best ([C164](../milestones/m10.md)). An admin now removes one as a project is
+removed, and the project's other plans keep theirs.
+
+### Design choices
+
+- **Found from its name alone, as a project's are.** Its nodes are the ids its revisions list and
+  those its activity, comments, work records, queue and the project's loops name, so a node taken
+  out of it is found too, and its pages are its revisions' and those its activity names.
+- **What names a row goes after it, the plan's row last.** A node's and a page's own rows and the
+  plan's own histories go first, then its activity, comments, work records, branch, docs and
+  queue rows and its revisions, then the loops held to it and every user's overrides for it, and
+  its row last, so a removal killed partway leaves it listed and running it again finishes it.
+- **Under every lock its writes take,** in their order: the registrations', the project's queue,
+  work, comment and decision locks, the plan's write lock, then the loops' and the users'. A
+  listing under its name waits on the registrations' lock, and a test run's rows and the
+  activity's fill-in are kept only while it is listed.
+- **The project's queue log loses its copies.** Each edit of a plan's queue is kept in its own
+  queue's history and again in the project's, which spans every plan, so an entry of the
+  project's that names only the plan's nodes goes with it. The project's loops' log stays, the
+  record of its panes, as the users' log keeps acts on a user since removed.
+- **Refused while a loop of every plan holds one of its nodes,** its own or a member's, naming
+  the pane, so a session at work on a node never finds it gone. A loop held to the plan alone
+  goes with it.
+- **An admin's, logged where admins read.** Its own history goes with it, so `reef user log`
+  keeps who removed it, and `plan-removed` reaches everyone following the project or the plan,
+  so a page open on it goes back to the explorer and every plan switch drops it.
