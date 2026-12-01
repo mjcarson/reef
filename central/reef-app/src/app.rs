@@ -8,6 +8,7 @@ use crate::docs::DocsPage;
 use crate::explorer::Explorer;
 use crate::live::{use_changes, use_project_changes};
 use crate::panes::{PaneSwitch, use_panes};
+use crate::plan_switch::PlanSwitch;
 use crate::queue::{QueuePanel, QueueQuestion, use_queue};
 use crate::session::{SessionPanel, SessionsButton, use_runners};
 use crate::sign_in::{CallFailed, SignedInAs};
@@ -80,17 +81,30 @@ code { font-size: 0.92em; }
 .reef-app-done-today.some { color: var(--reef-done); }
 .reef-app-work-kind { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .reef-app-branch { margin-left: 0.5rem; color: var(--muted); font-family: monospace; font-size: 0.8rem; }
-.reef-app-plan-switch { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: baseline; }
-.reef-app-plan-tab { font-size: 0.85rem; padding: 0.1rem 0.5rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; color: var(--fg); background: var(--panel); }
+.reef-app-plan-switch { display: flex; flex-wrap: nowrap; gap: 5px; align-items: baseline; position: relative; overflow: clip; overflow-clip-margin: 4px; }
+.reef-app-bar > .reef-app-plan-switch { flex: 1 1 0; }
+.reef-app-plan-tab { flex: none; font-size: 0.85rem; padding: 0.1rem 0.5rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; color: var(--fg); background: var(--panel); }
+.reef-app-plan-switch .folded { position: absolute; left: 0; top: 0; width: max-content; visibility: hidden; pointer-events: none; }
+.reef-app-plan-more { flex: none; font: inherit; font-size: 0.85rem; padding: 0.1rem 0.5rem; border: 1px solid var(--line); border-radius: 999px; color: var(--fg); background: var(--panel); cursor: pointer; }
+.reef-app-plan-more:hover, .reef-app-plan-more[aria-expanded="true"] { border-color: var(--links); }
+.reef-app-plan-menu { position: fixed; width: max-content; min-width: 248px; max-width: calc(100vw - 8px); max-height: 60vh; overflow-y: auto; }
+.reef-app-plan-menu .reef-app-menu-item { text-decoration: none; white-space: nowrap; }
 .reef-app-plan-tab.on { border-color: var(--links); }
 .reef-app-plan-tab .reef-app-branch { margin-left: 0.35rem; }
 .reef-app-branch-pick { display: flex; gap: 0.4rem; align-items: baseline; font-size: 0.85rem; color: var(--muted); }
 .reef-app-branch-pick select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.1rem 0.3rem; }
-.reef-app-branch-said { max-width: 32rem; overflow-wrap: anywhere; }
+.reef-app-branch-said { max-width: 32rem; overflow-wrap: anywhere; white-space: normal; }
 .reef-app-muted { color: var(--muted); }
 .reef-app-error { color: #c0392b; }
 .reef-app-plan { display: flex; flex-direction: column; height: 100vh; }
-.reef-app-bar { display: flex; gap: 1rem; align-items: baseline; padding: 0.5rem 1rem; border-bottom: 1px solid var(--line); }
+.reef-app-bar { display: flex; flex-wrap: nowrap; gap: 1rem; align-items: baseline; padding: 0.5rem 1rem; border-bottom: 1px solid var(--line); white-space: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.reef-app-bar > * { flex: none; }
+.reef-app-bar > .reef-app-error { flex: 0 1 auto; min-width: 12rem; white-space: normal; }
+@media (max-width: 1500px) {
+  .reef-app-bar { gap: 0.5rem; padding: 0.5rem 0.75rem; }
+  .reef-app-bar .reef-app-user-said, .reef-app-bar .reef-app-follows-said { display: none; }
+  .reef-app-bar .reef-app-branch-pick select { max-width: 8rem; }
+}
 .reef-app-stage { flex: 1; min-height: 0; display: flex; position: relative; }
 .reef-app-stage > .reef.reef-page { margin: 0; border: 0; border-radius: 0; min-width: 0; }
 .reef-app-over { position: absolute; top: 3rem; left: 0; right: 0; text-align: center; }
@@ -290,7 +304,7 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-question-needs li { margin: 0.15rem 0; }
 .reef-app-question-id { margin-right: 0.4rem; overflow-wrap: anywhere; }
 .reef-app-question-answers { justify-content: flex-end; flex-wrap: wrap; }
-.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue { --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
+.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue, .reef-app-plan-switch, .reef-app-plan-menu { --reef-frame: color-mix(in srgb, var(--fg) 5%, var(--bg)); --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
 .reef-app-sessions-toggle { margin-left: auto; }
 .reef-app-waiting { margin-left: 0.35rem; font-size: 0.75rem; color: var(--links); }
 .reef-app-sessions-toggle.some .reef-app-waiting { font-weight: 600; }
@@ -628,53 +642,6 @@ pub(crate) fn follows(project: &Project, info: &PlanInfo) -> String {
     }
 }
 
-/// The plan page's switcher: each plan of the project, with the branch it follows, the one shown
-/// marked and each other a link to its page
-///
-/// # Arguments
-///
-/// * `listing` - The project and its plans
-/// * `plan` - The plan shown
-#[component]
-fn PlanSwitch(listing: ProjectPlans, plan: String) -> Element {
-    // each plan's name, its route, what it follows, and whether it is the one shown
-    let tabs: Vec<(String, Route, String, bool)> = listing
-        .plans
-        .iter()
-        .map(|info| {
-            let route = Route::PlanPage {
-                project: info.name.project.clone(),
-                plan: info.name.plan.clone(),
-                node: String::new(),
-            };
-            let follows = follows(&listing.project, info);
-            (
-                info.name.plan.clone(),
-                route,
-                follows,
-                info.name.plan == plan,
-            )
-        })
-        .collect();
-    rsx! {
-        nav { class: "reef-app-plan-switch", "aria-label": "The plans of {listing.project.name}",
-            for (name, route, follows, on) in tabs {
-                if on {
-                    span { key: "{name}", class: "reef-app-plan-tab on", "aria-current": "page",
-                        "{name}"
-                        span { class: "reef-app-branch", "{follows}" }
-                    }
-                } else {
-                    Link { key: "{name}", class: "reef-app-plan-tab", to: route,
-                        "{name}"
-                        span { class: "reef-app-branch", "{follows}" }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// The plan page's branch picker: the branches of the project's repo, the one the plan follows
 /// chosen, and picking another moves the plan there, as `reef plan branch` does, saying why if
 /// it can't
@@ -743,7 +710,8 @@ fn BranchPicker(
     };
     rsx! {
         label { class: "reef-app-branch-pick",
-            "follows"
+            // a word a narrow bar leaves out, the select's own label still saying it
+            span { class: "reef-app-follows-said", "follows" }
             select {
                 "aria-label": "The branch {shown} follows",
                 onchange: on_pick,

@@ -50,8 +50,9 @@ pub fn SignedInAs() -> Element {
                     }
                 }
                 span {
-                    "signed in as "
-                    Link { to: Route::Account {}, title: "Your password and tokens",
+                    // words a narrow plan bar leaves out, which the name's title still says
+                    span { class: "reef-app-user-said", "signed in as " }
+                    Link { to: Route::Account {}, title: "Signed in as {user.name}: your password and tokens",
                         strong { class: "reef-app-user-name", "{user.name}" }
                     }
                 }

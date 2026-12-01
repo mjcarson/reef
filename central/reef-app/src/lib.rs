@@ -34,6 +34,7 @@ pub mod explorer;
 pub mod live;
 pub mod panel;
 pub mod panes;
+pub mod plan_switch;
 pub mod queue;
 #[cfg(feature = "server")]
 pub mod server;

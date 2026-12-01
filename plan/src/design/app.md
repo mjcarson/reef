@@ -180,6 +180,13 @@ sidebar. [C55](../milestones/m4.md) draws all of it with Dioxus.
   `/app/account` and the posts under it, call the service as the JSON API's routes do
   ([Managing users and tokens](architecture.md#managing-users-and-tokens)). No password field sits
   in a `form`, so nothing typed is sent before the page's script runs.
+- **A plan page's bar is one row** ([C165](../overview.md)), however many plans its project has and
+  however narrow the window. The plan switch's tabs fill the room the bar's other controls leave
+  them, in the project's order, and those past it fold into a **+N** menu that lists each with
+  the branch it follows; the shown plan's tab never folds, taking the row's last slot if it
+  would. The switch measures its tabs as its room changes, so a server render, which can't
+  measure, shows them all. Below 1500 px the bar drops its "signed in as" and "follows", narrows
+  the branch picker and tightens its gaps; past that it scrolls sideways rather than wrap.
 
 ## Docs in central mode
 

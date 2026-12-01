@@ -1127,8 +1127,8 @@ nodes:
   acceptance:
   - integration: Both tests pass over this repo's own `plan/`, attachments and all
 - id: C165
-  kind: issue
   title: The plan page's bar stays one row with many plans
+  status: done
   docs:
   - design/app.md#the-shell
   description:
@@ -1142,13 +1142,28 @@ nodes:
       `white-space: nowrap`, so its label, count and "N waiting" wrap a word to a line as the tabs
       take the row's width.
 
-      How the tabs that don't fit stay reachable (scrolling sideways in the bar, or folding those
-      past the row into a menu, the shown plan always among the visible) is settled when it is
-      planned.
+      Settled when planned (2026-12-01): the tabs past the row fold into a **+N** menu, the shown
+      plan's tab always in the row (`plan_switch.rs`, its `fold` measured as the row's room
+      changes). Even one plan's bar needed about 1,395 px, so below 1500 px the bar drops "signed
+      in as" and "follows", narrows the branch picker and tightens its gaps, and past that (900 px)
+      it scrolls sideways rather than wrap.
   acceptance:
   - feature: A project with a dozen plans shows its plan page's bar one row tall at 1280 px and at 900 px wide, the same height as with one plan
+    status: met
+    test: central/reef-app/check.py::c165_the_bar_stays_one_row_with_many_plans
+    evidence:
+    - reef-app-c165-1280.png
+    - reef-app-c165-900.png
   - feature: Every plan of such a project is reachable from the bar, and the one shown is always visible in it
+    status: met
+    test: central/reef-app/check.py::c165_the_bar_stays_one_row_with_many_plans
+    evidence:
+    - reef-app-c165-menu.png
   - feature: The Sessions button keeps its label, count and waiting count on one line, at the height of the bar's other controls, however many plans there are
+    status: met
+    test: central/reef-app/check.py::c165_the_bar_stays_one_row_with_many_plans
+    evidence:
+    - reef-app-c165-1280.png
 - id: C166
   title: A picture expanded in a pop-up
   status: done

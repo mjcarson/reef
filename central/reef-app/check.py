@@ -1567,6 +1567,25 @@ def c100_the_node_menu(page):
 
 
 
+def go_to_plan(page, name):
+    """Goes to another plan of the shown plan's project from the bar's switcher: by its tab where the row has it,
+    else from the menu the tabs the row has no room for fold into (C165)."""
+    switch = ".reef-app-plan-switch"
+    # the row folds its tabs once the page's script has measured it
+    page.wait_for_selector(f"{switch}[data-measured=true]", timeout=20000)
+    tabs = page.eval_on_selector_all(f"{switch} a.reef-app-plan-tab",
+                                     "tabs => tabs.map(t => [t.firstChild.textContent, t.classList.contains('folded')])")
+    if dict(tabs).get(name):
+        page.click(f"{switch} .reef-app-plan-more")
+        page.wait_for_selector(".reef-app-plan-menu a.reef-app-menu-item")
+        items = page.eval_on_selector_all(".reef-app-plan-menu a.reef-app-menu-item",
+                                          "items => items.map(i => i.firstChild.textContent)")
+        page.click(f".reef-app-plan-menu a.reef-app-menu-item >> nth={items.index(name)}")
+    else:
+        row = [tab for tab, folded in tabs if not folded]
+        page.click(f"{switch} a.reef-app-plan-tab:not(.folded) >> nth={row.index(name)}")
+
+
 def plan_tabs(page):
     """The plan page's switcher: each tab's plan, the branch it shows, and whether it is the one shown."""
     return page.eval_on_selector_all(
@@ -1599,7 +1618,7 @@ def c96_plans_side_by_side(page):
     seen["draws queue"] = panel_order(page)
     page.screenshot(path=str(SHOTS / "reef-app-plan-switch.png"))
     # moving to `side` shows its page, its tab marked, and its own queue alone
-    page.click(".reef-app-plan-switch a.reef-app-plan-tab:has-text('side')")
+    go_to_plan(page, "side")
     page.wait_for_url(URL + "/plans/check/side")
     page.wait_for_function(
         "() => document.querySelector('.reef-app-plan-switch .on')?.firstChild.textContent === 'side'",
@@ -2732,12 +2751,12 @@ def c124_the_panes_are_kept_across_reloads(page):
     wait_pane_heading(page, "side", "Part one")
     reloaded = plan_state(page)
     # another plan of the project, switched to, opens as its own were kept, on its graph
-    page.click(".reef-app-plan-switch a:has-text('first')")
+    go_to_plan(page, "first")
     page.wait_for_selector(PLAN_SVG + " .reef-node", timeout=20000)
     page.wait_for_timeout(500)
     other = plan_state(page)
     # and the plan switched back to has its own again
-    page.click(".reef-app-plan-switch a:has-text('book')")
+    go_to_plan(page, "book")
     wait_pane_heading(page, "main", "Views")
     wait_pane_heading(page, "side", "Part one")
     again = plan_state(page)
@@ -3983,6 +4002,167 @@ def c166_a_picture_in_text_expands_in_the_app_and_a_book(page):
           {"app": in_app, "app after Escape": app_closed, "viewer": in_viewer, "viewer after Escape": viewer_closed,
            "viewer's evidence": evidence, "after Escape": evidence_closed, "node's page": on_page,
            "page after Escape": page_closed})
+
+# what the plan page's bar measures: whether its controls sit in one row, its height, its Sessions button's and Sign
+# out's, and whether the button's count and waiting count sit on one line (C165)
+BAR_MEASURE = """() => {
+    const bar = document.querySelector('.reef-app-bar');
+    const box = el => el && el.getBoundingClientRect();
+    const middle = r => r && (r.top + r.bottom) / 2;
+    const kids = [...bar.children].map(box).filter(r => r.width > 0 && r.height > 0);
+    const toggle = document.querySelector('.reef-app-sessions-toggle');
+    const range = document.createRange();
+    range.selectNodeContents(toggle.firstChild);
+    const label = range.getBoundingClientRect();
+    const count = box(toggle.querySelector('.reef-app-count'));
+    const waiting = box(toggle.querySelector('.reef-app-waiting'));
+    return {
+        oneRow: kids.every(a => kids.every(b => a.top < b.bottom && b.top < a.bottom)),
+        height: Math.round(box(bar).height),
+        scrolls: bar.scrollWidth > bar.clientWidth,
+        over: bar.scrollWidth - bar.clientWidth,
+        widths: [...bar.children].map(k => [k.className.split(' ').pop(), Math.round(box(k).width)]),
+        sessions: Math.round(box(toggle).height),
+        signOut: Math.round(box(document.querySelector('.reef-app-user button[type=submit]')).height),
+        waiting: toggle.querySelector('.reef-app-waiting')?.textContent ?? null,
+        oneLine: waiting !== null && Math.abs(middle(label) - middle(count)) < 4
+            && Math.abs(middle(label) - middle(waiting)) < 4,
+    };
+}"""
+
+
+# the plan page's switcher: the tabs in its row, those folded into its menu, and whether the shown one is in the
+# row and inside the window (C165)
+SWITCH_MEASURE = """() => {
+    const tabs = [...document.querySelectorAll('.reef-app-plan-switch .reef-app-plan-tab')];
+    const name = t => t.firstChild.textContent;
+    const on = document.querySelector('.reef-app-plan-switch .reef-app-plan-tab.on');
+    const r = on?.getBoundingClientRect();
+    return {
+        all: tabs.map(name),
+        row: tabs.filter(t => !t.classList.contains('folded')).map(name),
+        shown: on ? name(on) : null,
+        shownVisible: !!on && !on.classList.contains('folded') && getComputedStyle(on).visibility === 'visible'
+            && r.left >= 0 && r.right <= window.innerWidth && r.width > 0,
+    };
+}"""
+
+
+def open_measured(page, url):
+    """Opens a plan's page and waits for it to draw and its switcher to fold its tabs to fit."""
+    page.goto(url)
+    wait_drawn(page)
+    page.wait_for_selector(".reef-app-plan-switch[data-measured=true]", timeout=20000)
+    page.wait_for_timeout(300)
+
+
+def c165_the_bar_stays_one_row_with_many_plans(page):
+    """C165: with a dozen plans, the plan page's bar is one row at 1280 and 900 px, as tall as a lone plan's, every
+    plan reachable from it with the shown one always in its row, and the Sessions button's label, count and waiting
+    count on one line at the height of the bar's other controls."""
+    # ten more plans in the check's project, a dozen at least with `first` and `second`, each of one node
+    for n in range(1, 11):
+        plan = f"many{n:02}"
+        reef("plan", "new", plan)
+        put(plan, node_yaml("M1", f"M1 The first of {plan}"))
+    # a project of one plan beside it, whose bar the check's is measured against
+    repo = WORK / "lone"
+    if repo.exists():
+        shutil.rmtree(repo)
+    repo.mkdir(parents=True)
+    run("git", "-C", repo, "-c", "init.defaultBranch=main", "init", "-q")
+    run("git", "-C", repo, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+        "commit", "-q", "--allow-empty", "-m", "start")
+    reef("project", "add", "lone", "--repo", str(repo))
+    reef("plan", "new", "solo", "--project", "lone")
+    lone = WORK / "put-lone-solo.yaml"
+    lone.write_text(node_yaml("L1", "L1 The lone plan's node"))
+    reef("node", "put", str(lone), "--project", "lone", "--plan", "solo")
+    # every plan of the check's project, as the CLI lists them
+    listed = sorted(line.split()[0].split("/", 1)[1] for line in reef("plan", "ls").splitlines()
+                    if line.startswith("check/"))
+    # a runner whose Claude waits on a permission, so the Sessions button counts one waiting
+    reef("queue", "add", "check/many01/M1")
+    process = runner("many01", "permission")
+    seen = {"plans": len(listed)}
+    try:
+        open_sessions(page, "many01")
+        page.click(".reef-app-runner button[data-act=start]")
+        page.wait_for_selector(".reef-app-prompt[data-prompt=perm-M1]", timeout=20000)
+        page.wait_for_function("() => document.querySelector('.reef-app-sessions-toggle').innerText"
+                               ".includes('1 waiting')", timeout=10000)
+        page.click(".reef-app-sessions-toggle")
+        page.wait_for_selector(".reef-app-sessions", state="detached", timeout=5000)
+        # the last plan the switcher lists, which would fold first, shown
+        last = page.evaluate(SWITCH_MEASURE)["all"][-1]
+        seen["last"] = last
+        for width in [1280, 900]:
+            page.set_viewport_size({"width": width, "height": 900})
+            # the lone plan's bar, then the dozen's, at this width
+            open_measured(page, URL + "/plans/lone/solo")
+            alone = page.evaluate(BAR_MEASURE)
+            open_measured(page, URL + f"/plans/check/{last}")
+            page.wait_for_function("() => document.querySelector('.reef-app-sessions-toggle').innerText"
+                                   ".includes('1 waiting')", timeout=10000)
+            many = page.evaluate(BAR_MEASURE)
+            switch = page.evaluate(SWITCH_MEASURE)
+            page.screenshot(path=str(SHOTS / f"reef-app-c165-{width}.png"),
+                            clip={"x": 0, "y": 0, "width": width, "height": 220})
+            # the menu holds every plan the row doesn't
+            page.click(".reef-app-plan-switch .reef-app-plan-more")
+            page.wait_for_selector(".reef-app-plan-menu a.reef-app-menu-item")
+            menu = page.eval_on_selector_all(".reef-app-plan-menu a.reef-app-menu-item",
+                                             "items => items.map(i => i.firstChild.textContent)")
+            if width == 900:
+                page.screenshot(path=str(SHOTS / "reef-app-c165-menu.png"),
+                                clip={"x": 0, "y": 0, "width": width, "height": 520})
+            # and a plan picked from it is shown, its tab in the row
+            picked = menu[0]
+            page.click(".reef-app-plan-menu a.reef-app-menu-item >> nth=0")
+            page.wait_for_url(URL + f"/plans/check/{picked}", timeout=10000)
+            page.wait_for_function(
+                "name => document.querySelector('.reef-app-plan-switch .reef-app-plan-tab.on')?.firstChild"
+                ".textContent === name", arg=picked, timeout=10000)
+            page.wait_for_timeout(300)
+            moved = page.evaluate(SWITCH_MEASURE)
+            seen[width] = {"alone": alone, "many": many, "row": switch["row"], "menu": menu,
+                           "shown": switch["shown"], "shown visible": switch["shownVisible"],
+                           "picked": picked, "picked shown": moved["shown"],
+                           "picked visible": moved["shownVisible"]}
+    except Exception as error:
+        seen["error"] = str(error).splitlines()[0]
+    finally:
+        page.set_viewport_size({"width": 1400, "height": 900})
+        stop_runner(process)
+
+    def one_row(width):
+        """Whether the dozen plans' bar was one row at a width, as tall as the lone plan's, scrolling only where the lone
+        plan's does, so a scrollbar adds the same to both."""
+        at = seen.get(width, {})
+        alone, many = at.get("alone", {}), at.get("many", {})
+        return (many.get("oneRow") and alone.get("oneRow") and many.get("height") == alone.get("height")
+                and many.get("scrolls") == alone.get("scrolls") and many.get("height", 99) <= 60)
+
+    def reachable(width):
+        """Whether every plan was in the row or its menu at a width, the shown one in the row, and a pick shown."""
+        at = seen.get(width, {})
+        return (sorted(at.get("row", []) + at.get("menu", [])) == listed and len(at.get("menu", [])) > 0
+                and at.get("shown") == seen.get("last") and at.get("shown") in at.get("row", [])
+                and at.get("shown visible") and at.get("picked shown") == at.get("picked")
+                and at.get("picked visible"))
+
+    def sessions_fit(width):
+        """Whether the Sessions button was on one line at a width, at the height of Sign out."""
+        many = seen.get(width, {}).get("many", {})
+        return (many.get("waiting") == "1 waiting" and many.get("oneLine")
+                and abs(many.get("sessions", 0) - many.get("signOut", 99)) <= 1)
+
+    check("C165 a dozen plans' bar is one row at 1280 and 900 px, as tall as a lone plan's",
+          "error" not in seen and len(listed) >= 12 and one_row(1280) and one_row(900), seen)
+    check("C165 every plan is reachable from the bar, the one shown always in its row",
+          "error" not in seen and reachable(1280) and reachable(900), seen)
+    check("C165 the Sessions button keeps its label, count and waiting count on one line, at its controls' height",
+          "error" not in seen and sessions_fit(1280) and sessions_fit(900), seen)
 
 
 def c76_a_nodes_decisions_show_in_its_sidebar(page):
@@ -6973,6 +7153,7 @@ def main():
                 c133_an_exported_book_shows_them,
                 c166_a_criterions_picture_expands_in_a_pop_up,
                 c166_a_picture_in_text_expands_in_the_app_and_a_book,
+                c165_the_bar_stays_one_row_with_many_plans,
                 c79_an_admin_removes_a_project_from_its_card,
                 c159_a_registrant_sets_a_projects_token_from_its_card,
             ]
