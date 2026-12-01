@@ -1119,6 +1119,7 @@ nodes:
 - id: C160
   kind: issue
   title: The CLI's own-plan tests read attachments
+  status: done
   needs:
   - C133
   description:
@@ -1126,6 +1127,8 @@ nodes:
     what: '`export_replace_writes_this_plan_back_as_it_was` and `imported_pages_outlive_the_book` pass again over a plan whose export holds attachments, comparing files as bytes and reading the import''s answer as it is now.'
   acceptance:
   - integration: Both tests pass over this repo's own `plan/`, attachments and all
+    status: met
+    test: central/reef-service/tests/cli.rs::export_replace_writes_this_plan_back_as_it_was, central/reef-service/tests/cli.rs::imported_pages_outlive_the_book
 - id: C165
   kind: issue
   title: The plan page's bar stays one row with many plans

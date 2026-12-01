@@ -12,12 +12,12 @@ mod common;
 use reef_model::spec::parse_node_file;
 use reef_model::{Payload, PlanName};
 use reef_render::ROOT;
-use reef_render::book::{Plan, read_nodes};
+use reef_render::book::{Plan, book_attachments, read_nodes};
 use reef_render::markdown::ATTACHED;
 use reef_render::paths;
 use reef_service::MemoryBackend;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use common::git;
@@ -2500,12 +2500,13 @@ fn example_book(to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Every file under a directory, by its path from it, with its text
+/// Every file under a directory, by its path from it, with its bytes, since a book's
+/// attachments aren't text
 ///
 /// # Arguments
 ///
 /// * `dir` - The directory to read
-fn read_tree(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
+fn read_tree(dir: &Path) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(next) = stack.pop() {
@@ -2515,7 +2516,7 @@ fn read_tree(dir: &Path) -> anyhow::Result<Vec<(String, String)>> {
                 stack.push(path);
             } else {
                 let rel = path.strip_prefix(dir)?.to_string_lossy().to_string();
-                out.push((rel, std::fs::read_to_string(&path)?));
+                out.push((rel, std::fs::read(&path)?));
             }
         }
     }
@@ -2603,9 +2604,15 @@ async fn export_then_import_gives_equal_specs() -> anyhow::Result<()> {
     // and exported again, it writes the same files, titled by its own plan
     cx.reef(&repo, &["export", "out2", "--plan", "again"])
         .await?;
-    let retitled: Vec<(String, String)> = read_tree(&repo.join("out"))?
+    let retitled: Vec<(String, Vec<u8>)> = read_tree(&repo.join("out"))?
         .into_iter()
-        .map(|(path, text)| (path, text.replace("reef/central", "reef/again")))
+        .map(|(path, bytes)| {
+            let text = String::from_utf8_lossy(&bytes);
+            (
+                path,
+                text.replace("reef/central", "reef/again").into_bytes(),
+            )
+        })
         .collect();
     assert_eq!(retitled, read_tree(&repo.join("out2"))?);
     Ok(())
@@ -3123,7 +3130,7 @@ async fn links_into_node_files_name_their_nodes() -> anyhow::Result<()> {
         out.ends_with(", 0 removed\n  added src/SUMMARY.md\n"),
         "{out}"
     );
-    let after: Vec<(String, String)> = read_tree(&book)?
+    let after: Vec<(String, Vec<u8>)> = read_tree(&book)?
         .into_iter()
         .filter(|(path, _)| path != "src/SUMMARY.md")
         .collect();
@@ -3141,11 +3148,12 @@ async fn imported_pages_outlive_the_book() -> anyhow::Result<()> {
     // this repo's plan, copied into the project's repo
     let book = this_plan(&repo)?;
     let pages = reef::import::pages_of(&book.join("src"), &read_nodes(&book.join("src"), &[]).0)?;
-    // imported, every design page with it
+    let attachments = attachments_said(&book.join("src"));
+    // imported, every design page and attachment with it
     let out = cx.reef(&repo, &["import", "plan"]).await?;
     assert!(
         out.contains(&format!(
-            " and {} pages from plan into `reef/central`",
+            " and {} pages{attachments} from plan into `reef/central`",
             pages.len()
         )),
         "{out}"
@@ -3168,9 +3176,13 @@ async fn imported_pages_outlive_the_book() -> anyhow::Result<()> {
     cx.reef(&repo, &["export", "out"]).await?;
     let overview = read_tree(&repo.join("out/src"))?
         .into_iter()
-        .find(|(_, text)| text.starts_with("---\nid: central\n"))
+        .find(|(_, bytes)| bytes.starts_with(b"---\nid: central\n"))
         .expect("the overview is exported");
-    assert!(overview.1.contains("page = \"plan.md\""), "{}", overview.0);
+    assert!(
+        String::from_utf8_lossy(&overview.1).contains("page = \"plan.md\""),
+        "{}",
+        overview.0
+    );
     assert!(repo.join("out/src/plan.md").is_file());
     Ok(())
 }
@@ -3231,6 +3243,23 @@ fn docs_outside(src: &Path, prefix: &str) -> HashSet<String> {
     linked
 }
 
+/// The clause an import or export adds after its nodes and pages for a book's attachments:
+/// nothing if it has none, else how many
+///
+/// # Arguments
+///
+/// * `src` - The book's `src`
+fn attachments_said(src: &Path) -> String {
+    // every node's attachments in the book, counted together
+    let count: usize = book_attachments(src).0.values().map(BTreeSet::len).sum();
+    // said as the CLI says them, singular for one
+    match count {
+        0 => String::new(),
+        1 => " and 1 attachment".to_string(),
+        count => format!(" and {count} attachments"),
+    }
+}
+
 /// Checks that a book written over holds what it did: the same files, each node file's nodes
 /// the same and its body byte for byte, and every other file byte for byte
 ///
@@ -3238,13 +3267,21 @@ fn docs_outside(src: &Path, prefix: &str) -> HashSet<String> {
 ///
 /// * `before` - The book's files before, as `read_tree` reads them
 /// * `after` - The book's files after
-fn kept_as_written(before: &[(String, String)], after: &[(String, String)]) -> anyhow::Result<()> {
+fn kept_as_written(
+    before: &[(String, Vec<u8>)],
+    after: &[(String, Vec<u8>)],
+) -> anyhow::Result<()> {
     // the same files
-    let paths = |tree: &[(String, String)]| -> Vec<String> {
+    let paths = |tree: &[(String, Vec<u8>)]| -> Vec<String> {
         tree.iter().map(|(path, _)| path.clone()).collect()
     };
     assert_eq!(paths(before), paths(after));
     for ((path, was), (_, now)) in before.iter().zip(after) {
+        // a file that isn't text, such as an attachment, the same bytes
+        let (Ok(was), Ok(now)) = (std::str::from_utf8(was), std::str::from_utf8(now)) else {
+            assert!(was == now, "{path} differs");
+            continue;
+        };
         // each read as a node file, if it is one
         let was_node =
             parse_node_file(was).map_err(|error| anyhow::anyhow!("{path}: {error:?}"))?;
@@ -3302,6 +3339,7 @@ async fn written_back(cx: &Cx, book: &Path, name: &str) -> anyhow::Result<String
 async fn export_replace_writes_this_plan_back_as_it_was() -> anyhow::Result<()> {
     let cx = Cx::new("replace-this-plan").await?;
     let book = this_plan(&cx.ax.repo)?;
+    let attachments = attachments_said(&book.join("src"));
     // the viewer and a picture, which no export writes
     write_files(
         &book,
@@ -3312,8 +3350,9 @@ async fn export_replace_writes_this_plan_back_as_it_was() -> anyhow::Result<()> 
     )?;
     let out = written_back(&cx, &book, "plan").await?;
     assert!(
-        out.contains(" pages of `reef/central` over the book in plan: ")
-            && out.ends_with(" unchanged, 0 removed\n"),
+        out.contains(&format!(
+            " pages{attachments} of `reef/central` over the book in plan: "
+        )) && out.ends_with(" unchanged, 0 removed\n"),
         "{out}"
     );
     Ok(())
@@ -3360,7 +3399,7 @@ async fn export_replace_rebases_links_from_each_file() -> anyhow::Result<()> {
         .expect("a summary is written");
     let (_, summary) = after.remove(at);
     assert_eq!(
-        summary,
+        String::from_utf8(summary)?,
         "# Summary\n\n- [a Some work](plan/a.md)\n- [g The group](plan/g.md)\n\n# Pages\n\n\
          - [Design](design.md)\n- [Notes](plan/notes.md)\n"
     );
@@ -3473,13 +3512,9 @@ async fn export_replace_places_new_and_removed_nodes() -> anyhow::Result<()> {
     assert_eq!(fm.body, "# G\n\nSee [the design](../design.md#rows).\n");
     // the files gone, and the book's others left alone
     assert!(!book.join("src/groups/h.md").exists() && !book.join("src/old.md").exists());
-    for (path, text) in &before {
+    for (path, bytes) in &before {
         if ["book.toml", "src/picture.svg", "src/design.md"].contains(&path.as_str()) {
-            assert_eq!(
-                &std::fs::read_to_string(book.join(path))?,
-                text,
-                "{path} changed"
-            );
+            assert_eq!(&std::fs::read(book.join(path))?, bytes, "{path} changed");
         }
     }
     // a file moved by hand stays where it was put, its links leading from there
