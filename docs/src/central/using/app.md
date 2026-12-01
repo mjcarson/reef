@@ -76,8 +76,9 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   says under it how that test last ended in a run on the node's checkout: **✓ last run
   passed**, **✗ last run failed** or **– last run ignored**, how many of the tests it names ran
   if more than one, and when. If any of them failed, it reads failed. Click it to open that run
-  in **Tests**; hover for each test and its run. A run with `-q` names no test, so it changes
-  none.
+  in **Tests**; hover for each test and its run. A run with `-q` names no test as it runs, so
+  its tests are told as each binary ends, from the tests it listed beforehand, its failures and
+  its counts.
 
   The panel's Details tab draws a node's Performance section as a book's sidebar does: its
   table, change bars, before and after bars and sweeps, and on a group each metric its members

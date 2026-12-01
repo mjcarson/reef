@@ -5,8 +5,10 @@
 //! - **The build is `cargo test --no-run --message-format=json`,** whose artifacts name each
 //!   test binary's executable, package and target, and whether its crate has doc tests.
 //! - **Each binary is listed with `--list --format terse`** and libtest's arguments, which
-//!   honour a filter, `--ignored`, `--skip` and `--exact`, so its count is what the run will
+//!   honour a filter, `--ignored`, `--skip` and `--exact`, so its tests are those the run will
 //!   run. A target with `harness = false` isn't libtest's, and is never run to list it.
+//! - **A quiet run's binaries are listed again with `--ignored`,** since their marks won't
+//!   name the tests libtest ignores, nor the terse listing say which they are.
 //! - **The build shows what cargo shows while it builds,** its own last lines left out, since
 //!   the run that follows says them again: `Executable`, and any errors. Its `Finished` is
 //!   shown in place of the run's own, which times a build that found everything built.
@@ -20,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use super::libtest::{Planned, visible, waiting};
+use super::libtest::{Listed, Planned, visible, waiting};
 
 /// How long one binary's listing may take before its count is left a guess
 const LIST_WAIT: Duration = Duration::from_secs(10);
@@ -211,6 +213,44 @@ impl Args {
         self.has(&["-q", "--quiet"])
     }
 
+    /// Whether libtest marks each test with a character rather than naming it: with cargo's
+    /// `-q`, which it passes on, or libtest's own `-q` or `--format terse`
+    pub fn terse(&self) -> bool {
+        // cargo's own, else libtest's, alone or with its value after `=`
+        if self.quiet() {
+            return true;
+        }
+        let mut args = self.libtest().iter().map(|arg| arg.to_string_lossy());
+        while let Some(arg) = args.next() {
+            match arg.as_ref() {
+                "-q" | "--quiet" | "--format=terse" => return true,
+                "--format" if args.next().is_some_and(|format| format == "terse") => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// libtest's arguments for a listing of the tests it will ignore, which only a terse run
+    /// needs, and none where `--ignored` or `--include-ignored` has it run them
+    pub fn ignored_list_args(&self) -> Option<Vec<OsString>> {
+        // a run that names each test says which it ignored
+        if !self.terse() {
+            return None;
+        }
+        // and with either, no test the listing names is ignored
+        let runs_ignored = self
+            .libtest()
+            .iter()
+            .any(|arg| arg == "--ignored" || arg == "--include-ignored");
+        if runs_ignored {
+            return None;
+        }
+        let mut args = self.list_args();
+        args.push("--ignored".into());
+        Some(args)
+    }
+
     /// libtest's arguments for a listing: those that pick tests, without the options a
     /// listing's own `--list --format terse` can't sit beside
     pub fn list_args(&self) -> Vec<OsString> {
@@ -313,16 +353,18 @@ pub struct Built {
 }
 
 impl Built {
-    /// The binary as a run plans it, counted if it could be listed
+    /// The binary as a run plans it, counted and its tests named if it could be listed
     ///
     /// # Arguments
     ///
-    /// * `total` - How many tests its listing found, if it could be listed
-    pub fn planned(&self, total: Option<u64>) -> Planned {
+    /// * `listed` - The tests its listing named, if it could be listed
+    pub fn planned(&self, listed: Option<Listed>) -> Planned {
         let file = self
             .executable
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
+        // as many as were listed, else a guess of none
+        let total = listed.as_ref().map(|listed| listed.tests.len() as u64);
         Planned {
             binary: waiting(
                 &self.package,
@@ -333,6 +375,7 @@ impl Built {
             file,
             doc_crate: None,
             libtest: self.libtest,
+            listed,
         }
     }
 }
@@ -509,44 +552,69 @@ pub fn built(line: &[u8], manifests: &mut Manifests) -> Option<Built> {
     })
 }
 
-/// The binaries a build made, in the order cargo runs them, each counted where it could be
-/// listed, with each package's doc tests after them if cargo runs those
+/// The binaries a build made, in the order cargo runs them, each counted and its tests named
+/// where it could be listed, with each package's doc tests after them if cargo runs those
 ///
 /// # Arguments
 ///
-/// * `built` - The binaries, with their listings' counts
+/// * `built` - The binaries, with their listings
 /// * `doc_tests` - Whether cargo runs doc tests
-pub fn plan(mut built: Vec<(Built, Option<u64>)>, doc_tests: bool) -> Vec<Planned> {
+pub fn plan(mut built: Vec<(Built, Option<Listed>)>, doc_tests: bool) -> Vec<Planned> {
     // cargo runs its test binaries sorted by package, then kind, then name
     built.sort_by(|(a, _), (b, _)| {
         (&a.package, a.rank, &a.name).cmp(&(&b.package, b.rank, &b.name))
     });
-    let mut planned: Vec<Planned> = built
-        .iter()
-        .map(|(built, total)| built.planned(*total))
-        .collect();
+    let mut planned = Vec::with_capacity(built.len());
+    let mut doc_crates = Vec::new();
+    for (built, listed) in built {
+        planned.push(built.planned(listed));
+        if let Some(doc_crate) = built.doc_crate {
+            doc_crates.push((built.package, doc_crate));
+        }
+    }
     // then each package's doc tests, in the same order
     if doc_tests {
-        for (built, _) in &built {
-            if let Some(doc_crate) = &built.doc_crate {
-                planned.push(Planned::doc_tests(&built.package, doc_crate));
-            }
+        for (package, doc_crate) in &doc_crates {
+            planned.push(Planned::doc_tests(package, doc_crate));
         }
     }
     planned
 }
 
-/// Counts a test binary's tests as libtest lists them, or `None` where it couldn't
+/// A test binary's tests as libtest lists them, and those it will ignore where `ignored` asks
+/// for a listing of them, or `None` where it couldn't be listed
 ///
 /// # Arguments
 ///
 /// * `built` - The binary
 /// * `args` - libtest's arguments for the listing
-pub async fn list(built: &Built, args: &[OsString]) -> Option<u64> {
+/// * `ignored` - libtest's arguments for a listing of the tests it will ignore, if one is wanted
+pub async fn list(
+    built: &Built,
+    args: &[OsString],
+    ignored: Option<&[OsString]>,
+) -> Option<Listed> {
     // a binary libtest doesn't run might do anything with `--list`
     if !built.libtest {
         return None;
     }
+    let tests = listing(built, args).await?;
+    // a listing of those ignored that fails leaves them unknown
+    let ignored = match ignored {
+        Some(args) => listing(built, args).await,
+        None => None,
+    };
+    Some(Listed { tests, ignored })
+}
+
+/// Names a test binary's tests as libtest lists them with its arguments, or `None` where it
+/// couldn't
+///
+/// # Arguments
+///
+/// * `built` - The binary
+/// * `args` - libtest's arguments for the listing
+async fn listing(built: &Built, args: &[OsString]) -> Option<Vec<String>> {
     let mut command = tokio::process::Command::new(&built.executable);
     command
         .args(["--list", "--format", "terse"])
@@ -564,19 +632,31 @@ pub async fn list(built: &Built, args: &[OsString]) -> Option<u64> {
     if !output.status.success() {
         return None;
     }
-    Some(count_listed(&output.stdout))
+    Some(listed_names(&output.stdout))
 }
 
-/// How many tests a terse listing names, each a line ending `: test` or `: benchmark`
+/// The tests a terse listing names, each on a line ending `: test` or `: benchmark`
 ///
 /// # Arguments
 ///
 /// * `listing` - The listing's output
-pub fn count_listed(listing: &[u8]) -> u64 {
+///
+/// # Examples
+///
+/// ```
+/// use reef::test_run::cargo::listed_names;
+///
+/// assert_eq!(listed_names(b"tests::adds: test\n2 tests, 0 benchmarks\n"), ["tests::adds"]);
+/// ```
+pub fn listed_names(listing: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(listing)
         .lines()
-        .filter(|line| line.ends_with(": test") || line.ends_with(": benchmark"))
-        .count() as u64
+        .filter_map(|line| {
+            line.strip_suffix(": test")
+                .or_else(|| line.strip_suffix(": benchmark"))
+        })
+        .map(String::from)
+        .collect()
 }
 
 /// What a filter does with a line that starts with one of its words
@@ -804,7 +884,7 @@ fn escapes(bytes: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, Manifest, Manifests, Quieted, Runner, built, count_listed, plan};
+    use super::{Args, Listed, Manifest, Manifests, Quieted, Runner, built, listed_names, plan};
     use crate::test_run::libtest::visible;
     use std::ffi::OsString;
 
@@ -899,6 +979,40 @@ mod tests {
         assert!(!args(&["--message-format=short"]).lists());
         assert!(args(&["-q"]).quiet());
         assert!(!args(&["--", "-q"]).quiet());
+        // libtest marks its tests with cargo's quiet, or its own quiet or terse format
+        assert!(args(&["-q"]).terse());
+        assert!(args(&["--", "-q"]).terse());
+        assert!(args(&["--", "--format=terse"]).terse());
+        assert!(args(&["--", "--format", "terse"]).terse());
+        assert!(!args(&["--", "--format", "pretty"]).terse());
+        assert!(!args(&["-p", "reef"]).terse());
+    }
+
+    /// Only a terse run lists the tests libtest will ignore, and only where it ignores some
+    #[test]
+    fn a_terse_run_lists_its_ignored_tests() {
+        let ignored = |typed: &[&str]| {
+            args(typed).ignored_list_args().map(|args| {
+                args.iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        // with the run's own filters, and none of its quiet
+        assert_eq!(
+            ignored(&["-q", "--", "scan", "--quiet", "--skip", "slow"]),
+            Some(vec![
+                "scan".to_string(),
+                "--skip".to_string(),
+                "slow".to_string(),
+                "--ignored".to_string()
+            ])
+        );
+        assert!(ignored(&["--", "--format=terse"]).is_some());
+        // a run that names each test, or runs those it would ignore, needs none
+        assert_eq!(ignored(&["-p", "reef"]), None);
+        assert_eq!(ignored(&["-q", "--", "--ignored"]), None);
+        assert_eq!(ignored(&["-q", "--", "--include-ignored"]), None);
     }
 
     /// A listing keeps libtest's arguments that pick tests, and leaves out those beside which
@@ -1004,8 +1118,15 @@ mod tests {
             )
             .is_none()
         );
-        // planned in cargo's order, the doc tests last
-        let planned = plan(vec![(ui, None), (scan, Some(3)), (lib, Some(4))], true);
+        // planned in cargo's order, the doc tests last, each listed one named
+        let listed = |count: usize| Listed {
+            tests: (0..count).map(|test| format!("t{test}")).collect(),
+            ignored: None,
+        };
+        let planned = plan(
+            vec![(ui, None), (scan, Some(listed(3))), (lib, Some(listed(4)))],
+            true,
+        );
         let order: Vec<_> = planned
             .iter()
             .map(|planned| {
@@ -1026,6 +1147,8 @@ mod tests {
             ]
         );
         assert_eq!(planned[0].file.as_deref(), Some("reef_api-1"));
+        assert_eq!(planned[1].listed, Some(listed(3)));
+        assert_eq!(planned[2].listed, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1040,12 +1163,15 @@ mod tests {
         assert!(broken.name.is_none() && broken.libtest("lib", "x"));
     }
 
-    /// A terse listing counts its tests and benchmarks
+    /// A terse listing names its tests and benchmarks
     #[test]
-    fn a_listing_counts_its_tests() {
+    fn a_listing_names_its_tests() {
         let listing = b"tests::adds: test\ntests::slow: test\nbench::scan: benchmark\n";
-        assert_eq!(count_listed(listing), 3);
-        assert_eq!(count_listed(b""), 0);
+        assert_eq!(
+            listed_names(listing),
+            ["tests::adds", "tests::slow", "bench::scan"]
+        );
+        assert!(listed_names(b"").is_empty());
     }
 
     /// The build shows what it builds, its progress bar and colours too, but not the lines the

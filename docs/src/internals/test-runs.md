@@ -71,9 +71,12 @@ output as it comes.
 - **Built and listed first.** `cargo test <cargo's args> --no-run --message-format=json` builds
   every test binary. Each `compiler-artifact` built as a test names its executable, package and
   target, and is run with `--list --format terse` and libtest's arguments as soon as it is built,
-  from its package's directory, so a filter, `--ignored`, `--skip` and `--exact` count what the
-  run will run. A target its manifest gives `harness = false` isn't libtest's, so it is never run
-  to list it, and its count is a guess. Each package with doc tests gets a binary of them, guessed
+  from its package's directory, so a filter, `--ignored`, `--skip` and `--exact` name what the
+  run will run, and its count is how many it names. Where libtest's output will be marks (cargo's
+  `-q`, or libtest's `-q` or `--format terse`), it is listed again with `--ignored` too, unless
+  `--ignored` or `--include-ignored` has it run those, since neither the marks nor the terse
+  listing say which tests it ignores. A target its manifest gives `harness = false` isn't
+  libtest's, so it is never run to list it, and its count is a guess. Each package with doc tests gets a binary of them, guessed
   from the project's last finished run of the same command until their `running N tests` line.
   The build is skipped for `--no-run`, `--doc` and a `--message-format` of the user's own.
 - **The build shows what cargo shows while it builds,** but not its own `Executable` lines,
@@ -96,7 +99,12 @@ output as it comes.
   escapes left out and a carriage return's overdrawn text gone. With `--nocapture`, a failure's
   output is what it printed between its name and its `FAILED`.
 - **Each test that ends is told by name,** passed, failed or ignored, in the next report's
-  `ended`. A quiet run's marks (`-q`) name no test, so it tells none.
+  `ended`. A quiet run's marks (`-q`) name no test, so its binary's tests are told when its
+  `test result:` comes: its failures by the names under `failures:`, and the rest from its
+  listing, ignored if its listing of those ignored names them, else passed. That is only where
+  its counts bear the listing out: as many tests as were listed, as many failures as it named,
+  and as many ignored as were listed so, or none where they weren't listed. Otherwise only its
+  failures are told, as they are for a quiet run's doc tests, which have no listing.
 - **Two pipes can arrive out of order,** so a libtest line waits for cargo to name its binary, and
   cargo's line naming the next waits for the running binary's result. A binary that says
   `running N tests` while the last still owes its result shows the last one died: it ends, not

@@ -11,10 +11,13 @@
 //! - **Two pipes can arrive out of order,** so through pipes each stream's lines wait their
 //!   turn: libtest's for cargo to name the binary they come from, and cargo's naming the next
 //!   binary for the running one's result.
+//! - **A quiet run's tests are told once their binary's result comes,** since its marks name
+//!   none: its failures by the names its `failures:` block gives, and the rest from its
+//!   listing, where its counts say the listing is what ran.
 
 use reef_api::test_result::{EndedTest, TestOutcome};
 use reef_api::test_run::{Binary, BinaryState, FailedTest, KEPT_FAILURES, RunState, cut_output};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Where a line of cargo's output came from
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +149,8 @@ pub struct Planned {
     pub doc_crate: Option<String>,
     /// Whether libtest runs its tests, so it says `running N tests` and `test result:`
     pub libtest: bool,
+    /// Its tests as its listing named them, if it could be listed
+    pub listed: Option<Listed>,
 }
 
 impl Planned {
@@ -161,7 +166,92 @@ impl Planned {
             file: None,
             doc_crate: Some(doc_crate.to_string()),
             libtest: true,
+            listed: None,
         }
+    }
+}
+
+/// A binary's tests as its listing names them before the run, which a quiet run's marks
+/// leave unnamed
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Listed {
+    /// Each test the run will run, by name, in the order listed
+    pub tests: Vec<String>,
+    /// Those of them libtest will ignore, if a listing of them was taken
+    pub ignored: Option<Vec<String>>,
+}
+
+impl Listed {
+    /// How each listed test ended, where a binary's result says the listing is what ran: as
+    /// many tests as its counts, its failures among them, and as many ignored as it says
+    ///
+    /// # Arguments
+    ///
+    /// * `binary` - The binary, its counts its result's
+    /// * `failed` - Its failed tests, as its `failures:` block names them
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef::test_run::libtest::{Listed, waiting};
+    /// use reef_api::test_result::TestOutcome;
+    ///
+    /// let listed = Listed {
+    ///     tests: vec!["a".to_string(), "b".to_string(), "c".to_string()],
+    ///     ignored: Some(vec!["c".to_string()]),
+    /// };
+    /// let mut binary = waiting("fixture", "unittests src/lib.rs", 3, false);
+    /// (binary.passed, binary.failed, binary.ignored) = (1, 1, 1);
+    /// let outcomes = listed.outcomes(&binary, &["b"].into()).unwrap();
+    /// assert_eq!(
+    ///     outcomes,
+    ///     [("a", TestOutcome::Passed), ("b", TestOutcome::Failed), ("c", TestOutcome::Ignored)]
+    /// );
+    /// ```
+    pub fn outcomes(
+        &self,
+        binary: &Binary,
+        failed: &HashSet<&str>,
+    ) -> Option<Vec<(&str, TestOutcome)>> {
+        // as many tests ran as were listed
+        if self.tests.len() as u64 != binary.passed + binary.failed + binary.ignored {
+            return None;
+        }
+        // each failure named is among them, and there are as many as failed
+        let listed: HashSet<&str> = self.tests.iter().map(String::as_str).collect();
+        if failed.len() as u64 != binary.failed || !failed.is_subset(&listed) {
+            return None;
+        }
+        // those ignored are known, unless none were
+        let ignored: HashSet<&str> = match &self.ignored {
+            Some(ignored) => ignored
+                .iter()
+                .map(String::as_str)
+                .filter(|test| listed.contains(test) && !failed.contains(test))
+                .collect(),
+            None if binary.ignored == 0 => HashSet::new(),
+            None => return None,
+        };
+        if ignored.len() as u64 != binary.ignored {
+            return None;
+        }
+        // each failed, ignored or passed
+        let outcomes = self
+            .tests
+            .iter()
+            .map(|test| {
+                let outcome = match (
+                    failed.contains(test.as_str()),
+                    ignored.contains(test.as_str()),
+                ) {
+                    (true, _) => TestOutcome::Failed,
+                    (false, true) => TestOutcome::Ignored,
+                    (false, false) => TestOutcome::Passed,
+                };
+                (test.as_str(), outcome)
+            })
+            .collect();
+        Some(outcomes)
     }
 }
 
@@ -461,7 +551,8 @@ impl Tally {
         &self.failures
     }
 
-    /// Each test that ended by name so far, oldest first: quiet marks name none
+    /// Each test that ended by name so far, oldest first: a quiet binary's once its result
+    /// comes, as its failures and its listing name them
     pub fn ended(&self) -> &[EndedTest] {
         &self.ended
     }
@@ -659,6 +750,7 @@ impl Tally {
             file: Some(file.to_string()),
             doc_crate: None,
             libtest: true,
+            listed: None,
         });
         self.slots.len() - 1
     }
@@ -734,6 +826,7 @@ impl Tally {
                     file: None,
                     doc_crate: None,
                     libtest: true,
+                    listed: None,
                 });
                 self.slots.len() - 1
             }
@@ -815,6 +908,8 @@ impl Tally {
             binary.failed = failed;
             binary.ignored = ignored;
             binary.total = binary.total.max(binary.done());
+            // a quiet binary's tests are told now, as its marks didn't name them
+            self.tell_unnamed(slot);
             self.end_binary(at, false);
             return;
         }
@@ -893,7 +988,8 @@ impl Tally {
             }
             return;
         }
-        // a quiet run marks each test with a character, and its count so far
+        // a quiet run marks each test with a character, and its count so far, naming none
+        // until its result comes
         let marks = line.split(' ').next().unwrap_or(line);
         if !marks.is_empty() && marks.chars().all(|c| matches!(c, '.' | 'F' | 'i')) {
             let binary = &mut self.slots[slot].binary;
@@ -905,6 +1001,63 @@ impl Tally {
                 }
             }
         }
+    }
+
+    /// Tells each test of the binary whose result just came that its lines didn't name, as a
+    /// quiet run's marks don't: its failures by the names its `failures:` block gives, and the
+    /// rest from its listing, where its counts say the listing is what ran
+    ///
+    /// # Arguments
+    ///
+    /// * `slot` - The binary's slot, its counts its result's
+    fn tell_unnamed(&mut self, slot: usize) {
+        // the tests its lines named already, which a run that isn't quiet names all of
+        let named: HashSet<&str> = self
+            .ended
+            .iter()
+            .filter(|ended| ended.binary == slot)
+            .map(|ended| ended.test.as_str())
+            .collect();
+        let planned = &self.slots[slot];
+        if named.len() as u64 >= planned.binary.done() {
+            return;
+        }
+        // its failures, which its block names, whether or not it was listed
+        let failed: HashSet<&str> = self
+            .reading
+            .failed
+            .iter()
+            .map(|(test, _)| test.as_str())
+            .collect();
+        let mut told: Vec<(&str, TestOutcome)> = self
+            .reading
+            .failed
+            .iter()
+            .map(|(test, _)| test.as_str())
+            .filter(|test| !named.contains(test))
+            .map(|test| (test, TestOutcome::Failed))
+            .collect();
+        // and the rest from its listing, where the counts agree with it
+        let listed = planned
+            .listed
+            .as_ref()
+            .and_then(|listed| listed.outcomes(&planned.binary, &failed));
+        told.extend(
+            listed
+                .into_iter()
+                .flatten()
+                .filter(|(test, outcome)| *outcome != TestOutcome::Failed && !named.contains(test)),
+        );
+        // each told once: its failures, then the rest in the order they were listed
+        let told: Vec<EndedTest> = told
+            .into_iter()
+            .map(|(test, outcome)| EndedTest {
+                binary: slot,
+                test: test.to_string(),
+                outcome,
+            })
+            .collect();
+        self.ended.extend(told);
     }
 
     /// Counts a test's end, noting a failure with what it printed
@@ -944,7 +1097,7 @@ impl Tally {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ending, Lines, Planned, Stream, Tally, visible, waiting};
+    use super::{Ending, Lines, Listed, Planned, Stream, Tally, visible, waiting};
     use reef_api::test_result::TestOutcome;
     use reef_api::test_run::{BinaryState, RunState};
 
@@ -956,7 +1109,35 @@ mod tests {
     /// The same crate's run with `--nocapture` rather than `--show-output`
     const NOCAPTURE: &[u8] = include_bytes!("fixtures/nocapture.ansi");
 
-    /// The binaries the fixture's build makes, each counted by listing it, and its doc tests
+    /// A listing of tests, those ignored among them if they were listed
+    ///
+    /// # Arguments
+    ///
+    /// * `tests` - The tests it names
+    /// * `ignored` - Those ignored, if they were listed
+    fn listed(tests: &[&str], ignored: Option<&[&str]>) -> Listed {
+        let owned = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+        Listed {
+            tests: owned(tests),
+            ignored: ignored.map(owned),
+        }
+    }
+
+    /// The fixture's lib's tests as its listing names them, its ignored one listed too
+    fn lib_listed() -> Listed {
+        listed(
+            &[
+                "tests::adds",
+                "tests::ignored",
+                "tests::prints_then_fails",
+                "tests::prints_then_passes",
+            ],
+            Some(&["tests::ignored"]),
+        )
+    }
+
+    /// The binaries the fixture's build makes, each counted and named by listing it, and its
+    /// doc tests
     fn planned() -> Vec<Planned> {
         vec![
             Planned {
@@ -964,15 +1145,63 @@ mod tests {
                 file: Some("fixture-7950858fa0e8ef59".to_string()),
                 doc_crate: None,
                 libtest: true,
+                listed: Some(lib_listed()),
             },
             Planned {
                 binary: waiting("fixture", "tests/more.rs", 2, false),
                 file: Some("more-923d9bcc8af59bc5".to_string()),
                 doc_crate: None,
                 libtest: true,
+                listed: Some(listed(&["more_one", "more_two"], Some(&[]))),
             },
             Planned::doc_tests("fixture", "fixture"),
         ]
+    }
+
+    /// A quiet run of the fixture's lib: its marks, its one failure's block and names, and its
+    /// result, two passed, one failed and one ignored
+    const QUIET_LIB: &[&str] = &[
+        "running 4 tests",
+        ".iF.",
+        "",
+        "failures:",
+        "",
+        "---- tests::prints_then_fails stdout ----",
+        "about to fail",
+        "",
+        "thread 'tests::prints_then_fails' panicked at src/lib.rs:20:9:",
+        "",
+        "",
+        "failures:",
+        "    tests::prints_then_fails",
+        "",
+        "test result: FAILED. 2 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+        "",
+    ];
+
+    /// Reads lines through cargo's standard output's pipe, one each millisecond
+    ///
+    /// # Arguments
+    ///
+    /// * `tally` - The run
+    /// * `lines` - The lines
+    fn read_out(tally: &mut Tally, lines: &[&str]) {
+        for (at, line) in lines.iter().enumerate() {
+            tally.line(Stream::Out, line, at as u64);
+        }
+    }
+
+    /// Each test a run told, as its binary's slot, its name and how it ended
+    ///
+    /// # Arguments
+    ///
+    /// * `tally` - The run
+    fn told(tally: &Tally) -> Vec<(usize, &str, TestOutcome)> {
+        tally
+            .ended()
+            .iter()
+            .map(|ended| (ended.binary, ended.test.as_str(), ended.outcome))
+            .collect()
     }
 
     /// Reads a whole output through a pty, a chunk at a time as a pty hands them over
@@ -1309,6 +1538,107 @@ mod tests {
             (binaries[1].total, binaries[1].state),
             (2, BinaryState::Running)
         );
+    }
+
+    /// A quiet binary tells each listed test's result once its result comes: its failure by
+    /// the name its block gives, the test its listing of those ignored names as ignored, and
+    /// the rest passed, each once; and doc tests, which have no listing, their failures
+    #[test]
+    fn a_quiet_binary_tells_each_listed_tests_result() {
+        let mut tally = Tally::new(true);
+        tally.plan(planned());
+        // the lib's marks name none of its tests until its result
+        read_out(&mut tally, &QUIET_LIB[..2]);
+        assert!(tally.ended().is_empty());
+        read_out(&mut tally, &QUIET_LIB[2..]);
+        assert_eq!(
+            told(&tally),
+            [
+                (0, "tests::prints_then_fails", TestOutcome::Failed),
+                (0, "tests::adds", TestOutcome::Passed),
+                (0, "tests::ignored", TestOutcome::Ignored),
+                (0, "tests::prints_then_passes", TestOutcome::Passed),
+            ]
+        );
+        // the integration test passes both of its own
+        read_out(
+            &mut tally,
+            &[
+                "running 2 tests",
+                "..",
+                "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+                "",
+            ],
+        );
+        // and the doc tests fail theirs, which only its block names
+        read_out(
+            &mut tally,
+            &[
+                "running 1 test",
+                "F",
+                "failures:",
+                "",
+                "---- src/lib.rs - add (line 3) stdout ----",
+                "Test executable failed (exit status: 101).",
+                "",
+                "failures:",
+                "    src/lib.rs - add (line 3)",
+                "",
+                "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+            ],
+        );
+        tally.end(
+            Ending {
+                passed: false,
+                interrupted: false,
+            },
+            100,
+        );
+        assert_eq!(
+            told(&tally)[4..],
+            [
+                (1, "more_one", TestOutcome::Passed),
+                (1, "more_two", TestOutcome::Passed),
+                (2, "src/lib.rs - add (line 3)", TestOutcome::Failed),
+            ]
+        );
+        assert_eq!(tally.failures().len(), 2);
+    }
+
+    /// A quiet binary whose listing its counts don't bear out, or that can't say which tests it
+    /// ignored, or that wasn't listed, tells only its failure, which its block names
+    #[test]
+    fn a_quiet_binary_guesses_nothing_its_counts_dont_bear_out() {
+        let shy = [
+            // a listing missing one of the four that ran
+            Some(listed(
+                &["tests::adds", "tests::ignored", "tests::prints_then_fails"],
+                Some(&["tests::ignored"]),
+            )),
+            // one that ignored a test, its listing of those ignored not taken
+            Some(listed(
+                &lib_listed()
+                    .tests
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                None,
+            )),
+            // and none at all
+            None,
+        ];
+        for listing in shy {
+            let mut tally = Tally::new(true);
+            let mut plan = planned();
+            plan[0].listed = listing.clone();
+            tally.plan(plan);
+            read_out(&mut tally, QUIET_LIB);
+            assert_eq!(
+                told(&tally),
+                [(0, "tests::prints_then_fails", TestOutcome::Failed)],
+                "{listing:?}"
+            );
+        }
     }
 
     /// A line is read as a terminal shows it: colours, links and character sets left out, and

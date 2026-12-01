@@ -159,9 +159,23 @@ impl Tx {
     /// * `libtest` - libtest's arguments, after `--`
     /// * `mode` - How cargo's output reaches reef's
     fn tests(&self, libtest: &[&str], mode: Mode) -> Tests {
+        self.cargo_tests(&[], libtest, mode)
+    }
+
+    /// What `reef test` is asked with cargo's own arguments too, from the repo, building into
+    /// the case's target dir
+    ///
+    /// # Arguments
+    ///
+    /// * `cargo` - cargo's arguments, before `--`
+    /// * `libtest` - libtest's arguments, after `--`
+    /// * `mode` - How cargo's output reaches reef's
+    fn cargo_tests(&self, cargo: &[&str], libtest: &[&str], mode: Mode) -> Tests {
         let target = self.target.to_string_lossy().into_owned();
-        let args = ["--target-dir", target.as_str(), "--"]
-            .into_iter()
+        let args = cargo
+            .iter()
+            .copied()
+            .chain(["--target-dir", target.as_str(), "--"])
             .chain(libtest.iter().copied())
             .map(Into::into)
             .collect();
@@ -386,6 +400,75 @@ async fn a_filter_and_ignored_count_only_their_tests() -> anyhow::Result<()> {
     );
     let done = tx.runs().await?.remove(0);
     assert_eq!((done.state, done.passed()), (RunState::Passed, 1));
+    Ok(())
+}
+
+/// A quiet run's marks name no test, yet each listed test's result reaches its node, from its
+/// binary's listing, its failures and its counts, through pipes
+#[tokio::test]
+async fn a_quiet_runs_tests_reach_their_nodes_results() -> anyhow::Result<()> {
+    let tx = Tx::new("quiet").await?;
+    // a node started in the repo, which the run is told on
+    let node = tx.ax.dir.join("t1.yml");
+    std::fs::write(
+        &node,
+        "id: T1\ntitle: T1 Tests told\ndescription:\n  why: Without it, no run.\n  what: With it, a run.\n",
+    )?;
+    tx.reef(&["node", "put", &node.to_string_lossy()]).await?;
+    tx.reef(&["start", "T1"]).await?;
+    // a quiet run, one of whose tests fails, every binary run regardless
+    std::fs::write(tx.ax.repo.join("fail"), "")?;
+    let tests = tx.cargo_tests(
+        &["-q", "--no-fail-fast"],
+        &["--test-threads=1"],
+        Mode::Pipes,
+    );
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let ran = reef::test_run::run(tests, &mut out, &mut err).await;
+    let said = String::from_utf8_lossy(&out).into_owned() + &String::from_utf8_lossy(&err);
+    let error = ran.expect_err("a failing test fails the run");
+    assert_eq!(
+        error.downcast_ref::<reef::Exit>(),
+        Some(&reef::Exit(101)),
+        "{error:#}: {said}"
+    );
+    // its marks named none of them
+    assert!(!said.contains("test tests::adds ..."), "{said}");
+    let done = tx.runs().await?.remove(0);
+    assert_eq!(done.state, RunState::Failed);
+    assert_eq!(
+        (done.passed(), done.failed(), done.ignored()),
+        (5, 1, 1),
+        "{done:#?}"
+    );
+    // each test's last result kept with its node, as a run that names them would
+    let t1 = tx.ax.plan.node("T1")?;
+    let named = [
+        "src/lib.rs::tests::a_holds".to_string(),
+        "src/lib.rs::tests::adds".to_string(),
+        "src/lib.rs::tests::fails_when_asked".to_string(),
+        "src/lib.rs::tests::ignored_holds".to_string(),
+        "tests/more.rs::more_a_holds".to_string(),
+        "tests/more.rs::more_b".to_string(),
+    ];
+    let found = tx.ax.service.criterion_results(&t1, &named).await?;
+    let outcomes: Vec<Option<TestOutcome>> = named
+        .iter()
+        .map(|test| found.get(test).and_then(|results| summed(results)))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            Some(TestOutcome::Passed),
+            Some(TestOutcome::Passed),
+            Some(TestOutcome::Failed),
+            Some(TestOutcome::Ignored),
+            Some(TestOutcome::Passed),
+            Some(TestOutcome::Passed),
+        ],
+        "{said}"
+    );
     Ok(())
 }
 

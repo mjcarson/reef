@@ -44,7 +44,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
 use cargo::{Args, Built, Manifests, Quieted, Runner};
-use libtest::{Ending, Lines, Planned, Stream, Tally, visible};
+use libtest::{Ending, Lines, Listed, Planned, Stream, Tally, visible};
 use nextest::Rows;
 use pty::Pty;
 use report::{Telling, elapsed_ms};
@@ -708,6 +708,7 @@ async fn work<W: Write, E: Write>(
             listings: JoinSet::new(),
             built: Vec::new(),
             list_args: args.list_args(),
+            ignored_args: args.ignored_list_args(),
         };
         let status = build.pump(&mut building, &mut signals, shared).await?;
         // a build stopped by a signal stops the run there
@@ -725,7 +726,7 @@ async fn work<W: Write, E: Write>(
         }
         // the build's `Finished`, for the run to show in place of its own
         finished = building.quieted.kept();
-        let planned = cargo::plan(building.counted().await, args.runs_doc_tests());
+        let planned = cargo::plan(building.listed().await, args.runs_doc_tests());
         shared.change(|tally| tally.plan(planned));
     }
     // then the tests, as typed
@@ -772,23 +773,26 @@ struct Building<'a, W: Write, E: Write> {
     /// The manifests read so far
     manifests: Manifests,
     /// Each binary's listing, by its place among those built
-    listings: JoinSet<(usize, Option<u64>)>,
+    listings: JoinSet<(usize, Option<Listed>)>,
     /// The binaries built so far
     built: Vec<Built>,
     /// libtest's arguments for a listing
     list_args: Vec<OsString>,
+    /// libtest's arguments for a listing of the tests it will ignore, where the run's marks
+    /// won't name them
+    ignored_args: Option<Vec<OsString>>,
 }
 
 impl<W: Write, E: Write> Building<'_, W, E> {
-    /// The binaries built, each with its listing's count once every listing ended
-    async fn counted(mut self) -> Vec<(Built, Option<u64>)> {
-        let mut counts = vec![None; self.built.len()];
+    /// The binaries built, each with its listing once every listing ended
+    async fn listed(mut self) -> Vec<(Built, Option<Listed>)> {
+        let mut listings = vec![None; self.built.len()];
         while let Some(listed) = self.listings.join_next().await {
-            if let Ok((place, count)) = listed {
-                counts[place] = count;
+            if let Ok((place, listing)) = listed {
+                listings[place] = listing;
             }
         }
-        self.built.into_iter().zip(counts).collect()
+        self.built.into_iter().zip(listings).collect()
     }
 
     /// Takes one line of the build's JSON, listing the test binary it names
@@ -804,8 +808,11 @@ impl<W: Write, E: Write> Building<'_, W, E> {
         let place = self.built.len();
         let listed = built.clone();
         let args = self.list_args.clone();
-        self.listings
-            .spawn(async move { (place, cargo::list(&listed, &args).await) });
+        let ignored = self.ignored_args.clone();
+        self.listings.spawn(async move {
+            let listing = cargo::list(&listed, &args, ignored.as_deref()).await;
+            (place, listing)
+        });
         self.built.push(built);
     }
 }
