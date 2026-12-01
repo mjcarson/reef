@@ -1215,16 +1215,187 @@ nodes:
   - id: X7
     kind: spike
     title: Search over a project's text, priced
+    status: done
     docs:
     - design/knowledge.md#the-index
     description:
       why: reef has no text search and shoal no full-text index, so whether an in-house BM25 index or tantivy in reef-serve serves a project's knowledge better is unknown.
-      what: An engine chosen on build time, query latency, memory, compile cost and ranking over reef/central and shoal's plan, with the figures recorded, and grep's cost over the same text.
+      what: An in-house BM25 index chosen over tantivy, ranking within 0.03 MRR of it, its queries 4 to 15 times faster, its updates 40 times faster and no crate added, at 2.5 times tantivy's memory.
+      details: Tried in `spikes/x7-search` over reef/central (958 documents) and shoal/scans (10,326), both engines with one analyzer and one BM25, on build, query, update, grep, memory, compile cost and twenty ranked queries; the findings are in [What X7 found](design/knowledge.md#what-x7-found). It set C170's target at 100 ms (`index-build-ms`) and C171's at 0.02 ms (`search-ms`).
+    performance:
+      labels:
+      - tantivy
+      - In-house BM25
+      metrics:
+      - name: Build reef/central's index (958 documents), ms
+        key: index-build-ms
+        unit: ms
+        before:
+        - 45.036
+        - 43.871
+        - 47.648
+        after:
+        - 35.845
+        - 35.656
+        - 37.267
+      - name: Build shoal/scans' index (10,326 documents), ms
+        key: index-build-shoal-ms
+        unit: ms
+        before:
+        - 465.278
+        - 459.732
+        - 468.441
+        after:
+        - 392.634
+        - 390.357
+        - 396.674
+      - name: Build shoal's corpus copied ×1, ×4, ×16, ms
+        key: index-build-sweep-ms
+        unit: ms
+        x: documents
+        points:
+        - - 10326.0
+          - 466.582
+          - 392.451
+        - - 41304.0
+          - 1826.189
+          - 1592.997
+        - - 165216.0
+          - 7322.195
+          - 6297.533
+      - name: A query's p99 over shoal's corpus copied ×1, ×4, ×16, ms
+        key: search-sweep-p99-ms
+        unit: ms
+        x: documents
+        points:
+        - - 10326.0
+          - 0.8838
+          - 0.08985
+        - - 41304.0
+          - 2.824
+          - 0.343
+        - - 165216.0
+          - 10.015
+          - 1.403
+      - name: shoal's corpus copied ×1, ×4, ×16 in memory, MiB
+        key: index-memory-sweep-mib
+        unit: MiB
+        x: documents
+        points:
+        - - 10326.0
+          - 13.53
+          - 34.3
+        - - 41304.0
+          - 45.812
+          - 132.944
+        - - 165216.0
+          - 175.341
+          - 528.28
+      - name: A query's p50 over reef/central, ms
+        key: search-ms
+        unit: ms
+        before: 0.1201
+        after: 0.007935
+      - name: A query's p99 over reef/central, ms
+        key: search-p99-ms
+        unit: ms
+        before: 0.2002
+        after: 0.01251
+      - name: A query's p50 over shoal/scans, ms
+        key: search-shoal-ms
+        unit: ms
+        before: 0.3929
+        after: 0.05553
+      - name: A query's p99 over shoal/scans, ms
+        key: search-shoal-p99-ms
+        unit: ms
+        before: 0.8922
+        after: 0.08926
+      - name: One node replaced until a search finds it, reef/central, ms
+        key: index-update-ms
+        unit: ms
+        before:
+        - 1.22
+        - 1.209
+        - 1.601
+        after:
+        - 0.03039
+        - 0.03005
+        - 0.03151
+      - name: One grep pattern over reef/central, ms
+        key: grep-ms
+        unit: ms
+        before:
+        - 1.867
+        - 1.864
+        - 1.881
+        after:
+        - 1.036
+        - 1.033
+        - 1.039
+      - name: One grep pattern over shoal/scans, ms
+        key: grep-shoal-ms
+        unit: ms
+        before:
+        - 20.414
+        - 20.287
+        - 20.473
+        after:
+        - 11.444
+        - 11.379
+        - 11.729
+      - name: reef/central's index in memory, MiB
+        key: index-memory-mib
+        unit: MiB
+        before: 3.53
+        after: 3.61
+      - name: shoal/scans' index in memory, MiB
+        key: index-memory-shoal-mib
+        unit: MiB
+        before: 13.544
+        after: 34.3
+      - name: A cold release build of the spike, s
+        key: compile-s
+        unit: s
+        before:
+        - 17.5
+        - 17.4
+        - 17.5
+        after:
+        - 4.8
+        - 4.7
+        - 4.8
+      - name: Its release binary, MiB
+        key: binary-mib
+        unit: MiB
+        before: 11.4
+        after: 4.14
+      - name: MRR@10 over the twenty queries
+        key: rank-mrr
+        better: higher
+        before: 0.442
+        after: 0.419
+      - name: Queries answered in the top 5, of twenty
+        key: rank-hits-5
+        better: higher
+        before: 11.0
+        after: 11.0
+      note: '`spikes/x7-search` `bench`: three warm-up rounds, then ten timed, `[median, lo, hi]` over the rounds. A query''s p50 and p99 are pooled over its twenty queries and ten rounds, each the top 10 with their links. Ryzen 9 9950X (16 cores, 32 threads), 59 GiB RAM, release builds by nightly rustc 1.100 with `-C target-cpu=native`, tantivy 0.27.0. Both index with one analyzer (lowercased, frostem''s English Snowball) and score one BM25 (k1 1.2, b 0.75, title, description and body boosted 3, 2 and 1). tantivy runs in RAM, with one writer thread and a 50 MB budget, frequencies without positions, and each hit''s link read from its doc store. Memory is the live heap a build adds, by a counting allocator, with the writer kept; the in-house index keeps its documents'' text for grep. An update replaces one node''s document until a search finds it first. Grep is six patterns (literal, `-i`, regex), each over every line, averaged over the six. The sweep copies shoal''s corpus ×1, ×4 and ×16. Compile is `compile.sh`: three cold release builds of the spike with each engine alone. Ranking is `x7-search rank` over `queries.toml`, written to `runs/rank.md`.'
     acceptance:
     - perf: A whole project's index build is measured on both engines (index-build-ms)
+      status: met
+      test: spikes/x7-search bench
+      metric: index-build-ms
     - perf: A query's p50 and p99 are measured on both engines (search-ms), and grep over the same text (grep-ms)
+      status: met
+      test: spikes/x7-search bench
+      metric: search-ms
     - feature: Twenty queries with known answers are ranked by both engines, each hit's place recorded
+      status: met
+      test: spikes/x7-search/runs/rank.md
     - feature: The findings and the choice are written in the knowledge page's *What X7 found*
+      status: met
+      test: design/knowledge.md#what-x7-found
   - id: C167
     kind: feature
     title: A plan's notes
@@ -1280,7 +1451,7 @@ nodes:
     - unit: A page is a document a section, and each design-choice bullet one of its own, each named by `path#anchor`
     - integration: A node put, a page edited and a note removed are seen by the next search with no rebuild
     - integration: The index is built from the store alone, on a project's first search after a start
-    - perf: The whole index of reef/central is built within the target X7 sets (index-build-ms)
+    - perf: The whole index of reef/central is built within 100 ms, the target X7 set at about 3 times its in-house median of 36 ms (index-build-ms)
   - id: C171
     kind: feature
     title: Ranked search
@@ -1291,12 +1462,13 @@ nodes:
     description:
       why: Finding what is known about a subject means reading pages and nodes one by one, and the canvas searches ids and titles only.
       what: '`reef search`, an MCP `search` tool and a route rank a project''s knowledge by BM25, titles over bodies, filtered by scope, plan, kind, type and status, each hit with its link and a snippet.'
+      details: X7 chose an in-house BM25 index over tantivy ([What X7 found](design/knowledge.md#what-x7-found)), so there is no tantivy `SnippetGenerator` to lean on. C171 writes its own snippets, from the byte ranges the shared analyzer gives each query term in the hit's kept text.
     acceptance:
     - unit: A term in a title outranks the same term in a body, and inflected forms match, "decisions" finding "decision"
     - integration: The CLI and MCP tool print the same hits, each led by `node:C12`, `design/store.md#plans-branches` or `note:<name>`
     - integration: A plan's search sees its own, its project's and its user's knowledge, `--all-plans` every plan's, and never another user's personal notes
     - feature: The MCP tool is read-only, so a session in plan mode searches without a prompt
-    - perf: A query over reef/central answers within the target X7 sets (search-ms)
+    - perf: A query over reef/central answers within 0.02 ms, the index's own top 10 in process, the target X7 set at about 2.5 times its in-house p50 of 0.008 ms (search-ms)
   - id: C172
     kind: feature
     title: Grep over the knowledge

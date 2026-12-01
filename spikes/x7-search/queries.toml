@@ -1,0 +1,129 @@
+# X7's queries, ten for each project, each with the one document that answers it. Each asks what
+# an agent would, in its own words rather than its answer's title, and was written from the
+# corpus before either engine ran. They mix nodes, page sections, design choices, session
+# decisions and notes (Claude Code memories standing in for reef's notes).
+
+[[query]]
+project = "reef"
+text = "is it safe to run cargo fmt over the whole workspace"
+expect = "note:rustfmt-scope"
+
+[[query]]
+project = "reef"
+text = "a test that runs a binary it just wrote sometimes fails with text file busy"
+expect = "note:etxtbsy-scripts"
+
+[[query]]
+project = "reef"
+text = "cargo refuses a dependency version that exists on crates.io"
+expect = "note:stale-cargo-index"
+
+[[query]]
+project = "reef"
+text = "when does reef-serve build a project's search index"
+expect = "design/knowledge.md#design-choices-5:2"
+
+[[query]]
+project = "reef"
+text = "how are users' passwords stored"
+expect = "design/architecture.md#design-choices-4:4"
+
+[[query]]
+project = "reef"
+text = "how do I get back in if the only admin's password is lost"
+expect = "design/architecture.md#design-choices-6:6"
+
+[[query]]
+project = "reef"
+text = "will the loop type /clear over text I'm still typing in the prompt"
+expect = "design/feed-loop.md#design-choices:5"
+
+[[query]]
+project = "reef"
+text = "which rule for the base of a node's diff held up in every case"
+expect = "design/code-and-comments.md#what-x3-found"
+
+[[query]]
+project = "reef"
+text = "how does the CLI keep up when central reef is upgraded"
+expect = "node:C118"
+
+[[query]]
+project = "reef"
+text = "what should the git-lfs filter test do on a machine without git-lfs"
+expect = "node:C70#decision-1"
+
+[[query]]
+project = "shoal"
+text = "does a LIMIT in a SHQL query stop reading once it has enough rows"
+expect = "api/shql.md#what-actually-happens-to-limit"
+
+[[query]]
+project = "shoal"
+text = "why does a put across hosts have a long tail after its connection sits idle"
+expect = "features/slow-start-after-idle.md#context"
+
+[[query]]
+project = "shoal"
+text = "what types can a table's sort field be besides String"
+expect = "api/derive-macros.md#sort-key-types"
+
+[[query]]
+project = "shoal"
+text = "how do shards agree on which shard owns a partition"
+expect = "architecture/partitioning.md#why-every-shard-agrees"
+
+[[query]]
+project = "shoal"
+text = "how is parity computed for a 2+1 erasure coded pool"
+expect = "object-storage/erasure-coding.md#one-parity-chunk-is-xor"
+
+[[query]]
+project = "shoal"
+text = "a slow client sheds every other client's scans when nobody authenticates"
+expect = "node:I401"
+
+[[query]]
+project = "shoal"
+text = "why does a tenant scanning alone get the whole scan class instead of half"
+expect = "features/scan-shares.md#design-choices:1"
+
+[[query]]
+project = "shoal"
+text = "when placing a copy, which matters more, a different zone or less load"
+expect = "features/rack-and-zone-domains.md#design-choices:4"
+
+[[query]]
+project = "shoal"
+text = "the lab run would not start because europa's disk was almost full"
+expect = "node:O160#decision-2"
+
+[[query]]
+project = "shoal"
+text = "what chunk size does a pool on spinning disks cut its stripes into"
+expect = "features/rotational-devices.md#pools"
+
+# grep's patterns, each over every line of every document, as `reef grep` would match them
+[[grep]]
+pattern = "next_task"
+mode = "literal"
+
+[[grep]]
+pattern = "partition"
+mode = "literal"
+
+[[grep]]
+pattern = "shoal"
+mode = "ignore-case"
+
+[[grep]]
+pattern = "design choice"
+mode = "ignore-case"
+
+[[grep]]
+pattern = '\b[CFIOX][0-9]{2,3}\b'
+mode = "regex"
+
+[[grep]]
+pattern = '\d+(\.\d+)? ?(ms|µs|MiB|GiB)\b'
+mode = "regex"

@@ -1,0 +1,3 @@
+target/
+# the corpora hold session text; `x7-search fetch` writes them again
+corpus/

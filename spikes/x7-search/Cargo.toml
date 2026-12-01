@@ -1,0 +1,49 @@
+# X7's scratch crate: a project's knowledge indexed by an in-house BM25 and by tantivy in RAM,
+# priced on build time, query latency, memory, compile cost and ranking, with grep over the same
+# text. It is a workspace of its own on stable, like the other spikes, which reef's root
+# workspace excludes.
+[workspace]
+
+[package]
+name = "x7-search"
+description = "X7's spike: search over a project's text, in-house BM25 against tantivy, priced"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["fetch", "tantivy"]
+# the corpus read from central reef, through the CLI's own client and config
+fetch = ["dep:reef", "dep:reef-api", "dep:reef-model", "dep:tokio"]
+# tantivy in RAM, the engine the in-house index is measured against
+tantivy = ["dep:tantivy"]
+
+[dependencies]
+# the analyzer both engines share: English Snowball by frostem, which tantivy 0.27's `Stemmer`
+# wraps (rust-stemmers before it), with English alone
+frostem = { version = "1.20260821.8", default-features = false, features = ["english"] }
+# grep's patterns, as `reef grep` would match them
+regex = "1.13.2"
+# a page's headings and their byte ranges, under the ids mdbook gives them
+reef-render = { path = "../../crates/reef-render" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.3"
+clap = { version = "4.6.10", features = ["derive"] }
+anyhow = "1.0.105"
+# the engine X7 prices, at the version `cargo add` resolved
+tantivy = { version = "0.27.0", optional = true }
+# the CLI's client of central reef, its config and the API's types
+reef = { path = "../../crates/reef", optional = true }
+reef-api = { path = "../../crates/reef-api", optional = true }
+reef-model = { path = "../../crates/reef-model", features = ["parse"], optional = true }
+tokio = { version = "1.54.1", features = ["rt"], optional = true }
+
+# No debuginfo: the reef crate's tree with it runs to gigabytes in a debug build.
+[profile.dev]
+debug = false
+
+# the engines' tests compare tantivy with the in-house index
+[[test]]
+name = "engines"
+required-features = ["tantivy"]

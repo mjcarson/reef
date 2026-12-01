@@ -150,9 +150,56 @@ service's own ([C170](../overview.md), [X7](../overview.md)).
   - each *Design choices* bullet on its own, with its bold lead as its title;
   - each session decision;
   - each note.
-- **X7 chooses the engine:** an in-house BM25 over an inverted index, or tantivy in RAM. They
-  are measured over reef/central and shoal's plan for build time, query latency, memory,
-  compile cost and ranking.
+- **An in-house BM25 over an inverted index, not tantivy** ([X7](../overview.md)). Each field keeps
+  postings of `(doc, tf)` and its lengths. A replace takes the old document's postings out and
+  adds the new one, so the next search sees it at once. It ranks as tantivy does, answers 4 to
+  15 times faster and adds no crate to reef-serve. It holds 2.5 times tantivy's memory, mostly
+  the text it keeps for grep.
+
+### What X7 found
+
+`spikes/x7-search` read reef/central (958 documents, 1.4 MiB of text) and shoal/scans (10,326
+documents, 16.8 MiB) from central reef into the documents above. It indexed them both ways with
+one analyzer (lowercased, English Snowball) and one scoring: BM25 with k1 1.2 and b 0.75, the
+title, description and body boosted 3, 2 and 1. Medians of ten rounds on a Ryzen 9 9950X, release
+builds; a query is its top 10 with their links, and its p50 and p99 are pooled over twenty queries
+and ten rounds:
+
+| | tantivy | In-house BM25 |
+|---|---:|---:|
+| Build, reef/central | 45.0 ms | 35.8 ms |
+| Build, shoal/scans | 465 ms | 393 ms |
+| A query's p50 and p99, reef/central | 0.120, 0.200 ms | 0.008, 0.013 ms |
+| A query's p50 and p99, shoal/scans | 0.393, 0.892 ms | 0.056, 0.089 ms |
+| A query's p99, shoal ×16 (165,216 documents) | 10.0 ms | 1.40 ms |
+| One node replaced until a search finds it | 1.22 ms | 0.030 ms |
+| One grep pattern, reef/central and shoal/scans | 1.87, 20.4 ms | 1.04, 11.4 ms |
+| Memory, reef/central, shoal/scans and shoal ×16 | 3.5, 13.5, 175 MiB | 3.6, 34.3, 528 MiB |
+| A cold release build, and its binary | 17.5 s, 11.4 MiB | 4.8 s, 4.1 MiB |
+| MRR@10, and answers in the top 5, of twenty queries | 0.442, 11 | 0.419, 11 |
+
+- **Ranking is the same.** Both score the same BM25. They differ only where tantivy rounds a
+  field's length above 40 terms to one of 256 steps. One query in twenty swapped its top two,
+  and three moved one place lower down.
+- **Most misses found the answer's neighbour:** its node (X3, F148), or another page on the same
+  subject. Text ranking can't tell them apart, and [X8](../overview.md) asks whether embeddings can.
+- **The in-house index is faster at everything it does.** A query is 4 to 15 times faster. An
+  update is 40 to 90 times faster, since tantivy's is a commit and a reader reload of about
+  1.2 ms at any size. A build is about 1.2 times faster. Grep reads the in-house index's kept
+  text 1.8 times faster than tantivy's doc store gives its text back.
+- **tantivy holds less memory.** It compresses its postings and its store. The in-house index
+  keeps plain postings and every document's text for grep: 2.5 times tantivy's memory on shoal,
+  and 3 times at ×16. Kept compressed, or read back from the store, that text would cost a grep
+  more time.
+- **tantivy costs a cold build 12.7 s more, 7 MiB more binary and 102 crates.** 38 of those
+  crates are new to central's lockfile, zstd's C among them.
+- **The choice: in-house.** The two ranked within 0.05 MRR, so the cheaper engine wins on compile
+  cost, memory and update latency, provided its p99 on shoal ×16 stays under 10 ms. The in-house
+  index wins two of the three, and every timing. Its p99 on shoal ×16 is 1.4 ms, where tantivy's
+  is 10.0 ms. [C171](../overview.md) writes its own snippets, from the analyzer's term ranges.
+- **Targets:** [C170](../overview.md) builds reef/central's index within 100 ms (`index-build-ms`),
+  about 3 times the in-house median. [C171](../overview.md) answers a query over it within 0.02 ms,
+  the index's own top 10 in process (`search-ms`), about 2.5 times its p50.
 
 ## Search
 
@@ -211,7 +258,6 @@ service's own ([C170](../overview.md), [X7](../overview.md)).
 
 ### Open questions
 
-- Which engine serves the index best ([X7](../overview.md)).
 - Whether embeddings find what agents ask enough better than BM25 to be worth a model
   ([X8](../overview.md)).
 - How a note that names a path learns that the path changed ([C177](../overview.md)).
