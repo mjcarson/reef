@@ -194,6 +194,7 @@ body after them.
 ---
 # version: 2                   # the version it was read at; leave it out for a new note
 # scope: project               # a wider note's scope, which a put without `--scope` keeps
+# stale: central/reef-service/src/schema.rs changed since 3398854   # a path changed since written
 name: rustfmt-scope            # kebab-case, unique in its scope; `note:rustfmt-scope` links it
 type: gotcha                   # gotcha | recipe | finding | decision | reference | feedback
 description: Never cargo fmt in either workspace   # one line, which a listing shows
@@ -201,8 +202,12 @@ links:                         # what it bears on, each checked but a repo path
 - node:C167                    # a node
 - note:clippy-baseline         # another note
 - design/knowledge.md#notes    # a page, a `.md` path with an optional heading
-- central/reef-service/src/schema.rs   # a file of the repo, never checked
+- central/reef-service/src/schema.rs   # a file of the repo: never a problem, but judged stale
 promote: true                  # promoted to the project when its plan merges (default: false)
+written:                       # kept by reef: each put stamps it from its checkout; never write it
+  commit: 33988542355d50b9e47c99d4d98c9a00cb0d525c
+  paths:
+    central/reef-service/src/schema.rs: 8f0c1e5b0d0c2b6a4f3c2d1e0f9a8b7c6d5e4f3a
 ---
 Format each touched file through stdin, never the workspace.
 ```
@@ -211,6 +216,14 @@ Format each touched file through stdin, never the workspace.
   type or a description of more than a line. A page or heading a note links can't be taken out.
 - A node's or a page's markdown links a note as `[the scope](note:rustfmt-scope)`, and a note
   so linked can't be taken out.
+- **A note may be stale** once a repo path it links changed or went after it was written. Its
+  writer's put stamped `written` with the commit and each path as their worktree had it,
+  uncommitted edits included. Once the plan's commit has that commit in its history, a path
+  holding anything else is flagged: in `ls` (`(stale: <path> changed)`), `get`'s `# stale:`
+  lines, search hits, next_task's notes, the session's index, the app, and `check`, which lists
+  each as a problem but never refuses a write over one. Read the note, then `reef note confirm
+  <name>` (the tool's `confirm`) if it still holds, or put it again as it now should read.
+  Either stamps it anew. A note linking no repo path keeps no stamp and is never stale.
 - **Three scopes** (`--scope`, or the tools' `scope`): `plan`, the default, which goes with the
   plan; `project`, which every plan of the project reads and outlives each; and `mine`, the
   user's alone under every plan of every project, which no one else reads. A plan reads all
@@ -253,7 +266,7 @@ carrying the message, and writes nothing.
 | `mcp__reef__accept` | writes | `id`, `criterion`, `status`, `test`; `attach`, files from the repo's root shown as its evidence | `reef accept <ID> <N> met --test <TEST> --attach <FILE>` |
 | `mcp__reef__attach` | writes | `id`, `file`, the path from the repo's root; `name` | `reef attachment put <ID> <FILE>` |
 | `mcp__reef__notes` | reads | nothing for every note the plan reads, or `type`; `name` for one; `name` and `log` for its history, `older`; `scope` for one scope's alone | `reef note ls`, `reef note get <NAME>`, `reef note log <NAME>` |
-| `mcp__reef__note` | writes | `text`, the note's file or YAML, or `remove`, a note's name; `scope`: `plan`, `project` or `mine` | `reef note put <FILE>`, `reef note rm <NAME>` |
+| `mcp__reef__note` | writes | `text`, the note's file or YAML, `remove`, a note's name, or `confirm`, a note's name that still holds; `scope`: `plan`, `project` or `mine` | `reef note put <FILE>`, `reef note rm <NAME>`, `reef note confirm <NAME>` |
 | `mcp__reef__search` | reads | `query`; `all_plans` for every plan's; `scope`, `kind`, `status` and `type` to leave hits out; `limit`, 1 to 100 | `reef search <WORDS>` |
 | `mcp__reef__grep` | reads | `pattern`; `ignore_case`, `fixed_strings`, `word_regexp` and `context`, ripgrep's `-i`, `-F`, `-w` and `-C`; `all_plans`, `scope`, `kind`, `status` and `type` as search takes them; `limit`, 1 to 1000 matching lines | `reef grep <PATTERN>` |
 | `mcp__reef__comments` | reads | `id`, else the plan's; `all` for resolved ones too | `reef comment ls` |
@@ -310,6 +323,7 @@ reef note put scope.md --scope project   # kept for every plan of the project
 reef note put way.md --scope mine    # kept for you alone, under every plan
 reef note import ~/.claude/projects/<repo>/memory           # list Claude Code's memories as notes
 reef note import ~/.claude/projects/<repo>/memory --apply   # put them, as one batch
+reef note confirm schema-pins        # a stale note still holds: stamp it at this checkout's commit
 reef note rm rustfmt-scope           # take out a note no node's, page's or note's text links
 reef note log rustfmt-scope          # who changed a note, and how
 reef search how the index is kept current   # the plan's knowledge, its project's and yours, ranked

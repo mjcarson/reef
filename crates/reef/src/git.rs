@@ -40,7 +40,8 @@ use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use gix::refs::{FullName, Target};
 use reef_api::ResolvingCommit;
 use reef_api::revision::{FileDiff, FileStatus, Hunk, Line, LineKind};
-use reef_model::NodeName;
+use reef_model::{NodeName, NoteSpec, NoteWritten};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -741,6 +742,43 @@ impl Checkout {
     pub fn snapshot(&self) -> anyhow::Result<String> {
         // every untracked file no ignore file names is taken
         snapshot::write(&self.repo, &self.root, snapshot::Untracked::All)
+    }
+
+    /// What a note is written against here: the commit HEAD is at, and each repo path it links
+    /// as the worktree has it, uncommitted edits included, or `None` in a repo with no commit yet
+    /// (C177)
+    ///
+    /// The worktree is written as a start's snapshot is, only when the note links a repo path, so
+    /// each path's object is the one a commit of the worktree as it stands would hold.
+    ///
+    /// # Arguments
+    ///
+    /// * `note` - The note to stamp
+    pub fn written(&self, note: &NoteSpec) -> anyhow::Result<Option<NoteWritten>> {
+        // a note is written against a commit, which an unborn HEAD isn't yet
+        let Some(commit) = self.head()? else {
+            return Ok(None);
+        };
+        let mut written = NoteWritten {
+            commit,
+            paths: BTreeMap::new(),
+        };
+        // a note naming no repo path needs no snapshot
+        let paths = note.repo_paths();
+        if paths.is_empty() {
+            return Ok(Some(written));
+        }
+        // the worktree as one tree, then each path's object in it, or none where it has nothing
+        let tree = self.snapshot()?;
+        let tree = self.repo.find_object(id(&tree)?)?.peel_to_tree()?;
+        for path in paths {
+            let entry = tree
+                .lookup_entry_by_path(path)
+                .with_context(|| format!("reading `{path}` in {}", self.root.display()))?;
+            let object = entry.map(|entry| entry.object_id().to_string());
+            written.paths.insert(path.to_string(), object);
+        }
+        Ok(Some(written))
     }
 
     /// Writes the worktree as a seal takes it, as one tree: what is tracked, and what its base

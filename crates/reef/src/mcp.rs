@@ -306,6 +306,10 @@ pub struct NoteArgs {
     pub text: Option<String>,
     /// The name of a note to take out, in place of a put
     pub remove: Option<String>,
+    /// The name of a note to confirm still holds, in place of a put: it is put back as it
+    /// stands, stamped at this checkout's commit, which clears any flag that the repo paths it
+    /// links changed or went since it was written (C177)
+    pub confirm: Option<String>,
     /// Where the note is kept: `plan`, `project` (every plan of it reads it) or `mine` (the
     /// user's alone, under every plan); none puts where the text's `# scope:` line says, else
     /// in the plan, and takes out of the plan
@@ -899,9 +903,13 @@ impl Tools {
         said(out, done)
     }
 
-    /// Puts a note, or takes one out
+    /// Puts a note, takes one out, or confirms one still holds
     #[tool(
-        description = "Put a reef note, or take one out with `remove`. A plan's note (the \
+        description = "Put a reef note, take one out with `remove`, or say one still holds \
+                       with `confirm`. Each put and confirm stamps the note at this checkout's \
+                       commit, with its linked repo paths as the worktree has them, so a note \
+                       whose paths later change or go is flagged stale; confirm one once you \
+                       have checked it still holds. A plan's note (the \
                        default) is checked against the whole plan: its links (`node:<ID>`, \
                        `note:<name>`, a page's `path.md#anchor`, or a repo path) must lead to \
                        what the plan has, its project's notes among them. With `scope` \
@@ -914,30 +922,38 @@ impl Tools {
                        messages; either writes nothing. Markdown links a note as `note:<name>`."
     )]
     async fn note(&self, Parameters(args): Parameters<NoteArgs>) -> Result<String, String> {
-        // as `reef note put` or `rm` does
+        // as `reef note put`, `rm` or `confirm` does
         let mut out = Vec::new();
         let done = async {
             let scope = scope_of(args.scope.as_deref())?;
-            match (args.text, args.remove) {
-                (Some(text), None) => {
+            match (args.text, args.remove, args.confirm) {
+                (Some(text), None, None) => {
                     // where the scope says, else where the text says, else the plan, a
-                    // project's note put in the plan forking it (C174)
+                    // project's note put in the plan forking it (C174), stamped here (C177)
                     let fork = note::forks(scope, &text)?;
                     let scope = note::put_scope(scope, &text)?;
                     let picked = self.picked_notes(args.plan, Some(scope)).await?;
-                    note::put(&self.client, picked.of(), &text, fork, &mut out).await
+                    note::put(&self.client, picked.of(), &text, fork, &self.cwd, &mut out).await
                 }
-                (None, Some(name)) => {
+                (None, Some(name), None) => {
                     let scope = Some(scope.unwrap_or_default());
                     let picked = self.picked_notes(args.plan, scope).await?;
                     note::rm(&self.client, picked.of(), &name, &mut out).await
                 }
-                (Some(_), Some(_)) => {
-                    anyhow::bail!("give `text` to put a note or `remove` to take one out, not both")
+                (None, None, Some(name)) => {
+                    // the plan's own unless another scope is named, stamped here (C177)
+                    let scope = Some(scope.unwrap_or_default());
+                    let picked = self.picked_notes(args.plan, scope).await?;
+                    note::confirm(&self.client, picked.of(), &name, &self.cwd, &mut out).await
                 }
-                (None, None) => {
-                    anyhow::bail!("give `text` to put a note, or `remove` to take one out")
-                }
+                (None, None, None) => anyhow::bail!(
+                    "give `text` to put a note, `remove` to take one out, or `confirm` to say one \
+                     still holds"
+                ),
+                _ => anyhow::bail!(
+                    "give one of `text` to put a note, `remove` to take one out, or `confirm` to \
+                     say one still holds"
+                ),
             }
         }
         .await;

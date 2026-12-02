@@ -187,6 +187,7 @@ pub fn hits(index: &Bm25, query: &str, filter: &Filter<'_>) -> Vec<SearchHit> {
             node_kind: doc.facets.node_kind.clone(),
             status: doc.facets.status,
             note_type: doc.facets.note_type.clone(),
+            stale: Vec::new(),
         })
         .collect()
 }

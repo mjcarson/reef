@@ -1567,7 +1567,8 @@ pub enum NoteCommand {
         scope: NoteScopeFlag,
     },
     /// Print a note as a file: its keys as frontmatter, the `# version:` line a put of it keeps
-    /// first, a wider note's `# scope:` line after it, then its body
+    /// first, a wider note's `# scope:` line after it, a `# stale:` line for each linked path
+    /// that changed or went since it was written, then its body
     ///
     /// Without `--scope`, the nearest of its name the plan reads: its own, its project's or yours.
     Get {
@@ -1607,6 +1608,19 @@ pub enum NoteCommand {
         /// The plan it is in, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+    },
+    /// Say a note still holds: put it back as it stands, stamped at the commit this checkout is
+    /// at and its linked paths as this worktree has them, which clears any flag that they changed
+    /// or went since it was written (C177)
+    Confirm {
+        /// The note's name
+        name: String,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+        /// The scope it is in, else the plan's own
+        #[command(flatten)]
+        scope: NoteScopeFlag,
     },
     /// Take a note out, unless a node's, a page's or a note's text still links it
     Rm {
@@ -2146,7 +2160,14 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let fork = note::forks(scope.scope, &text)?;
             let scope = note::put_scope(scope.scope, &text)?;
             let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
-            note::put(&client, picked.of(), &text, fork, out).await
+            // stamped at the checkout it is put from
+            note::put(&client, picked.of(), &text, fork, cwd, out).await
+        }
+        Command::Note(NoteCommand::Confirm { name, pick, scope }) => {
+            // the plan's own note unless another scope is named, stamped at this checkout
+            let scope = scope.scope.unwrap_or_default();
+            let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
+            note::confirm(&client, picked.of(), &name, cwd, out).await
         }
         Command::Note(NoteCommand::Import {
             dir,
@@ -2159,7 +2180,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let scope = scope.scope.unwrap_or_default();
             let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
             let dir = cwd.join(dir);
-            memories::import(&client, picked.of(), &dir, &names, apply, out).await
+            memories::import(&client, picked.of(), &dir, &names, apply, cwd, out).await
         }
         Command::Note(NoteCommand::Promote { name, pick }) => {
             // the plan's own note, promoted as `reef promote note:<name>` promotes it (C174)

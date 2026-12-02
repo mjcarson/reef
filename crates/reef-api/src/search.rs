@@ -10,7 +10,7 @@
 
 use crate::note::NoteScope;
 use reef_model::kind::KINDS;
-use reef_model::{NOTE_TYPES, NodeKind, NoteType, PlanName, Status};
+use reef_model::{NOTE_TYPES, NodeKind, NoteType, PlanName, StaleLink, Status};
 use serde::{Deserialize, Serialize};
 
 /// How many hits a search returns when it names no limit
@@ -227,6 +227,10 @@ pub struct SearchHit {
     /// A note's type
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_type: Option<String>,
+    /// Each repo path a note links that changed or went since it was written, so it may no
+    /// longer hold (C177)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale: Vec<StaleLink>,
 }
 
 /// A search's hits, best first
@@ -296,6 +300,7 @@ mod tests {
             node_kind: None,
             status: None,
             note_type: Some("gotcha".to_string()),
+            stale: Vec::new(),
         };
         let json = serde_json::to_string(&hit).unwrap();
         assert!(!json.contains("plan"), "{json}");

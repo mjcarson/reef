@@ -819,3 +819,11 @@ p.reef-note-keys .reef-note-type {
     color: var(--links, #2b79a2);
 }
 p.reef-note-keys .reef-note-promote { border-style: dashed; }
+p.reef-note-keys .reef-note-stale {
+    border-color: var(--reef-progress);
+    color: var(--reef-progress);
+}
+p.reef-note-stale-paths {
+    font-size: 0.9em;
+    color: color-mix(in srgb, var(--fg, #333) 75%, var(--bg, #fff));
+}

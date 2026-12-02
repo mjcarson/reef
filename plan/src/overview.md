@@ -1862,6 +1862,7 @@ nodes:
   - id: C177
     kind: feature
     title: Notes that may be stale
+    status: done
     optional: true
     needs:
     - C167
@@ -1872,7 +1873,11 @@ nodes:
       what: A note keeps the commit it was written at, and one whose linked paths changed or went since is flagged in listings, search hits and check.
     acceptance:
     - integration: A note linking a path changed since its commit is flagged stale, and one whose path is gone says so
+      status: met
+      test: central/reef-service/tests/cli.rs::a_note_linking_a_changed_path_is_flagged_stale, central/reef-service/src/written.rs::tests
     - integration: Putting the note again, or `reef note confirm <name>`, clears the flag at the current commit
+      status: met
+      test: central/reef-service/tests/cli.rs::putting_or_confirming_a_note_clears_its_stale_flag, central/reef-service/tests/mcp.rs::the_note_tools_print_what_note_prints
   - id: C178
     kind: feature
     title: Search by meaning

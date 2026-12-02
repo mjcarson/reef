@@ -65,7 +65,7 @@ pub fn open_note(panes: Panes, name: &str) {
 /// use reef_model::NoteSpec;
 ///
 /// let note = NoteSpec { name: "a".into(), links: vec!["node:C12#why".into(), "note:b".into()], ..NoteSpec::default() };
-/// let stored = StoredNote { note, version: 1, scope: NoteScope::Plan };
+/// let stored = StoredNote { note, version: 1, scope: NoteScope::Plan, stale: Vec::new() };
 /// assert!(links_node(&stored, "C12"));
 /// assert!(!links_node(&stored, "C1"));
 /// ```
@@ -77,9 +77,39 @@ pub fn links_node(note: &StoredNote, id: &str) -> bool {
         .any(|link| matches!(NoteLink::of(link), NoteLink::Node { id: linked, .. } if linked == id))
 }
 
+/// The title of a note's stale badge: each path that changed or went since the commit it was
+/// written at (C177)
+///
+/// # Arguments
+///
+/// * `stored` - The note
+///
+/// # Examples
+///
+/// ```
+/// use reef_app::notes::stale_title;
+/// use reef_api::{NoteScope, StoredNote};
+/// use reef_model::{LinkChange, NoteSpec, NoteWritten, StaleLink};
+///
+/// let note = NoteSpec { written: Some(NoteWritten { commit: "0123456789".into(), ..NoteWritten::default() }), ..NoteSpec::default() };
+/// let gone = StaleLink { path: "src/a.rs".into(), change: LinkChange::Gone };
+/// let stored = StoredNote { note, version: 1, scope: NoteScope::Plan, stale: vec![gone] };
+/// assert_eq!(stale_title(&stored), "Since it was written at 0123456: src/a.rs gone");
+/// ```
+pub fn stale_title(stored: &StoredNote) -> String {
+    // the commit it was written at, as git shows it
+    let since = match &stored.note.written {
+        Some(written) => format!("Since it was written at {}: ", written.short()),
+        None => "Since it was written: ".to_string(),
+    };
+    // then each path and how it changed
+    let paths: Vec<String> = stored.stale.iter().map(ToString::to_string).collect();
+    format!("{since}{}", paths.join(", "))
+}
+
 /// The Details tab's Notes section: each note the plan reads whose links name the node, by its
-/// type, its name, which opens its page, and its description, read again after each change to
-/// the notes, and nothing for a node no note links
+/// type, its name, which opens its page, whether it may be stale, and its description, read
+/// again after each change to the notes, and nothing for a node no note links
 ///
 /// # Arguments
 ///
@@ -129,6 +159,14 @@ pub fn NodeNotes(project: ReadSignal<String>, plan: ReadSignal<String>, id: Stri
                         }
                         if stored.scope != reef_api::NoteScope::Plan {
                             span { class: "reef-app-note-scope", "{stored.scope}" }
+                        }
+                        // one whose linked paths changed since it was written may be stale (C177)
+                        if !stored.stale.is_empty() {
+                            span {
+                                class: "reef-app-note-stale",
+                                title: stale_title(&stored),
+                                "may be stale"
+                            }
                         }
                         if !stored.note.description.is_empty() {
                             span { class: "reef-app-note-description", "{stored.note.description}" }

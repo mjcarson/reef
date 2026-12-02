@@ -320,9 +320,11 @@ mod tests {
                 links: Vec::new(),
                 promote: false,
                 body: body.to_string(),
+                written: None,
             },
             version: 1,
             scope: Default::default(),
+            stale: Vec::new(),
         };
         documents::note(&scope, &stored)
     }

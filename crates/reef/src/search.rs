@@ -105,6 +105,7 @@ pub async fn search<W: Write>(
 ///     node_kind: None,
 ///     status: None,
 ///     note_type: None,
+///     stale: Vec::new(),
 /// };
 /// let mut node = hit("node:C12", "Feature 12 Rows in batches", NoteScope::Plan, Some("central"));
 /// node.status = Some(Status::Done);
@@ -117,6 +118,10 @@ pub async fn search<W: Write>(
 ///      note:a-trap (gotcha, mine)\n  **Rows** go out together.\n"
 /// );
 /// assert!(reef::search::printed(&hits, "rows", true).starts_with("node:C12  Feature 12 Rows in batches (done, plan central)\n"));
+/// // a note whose linked paths changed or went since it was written says which (C177)
+/// let mut stale = hits.clone();
+/// stale.hits[1].stale = vec![reef_model::StaleLink { path: "src/a.rs".into(), change: reef_model::LinkChange::Gone }];
+/// assert!(reef::search::printed(&stale, "rows", false).contains("note:a-trap (gotcha, mine, stale: src/a.rs gone)\n"));
 /// assert_eq!(reef::search::printed(&SearchHits::default(), "zebra", false), "nothing matches `zebra`\n");
 /// ```
 pub fn printed(hits: &SearchHits, q: &str, every: bool) -> String {
@@ -144,6 +149,10 @@ pub fn printed(hits: &SearchHits, q: &str, every: bool) -> String {
             (NoteScope::Plan, Some(plan)) if every => about.push(format!("plan {plan}")),
             (NoteScope::Plan, _) => (),
             (scope, _) => about.push(scope.to_string()),
+        }
+        // and a note whose linked paths changed or went since it was written, which (C177)
+        if !hit.stale.is_empty() {
+            about.push(format!("stale: {}", crate::note::stale_paths(&hit.stale)));
         }
         if !about.is_empty() {
             text.push_str(&format!(" ({})", about.join(", ")));

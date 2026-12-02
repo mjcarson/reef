@@ -14,6 +14,7 @@
 //! to `notes/<name>.md`.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 
 #[cfg(feature = "parse")]
@@ -136,6 +137,157 @@ pub struct NoteSpec {
     /// Its markdown, which a note file writes after its frontmatter
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub body: String,
+    /// What it was written against, which the writer's checkout stamps on every put, or `None`
+    /// for a note never stamped, which is never judged stale (C177)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<NoteWritten>,
+}
+
+impl NoteSpec {
+    /// The repo paths its links name, each as [`repo_path`] reads it, in the order it links them
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::NoteSpec;
+    ///
+    /// let note = NoteSpec { links: vec!["node:C1".into(), "./src/a.rs#L4".into(), "~/.cargo".into(), "src/".into()], ..NoteSpec::default() };
+    /// assert_eq!(note.repo_paths(), vec!["src/a.rs", "src"]);
+    /// ```
+    pub fn repo_paths(&self) -> Vec<&str> {
+        // each link to a file of the repo that names a path within it, once
+        let mut paths: Vec<&str> = Vec::new();
+        for link in &self.links {
+            if let NoteLink::Path(path) = NoteLink::of(link)
+                && let Some(path) = repo_path(path)
+                && !paths.contains(&path)
+            {
+                paths.push(path);
+            }
+        }
+        paths
+    }
+}
+
+/// What a note was written against: the commit its writer's checkout was at, and each repo path
+/// it links as that checkout's worktree had it, uncommitted edits included (C177)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteWritten {
+    /// The commit the writer's checkout was at, as its full hex id
+    pub commit: String,
+    /// The git object each repo path it links named in the writer's worktree, by its path as
+    /// [`repo_path`] reads it, or `None` where the worktree had nothing at it
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paths: BTreeMap<String, Option<String>>,
+}
+
+impl NoteWritten {
+    /// The commit it was written at, cut to the seven characters git shows
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::NoteWritten;
+    ///
+    /// let written = NoteWritten { commit: "33988542355d50b9".into(), ..NoteWritten::default() };
+    /// assert_eq!(written.short(), "3398854");
+    /// ```
+    pub fn short(&self) -> &str {
+        // a commit's id is hex, so any cut lands on a character's boundary
+        self.commit.get(..7).unwrap_or(&self.commit)
+    }
+}
+
+/// How a repo path a note links differs from what its writer read (C177)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkChange {
+    /// The path holds other content than its writer read
+    Changed,
+    /// Nothing is at the path any more
+    Gone,
+}
+
+impl LinkChange {
+    /// The change as a listing says it after the path: `changed` or `gone`
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            LinkChange::Changed => "changed",
+            LinkChange::Gone => "gone",
+        }
+    }
+}
+
+impl fmt::Display for LinkChange {
+    /// Write the change as a listing says it
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A repo path a note links that changed or went since its writer read it, which flags the
+/// note as one that may be stale (C177)
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StaleLink {
+    /// The path, as [`repo_path`] reads the link
+    pub path: String,
+    /// How it differs from what its writer read
+    pub change: LinkChange,
+}
+
+impl fmt::Display for StaleLink {
+    /// Write the path and how it changed, as `src/a.rs changed`
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.path, self.change)
+    }
+}
+
+/// The path of the repo a note's link to a file names, or `None` for one that names no path
+/// within the repo
+///
+/// A leading `./`, a trailing `/` and a `#` heading or line are left out. A path from the root
+/// or a home folder, or one that climbs with `..`, names nothing in the repo, so it is never
+/// judged.
+///
+/// # Arguments
+///
+/// * `link` - The link, as [`NoteLink::Path`] holds it
+///
+/// # Examples
+///
+/// ```
+/// use reef_model::repo_path;
+///
+/// assert_eq!(repo_path("./crates/reef/src/note.rs#L12"), Some("crates/reef/src/note.rs"));
+/// assert_eq!(repo_path("crates/reef/assets/skill/"), Some("crates/reef/assets/skill"));
+/// assert_eq!(repo_path("~/.cargo/registry"), None);
+/// assert_eq!(repo_path("../shoal/src"), None);
+/// ```
+pub fn repo_path(link: &str) -> Option<&str> {
+    // the path alone, less the heading or line it names
+    let path = link.trim();
+    let path = path.split_once('#').map_or(path, |(path, _)| path);
+    // written from here or as a folder, it is the same path
+    let mut path = path.trim_end_matches('/');
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest;
+    }
+    // one from the root or a home, or that climbs out, isn't the repo's
+    let outside = path.starts_with('/')
+        || path.starts_with('~')
+        || path.contains('\\')
+        || path
+            .split('/')
+            .any(|part| part == ".." || part.is_empty() || part == ".");
+    (!path.is_empty() && !outside).then_some(path)
 }
 
 /// What one of a note's links names
@@ -481,6 +633,7 @@ mod tests {
             ],
             promote: true,
             body: "Format each touched file through stdin.\n\n- One\n- Two\n".to_string(),
+            written: None,
         };
         // reads back from YAML, its body a key
         let yaml = note.to_yaml();
@@ -501,6 +654,72 @@ mod tests {
         };
         assert_eq!(bare.to_yaml(), "name: a\ntype: recipe\ndescription: ''\n");
         assert_eq!(parse_note_file(&bare.to_file()).unwrap(), bare);
+    }
+
+    #[test]
+    fn what_a_note_was_written_against_reads_back() {
+        // a note stamped at a commit, one path as its worktree had it and one it had none of
+        let note = NoteSpec {
+            name: "a-trap".to_string(),
+            note_type: "gotcha".to_string(),
+            links: vec!["src/a.rs".to_string(), "src/gone.rs".to_string()],
+            body: "It bites.\n".to_string(),
+            written: Some(NoteWritten {
+                commit: "a".repeat(40),
+                paths: BTreeMap::from([
+                    ("src/a.rs".to_string(), Some("b".repeat(40))),
+                    ("src/gone.rs".to_string(), None),
+                ]),
+            }),
+            ..NoteSpec::default()
+        };
+        // reads back from YAML and from a file, its stamp after its other keys
+        assert_eq!(NoteSpec::from_yaml(&note.to_yaml()).unwrap(), note);
+        let file = note.to_file();
+        assert!(file.contains("\nwritten:\n  commit: "), "{file}");
+        assert!(file.contains("    src/gone.rs: null\n"), "{file}");
+        assert_eq!(parse_note_file(&file).unwrap(), note);
+        // and a stamp with no paths writes none
+        let bare = NoteWritten {
+            commit: "c".repeat(40),
+            ..NoteWritten::default()
+        };
+        let yaml = serde_yaml_ng::to_string(&bare).unwrap();
+        assert_eq!(yaml, format!("commit: {}\n", "c".repeat(40)));
+    }
+
+    #[test]
+    fn repo_paths_are_read_within_the_repo() {
+        // a path written from here, as a folder or at a line is the same path
+        assert_eq!(repo_path(" ././src/a.rs "), Some("src/a.rs"));
+        assert_eq!(repo_path("src/#top"), Some("src"));
+        // but none from the root, a home, out of the repo, or with an empty part
+        for outside in [
+            "/etc/hosts",
+            "~/.cargo",
+            "../a",
+            "a/../b",
+            "a//b",
+            "a/./b",
+            "",
+            "#L4",
+            "./",
+            "a\\b",
+        ] {
+            assert_eq!(repo_path(outside), None, "{outside}");
+        }
+        // and a note names each once, leaving out what is no repo path
+        let note = NoteSpec {
+            links: vec![
+                "src/a.rs".to_string(),
+                "./src/a.rs#L9".to_string(),
+                "design/store.md".to_string(),
+                "note:other".to_string(),
+                "/tmp/x".to_string(),
+            ],
+            ..NoteSpec::default()
+        };
+        assert_eq!(note.repo_paths(), vec!["src/a.rs"]);
     }
 
     #[test]

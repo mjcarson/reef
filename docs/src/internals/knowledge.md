@@ -157,6 +157,39 @@ its project's own (C174, `service/promotion.rs`). `Service::promote` decides one
   - Taking out a note or a page drops its row (`Store::drop_item`), single or by a whole-plan
     write. So one added again at its name has no base and no review.
 
+## Notes that may be stale
+
+A note linking a repo path is stamped by its writer's checkout and judged by the service (C177).
+
+- **The stamp is a key of the note,** `NoteSpec.written`, a `NoteWritten`: the commit HEAD is
+  at, and each repo path's object id in the worktree as `Checkout::snapshot` writes it, `git
+  add -A` on a copy of the index, so uncommitted and untracked edits count. As a key, it rides
+  through the row's JSON, the API, promotion, forks, export and import with no plumbing of its
+  own. `reef::note::stamp` writes it on every `put`, `confirm` and memory brought in, over
+  whatever the text said, and leaves it out of a note linking no repo path.
+- **A repo path** is a `NoteLink::Path` as `reef_model::repo_path` reads it: less a leading
+  `./`, a trailing `/` and a `#` heading or line. One from the root, a home or with `..` is
+  none.
+- **Judged in `reef_service::written`,** off the async threads, at the commit the plan's
+  `Docs` name: the clone's fetched commit, a local branch's tip, or a working tree's HEAD.
+  - The commits the notes were written at are found by one `rev_walk` back from that commit,
+    stopping once each is found, or after 200,000 commits.
+  - A path whose object is the one the writer read is fresh, reached or not.
+  - A note whose commit isn't reached is not judged: its writer's work isn't fetched yet.
+  - A path whose object is what that commit held is fresh too: the writer's own uncommitted
+    edits haven't landed.
+  - Anything else is `LinkChange::Changed`, or `Gone` with nothing at the path.
+- **Where it shows:** `StoredNote.stale` and `SearchHit.stale`, filled by `Service::notes`,
+  `note`, `wide_notes`, `wide_note` and `search` through `Service::judge_notes`, and
+  `BookNote.stale` for the note's page. A project's notes read alone are judged at its own
+  branch, and a user's own read alone at none. `Service::check` adds a problem for each stale
+  path of the plan's own notes, after the plan's other problems. Only the check route reads
+  that, so a stale note never refuses a write. A repo that can't be read logs a warning and
+  flags nothing, so no read fails on it.
+- **Said in a line each:** `ls` adds `(stale: <path> changed, …)`, `get` a `# stale:` comment
+  per path that a put passes over, a search hit `stale: …` beside its type, and `recall::line`,
+  which next_task and SessionStart print, `stale` beside its type.
+
 ## In the loop
 
 `reef::recall` hands the notes to a loop's sessions (C175), on the client's side, from the

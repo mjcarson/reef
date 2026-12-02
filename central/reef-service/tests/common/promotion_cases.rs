@@ -31,6 +31,7 @@ fn note(name: &str, promote: bool, links: &[&str]) -> NoteSpec {
         links: links.iter().map(|link| link.to_string()).collect(),
         promote,
         body: format!("All about {name}.\n"),
+        written: None,
     }
 }
 

@@ -36,7 +36,8 @@ note:schema-pins (gotcha, project)
   a digit, lowercased and stemmed, so "decisions" finds "decision" and "Running" finds "run".
 - **A node shows its status** and a note its type, after its title. A hit kept wider than the
   plan says where: `project`, or `mine` for your own. With `--all-plans`, each plan's says
-  `plan <name>`.
+  `plan <name>`. A note whose linked repo paths changed since it was written says which, as
+  `stale: <path> changed` ([Notes that may be stale](notes.md#notes-that-may-be-stale)).
 
 ## What a search sees
 

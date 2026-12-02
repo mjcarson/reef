@@ -200,8 +200,8 @@ fn cut(text: &str, cap: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// A note as a line of a list: its name, its type and any wider scope, then its description,
-/// cut at [`DESCRIPTION_CAP`] characters
+/// A note as a line of a list: its name, its type, any wider scope and whether it may be stale,
+/// then its description, cut at [`DESCRIPTION_CAP`] characters
 ///
 /// # Arguments
 ///
@@ -215,14 +215,23 @@ fn cut(text: &str, cap: usize) -> String {
 /// use reef_model::NoteSpec;
 ///
 /// let note = NoteSpec { name: "schema-pins".into(), note_type: "gotcha".into(), description: "A new table moves the pins".into(), ..NoteSpec::default() };
-/// let stored = StoredNote { note, version: 1, scope: NoteScope::Project };
+/// let stored = StoredNote { note, version: 1, scope: NoteScope::Project, stale: Vec::new() };
 /// assert_eq!(line(&stored), "- schema-pins (gotcha, project): A new table moves the pins");
+/// // one whose linked paths changed since it was written may no longer hold (C177)
+/// let changed = reef_model::StaleLink { path: "src/schema.rs".into(), change: reef_model::LinkChange::Changed };
+/// let stale = StoredNote { scope: NoteScope::Plan, stale: vec![changed], ..stored };
+/// assert_eq!(line(&stale), "- schema-pins (gotcha, stale): A new table moves the pins");
 /// ```
 pub fn line(stored: &StoredNote) -> String {
     // a note kept wider than its plan says where
     let scope = match stored.scope {
         NoteScope::Plan => String::new(),
         scope => format!(", {scope}"),
+    };
+    // and one whose linked paths changed or went since it was written may no longer hold
+    let scope = match stored.stale.is_empty() {
+        true => scope,
+        false => format!("{scope}, stale"),
     };
     let note = &stored.note;
     // then its description, cut short, if it has one
@@ -253,8 +262,9 @@ pub fn line(stored: &StoredNote) -> String {
 ///     note: NoteSpec { name: name.into(), note_type: "gotcha".into(), description: format!("About {name}"), links: links.iter().map(|link| link.to_string()).collect(), ..NoteSpec::default() },
 ///     version: 1,
 ///     scope: NoteScope::Plan,
+///     stale: Vec::new(),
 /// };
-/// let hit = |name: &str| SearchHit { link: format!("note:{name}"), kind: HitKind::Note, title: name.into(), scope: NoteScope::Plan, plan: None, score: 1.0, snippet: Snippet::default(), node_kind: None, status: None, note_type: None };
+/// let hit = |name: &str| SearchHit { link: format!("note:{name}"), kind: HitKind::Note, title: name.into(), scope: NoteScope::Plan, plan: None, score: 1.0, snippet: Snippet::default(), node_kind: None, status: None, note_type: None, stale: Vec::new() };
 /// let listing = NoteListing { notes: vec![note("a", &["node:C1"]), note("b", &[]), note("c", &[])] };
 /// let node = StoredNode { spec: NodeSpec { id: "C1".into(), ..NodeSpec::default() }, body: String::new(), order: 0, version: 1 };
 /// // the note linking it first, then what the search found, less what is listed already
@@ -397,6 +407,7 @@ fn type_rank(note_type: &str) -> usize {
 ///     note: NoteSpec { name: name.into(), note_type: note_type.into(), description: "x".repeat(140), ..NoteSpec::default() },
 ///     version: 1,
 ///     scope: NoteScope::Plan,
+///     stale: Vec::new(),
 /// };
 /// // gotchas before recipes, whatever their names
 /// let text = index(&[note("a-run", "recipe"), note("b-trap", "gotcha")], "you");

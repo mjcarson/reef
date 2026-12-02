@@ -545,9 +545,11 @@ mod tests {
                 links: Vec::new(),
                 promote: false,
                 body: "Move all three.\n".to_string(),
+                written: None,
             },
             version: 1,
             scope: Default::default(),
+            stale: Vec::new(),
         };
         let doc = note(&Scope::User("ada".to_string()), &stored);
         assert_eq!(doc.link, "note:schema-pins");

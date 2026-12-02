@@ -562,6 +562,8 @@ pub fn note_edits(before: Option<&NoteSpec>, after: Option<&NoteSpec>) -> Vec<Ed
                 ("description", old.description != new.description),
                 ("links", old.links != new.links),
                 ("promote", old.promote != new.promote),
+                // a new stamp, as a confirm writes, is what the note was written against (C177)
+                ("written", old.written != new.written),
             ]
             .into_iter()
             .filter(|(_, edited)| *edited)
@@ -1264,6 +1266,20 @@ mod tests {
                 },
                 Edited::Body
             ]
+        );
+        // and a confirm, which stamps it anew and changes nothing else, says so (C177)
+        let confirmed = NoteSpec {
+            written: Some(reef_model::NoteWritten {
+                commit: "a".repeat(40),
+                ..reef_model::NoteWritten::default()
+            }),
+            ..note.clone()
+        };
+        assert_eq!(
+            note_edits(Some(&note), Some(&confirmed)),
+            [Edited::Keys {
+                keys: vec!["written".to_string()]
+            }]
         );
     }
 

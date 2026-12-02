@@ -520,6 +520,43 @@ async fn the_note_tools_print_what_note_prints() -> anyhow::Result<()> {
         .await?;
     assert!(!failed, "{removed}");
     assert_eq!(removed, "removed note `b-shared` of the project\n");
+    // a note linking a file of the repo, put through the tool, is stamped there (C177)
+    std::fs::create_dir_all(ax.repo.join("src"))?;
+    std::fs::write(ax.repo.join("src/a.rs"), "fn a() {}\n")?;
+    common::git::run(&ax.repo, &["add", "-A"])?;
+    common::git::run(&ax.repo, &["commit", "-q", "-m", "a"])?;
+    let linking = "---\nname: d-path\ntype: gotcha\ndescription: On a.rs\nlinks:\n- src/a.rs\n---\nIt bites.\n";
+    let (put, failed) = session.call("note", json!({"text": linking})).await?;
+    assert!(!failed, "{put}");
+    // the file changes, so it is listed as stale, as the command lists it
+    std::fs::write(ax.repo.join("src/a.rs"), "fn a() { 1 }\n")?;
+    common::git::run(&ax.repo, &["commit", "-q", "-am", "later"])?;
+    let head = common::git::run(&ax.repo, &["rev-parse", "HEAD"])?;
+    let (listed, failed) = session.call("notes", json!({"type": "gotcha"})).await?;
+    assert!(!failed, "{listed}");
+    let mut printed = Vec::new();
+    reef::note::ls(&client, under, Some("gotcha"), &mut printed).await?;
+    assert_eq!(listed, String::from_utf8(printed)?);
+    assert_eq!(
+        listed,
+        "gotcha\n  d-path: On a.rs (stale: src/a.rs changed)\n"
+    );
+    // confirmed through the tool, stamped at the commit checked out, it is stale no more
+    let (confirmed, failed) = session.call("note", json!({"confirm": "d-path"})).await?;
+    assert!(!failed, "{confirmed}");
+    assert_eq!(
+        confirmed,
+        format!("confirmed note `d-path` at {}, version 2\n", &head[..7])
+    );
+    let (listed, failed) = session.call("notes", json!({"type": "gotcha"})).await?;
+    assert!(!failed, "{listed}");
+    assert_eq!(listed, "gotcha\n  d-path: On a.rs\n");
+    // and naming two things to do at once is a tool error
+    let (both, failed) = session
+        .call("note", json!({"confirm": "d-path", "remove": "d-path"}))
+        .await?;
+    assert!(failed, "{both}");
+    assert!(both.contains("give one of `text`"), "{both}");
     Ok(())
 }
 

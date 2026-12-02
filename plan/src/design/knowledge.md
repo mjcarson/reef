@@ -66,8 +66,9 @@ how the user wants work done.
   another note, a path ending `.md`, with an optional `#anchor`, a page, and any other path a
   file of the repo. A link to a missing node, page, heading or note is a problem. Taking out a
   page or heading that a note links is refused, as it is for a node's doc link, and so is
-  removing a node it links. A repo path isn't checked, since a note may outlive it
-  ([C177](../overview.md)).
+  removing a node it links. A repo path is never a problem, since a note may outlive it, but
+  one that changed since the note was written flags it as one that may be stale
+  ([Notes that may be stale](#notes-that-may-be-stale)).
 - **Linked as `note:<name>`** in a node's or a page's markdown, as `node:<ID>` links a node. A
   link to a missing note is a problem, so a note so linked can't be taken out. It is drawn as a
   link to the note's page in the plan's book, `notes/<name>.html`, in the app and in an
@@ -498,4 +499,50 @@ BM25's index times are X7's.
 
 - Whether a fusion weighted toward the model keeps both engines' wins, judged on queries other
   than X8's ([C178](../overview.md)). X8 found embeddings worth a model ([What X8 found](#what-x8-found)).
-- How a note that names a path learns that the path changed ([C177](../overview.md)).
+
+## Notes that may be stale
+
+A note naming a file can outlive what it says of it, and nothing told a reader so
+([C177](../overview.md)). So each note linking a repo path keeps what it was written against, and one
+whose paths changed or went since is flagged wherever it is read.
+
+### Design choices
+
+- **Stamped by the writer's checkout, not the service.** A note is mostly put just before its
+  node's commit, often linking the files that commit changes, and a remote project's service
+  sees a commit only once it is pushed and fetched. A stamp of the service's own commit would
+  flag such a note the moment its own work landed.
+- **The stamp is a key, `written`:** the commit HEAD was at, and each linked repo path's git
+  object as the writer's worktree had it, uncommitted and untracked edits included, as a start's
+  snapshot writes it. As a key, it rides the row's JSON, the API, promotion, forks, export and
+  import with nothing of its own, and no table changed. Every put and confirm writes it anew
+  over whatever the text says. A note linking no repo path keeps none, since nothing can make it
+  stale.
+- **A repo path is a link to a file of the repo,** read without a leading `./`, a trailing `/`
+  or a `#` heading. One from the root, a home or with `..` names nothing in the repo, so it is
+  never judged.
+- **Judged at the commit the plan is read at,** the clone's last fetch of its branch, a local
+  branch's tip or a working tree's HEAD, by the service, off the async threads:
+  - a path the writer's worktree had nothing at is never judged;
+  - one holding what the writer read is fresh;
+  - a note whose commit the plan's hasn't reached, its writer's work not fetched yet, is not
+    judged;
+  - one as that commit held it is fresh, the writer's own edits not landed yet;
+  - anything else **changed**, or with nothing at the path **gone**.
+- **One walk a read.** The commits notes were written at are found by one walk back from the
+  plan's commit, stopping once each is found, or after 200,000 commits.
+- **Flagged wherever a note is read:** `reef note ls` (`(stale: <path> changed)`), `get`'s
+  `# stale:` comments, which a put passes over, search hits, the notes next_task hands a node,
+  the session's index, the note's page and a node's Notes in the app, and `reef check`. A
+  project's notes read alone are judged at its own branch, and a user's own, read alone, at
+  none. A stamp from another repo is never reached, so a user's note from another project is
+  never judged.
+- **A problem check lists, never one a write is refused for.** The stale paths of a plan's own
+  notes follow its other problems in `reef check` alone. A write is judged by the plan's
+  problems without them, so a flag can't hold up work, and a repo that can't be read flags
+  nothing.
+- **Cleared by saying it still holds.** `reef note confirm <name>`, or the note tool's
+  `confirm`, puts the note back as it stands, stamped at this checkout, and putting it again
+  does the same. Either is kept in its history as an edit of `written`.
+- **Notes written before stamps** keep none, so they aren't judged until they are put again or
+  confirmed.

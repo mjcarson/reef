@@ -19,24 +19,28 @@
 //! - **Grepped the same way** ([`grep`](crate::index::grep), C172): a pattern matched line by
 //!   line against the same documents' written text, scoped and filtered as a search is. A pattern
 //!   regex can't read is a [`BadSearch`] too, showing where.
+//! - **A note hit says whether it may be stale** (C177): each repo path it links that changed
+//!   since it was written, judged where its note is read, a plan's own at its plan's commit and a
+//!   wider one at the searched plan's, or with none searched at the project's own branch.
 //! - **An index not built is left alone,** since its first search reads a store that already
 //!   holds the write, and **one whose re-read fails is dropped,** so the next search builds it
 //!   again rather than search what may be stale.
 
 use futures_util::future::{BoxFuture, FutureExt};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
-use reef_api::{GrepMatches, GrepQuery, SearchHit, SearchQuery};
-use reef_model::{NodeName, PlanName};
+use reef_api::{GrepMatches, GrepQuery, HitKind, NoteScope, SearchHit, SearchQuery, StoredNote};
+use reef_model::{NOTE_SCHEME, NodeName, PlanName};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::RwLock;
-use tracing::instrument;
+use tracing::{instrument, warn};
 
 use super::Service;
 use crate::backend::Backend;
 use crate::index::documents::{self, Document, Scope, Source, is_indexed_page};
 use crate::index::{Bm25, Filter, grep, query};
 use crate::store::Wide;
+use crate::tree::Docs;
 
 /// How many nodes' decisions a build reads at once, each node's partition a read of its own
 const DECISION_READS: usize = 16;
@@ -236,8 +240,94 @@ impl<B: Backend> Service<B> {
             user,
             wanted: &wanted,
         };
-        self.with_index(project, |index| query::hits(index, &query.q, &filter))
-            .await
+        let mut hits = self
+            .with_index(project, |index| query::hits(index, &query.q, &filter))
+            .await?;
+        // each note hit flagged if its paths changed since it was written (C177)
+        self.judge_hits(project, plan, user, &mut hits).await;
+        Ok(hits)
+    }
+
+    /// Flags each note hit whose linked repo paths changed or went since it was written, or
+    /// leaves one unflagged whose note or repo can't be read (C177)
+    ///
+    /// A plan's own note is judged at its plan's commit, and a project's or the asker's own at
+    /// the searched plan's, or with none searched at the project's own branch.
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan searched, within the project, or `None` for every plan
+    /// * `user` - Who asks, whose own notes may be hits
+    /// * `hits` - The hits, each note's given what it is judged to have
+    #[instrument(name = "Service::judge_hits", skip_all)]
+    async fn judge_hits(
+        &self,
+        project: &str,
+        plan: Option<&str>,
+        user: Option<&str>,
+        hits: &mut [SearchHit],
+    ) {
+        for hit in hits.iter_mut().filter(|hit| hit.kind == HitKind::Note) {
+            let Some(name) = hit.link.strip_prefix(NOTE_SCHEME) else {
+                continue;
+            };
+            // a plan's own note is read and judged in its plan, a wider one in the plan searched
+            let at = hit.plan.as_deref().or(plan);
+            let note = match self.hit_note(project, at, user, hit.scope, name).await {
+                Ok(Some(note)) => note,
+                Ok(None) => continue,
+                Err(error) => {
+                    warn!(error = %error, link = %hit.link, "a note hit can't be read to judge it");
+                    continue;
+                }
+            };
+            let docs = match at {
+                Some(at) => match PlanName::new(project, at) {
+                    Ok(at) => self.docs(&at).await,
+                    Err(error) => Err(error.into()),
+                },
+                None => self
+                    .project_named(project)
+                    .await
+                    .and_then(|project| Docs::of(&project, None)),
+            };
+            let mut notes = [note];
+            self.judge_notes(docs, &mut notes).await;
+            let [note] = notes;
+            hit.stale = note.stale;
+        }
+    }
+
+    /// The note a search hit names, read from its own scope, or `None` where it is gone or names
+    /// no scope the asker reads
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan the hit is kept in, or was searched, if any
+    /// * `user` - Who asks, whose own notes may be hits
+    /// * `scope` - Where the hit's note is kept
+    /// * `name` - The note's name
+    #[instrument(name = "Service::hit_note", skip_all, err(Debug))]
+    async fn hit_note(
+        &self,
+        project: &str,
+        plan: Option<&str>,
+        user: Option<&str>,
+        scope: NoteScope,
+        name: &str,
+    ) -> anyhow::Result<Option<StoredNote>> {
+        match (scope, plan, user) {
+            // a plan's own, from that plan
+            (NoteScope::Plan, Some(plan), _) => {
+                self.store.note(&PlanName::new(project, plan)?, name).await
+            }
+            // the project's, and the asker's own
+            (NoteScope::Project, _, _) => self.store.wide_note(Wide::Project(project), name).await,
+            (NoteScope::Mine, _, Some(user)) => self.store.wide_note(Wide::User(user), name).await,
+            _ => Ok(None),
+        }
     }
 
     /// Every line of a project's knowledge a grep's pattern matches, with the lines of context

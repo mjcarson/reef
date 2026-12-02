@@ -617,6 +617,7 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-note-entry { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: baseline; padding: 0.2rem 0; }
 .reef-app-note-type, .reef-app-note-scope { padding: 0 0.4rem; font-size: 0.75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; }
 .reef-app-note-type { color: var(--links); border-color: var(--links); }
+.reef-app-note-stale { padding: 0 0.4rem; font-size: 0.75rem; color: var(--reef-progress); border: 1px solid var(--reef-progress); border-radius: 999px; cursor: help; }
 .reef-app-note-description { font-size: 0.85rem; color: var(--muted); }
 "#;
 

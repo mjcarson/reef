@@ -77,6 +77,22 @@ fn project_copy(note: &StoredNote) -> reef_model::NoteSpec {
     copy
 }
 
+/// Whether a plan's note says what the project's of its name says, whatever each was written
+/// against, so a copy that differs only by its stamp isn't listed to promote (C177)
+///
+/// # Arguments
+///
+/// * `theirs` - The project's note
+/// * `note` - The plan's note
+fn says_same(theirs: &StoredNote, note: &StoredNote) -> bool {
+    // each as the project would keep it, less what it was written against
+    let unstamped = |note: &StoredNote| reef_model::NoteSpec {
+        written: None,
+        ..project_copy(note)
+    };
+    unstamped(theirs) == unstamped(note)
+}
+
 /// The node a note came from: the first node its links name, if any
 ///
 /// # Arguments
@@ -136,7 +152,7 @@ impl Standing {
             ItemOf::Note(name) => {
                 let note = self.notes.get(name)?;
                 let theirs = self.project_notes.get(name);
-                let same = theirs.is_some_and(|theirs| project_copy(theirs) == project_copy(note));
+                let same = theirs.is_some_and(|theirs| says_same(theirs, note));
                 let listed = standing(spec.base, theirs.map(|theirs| theirs.version), same)?;
                 Some((PromotionKind::Note, listed, note.note.promote))
             }

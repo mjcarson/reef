@@ -6,6 +6,7 @@
 //! reef note get <NAME> [--scope S]      # print a note as a file, after the version it was read at
 //! reef note put [FILE] [--scope S]      # put a note, from FILE or standard input
 //! reef note rm <NAME> [--scope S]       # take a note out
+//! reef note confirm <NAME> [--scope S]  # say a note still holds, stamping it at this checkout
 //! reef note log <NAME> [--scope S]      # print a note's history, newest first
 //! reef note import <DIR> [--apply]      # bring Claude Code's memories in (C176, `memories`)
 //! ```
@@ -23,6 +24,12 @@
 //!   refused as stale if its name is taken.
 //! - **So does a wider note's scope.** `get` prints `# scope: project` or `# scope: mine` after
 //!   the version, and `put` with no `--scope` puts the note back where it was read.
+//! - **Each put of a note linking a repo path is stamped** (C177). It keeps the commit its
+//!   writer's checkout was at, and each repo path it links as that worktree had it, so the service
+//!   can flag a note whose paths changed or went since as one that may be stale. `put` stamps it
+//!   anew from the directory it runs in, whatever `written` its text says, and `confirm` puts a
+//!   note back as it stands, stamped, to say it still holds. `ls` and `get` say which paths
+//!   changed. A note linking no repo path keeps no stamp, since nothing can make it stale.
 //! - **Every edit is checked.** A plan's note's links must lead to nodes, pages, headings and
 //!   notes the plan reads, and a note a node's or a page's text links can't be taken out. A
 //!   project's or a user's note's links to notes must name another of its scope.
@@ -30,11 +37,17 @@
 //! An edit that is stale, or that would add a problem, writes nothing and fails with what was
 //! wrong.
 
+use anyhow::Context;
 use reef_api::{NoteEdit, NoteEdited, NoteListing, NoteScope, NotesOf, Refusal, StoredNote};
-use reef_model::{NOTE_TYPES, NoteType, PlanName, check_note_name, parse_note_file};
+use reef_model::{
+    NOTE_TYPES, NoteSpec, NoteType, NoteWritten, PlanName, StaleLink, check_note_name,
+    parse_note_file,
+};
 use std::io::Write;
+use std::path::Path;
 
 use crate::client::Client;
+use crate::git::Checkout;
 use crate::node::read_version;
 
 /// The comment `get` prints a note's version in, inside its frontmatter
@@ -42,6 +55,10 @@ const VERSION_LINE: &str = "# version:";
 
 /// The comment `get` prints a wider note's scope in, after its version (C168)
 const SCOPE_LINE: &str = "# scope:";
+
+/// The comment `get` prints each repo path a note links that changed or went since it was
+/// written in, after its version and scope (C177)
+const STALE_LINE: &str = "# stale:";
 
 /// Which notes a read names: every note a plan reads, or one scope's alone (C168)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,7 +196,8 @@ pub(crate) async fn listing(client: &Client, of: NotesOf<'_>) -> anyhow::Result<
 }
 
 /// Notes as `ls` prints them: each type that has any, then its notes a line each, by name with
-/// its description, and a wider one with its scope after
+/// its description, a wider one with its scope after, and one that may be stale with the paths
+/// that changed (C177)
 ///
 /// # Arguments
 ///
@@ -194,13 +212,23 @@ pub(crate) async fn listing(client: &Client, of: NotesOf<'_>) -> anyhow::Result<
 /// use reef_api::{NoteListing, NoteScope, StoredNote};
 /// use reef_model::NoteSpec;
 ///
+/// use reef_model::{LinkChange, StaleLink};
+///
 /// let note = |name: &str, note_type: &str, scope| StoredNote {
 ///     note: NoteSpec { name: name.into(), note_type: note_type.into(), description: format!("About {name}"), ..NoteSpec::default() },
 ///     version: 1,
 ///     scope,
+///     stale: Vec::new(),
 /// };
 /// let listing = NoteListing { notes: vec![note("b-run", "recipe", NoteScope::Project), note("a-trap", "gotcha", NoteScope::Plan)] };
 /// assert_eq!(listed(&listing, None, "the plan keeps"), "gotcha\n  a-trap: About a-trap\nrecipe\n  b-run: About b-run (project)\n");
+/// // a note whose paths changed or went since it was written says which
+/// let mut stale = listing.clone();
+/// stale.notes[1].stale = vec![
+///     StaleLink { path: "src/a.rs".into(), change: LinkChange::Changed },
+///     StaleLink { path: "src/b.rs".into(), change: LinkChange::Gone },
+/// ];
+/// assert!(listed(&stale, Some("gotcha"), "").contains("  a-trap: About a-trap (stale: src/a.rs changed, src/b.rs gone)\n"));
 /// assert_eq!(listed(&listing, Some("recipe"), "the plan keeps"), "recipe\n  b-run: About b-run (project)\n");
 /// assert_eq!(listed(&NoteListing::default(), None, "you keep"), "you keep no notes\n");
 /// ```
@@ -234,8 +262,13 @@ pub fn listed(listing: &NoteListing, only: Option<&str>, keeps: &str) -> String 
                 NoteScope::Plan => String::new(),
                 scope => format!(" ({scope})"),
             };
+            // and one whose paths changed or went since it was written says which
+            let stale = match stored.stale.is_empty() {
+                true => String::new(),
+                false => format!(" (stale: {})", stale_paths(&stored.stale)),
+            };
             text.push_str(&format!(
-                "  {}: {}{scope}\n",
+                "  {}: {}{scope}{stale}\n",
                 stored.note.name, stored.note.description
             ));
         }
@@ -296,8 +329,24 @@ async fn read(client: &Client, whose: Whose<'_>, name: &str) -> anyhow::Result<S
     Ok(stored)
 }
 
+/// Each path a note links that changed or went since it was written, as a listing says them:
+/// `src/a.rs changed, src/b.rs gone`
+///
+/// # Arguments
+///
+/// * `stale` - The paths, as the service judged them
+pub fn stale_paths(stale: &[StaleLink]) -> String {
+    // each path and how it changed, in the order judged
+    stale
+        .iter()
+        .map(StaleLink::to_string)
+        .collect::<Vec<String>>()
+        .join(", ")
+}
+
 /// A note as `get` prints it: its frontmatter, the version it was read at first, then the scope
-/// of a wider one, then its body
+/// of a wider one, then a line for each path that changed or went since it was written, then its
+/// body
 ///
 /// # Arguments
 ///
@@ -311,10 +360,15 @@ async fn read(client: &Client, whose: Whose<'_>, name: &str) -> anyhow::Result<S
 /// use reef_model::NoteSpec;
 ///
 /// let note = NoteSpec { name: "a-trap".into(), note_type: "gotcha".into(), description: "A trap".into(), body: "It bites.\n".into(), ..NoteSpec::default() };
-/// let stored = StoredNote { note, version: 3, scope: NoteScope::Plan };
+/// let stored = StoredNote { note, version: 3, scope: NoteScope::Plan, stale: Vec::new() };
 /// assert_eq!(printed(&stored), "---\n# version: 3\nname: a-trap\ntype: gotcha\ndescription: A trap\n---\nIt bites.\n");
-/// let wider = StoredNote { scope: NoteScope::Project, ..stored };
+/// let wider = StoredNote { scope: NoteScope::Project, ..stored.clone() };
 /// assert!(printed(&wider).starts_with("---\n# version: 3\n# scope: project\nname: a-trap\n"));
+/// // a note whose paths changed since it was written says so, at the commit it was written at
+/// let mut stale = stored;
+/// stale.note.written = Some(reef_model::NoteWritten { commit: "33988542355d".into(), ..Default::default() });
+/// stale.stale = vec![reef_model::StaleLink { path: "src/a.rs".into(), change: reef_model::LinkChange::Gone }];
+/// assert!(printed(&stale).starts_with("---\n# version: 3\n# stale: src/a.rs gone since 3398854\nname: a-trap\n"));
 /// ```
 pub fn printed(stored: &StoredNote) -> String {
     // the note as a file, the version's comment opening its frontmatter
@@ -325,7 +379,22 @@ pub fn printed(stored: &StoredNote) -> String {
         NoteScope::Plan => String::new(),
         scope => format!("{SCOPE_LINE} {scope}\n"),
     };
-    format!("---\n{VERSION_LINE} {}\n{scope}{keys}", stored.version)
+    // then each path that changed or went since the commit it was written at
+    let since = stored
+        .note
+        .written
+        .as_ref()
+        .map(|written| format!(" since {}", written.short()))
+        .unwrap_or_default();
+    let stale: String = stored
+        .stale
+        .iter()
+        .map(|link| format!("{STALE_LINE} {link}{since}\n"))
+        .collect();
+    format!(
+        "---\n{VERSION_LINE} {}\n{scope}{stale}{keys}",
+        stored.version
+    )
 }
 
 /// The scope a note's file names in the `# scope:` comment `get` printed, or `None` if it names
@@ -440,22 +509,26 @@ pub fn forks(flag: Option<NoteScope>, text: &str) -> anyhow::Result<bool> {
 /// * `of` - Whose notes to put it in
 /// * `text` - The note as a file or as YAML, with the version line `get` printed, if it was got
 /// * `fork` - Whether it forks the project's note into the plan
+/// * `dir` - The directory whose checkout stamps it, its working directory
 /// * `out` - Where to print the note written, at its new version
 pub async fn put<W: Write>(
     client: &Client,
     of: NotesOf<'_>,
     text: &str,
     fork: bool,
+    dir: &Path,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the version its writer read, and the note
     let read = read_version(text)?;
-    let note = parse_note_file(text).map_err(|error| match error.line {
+    let mut note = parse_note_file(text).map_err(|error| match error.line {
         Some(line) => anyhow::anyhow!("the note doesn't read, at line {line}: {}", error.message),
         None => anyhow::anyhow!("the note doesn't read: {}", error.message),
     })?;
     // a name no note can have is refused before anything is sent
     check_note_name(&note.name)?;
+    // stamped at this checkout, whatever its text said it was written against
+    note.written = stamp(dir, &note)?;
     let name = note.name.clone();
     // a fork names the project's version it was read at, which its version line says
     let edit = match (fork, read) {
@@ -483,6 +556,83 @@ pub async fn put<W: Write>(
             scope_said(of)
         )?,
     }
+    Ok(())
+}
+
+/// What a note is written against in the checkout a directory is in, or `None` for a note that
+/// links no repo path, which nothing can make stale, and outside any git repo, or in one with no
+/// commit yet (C177)
+///
+/// # Arguments
+///
+/// * `dir` - The directory, in the writer's checkout
+/// * `note` - The note to stamp
+pub fn stamp(dir: &Path, note: &NoteSpec) -> anyhow::Result<Option<NoteWritten>> {
+    // a note naming no repo path has nothing to judge, so it keeps no stamp
+    if note.repo_paths().is_empty() {
+        return Ok(None);
+    }
+    // a directory in no repo, or a bare one, stamps nothing
+    let Ok(checkout) = Checkout::open(dir) else {
+        return Ok(None);
+    };
+    checkout
+        .written(note)
+        .with_context(|| format!("stamping note `{}` at {}", note.name, dir.display()))
+}
+
+/// Puts a note back as it stands, stamped at this checkout, to say it still holds, which clears
+/// any flag that its paths changed since it was written (C177)
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `of` - Whose notes it is in
+/// * `name` - The note's name
+/// * `dir` - The directory whose checkout stamps it, its working directory
+/// * `out` - Where to print the note confirmed, at its new version
+pub async fn confirm<W: Write>(
+    client: &Client,
+    of: NotesOf<'_>,
+    name: &str,
+    dir: &Path,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the note at the version it stands at, so one that moves on before the confirm is kept
+    let stored = read(client, Whose::Only(of), name).await?;
+    let mut note = stored.note;
+    // one naming no repo path is never judged stale, so there is nothing to confirm
+    if note.repo_paths().is_empty() {
+        writeln!(
+            out,
+            "note `{name}`{} links no repo path, so nothing can make it stale: left as it is",
+            scope_said(of)
+        )?;
+        return Ok(());
+    }
+    // stamped here, which a directory in no repo with a commit can't do
+    let Some(written) = stamp(dir, &note)? else {
+        anyhow::bail!(
+            "confirming note `{name}` stamps it at the commit this checkout is at, and {} is in \
+             no git repo with a commit",
+            dir.display()
+        );
+    };
+    let short = written.short().to_string();
+    note.written = Some(written);
+    // put back over the version read, checked as any put is
+    let edit = NoteEdit::Put {
+        note,
+        read: Some(stored.version),
+    };
+    let edited = client.edit_note(of, &edit).await?;
+    let version = settled(edited, of, name, "confirm")?;
+    writeln!(
+        out,
+        "confirmed note `{name}`{} at {short}, version {}",
+        scope_said(of),
+        version.unwrap_or_default()
+    )?;
     Ok(())
 }
 
@@ -583,7 +733,8 @@ mod tests {
     use super::{printed, put_scope, read_scope, settled};
     use crate::node::read_version;
     use reef_api::{NoteEdited, NoteScope, NotesOf, Refusal, StoredNote};
-    use reef_model::{NoteSpec, PlanName, parse_note_file};
+    use reef_model::{LinkChange, NoteSpec, NoteWritten, PlanName, StaleLink, parse_note_file};
+    use std::collections::BTreeMap;
 
     /// What `get` prints, `put` reads back: the version, the scope, and the same note
     #[test]
@@ -596,11 +747,13 @@ mod tests {
             links: vec!["node:C167".to_string()],
             promote: true,
             body: "Format through stdin.\n\n---\n\nThen check.\n".to_string(),
+            written: None,
         };
         let text = printed(&StoredNote {
             note: note.clone(),
             version: 4,
             scope: NoteScope::Plan,
+            stale: Vec::new(),
         });
         assert_eq!(read_version(&text).unwrap(), Some(4));
         assert_eq!(read_scope(&text).unwrap(), None);
@@ -610,11 +763,49 @@ mod tests {
             note: note.clone(),
             version: 2,
             scope: NoteScope::Project,
+            stale: Vec::new(),
         });
         assert_eq!(read_version(&text).unwrap(), Some(2));
         assert_eq!(read_scope(&text).unwrap(), Some(NoteScope::Project));
         assert_eq!(put_scope(None, &text).unwrap(), NoteScope::Project);
         assert_eq!(parse_note_file(&text).unwrap(), note);
+        // a stamped note whose paths changed says so in comments, which read back as nothing
+        let stamped = NoteSpec {
+            links: vec!["src/a.rs".to_string(), "src/b.rs".to_string()],
+            written: Some(NoteWritten {
+                commit: "0123456789abcdef".to_string(),
+                paths: BTreeMap::from([
+                    ("src/a.rs".to_string(), Some("1".repeat(40))),
+                    ("src/b.rs".to_string(), Some("2".repeat(40))),
+                ]),
+            }),
+            ..note
+        };
+        let text = printed(&StoredNote {
+            note: stamped.clone(),
+            version: 3,
+            scope: NoteScope::Project,
+            stale: vec![
+                StaleLink {
+                    path: "src/a.rs".to_string(),
+                    change: LinkChange::Changed,
+                },
+                StaleLink {
+                    path: "src/b.rs".to_string(),
+                    change: LinkChange::Gone,
+                },
+            ],
+        });
+        assert!(
+            text.starts_with(
+                "---\n# version: 3\n# scope: project\n# stale: src/a.rs changed since 0123456\n\
+                 # stale: src/b.rs gone since 0123456\nname: rustfmt-scope\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(read_version(&text).unwrap(), Some(3));
+        assert_eq!(read_scope(&text).unwrap(), Some(NoteScope::Project));
+        assert_eq!(parse_note_file(&text).unwrap(), stamped);
     }
 
     /// A scope line names a scope reef keeps notes in, once

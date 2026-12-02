@@ -29,7 +29,7 @@ use reef_api::{
     Author, Edited, ItemOf, NoteEdit, NoteEdited, NoteScope, NotesEdited, PageWrite, Refusal,
     StoredNote,
 };
-use reef_model::{Diagnostic, NoteSpec, PlanName, check_note_name};
+use reef_model::{Diagnostic, NoteSpec, NoteWritten, PlanName, check_note_name};
 use reef_render::notes::{project_page_problems, scope_note_problems};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
@@ -173,6 +173,22 @@ fn note_bytes(note: &NoteSpec) -> usize {
         + note.description.len()
         + note.links.iter().map(String::len).sum::<usize>()
         + note.body.len()
+        + note.written.as_ref().map_or(0, written_bytes)
+}
+
+/// The bytes what a note was written against holds: its commit, and each path and its object
+///
+/// # Arguments
+///
+/// * `written` - What the note was written against
+fn written_bytes(written: &NoteWritten) -> usize {
+    // the commit, then each path with the object it named, if it named one
+    written.commit.len()
+        + written
+            .paths
+            .iter()
+            .map(|(path, object)| path.len() + object.as_ref().map_or(0, String::len))
+            .sum::<usize>()
 }
 
 /// Refuses a note the store can't keep: a name that isn't kebab-case, or more than a note holds
@@ -1218,6 +1234,7 @@ fn note_of(row: &NoteRow, scope: NoteScope) -> anyhow::Result<StoredNote> {
         note,
         version: row.version,
         scope,
+        stale: Vec::new(),
     })
 }
 

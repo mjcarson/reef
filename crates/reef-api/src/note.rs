@@ -9,7 +9,7 @@
 //! edit that would add a problem is refused with check's messages. Either refusal writes nothing.
 
 use crate::node::Refusal;
-use reef_model::{Diagnostic, NoteSpec, PlanName};
+use reef_model::{Diagnostic, NoteSpec, PlanName, StaleLink};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -141,6 +141,10 @@ pub struct StoredNote {
     /// (C168)
     #[serde(default)]
     pub scope: NoteScope,
+    /// Each repo path it links that changed or went since it was written, judged at the commit
+    /// its reader's plan is read at, so it may no longer hold, or none (C177)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale: Vec<StaleLink>,
 }
 
 /// A plan's notes as a reader got them, with its project's and the reader's own, or one scope's
@@ -358,6 +362,7 @@ mod tests {
             },
             version: 3,
             scope: NoteScope::Project,
+            stale: Vec::new(),
         };
         let json = serde_json::to_string(&stored).unwrap();
         assert!(json.contains("\"scope\":\"project\""), "{json}");

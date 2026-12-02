@@ -778,12 +778,17 @@ impl<B: Backend> Service<B> {
         let sections = self.sections.clone();
         // build it off the async threads, since its docs are files or git's objects
         let problems = tokio::task::spawn_blocking(move || {
-            let notes = PlanNotes::new(&notes, &wider);
+            let plan_notes = PlanNotes::new(&notes, &wider);
             // its docs read over the pages it sees, while only its own pages' links are judged
             let renderer = Renderer::new(Layered::new(&seen, docs.source()?), sections)
                 .with_attachments(attachments)
-                .with_notes(notes.names());
-            anyhow::Ok(checked(&renderer, records, &own, Some(notes), named.as_deref()).1)
+                .with_notes(plan_notes.names());
+            let mut problems =
+                checked(&renderer, records, &own, Some(plan_notes), named.as_deref()).1;
+            // then each of its own notes whose linked paths changed since it was written, which
+            // a repo that can't be read leaves unsaid (C177)
+            problems.extend(stale_notes(&docs, &notes));
+            anyhow::Ok(problems)
         })
         .await??;
         Ok(problems)
@@ -1440,7 +1445,8 @@ impl<B: Backend> Service<B> {
     }
 
     /// The notes a plan reads, as its book lists them: its own, its project's and the reader's,
-    /// the nearest of each name, each with the wider scope it is kept in (C173)
+    /// the nearest of each name, each with the wider scope it is kept in (C173) and each linked
+    /// path that changed since it was written (C177)
     ///
     /// # Arguments
     ///
@@ -1453,12 +1459,18 @@ impl<B: Backend> Service<B> {
         user: Option<&str>,
     ) -> anyhow::Result<Vec<BookNote>> {
         // the notes it reads, a plan's own named by no scope of its own
-        let notes = self.store.notes_under(plan, user).await?;
+        let mut notes = self.store.notes_under(plan, user).await?;
+        // each flagged if its paths changed since it was written, at the plan's commit (C177)
+        let docs = self.docs(plan).await;
+        self.judge_notes(docs, &mut notes).await;
         Ok(notes
             .into_iter()
             .map(|stored| {
                 let wider = (stored.scope != NoteScope::Plan).then(|| stored.scope.as_str());
-                BookNote::new(stored.note, wider)
+                BookNote {
+                    stale: stored.stale,
+                    ..BookNote::new(stored.note, wider)
+                }
             })
             .collect())
     }
@@ -1515,6 +1527,37 @@ impl<B: Backend> Service<B> {
             .await?
             .ok_or_else(|| NotRegistered(project.to_string()).into())
     }
+}
+
+/// The problem of each repo path a plan's note links that changed or went since the note was
+/// written, judged at the commit the plan's docs are read at, in name order, or none where its
+/// repo can't be read (C177)
+///
+/// # Arguments
+///
+/// * `docs` - Where the plan's docs are read from
+/// * `notes` - The plan's own notes
+fn stale_notes(docs: &Docs, notes: &[NoteSpec]) -> Vec<Diagnostic> {
+    // each note's paths that changed, or none from a repo that can't be read
+    let judged = match crate::written::judge(docs, notes) {
+        Ok(judged) => judged,
+        Err(error) => {
+            tracing::warn!(error = %error, "the plan's repo can't be read to judge its notes");
+            return Vec::new();
+        }
+    };
+    // a problem for each, named as the note's other problems are
+    notes
+        .iter()
+        .zip(judged)
+        .flat_map(|(note, stale)| {
+            stale.into_iter().map(move |link| Diagnostic {
+                source: format!("note `{}`", note.name),
+                line: None,
+                message: crate::written::stale_message(note, &link),
+            })
+        })
+        .collect()
 }
 
 /// Builds a plan as `mdbook-reef check` does: the checked graph, then each node briefed from

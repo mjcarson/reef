@@ -2003,6 +2003,209 @@ async fn note_commands_put_get_list_and_log() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A note linking repo paths is stamped as its put's checkout has them, and once a commit
+/// changes or removes one it is flagged stale in its listing, its get, a search hit and check,
+/// while a note put beside an uncommitted edit to its own path isn't flagged once that lands
+/// (C177)
+#[tokio::test]
+async fn a_note_linking_a_changed_path_is_flagged_stale() -> anyhow::Result<()> {
+    let cx = Cx::new("stale-notes").await?;
+    let repo = cx.ax.repo.clone();
+    // files a note can link, committed
+    write_files(
+        &repo,
+        &[
+            ("src/a.rs", "fn a() {}\n"),
+            ("src/b.rs", "fn b() {}\n"),
+            ("src/c.rs", "fn c() {}\n"),
+        ],
+    )?;
+    let first = commit_all(&repo, "files")?;
+    // a note linking two of them, put as they stand
+    let trap = cx.yaml(
+        "trap.md",
+        "---\nname: a-trap\ntype: gotcha\ndescription: A trap\nlinks:\n- src/a.rs\n- ./src/b.rs\n---\nIt bites.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &trap]).await?;
+    // and one put beside an uncommitted edit to its own path
+    std::fs::write(repo.join("src/c.rs"), "fn c() { 1 }\n")?;
+    let own = cx.yaml(
+        "own.md",
+        "---\nname: own-edit\ntype: finding\ndescription: Its own edit\nlinks:\n- src/c.rs\n---\nFound.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &own]).await?;
+    // each stamped at the commit it was put at, and neither is stale yet
+    let got = cx.reef(&repo, &["note", "get", "a-trap"]).await?;
+    assert!(
+        got.contains(&format!(
+            "written:\n  commit: {first}\n  paths:\n    src/a.rs: "
+        )),
+        "{got}"
+    );
+    assert!(!got.contains("# stale:"), "{got}");
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "gotcha\n  a-trap: A trap\nfinding\n  own-edit: Its own edit\n"
+    );
+    // a.rs edited and b.rs removed, committed with c.rs's own edit
+    std::fs::write(repo.join("src/a.rs"), "fn a() { todo!() }\n")?;
+    std::fs::remove_file(repo.join("src/b.rs"))?;
+    commit_all(&repo, "later")?;
+    // a-trap is flagged in its listing, and own-edit, whose edit landed, isn't
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "gotcha\n  a-trap: A trap (stale: src/a.rs changed, src/b.rs gone)\nfinding\n  own-edit: \
+         Its own edit\n"
+    );
+    // its get says which paths, since the commit it was written at
+    let short = &first[..7];
+    let got = cx.reef(&repo, &["note", "get", "a-trap"]).await?;
+    assert!(
+        got.starts_with(&format!(
+            "---\n# version: 1\n# stale: src/a.rs changed since {short}\n# stale: src/b.rs gone \
+             since {short}\nname: a-trap\n"
+        )),
+        "{got}"
+    );
+    // a search hit says so
+    let found = cx.reef(&repo, &["search", "bites"]).await?;
+    assert!(
+        found.contains("note:a-trap (gotcha, stale: src/a.rs changed, src/b.rs gone)\n"),
+        "{found}"
+    );
+    // and check lists each path as a problem of the note, naming how to clear it
+    let (printed, error) = cx.failing(&repo, &["check"]).await?;
+    assert_eq!(
+        printed,
+        format!(
+            "error: note `a-trap`: links `src/a.rs`, changed since the note was written at \
+             {short}: check it still holds, then `reef note confirm a-trap` or put it again\n\
+             error: note `a-trap`: links `src/b.rs`, gone since the note was written at {short}: \
+             check it still holds, then `reef note confirm a-trap` or put it again\n"
+        )
+    );
+    assert_eq!(error, "`reef/central` has 2 problems");
+    // the note's page in the plan's book says it may be stale, and which paths changed
+    let page = cx
+        .ax
+        .service
+        .chapter(&cx.ax.plan, "notes/a-trap.md", None)
+        .await?
+        .expect("the note's page");
+    let html: String = page
+        .runs
+        .iter()
+        .filter_map(|run| match run {
+            reef_model::Run::Html { html } => Some(html.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        html.contains(r#"<span class="reef-note-stale">may be stale</span>"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "Since it was written at <code>{short}</code>: <code>src/a.rs</code> changed, \
+             <code>src/b.rs</code> gone."
+        )),
+        "{html}"
+    );
+    Ok(())
+}
+
+/// A stale note is cleared by `reef note confirm`, or by putting it again, each stamping it at
+/// the commit its checkout is at, and the confirm is kept in its history; one naming no repo path
+/// has nothing to confirm (C177)
+#[tokio::test]
+async fn putting_or_confirming_a_note_clears_its_stale_flag() -> anyhow::Result<()> {
+    let cx = Cx::new("confirm-notes").await?;
+    let repo = cx.ax.repo.clone();
+    // two notes, each linking a committed file
+    write_files(
+        &repo,
+        &[("src/a.rs", "fn a() {}\n"), ("src/b.rs", "fn b() {}\n")],
+    )?;
+    commit_all(&repo, "files")?;
+    for (file, name, path) in [
+        ("a.md", "a-trap", "src/a.rs"),
+        ("b.md", "b-trap", "src/b.rs"),
+    ] {
+        let text = format!(
+            "---\nname: {name}\ntype: gotcha\ndescription: About {path}\nlinks:\n- {path}\n---\n\
+             It bites.\n"
+        );
+        let file = cx.yaml(file, &text)?;
+        cx.reef(&repo, &["note", "put", &file]).await?;
+    }
+    // both files change, so both notes are stale
+    write_files(
+        &repo,
+        &[
+            ("src/a.rs", "fn a() { 1 }\n"),
+            ("src/b.rs", "fn b() { 2 }\n"),
+        ],
+    )?;
+    let later = commit_all(&repo, "later")?;
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "gotcha\n  a-trap: About src/a.rs (stale: src/a.rs changed)\n  b-trap: About src/b.rs \
+         (stale: src/b.rs changed)\n"
+    );
+    // a-trap confirmed, stamped at the commit now checked out
+    let confirmed = cx.reef(&repo, &["note", "confirm", "a-trap"]).await?;
+    assert_eq!(
+        confirmed,
+        format!("confirmed note `a-trap` at {}, version 2\n", &later[..7])
+    );
+    // b-trap put again, as get printed it, its stale lines and old stamp with it
+    let got = cx.reef(&repo, &["note", "get", "b-trap"]).await?;
+    assert!(got.contains("# stale: src/b.rs changed since "), "{got}");
+    let file = cx.yaml("b-again.md", &got)?;
+    let put = cx.reef(&repo, &["note", "put", &file]).await?;
+    assert_eq!(put, "put note `b-trap` at version 2\n");
+    // neither is stale now, each stamped at the new commit
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "gotcha\n  a-trap: About src/a.rs\n  b-trap: About src/b.rs\n"
+    );
+    for name in ["a-trap", "b-trap"] {
+        let got = cx.reef(&repo, &["note", "get", name]).await?;
+        assert!(got.contains(&format!("  commit: {later}\n")), "{got}");
+    }
+    let checked = cx.reef(&repo, &["check"]).await?;
+    assert_eq!(checked, "`reef/central` has no problems\n");
+    // the confirm is in a-trap's history, as its stamp's edit
+    let log = cx.reef(&repo, &["note", "log", "a-trap"]).await?;
+    assert!(
+        log.lines()
+            .next()
+            .is_some_and(|line| line.starts_with("v2 ") && line.contains("written")),
+        "{log}"
+    );
+    // a note naming no repo path is never stale, and a confirm leaves it as it is
+    let plain = cx.yaml(
+        "plain.md",
+        "---\nname: plain\ntype: recipe\ndescription: Run it\n---\nRun it.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &plain]).await?;
+    let confirmed = cx.reef(&repo, &["note", "confirm", "plain"]).await?;
+    assert_eq!(
+        confirmed,
+        "note `plain` links no repo path, so nothing can make it stale: left as it is\n"
+    );
+    let got = cx.reef(&repo, &["note", "get", "plain"]).await?;
+    assert!(
+        got.starts_with("---\n# version: 1\n") && !got.contains("written:"),
+        "{got}"
+    );
+    Ok(())
+}
+
 /// `reef note import` lists a folder of Claude Code's memories and changes nothing, and
 /// `--apply` puts them as one batch, memories that link each other together and a link to one
 /// left behind dropped; brought in again they are the same, and naming one brings in it alone
@@ -2297,9 +2500,17 @@ async fn export_writes_notes_and_import_reads_them_back() -> anyhow::Result<()> 
         "{out}"
     );
     let src = repo.join("book/src");
+    // a-trap links a repo path, so it keeps the commit it was put at, its path missing (C177)
+    let head = git::run(&repo, &["rev-parse", "HEAD"])?;
+    let stamped = notes[0].1.replace(
+        "promote: true\n---\n",
+        &format!(
+            "promote: true\nwritten:\n  commit: {head}\n  paths:\n    src/lib.rs: null\n---\n"
+        ),
+    );
     assert_eq!(
         std::fs::read_to_string(src.join("notes/a-trap.md"))?,
-        notes[0].1
+        stamped
     );
     assert_eq!(
         std::fs::read_to_string(src.join("notes/b-run.md"))?,
@@ -4123,11 +4334,12 @@ async fn imported_pages_outlive_the_book() -> anyhow::Result<()> {
     let book = this_plan(&repo)?;
     let pages = reef::import::pages_of(&book.join("src"), &read_nodes(&book.join("src"), &[]).0)?;
     let attachments = attachments_said(&book.join("src"));
-    // imported, every design page and attachment with it
+    let notes = notes_said(&book.join("src"));
+    // imported, every design page, attachment and note with it
     let out = cx.reef(&repo, &["import", "plan"]).await?;
     assert!(
         out.contains(&format!(
-            " and {} pages{attachments} from plan into `reef/central`",
+            " and {} pages{attachments}{notes} from plan into `reef/central`",
             pages.len()
         )),
         "{out}"
@@ -4234,6 +4446,30 @@ fn attachments_said(src: &Path) -> String {
     }
 }
 
+/// How many notes a book holds, as `reef export` says them after its attachments: one file
+/// each under its `src/notes`
+///
+/// # Arguments
+///
+/// * `src` - The book's `src`
+fn notes_said(src: &Path) -> String {
+    // every note's file, counted
+    let count = std::fs::read_dir(src.join("notes"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "md"))
+                .count()
+        })
+        .unwrap_or(0);
+    // said as the CLI says them, singular for one
+    match count {
+        0 => String::new(),
+        1 => " and 1 note".to_string(),
+        count => format!(" and {count} notes"),
+    }
+}
+
 /// Checks that a book written over holds what it did: the same files, each node file's nodes
 /// the same and its body byte for byte, and every other file byte for byte
 ///
@@ -4314,6 +4550,7 @@ async fn export_replace_writes_this_plan_back_as_it_was() -> anyhow::Result<()> 
     let cx = Cx::new("replace-this-plan").await?;
     let book = this_plan(&cx.ax.repo)?;
     let attachments = attachments_said(&book.join("src"));
+    let notes = notes_said(&book.join("src"));
     // the viewer and a picture, which no export writes
     write_files(
         &book,
@@ -4325,7 +4562,7 @@ async fn export_replace_writes_this_plan_back_as_it_was() -> anyhow::Result<()> 
     let out = written_back(&cx, &book, "plan").await?;
     assert!(
         out.contains(&format!(
-            " pages{attachments} of `reef/central` over the book in plan: "
+            " pages{attachments}{notes} of `reef/central` over the book in plan: "
         )) && out.ends_with(" unchanged, 0 removed\n"),
         "{out}"
     );

@@ -19,19 +19,25 @@
 //!   one change naming no note. A user's own notes'
 //!   edits are [`Change::OwnNotesChanged`], which the stream sends only to that user's own
 //!   followers, since it is shared and would name them to everyone else (C173).
+//! - **Each read says which notes may be stale** (C177): each repo path a note links that
+//!   changed or went since it was written, judged at the commit the plan's docs are read at, or
+//!   for a project's notes read alone at its own branch's. A user's own, read alone, name no repo
+//!   to judge them in. A repo that can't be read flags nothing, so a read never fails on it.
 
 use reef_api::{
     Author, Change, HistoryPage, HistoryQuery, NoteEdit, NoteEdited, NotesEdited, StoredNote,
 };
-use reef_model::{Diagnostic, PlanName};
+use reef_model::{Diagnostic, NoteSpec, PlanName};
 use std::collections::BTreeMap;
-use tracing::instrument;
+use tracing::{instrument, warn};
 
 use super::knowledge::Touched;
 use super::users::signed_in_user;
 use super::{Asker, Service, added_at};
 use crate::backend::Backend;
 use crate::store::{Proposal, Wide};
+use crate::tree::Docs;
+use crate::written;
 
 /// Whose notes wider than one plan a caller names: a project's, or their own (C168)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +92,11 @@ impl<B: Backend> Service<B> {
         // refused if the project isn't registered, or its plan isn't listed
         self.listed(plan).await?;
         let user = asker.user.map(|user| user.name.as_str());
-        self.store.notes_under(plan, user).await
+        let mut notes = self.store.notes_under(plan, user).await?;
+        // each flagged if its paths changed since it was written, at the plan's commit (C177)
+        let docs = self.docs(plan).await;
+        self.judge_notes(docs, &mut notes).await;
+        Ok(notes)
     }
 
     /// Reads the note of a name a plan reads, the nearest of its own, its project's and the
@@ -107,7 +117,15 @@ impl<B: Backend> Service<B> {
         // refused if the project isn't registered, or its plan isn't listed
         self.listed(plan).await?;
         let user = asker.user.map(|user| user.name.as_str());
-        self.store.note_under(plan, name, user).await
+        let Some(note) = self.store.note_under(plan, name, user).await? else {
+            return Ok(None);
+        };
+        // flagged if its paths changed since it was written, at the plan's commit (C177)
+        let mut notes = [note];
+        let docs = self.docs(plan).await;
+        self.judge_notes(docs, &mut notes).await;
+        let [note] = notes;
+        Ok(Some(note))
     }
 
     /// Puts a plan's own note or takes one out, if it is as its writer read it and the plan
@@ -213,7 +231,12 @@ impl<B: Backend> Service<B> {
     ) -> anyhow::Result<Vec<StoredNote>> {
         // only the user signed in has notes of their own to read
         let wide = wide(of, asker, "read your own notes")?;
-        self.store.wide_notes(wide).await
+        let mut notes = self.store.wide_notes(wide).await?;
+        // a project's flagged at its own branch's commit (C177)
+        if let Some(docs) = self.wide_docs(of).await {
+            self.judge_notes(docs, &mut notes).await;
+        }
+        Ok(notes)
     }
 
     /// Reads one of a project's notes or the caller's own, or `None` if there is none of that
@@ -233,7 +256,77 @@ impl<B: Backend> Service<B> {
     ) -> anyhow::Result<Option<StoredNote>> {
         // only the user signed in has notes of their own to read
         let wide = wide(of, asker, "read your own notes")?;
-        self.store.wide_note(wide, name).await
+        let Some(note) = self.store.wide_note(wide, name).await? else {
+            return Ok(None);
+        };
+        // a project's flagged at its own branch's commit (C177)
+        let mut notes = [note];
+        if let Some(docs) = self.wide_docs(of).await {
+            self.judge_notes(docs, &mut notes).await;
+        }
+        let [note] = notes;
+        Ok(Some(note))
+    }
+
+    /// Where a wider scope's notes are judged from: a project's own branch, or `None` for a
+    /// user's own, which name no repo (C177)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose notes
+    async fn wide_docs(&self, of: WideOf<'_>) -> Option<anyhow::Result<Docs>> {
+        match of {
+            // the project's own branch, as a plan that follows none reads it
+            WideOf::Project(project) => Some(
+                self.project_named(project)
+                    .await
+                    .and_then(|project| Docs::of(&project, None)),
+            ),
+            WideOf::Mine => None,
+        }
+    }
+
+    /// Flags each note whose linked repo paths changed or went since it was written, judged at
+    /// the commit the docs are read at, or flags none where they can't be read (C177)
+    ///
+    /// # Arguments
+    ///
+    /// * `docs` - Where the plan's docs are read from, or why that isn't known
+    /// * `notes` - The notes, each given what it is judged to have
+    #[instrument(name = "Service::judge_notes", skip_all)]
+    pub(crate) async fn judge_notes(&self, docs: anyhow::Result<Docs>, notes: &mut [StoredNote]) {
+        // nothing to judge without a stamped note linking a repo path
+        if !notes.iter().any(|stored| written::judges(&stored.note)) {
+            return;
+        }
+        // a branch not fetched yet, or a project gone, flags nothing
+        let docs = match docs {
+            Ok(docs) => docs,
+            Err(error) => {
+                warn!(error = %error, "the notes' repo isn't known, so none is judged");
+                return;
+            }
+        };
+        // each note's links and stamp alone, judged off the async threads
+        let specs: Vec<NoteSpec> = notes
+            .iter()
+            .map(|stored| NoteSpec {
+                name: stored.note.name.clone(),
+                links: stored.note.links.clone(),
+                written: stored.note.written.clone(),
+                ..NoteSpec::default()
+            })
+            .collect();
+        let judged = tokio::task::spawn_blocking(move || written::judge(&docs, &specs)).await;
+        match judged {
+            Ok(Ok(judged)) => {
+                for (stored, stale) in notes.iter_mut().zip(judged) {
+                    stored.stale = stale;
+                }
+            }
+            Ok(Err(error)) => warn!(error = %error, "the notes' repo can't be read to judge them"),
+            Err(error) => warn!(error = %error, "judging the notes stopped short"),
+        }
     }
 
     /// Puts one of a project's notes or the caller's own, or takes one out, if it is as its

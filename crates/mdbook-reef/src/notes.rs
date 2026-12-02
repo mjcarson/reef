@@ -41,7 +41,7 @@ impl Notes {
                 let text =
                     std::fs::read_to_string(src.join(note_path(&note.name))).unwrap_or_default();
                 let wider = note_pages::wider_of(&text).map(str::to_string);
-                (note.name.clone(), BookNote { note, wider })
+                (note.name.clone(), BookNote::new(note, wider.as_deref()))
             })
             .collect();
         Notes { by_name }
@@ -71,7 +71,7 @@ impl Notes {
     /// * `chapters` - The book's chapter files, which have pages of their own
     pub fn page(&self, note: &BookNote, graph: &Graph, chapters: &HashSet<String>) -> String {
         // drawn as the app draws it, then its links led from its page
-        let md = note_pages::page(&note.note, note.wider.as_deref());
+        let md = note_pages::page(&note.note, note.wider.as_deref(), &note.stale);
         self.linked(&md, &note_path(&note.note.name), Some((graph, chapters)))
     }
 

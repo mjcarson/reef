@@ -16,20 +16,23 @@ use crate::markdown::headings_of;
 use crate::notes::note_path;
 use crate::paths::{self, Target};
 use crate::source::{DocSource, Entry, Headings, doc_body};
-use reef_model::{Book, BookItem, Chapter, NOTE_TYPES, NoteLink, NoteSpec, NoteType};
+use reef_model::{Book, BookItem, Chapter, NOTE_TYPES, NoteLink, NoteSpec, NoteType, StaleLink};
 use std::collections::{BTreeMap, HashSet};
 
 /// The title of the part that lists a plan's notes, after its registers
 pub const PART: &str = "Notes";
 
-/// A note as a book lists it: its keys and body, and the scope it is kept in when that is wider
-/// than the plan's own
+/// A note as a book lists it: its keys and body, the scope it is kept in when that is wider
+/// than the plan's own, and each linked path that changed since it was written
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BookNote {
     /// The note
     pub note: NoteSpec,
     /// The wider scope it is kept in, `project` or `mine`, or `None` for the plan's own
     pub wider: Option<String>,
+    /// Each repo path it links that changed or went since it was written, as the service judged
+    /// them, which an exported book never has (C177)
+    pub stale: Vec<StaleLink>,
 }
 
 impl BookNote {
@@ -43,6 +46,7 @@ impl BookNote {
         BookNote {
             note,
             wider: wider.map(str::to_string),
+            stale: Vec::new(),
         }
     }
 }
@@ -99,8 +103,9 @@ pub fn wider_of(text: &str) -> Option<&str> {
         .filter(|scope| !scope.is_empty())
 }
 
-/// A note's page, as markdown: its name as its heading, its type, scope and whether it is
-/// promoted, its description, its body, and each link it names
+/// A note's page, as markdown: its name as its heading, its type, scope, whether it is promoted
+/// and whether it may be stale, each path that changed since it was written, its description, its
+/// body, and each link it names
 ///
 /// A page is written at `notes/<name>.md`, while a note's body and links are written from the
 /// root of the plan's docs, as its links are judged. So each relative link of its body, and each
@@ -111,11 +116,12 @@ pub fn wider_of(text: &str) -> Option<&str> {
 ///
 /// * `note` - The note
 /// * `wider` - The wider scope it is kept in, `project` or `mine`, or `None` for the plan's own
+/// * `stale` - Each repo path it links that changed or went since it was written (C177)
 ///
 /// # Examples
 ///
 /// ```
-/// use reef_model::NoteSpec;
+/// use reef_model::{LinkChange, NoteSpec, NoteWritten, StaleLink};
 /// use reef_render::note_pages::page;
 ///
 /// let note = NoteSpec {
@@ -126,8 +132,9 @@ pub fn wider_of(text: &str) -> Option<&str> {
 ///     body: "See [the app](design/app.md).\n".into(),
 ///     ..NoteSpec::default()
 /// };
-/// let md = page(&note, Some("project"));
+/// let md = page(&note, Some("project"), &[]);
 /// assert!(md.starts_with("# a-trap\n\n"));
+/// assert!(!md.contains("reef-note-stale"));
 /// assert!(md.contains(r#"<span class="reef-note-type note-gotcha">gotcha</span>"#));
 /// assert!(md.contains(r#"<span class="reef-note-scope">project</span>"#));
 /// assert!(md.contains("> Never format the workspace\n"));
@@ -135,8 +142,14 @@ pub fn wider_of(text: &str) -> Option<&str> {
 /// assert!(md.contains("- [`node:C12`](node:C12)\n"));
 /// assert!(md.contains("- [`design/app.md#rows`](../design/app.md#rows)\n"));
 /// assert!(md.contains("- `src/lib.rs`\n"));
+/// // one whose linked path changed since it was written may be stale, and says which
+/// let written = NoteSpec { written: Some(NoteWritten { commit: "0123456789".into(), ..NoteWritten::default() }), ..note };
+/// let changed = StaleLink { path: "src/lib.rs".into(), change: LinkChange::Changed };
+/// let md = page(&written, None, &[changed]);
+/// assert!(md.contains(r#"<span class="reef-note-stale">may be stale</span>"#));
+/// assert!(md.contains(r#"<p class="reef-note-stale-paths">Since it was written at <code>0123456</code>: <code>src/lib.rs</code> changed.</p>"#));
 /// ```
-pub fn page(note: &NoteSpec, wider: Option<&str>) -> String {
+pub fn page(note: &NoteSpec, wider: Option<&str>, stale: &[StaleLink]) -> String {
     // its name heads it, so the book lists it by name
     let mut md = format!("# {}\n\n", note.name);
     // then its type, the scope it is kept in if wider, and whether it is promoted, as badges
@@ -151,7 +164,14 @@ pub fn page(note: &NoteSpec, wider: Option<&str>) -> String {
     if note.promote {
         keys.push_str(" <span class=\"reef-note-promote\">promote</span>");
     }
+    if !stale.is_empty() {
+        keys.push_str(" <span class=\"reef-note-stale\">may be stale</span>");
+    }
     md.push_str(&format!("<p class=\"reef-note-keys\">{keys}</p>\n\n"));
+    // and each path that changed since the commit it was written at, if any did (C177)
+    if !stale.is_empty() {
+        md.push_str(&stale_paths(note, stale));
+    }
     // its description leads, quoted, so its markdown is drawn as one line
     let description = note.description.trim();
     if !description.is_empty() {
@@ -171,6 +191,33 @@ pub fn page(note: &NoteSpec, wider: Option<&str>) -> String {
         }
     }
     md
+}
+
+/// The paragraph saying which of a note's linked paths changed or went since the commit it was
+/// written at
+///
+/// # Arguments
+///
+/// * `note` - The note
+/// * `stale` - Each path that changed or went
+fn stale_paths(note: &NoteSpec, stale: &[StaleLink]) -> String {
+    // the commit it was written at, as git shows it
+    let since = match &note.written {
+        Some(written) => format!(
+            "Since it was written at <code>{}</code>: ",
+            paths::escape(written.short())
+        ),
+        None => "Since it was written: ".to_string(),
+    };
+    // then each path and how it changed
+    let changes: Vec<String> = stale
+        .iter()
+        .map(|link| format!("<code>{}</code> {}", paths::escape(&link.path), link.change))
+        .collect();
+    format!(
+        "<p class=\"reef-note-stale-paths\">{since}{}.</p>\n\n",
+        changes.join(", ")
+    )
 }
 
 /// A note's markdown with each relative link written from the notes' folder rather than from
@@ -243,7 +290,7 @@ impl<S: DocSource> WithNotes<S> {
             .map(|book| {
                 (
                     note_path(&book.note.name),
-                    page(&book.note, book.wider.as_deref()),
+                    page(&book.note, book.wider.as_deref(), &book.stale),
                 )
             })
             .collect();
@@ -467,7 +514,7 @@ mod tests {
             "src/lib.rs".into(),
         ];
         trap.body = "Read [the app](design/app.md), [here](#links) and [b](note:b-run).\n".into();
-        let md = page(&trap, None);
+        let md = page(&trap, None, &[]);
         assert!(!md.contains("reef-note-scope"), "{md}");
         assert!(
             md.contains(r#"<span class="reef-note-promote">promote</span>"#),

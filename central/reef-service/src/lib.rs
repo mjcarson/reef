@@ -18,7 +18,8 @@
 //! judged by its `origin`. Projects name the repos their plans describe, and `repo`
 //! locates the one a working directory, or a linked worktree, is in. A project registered by its
 //! git URL is a remote one: `remote` checks the URL and keeps a clone of it, and `tree` reads its
-//! docs at the commit last fetched, fetched again when its forge's
+//! docs at the commit last fetched, at which `written` judges whether each note's linked paths
+//! changed since it was written (C177), fetched again when its forge's
 //! push webhook sends a delivery its `push` secret signs. A private one's personal access token
 //! is kept sealed under a key file of the service's own (`seal`). The `reef` it hands its users is the stamped one its release
 //! holds (`served`). Before a pool starts,
@@ -50,6 +51,7 @@ pub mod service;
 pub mod store;
 pub mod tls;
 pub mod tree;
+pub mod written;
 
 pub use backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 pub use client::{Mode, ShoalBackend};

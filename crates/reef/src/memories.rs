@@ -395,7 +395,8 @@ impl Landing {
 }
 
 /// Where a memory's note lands beside the note of its name the scope keeps, if it keeps one,
-/// keeping that note's `promote` so bringing a memory in again leaves it be
+/// keeping that note's `promote` and what it was written against, so bringing a memory in again
+/// leaves it be
 ///
 /// # Arguments
 ///
@@ -406,6 +407,8 @@ fn landing(note: &mut NoteSpec, stored: Option<&StoredNote>) -> Landing {
         None => Landing::New,
         Some(stored) => {
             note.promote = stored.note.promote;
+            // its stamp is the checkout's, never the memory's, so a memory as it was is the same
+            note.written = stored.note.written.clone();
             if stored.note == *note {
                 Landing::Same
             } else {
@@ -498,6 +501,7 @@ fn read_folder(dir: &Path) -> anyhow::Result<Folder> {
 /// * `dir` - The memory folder
 /// * `names` - The memories to bring in, by name or by file, or none for all of them
 /// * `apply` - Whether to put them, rather than list them alone
+/// * `checkout` - The directory whose checkout stamps each note put, its working directory
 /// * `out` - Where to print the listing and what was put
 pub async fn import<W: Write>(
     client: &Client,
@@ -505,6 +509,7 @@ pub async fn import<W: Write>(
     dir: &Path,
     names: &[String],
     apply: bool,
+    checkout: &Path,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // 1. the folder's memories, and the files that are none or can't be notes
@@ -583,7 +588,10 @@ pub async fn import<W: Write>(
                 note.name
             ));
         }
-        // a new note or one that changed is put, at the version read
+        // a new note or one that changed is put, at the version read, stamped at this checkout
+        if !matches!(landing, Landing::Same) {
+            note.written = crate::note::stamp(checkout, &note)?;
+        }
         match landing {
             Landing::New => edits.push(NoteEdit::Put { note, read: None }),
             Landing::Update(read) => edits.push(NoteEdit::Put {
@@ -745,6 +753,7 @@ Related: [[central-tests-from-central]], [[Rustfmt Scope|formatting]] and [[left
                 links: note.links.clone(),
                 promote: false,
                 body: note.body.clone(),
+                written: None,
             }
         );
     }
@@ -843,6 +852,7 @@ Related: [[central-tests-from-central]], [[Rustfmt Scope|formatting]] and [[left
             },
             version: 2,
             scope: NoteScope::Plan,
+            stale: Vec::new(),
         };
         assert_eq!(landing(&mut note, Some(&stored)), Landing::Same);
         assert!(note.promote);

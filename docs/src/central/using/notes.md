@@ -15,6 +15,7 @@ reef note put scope.md               # checked against the whole plan; refused i
 reef note put way.md --scope mine    # one of your own, which you read under every plan
 reef note rm rustfmt-scope           # taken out, unless a node's, a page's or a note's text links it
 reef note log rustfmt-scope          # who made each edit of it, what it changed and when
+reef note confirm schema-pins        # it still holds: stamped again at this checkout's commit
 ```
 
 A note is a file: its keys as frontmatter, then its body in markdown.
@@ -45,6 +46,9 @@ Format each touched file through stdin, after checking it was clean at HEAD.
   `false` unless written ([Promotion](promotion.md)). `reef note promote <name>` promotes one
   note by hand at any time, and a project's note `get` printed, put back with `--scope plan`, is
   the plan's fork of it, flagged ([Forks](promotion.md#forks)).
+- **`written`** is kept by reef, never by you. It names what a note linking a repo path was
+  written against, so reef can tell when that path changes
+  ([Notes that may be stale](#notes-that-may-be-stale)).
 
 `reef note put` also takes YAML on its own, with the body as a `body` key. `reef note put` with no
 file, or with `-`, reads standard input.
@@ -93,7 +97,9 @@ A note is checked against the whole plan, as a node is ([Changing the plan](chan
   - a description longer than one line;
   - a name another note in the write has.
 
-  A link to a path in the repo is never checked, since a note can outlive the file it names.
+  A link to a path in the repo is never a problem, since a note can outlive the file it names.
+  One whose path changed since it was written is flagged instead
+  ([Notes that may be stale](#notes-that-may-be-stale)).
 - **A write elsewhere that would break a note's link is refused too.** That covers taking out a
   page or a heading a note links, or removing a node it links. A note that a node's or a page's
   text links can't be taken out.
@@ -102,11 +108,62 @@ A note is checked against the whole plan, as a node is ([Changing the plan](chan
   refused as stale, and so is a put over a version since changed. Each edit is kept in the note's
   history and in the plan's log.
 
+## Notes that may be stale
+
+A note naming a file can outlive what it says about it. So each put of a note that links a path
+in the repo is stamped from the checkout it runs in, with two things:
+
+- the commit the checkout is at;
+- each linked path as its worktree has it, uncommitted edits included, which is what the note's
+  writer read.
+
+```yaml
+written:
+  commit: 33988542355d50b9e47c99d4d98c9a00cb0d525c
+  paths:
+    central/reef-service/src/schema.rs: 8f0c1e5b0d0c2b6a4f3c2d1e0f9a8b7c6d5e4f3a
+```
+
+reef judges each path at the commit the plan is read at: a remote project's last fetch of its
+branch, a local branch's tip, or a working tree's HEAD. Once that commit has the note's own in
+its history, a path that holds something other than what the writer read has **changed**, and
+one with nothing at it has **gone**. Such a note may be stale, and says so:
+
+```text
+$ reef note ls
+gotcha
+  schema-pins: reef's schema id is pinned in three tests (stale: central/reef-service/src/schema.rs changed)
+$ reef note get schema-pins
+---
+# version: 3
+# stale: central/reef-service/src/schema.rs changed since 3398854
+name: schema-pins
+...
+$ reef check
+error: note `schema-pins`: links `central/reef-service/src/schema.rs`, changed since the note was written at 3398854: check it still holds, then `reef note confirm schema-pins` or put it again
+```
+
+A search hit says so too, as do the notes next_task hands a node, the index each session starts
+with, the note's page and a node's Notes in the app.
+
+- **Nothing is flagged until the plan has the work.** A note put beside uncommitted edits to its
+  own paths isn't flagged when those edits land in the next commit, nor while its writer's
+  commits aren't pushed and fetched yet.
+- **Read it, then clear it.** If the note still holds, `reef note confirm <name>` puts it back
+  as it stands, stamped at this checkout's commit. If it doesn't, put it again as it should now
+  read, which stamps it too. Either is kept in the note's history.
+- **Only repo paths are judged.** A note linking none keeps no stamp and is never flagged. A path
+  from the root or a home folder, or one with `..`, is never judged. A note written before
+  stamps were kept, or from outside a git repo, isn't judged until it is put again.
+- **A flag never refuses a write.** Only `reef check` lists stale notes as problems.
+
 ## In the app
 
 A plan's docs end with a **Notes** part, after its registers: a section for each type, and a
 page for each note the plan reads, its own, its project's and yours. A note's page shows its
-name, its type, whose it is, its description, its body and the links it names. A node's panel
+name, its type, whose it is, its description, its body and the links it names. A note that may
+be stale is marked so, naming each path that changed since it was written, and so is its line
+in a node's panel. A node's panel
 lists the notes whose `links` name it, and a `note:<name>` link in a node's or a page's text
 opens the note's page. Each follows a note put or taken out anywhere, with no reload
 ([The app](app.md)).
@@ -197,6 +254,6 @@ reef note import <DIR> schema-pins rustfmt-scope --apply     # bring in these al
 
 `mcp__reef__notes` reads the notes the plan reads and only reads, so plan mode runs it without
 asking. With no `name` it lists the notes, with `name` it reads one note, and with `log` it reads
-that note's history. `mcp__reef__note` puts a note from its `text`, or takes one out with
-`remove`. Each takes `scope` as `--scope` does. Both print what `reef note` does
+that note's history. `mcp__reef__note` puts a note from its `text`, takes one out with
+`remove`, or says one still holds with `confirm`, stamped at the checkout Claude Code runs in. Each takes `scope` as `--scope` does. Both print what `reef note` does
 ([With Claude Code](claude-code.md)).

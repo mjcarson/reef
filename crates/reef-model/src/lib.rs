@@ -33,8 +33,8 @@ pub use next::{Next, Ready, Waiting, WaitsOn};
 #[cfg(feature = "parse")]
 pub use note::parse_note_file;
 pub use note::{
-    NOTE_NAME_MAX, NOTE_SCHEME, NOTE_TYPES, NoteLink, NoteNameError, NoteSpec, NoteType,
-    check_note_name, note_link,
+    LinkChange, NOTE_NAME_MAX, NOTE_SCHEME, NOTE_TYPES, NoteLink, NoteNameError, NoteSpec,
+    NoteType, NoteWritten, StaleLink, check_note_name, note_link, repo_path,
 };
 pub use perf::{Better, Metric, Performance, Value};
 pub use queue::{EntryState, PlanGraph, QueueEntry};
