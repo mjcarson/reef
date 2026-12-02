@@ -299,7 +299,7 @@ and ten rounds:
 
 ## Search
 
-([C171](../overview.md), [C172](../overview.md), [X8](../overview.md))
+([C171](../overview.md), [C172](../overview.md), [X8](../overview.md), [C178](../overview.md))
 
 ### Design choices
 
@@ -343,12 +343,78 @@ and ten rounds:
   searches without a prompt. The CLI and the tools print the same text, and the route answers
   the same hits as JSON.
 - **Names stay with the canvas box.** Typo-tolerant matching of ids and titles stays in
-  `reef_draw::search`. Semantic search waits on X8.
+  `reef_draw::search`. Search by meaning is [C178](../overview.md)'s, BM25 fused with bge-small as
+  [X8 found](#what-x8-found).
 - **Snippets from the analyzer's ranges,** since there is no tantivy to cut them. Of a hit's
   description and body, the window of about 160 bytes with the most distinct query terms, then
   the most matches, cut at words with `…` where the text goes on. Its whitespace is one line and
   markdown's bold is dropped. Each match is a byte range in it, which the CLI prints in bold and
   the app can draw as it likes. A hit only its title matched shows its text's opening.
+
+### What X8 found
+
+`spikes/x8-semantic` searched X7's corpora, reef/central's 958 documents and shoal/scans'
+10,326, with X7's BM25 and three embedding models:
+- model2vec's static `potion-retrieval-32M`;
+- `bge-small-en-v1.5` and `bge-base-en-v1.5`, on candle on the CPU.
+
+Each document was cut into windows of at most 510 wordpieces, and scored by its best window. A
+hybrid fused BM25's top 100 with a model's by Reciprocal Rank Fusion (k 60). Sixty queries each
+wanted one document. Twenty were X7's. Forty were written from documents drawn at random, half
+as questions and half as short phrases, and committed before any engine ran. The machine was a
+Ryzen 9 9950X, using 32 threads.
+
+| | BM25 | BM25 + bge-small | bge-small | bge-base | potion |
+|---|---:|---:|---:|---:|---:|
+| Recall@5, all sixty | 0.650 | 0.850 | 0.833 | 0.867 | 0.567 |
+| Recall@5: X7's 20, X8's 40 | 0.550, 0.700 | 0.900, 0.825 | 0.750, 0.875 | 0.800, 0.900 | 0.450, 0.625 |
+| Recall@5: reef, shoal | 0.533, 0.767 | 0.733, 0.967 | 0.900, 0.767 | 0.900, 0.833 | 0.633, 0.500 |
+| Into the top 5, out of it, against BM25 | | 12, 0 | 15, 4 | 15, 2 | 7, 12 |
+| Indexing reef/central | 36 ms | 105 s | 105 s | 178 s | 0.13 s |
+| Indexing shoal/scans | 393 ms | 21.7 min | 21.7 min | 37.3 min | 1.5 s |
+| A query's p99 over shoal | 0.077 ms | 32.0 ms | 31.9 ms | 63.6 ms | 3.0 ms |
+| One node updated, reef | 0.03 ms | 141 ms | 141 ms | 237 ms | 0.5 ms |
+| The model's heap, and shoal's vectors | | 131, 26 MiB | 131, 26 MiB | 420, 52 MiB | 134, 35 MiB |
+
+BM25's index times are X7's.
+
+- **Embeddings find what BM25 misses by its wording.** bge found X7's misses (X3's finding,
+  C118, SHQL's LIMIT, slow start after idle) first to third, the neighbours text ranking
+  couldn't tell apart.
+- **The hybrid never lost what BM25 found.** BM25 + bge-small kept all 39 of BM25's top-5
+  answers and added 12. An exact sign test puts that at p 0.0005.
+- **Reciprocal Rank Fusion gives up a model's lone wins.** A document only the model ranks
+  first scores 1/61, below any that both engines rank near their top 60.
+  - On reef, where BM25's top 100 often lacked the answer, the hybrid fell to 0.733 against
+    bge-small's 0.900.
+  - On shoal's technical words, it rose to 0.967 where either alone found 0.767.
+
+  A fusion weighted toward the model might keep both. Tuned on these sixty queries, though, it
+  would only fit them.
+- **potion and bge-base aren't worth having.**
+  - The static model ranked below BM25.
+  - bge-base found two more answers alone than bge-small, which is within noise at sixty
+    queries, and fewer fused. It took 3.3 times the weights, 1.7 times the embedding and a query
+    p99 of 63 ms.
+- **candle on the CPU is the cost.** bge-small embeds about 14 windows a second, and a query's
+  30 ms is nearly all embedding the query: the scan of 17,737 vectors is about 2 ms.
+  - candle allocates every op's output anew, and glibc's malloc mapped and unmapped each one,
+    faulting its pages in again. It was 1.7 times faster with its mmap threshold at 32 MiB and
+    one arena.
+  - ONNX Runtime would likely be faster, at the cost of a C++ library. It wasn't tried.
+  - The spike's cold build took 26.8 s where X7's in-house build took 5.0 s. Its binary was
+    15.7 MiB against 4.15 MiB, and it added 62 crates new to central's lockfile.
+- **So vectors can't be built on a project's first search,** as BM25's index is. They have to
+  be kept in the store, and only what a write changes embedded, with BM25 answering alone until
+  it is.
+- **The choice: BM25 fused with bge-small** ([C178](../overview.md)). The rule was fixed before the
+  runs:
+  - build if embeddings or the hybrid raise recall@5 by at least 0.10 over BM25;
+  - choose the cheapest model within 0.03 of the best;
+  - provided its query p99 over shoal is within 50 ms.
+
+  bge-base alone was best, at 0.867. BM25 + bge-small, at 0.850, is the cheapest within 0.03:
+  0.200 over BM25, with a p99 of 32 ms. bge-small alone fell 0.034 short of the best.
 
 ## In the app
 
@@ -430,6 +496,6 @@ and ten rounds:
 
 ### Open questions
 
-- Whether embeddings find what agents ask enough better than BM25 to be worth a model
-  ([X8](../overview.md)).
+- Whether a fusion weighted toward the model keeps both engines' wins, judged on queries other
+  than X8's ([C178](../overview.md)). X8 found embeddings worth a model ([What X8 found](#what-x8-found)).
 - How a note that names a path learns that the path changed ([C177](../overview.md)).

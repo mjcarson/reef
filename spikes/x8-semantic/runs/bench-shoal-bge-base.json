@@ -1,0 +1,38 @@
+{
+  "project": "shoal",
+  "model": "bge-base",
+  "documents": 10326,
+  "windows": 17737,
+  "dims": 768,
+  "queries": 30,
+  "settings": {
+    "build_rounds": 0,
+    "warmup": 3,
+    "rounds": 10
+  },
+  "disk_mib": 418.3461046218872,
+  "load_ms": 89.75163599999999,
+  "model_heap_mib": 419.9880828857422,
+  "vectors_mib": 51.9638671875,
+  "build_ms": [
+    2235004.143355,
+    2235004.143355,
+    2235004.143355
+  ],
+  "build_peak_rss_mib": 1617.15234375,
+  "bm25_p50_ms": 0.050827,
+  "bm25_p99_ms": 0.077108,
+  "embed_query_p50_ms": 46.068317,
+  "embed_query_p99_ms": 60.463125,
+  "search_p50_ms": 50.932853,
+  "search_p99_ms": 63.60409,
+  "hybrid_p50_ms": 51.159267,
+  "hybrid_p99_ms": 63.03690400000001,
+  "update_ms": [
+    153.926981,
+    141.252838,
+    182.878027
+  ],
+  "update_windows": 1,
+  "peak_rss_mib": 859.2265625
+}

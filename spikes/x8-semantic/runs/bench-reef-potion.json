@@ -1,0 +1,38 @@
+{
+  "project": "reef",
+  "model": "potion",
+  "documents": 958,
+  "windows": 1527,
+  "dims": 512,
+  "queries": 30,
+  "settings": {
+    "build_rounds": 3,
+    "warmup": 3,
+    "rounds": 10
+  },
+  "disk_mib": 124.64886474609375,
+  "load_ms": 101.151721,
+  "model_heap_mib": 134.04749298095703,
+  "vectors_mib": 2.982421875,
+  "build_ms": [
+    129.868497,
+    123.103539,
+    157.60146699999999
+  ],
+  "build_peak_rss_mib": 281.4453125,
+  "bm25_p50_ms": 0.008467,
+  "bm25_p99_ms": 0.023415,
+  "embed_query_p50_ms": 0.000391,
+  "embed_query_p99_ms": 0.00048100000000000004,
+  "search_p50_ms": 0.257272,
+  "search_p99_ms": 0.26070899999999997,
+  "hybrid_p50_ms": 0.296277,
+  "hybrid_p99_ms": 0.302039,
+  "update_ms": [
+    0.5216844999999999,
+    0.5188740000000001,
+    0.525306
+  ],
+  "update_windows": 1,
+  "peak_rss_mib": 281.7109375
+}

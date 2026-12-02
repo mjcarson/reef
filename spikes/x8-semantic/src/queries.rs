@@ -98,6 +98,8 @@ impl Queries {
     ///
     /// * `project` - The project
     pub fn of<'a>(&'a self, project: &'a str) -> impl Iterator<Item = &'a Query> + 'a {
-        self.query.iter().filter(move |query| query.project == project)
+        self.query
+            .iter()
+            .filter(move |query| query.project == project)
     }
 }

@@ -31,8 +31,12 @@ pub enum Role {
 /// The instruction bge v1.5 puts before a short query searching for passages
 pub const BGE_QUERY: &str = "Represent this sentence for searching relevant passages: ";
 
-/// How many windows bge embeds in one forward pass
-pub const BATCH: usize = 32;
+/// How many windows bge embeds in one forward pass, unless told otherwise
+///
+/// `examples/batch.rs` timed 1 to 32 on reef's longest windows: 4 was fastest, with glibc's
+/// malloc tuned as `main` tunes it, since a batch's attention scores then mostly stay under its
+/// mmap threshold.
+pub const BATCH: usize = 4;
 
 /// The models X8 tries
 #[derive(ValueEnum, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,8 +83,17 @@ impl ModelName {
             .collect()
     }
 
-    /// Loads it from the cache
+    /// Loads it from the cache, bge embedding [`BATCH`] windows a pass
     pub fn load(self) -> anyhow::Result<Box<dyn Embedder>> {
+        self.load_batched(BATCH)
+    }
+
+    /// Loads it from the cache
+    ///
+    /// # Arguments
+    ///
+    /// * `batch` - How many windows bge embeds in one forward pass
+    pub fn load_batched(self, batch: usize) -> anyhow::Result<Box<dyn Embedder>> {
         // its files, then the model they make
         let files = self.files()?;
         let disk = files
@@ -89,7 +102,9 @@ impl ModelName {
             .sum::<std::io::Result<u64>>()?;
         match self {
             ModelName::Potion => Ok(Box::new(Potion::load(&files, disk)?)),
-            ModelName::BgeSmall | ModelName::BgeBase => Ok(Box::new(Bert::load(&files, disk)?)),
+            ModelName::BgeSmall | ModelName::BgeBase => {
+                Ok(Box::new(Bert::load(&files, disk, batch)?))
+            }
         }
     }
 }
@@ -177,6 +192,8 @@ pub struct Bert {
     dims: usize,
     /// The bytes its files take on disk
     disk: u64,
+    /// How many windows it embeds in one forward pass
+    batch: usize,
 }
 
 impl Bert {
@@ -186,13 +203,13 @@ impl Bert {
     ///
     /// * `files` - Its config, tokenizer and weights
     /// * `disk` - The bytes they take on disk
-    fn load(files: &[PathBuf], disk: u64) -> anyhow::Result<Bert> {
+    /// * `batch` - How many windows it embeds in one forward pass
+    fn load(files: &[PathBuf], disk: u64, batch: usize) -> anyhow::Result<Bert> {
         // its config, then its weights into f32 tensors on the CPU
         let config: Config = serde_json::from_str(&std::fs::read_to_string(&files[0])?)?;
         // SAFETY: the cache's file isn't changed while the weights are read from its map
-        let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(&[&files[2]], DType::F32, &Device::Cpu)?
-        };
+        let vb =
+            unsafe { VarBuilder::from_mmaped_safetensors(&[&files[2]], DType::F32, &Device::Cpu)? };
         let model = BertModel::load(vb, &config)?;
         // its tokenizer, cut at the 512 positions it has and never padded, as batches pad
         let mut tokenizer = Tokenizer::from_file(&files[1]).map_err(anyhow::Error::msg)?;
@@ -208,6 +225,7 @@ impl Bert {
             tokenizer,
             dims: config.hidden_size,
             disk,
+            batch: batch.max(1),
         })
     }
 }
@@ -232,7 +250,10 @@ impl Embedder for Bert {
     fn embed(&self, texts: &[String], role: Role) -> anyhow::Result<Vec<f32>> {
         // a query is led by bge's instruction
         let inputs: Vec<String> = match role {
-            Role::Query => texts.iter().map(|text| format!("{BGE_QUERY}{text}")).collect(),
+            Role::Query => texts
+                .iter()
+                .map(|text| format!("{BGE_QUERY}{text}"))
+                .collect(),
             Role::Passage => texts.to_vec(),
         };
         let encodings = self
@@ -243,7 +264,7 @@ impl Embedder for Bert {
         let mut order: Vec<usize> = (0..encodings.len()).collect();
         order.sort_by_key(|&i| encodings[i].len());
         let mut out = vec![0f32; texts.len() * self.dims];
-        for batch in order.chunks(BATCH) {
+        for batch in order.chunks(self.batch) {
             // each text's ids and mask, padded to the batch's longest
             let longest = batch.iter().map(|&i| encodings[i].len()).max().unwrap_or(1);
             let mut ids = Vec::with_capacity(batch.len() * longest);

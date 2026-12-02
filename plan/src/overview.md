@@ -1724,6 +1724,7 @@ nodes:
   - id: X8
     kind: spike
     title: Semantic search, tried
+    status: done
     optional: true
     needs:
     - C171
@@ -1731,10 +1732,133 @@ nodes:
     - design/knowledge.md#search
     description:
       why: BM25 misses a query worded unlike its answer, and whether embeddings find what agents ask enough better to be worth a model and its memory is unknown.
-      what: Embedding search and a BM25 hybrid tried against ranked search on agent-style queries, recall and cost measured, and a finding saying whether to build either.
+      what: BM25 fused with bge-small embeddings chosen, finding 0.850 of sixty agent-style queries' answers in its top 5 against BM25's 0.650, never losing one, at 30 ms a query.
+      details: 'Tried in `spikes/x8-semantic` over X7''s corpora (reef/central, 958 documents; shoal/scans, 10,326): X7''s BM25, model2vec''s static potion-retrieval-32M, and bge-small-en-v1.5 and bge-base-en-v1.5 on candle on the CPU, each alone and fused with BM25 by Reciprocal Rank Fusion. Sixty queries: X7''s twenty, and forty written from documents drawn at random, committed before any ranking. The findings are in [What X8 found](design/knowledge.md#what-x8-found); C178 builds the choice. Embedding is the cost: bge-small took 22 minutes of CPU over shoal/scans, so C178 keeps vectors in the store and embeds only what a write changes.'
+    performance:
+      labels:
+      - BM25
+      - Embeddings or hybrid
+      metrics:
+      - name: Recall at 5 over sixty queries, BM25 + bge-small
+        key: recall-at-5
+        better: higher
+        before: 0.65
+        after: 0.85
+      - name: Recall at 5 over sixty queries, bge-small alone
+        key: recall-at-5-bge-small
+        better: higher
+        before: 0.65
+        after: 0.8333
+      - name: Recall at 5 over sixty queries, bge-base alone
+        key: recall-at-5-bge-base
+        better: higher
+        before: 0.65
+        after: 0.8667
+      - name: Recall at 5 over sixty queries, potion alone
+        key: recall-at-5-potion
+        better: higher
+        before: 0.65
+        after: 0.5667
+      - name: Recall at 5 over sixty queries, BM25 + bge-base
+        key: recall-at-5-bm25-bge-base
+        better: higher
+        before: 0.65
+        after: 0.7833
+      - name: Recall at 5 over sixty queries, BM25 + potion
+        key: recall-at-5-bm25-potion
+        better: higher
+        before: 0.65
+        after: 0.7167
+      - name: MRR@10 over sixty queries, BM25 + bge-small
+        key: mrr-at-10
+        better: higher
+        before: 0.528
+        after: 0.639
+      - name: Index reef/central (958 documents), ms
+        key: embed-build-ms
+        unit: ms
+        before:
+        - 35.845
+        - 35.656
+        - 37.267
+        after:
+        - 104647.6
+        - 104583.3
+        - 105471.0
+      - name: Index shoal/scans (10,326 documents), ms
+        key: embed-build-shoal-ms
+        unit: ms
+        before:
+        - 392.634
+        - 390.357
+        - 396.674
+        after: 1299578.4
+      - name: A query's p50 over reef/central, ms
+        key: hybrid-search-ms
+        unit: ms
+        before: 0.0077
+        after: 27.89
+      - name: A query's p99 over reef/central, ms
+        key: hybrid-search-p99-ms
+        unit: ms
+        before: 0.0131
+        after: 30.34
+      - name: A query's p50 over shoal/scans, ms
+        key: hybrid-search-shoal-ms
+        unit: ms
+        before: 0.0508
+        after: 29.79
+      - name: A query's p99 over shoal/scans, ms
+        key: hybrid-search-shoal-p99-ms
+        unit: ms
+        before: 0.0769
+        after: 32.02
+      - name: One node updated until a search finds it, reef/central, ms
+        key: embed-update-ms
+        unit: ms
+        before:
+        - 0.03039
+        - 0.03005
+        - 0.03151
+        after:
+        - 140.93
+        - 137.15
+        - 185.09
+      - name: reef/central's index and model in memory, MiB
+        key: hybrid-memory-mib
+        unit: MiB
+        before: 3.61
+        after: 137.14
+      - name: shoal/scans' index and model in memory, MiB
+        key: hybrid-memory-shoal-mib
+        unit: MiB
+        before: 34.3
+        after: 191.58
+      - name: A cold release build of the spike, s
+        key: compile-s
+        unit: s
+        before:
+        - 5.0
+        - 4.9
+        - 5.0
+        after:
+        - 26.8
+        - 26.7
+        - 26.8
+      - name: Its release binary, MiB
+        key: binary-mib
+        unit: MiB
+        before: 4.15
+        after: 15.72
+      note: '`spikes/x8-semantic` on a Ryzen 9 9950X (16 cores, 32 threads), 59 GiB RAM, release builds by nightly rustc 1.100 with `-C target-cpu=native`, the CPU alone, bge on candle 0.11 with glibc''s malloc tuned (32 MiB mmap threshold, one arena), four windows a pass. Recall@5 is the share of sixty queries (X7''s twenty, and forty written from documents drawn at random, half questions, half phrases) whose one answer is in the top 5, from `x8-semantic rank` (`runs/rank.md`); every engine but BM25 is the model or hybrid its name says. BM25 is X7''s in-house index, reproducing X7''s 11 of 20. A document is cut into windows of at most 510 wordpieces and scored by its best; a hybrid fuses BM25''s top 100 and the model''s by Reciprocal Rank Fusion, k 60. Queries are `x8-semantic bench`: each project''s thirty alone, three warm-up rounds then ten, p50 and p99 pooled, BM25''s top 10 before and the hybrid''s after, its query embedded. Indexing is the whole corpus cut and embedded, reef''s over three rounds `[median, lo, hi]` and shoal''s one run; its before, and an update''s, are X7''s in-house figures. An update is the median-length node cut, embedded and replaced, then searched for by its title, ten rounds after three. Memory is BM25''s index (X7''s figure) before, and that plus the live heap the loaded model adds and its vectors after. Compile is `compile.sh`: three cold release builds of X7''s in-house build and of this spike, which also carries potion''s model2vec.'
     acceptance:
     - perf: Recall at five measured for BM25, embeddings and the hybrid on the same queries (recall-at-5)
+      status: met
+      test: spikes/x8-semantic rank (runs/rank.md)
+      metric: recall-at-5
     - feature: The findings are written in the knowledge page's *What X8 found*
+      status: met
+      test: design/knowledge.md#what-x8-found
   - id: C177
     kind: feature
     title: Notes that may be stale
@@ -1749,6 +1873,23 @@ nodes:
     acceptance:
     - integration: A note linking a path changed since its commit is flagged stale, and one whose path is gone says so
     - integration: Putting the note again, or `reef note confirm <name>`, clears the flag at the current commit
+  - id: C178
+    kind: feature
+    title: Search by meaning
+    optional: true
+    needs:
+    - X8
+    docs:
+    - design/knowledge.md#search
+    description:
+      why: BM25 misses what is asked in other words than its answer. On X8's sixty agent-style queries it found 0.650 of the answers in its top 5, where BM25 fused with bge-small found 0.850.
+      what: reef-serve keeps bge-small-en-v1.5 vectors of each document's windows in the store, embeds what a write changes, and fuses BM25's top 100 with theirs into every search.
+      details: 'X8 chose it ([What X8 found](design/knowledge.md#what-x8-found)): Reciprocal Rank Fusion (k 60) of BM25''s top 100 and the model''s, each document cut into windows of at most 510 wordpieces and scored by its best, run on candle with glibc''s malloc tuned. Embedding shoal/scans took 22 minutes of CPU, so vectors can''t be built on a project''s first search as BM25''s index is: they are kept, only what a write changes is embedded, at about 70 to 140 ms a node, and BM25 answers alone until they are. A query costs about 30 ms, nearly all embedding it. Left open: where reef-serve reads the 128 MiB of weights from, whether ONNX Runtime''s speed is worth its C++ library, and whether a fusion weighted toward the model keeps its lone wins, judged on queries other than X8''s.'
+    acceptance:
+    - perf: Recall at 5 over X8's sixty queries is at least 0.80 (recall-at-5)
+    - perf: A search's p99 over shoal/scans, its query embedded, is within 50 ms (hybrid-search-shoal-p99-ms)
+    - integration: A document put is found by meaning once its windows are embedded, and searches until then answer by BM25 alone
+    - integration: Vectors outlive a restart, so reef-serve embeds again only the documents changed since they were kept
 ---
 # Centralized reef
 

@@ -1,0 +1,38 @@
+{
+  "project": "shoal",
+  "model": "potion",
+  "documents": 10326,
+  "windows": 17737,
+  "dims": 512,
+  "queries": 30,
+  "settings": {
+    "build_rounds": 0,
+    "warmup": 3,
+    "rounds": 10
+  },
+  "disk_mib": 124.64886474609375,
+  "load_ms": 80.23459,
+  "model_heap_mib": 134.04749298095703,
+  "vectors_mib": 34.642578125,
+  "build_ms": [
+    1540.129533,
+    1540.129533,
+    1540.129533
+  ],
+  "build_peak_rss_mib": 1221.53515625,
+  "bm25_p50_ms": 0.051038,
+  "bm25_p99_ms": 0.077318,
+  "embed_query_p50_ms": 0.0006209999999999999,
+  "embed_query_p99_ms": 0.001643,
+  "search_p50_ms": 2.9435770000000003,
+  "search_p99_ms": 2.968194,
+  "hybrid_p50_ms": 3.06521,
+  "hybrid_p99_ms": 3.104135,
+  "update_ms": [
+    3.0313205,
+    3.025855,
+    3.043579
+  ],
+  "update_windows": 1,
+  "peak_rss_mib": 294.36328125
+}

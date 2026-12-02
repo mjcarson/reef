@@ -197,14 +197,13 @@ impl Vectors {
     pub fn load(stem: &Path) -> anyhow::Result<Vectors> {
         // the header, then the floats it describes
         let json = stem.with_extension("json");
-        let header: Header = serde_json::from_str(
-            &std::fs::read_to_string(&json).map_err(|error| {
+        let header: Header =
+            serde_json::from_str(&std::fs::read_to_string(&json).map_err(|error| {
                 anyhow::anyhow!(
                     "reading {}: {error}; run `x8-semantic embed` first",
                     json.display()
                 )
-            })?,
-        )?;
+            })?)?;
         let bytes = std::fs::read(stem.with_extension("f32"))?;
         let data: Vec<f32> = bytes
             .chunks_exact(4)

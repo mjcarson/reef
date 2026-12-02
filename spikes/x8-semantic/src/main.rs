@@ -21,6 +21,55 @@ static GLOBAL: x7_search::Counting = x7_search::Counting;
 /// The projects X7's corpora hold
 const PROJECTS: [&str; 2] = ["reef", "shoal"];
 
+// glibc's malloc tuning, which `tune_malloc` sets
+unsafe extern "C" {
+    /// Sets one of glibc's malloc parameters, answering 1 where it took
+    fn mallopt(param: i32, value: i32) -> i32;
+}
+
+/// glibc's `M_TRIM_THRESHOLD`: the free bytes at the heap's top before it gives them back
+const M_TRIM_THRESHOLD: i32 = -1;
+
+/// glibc's `M_TOP_PAD`: the bytes the heap grows by beyond what a request needs
+const M_TOP_PAD: i32 = -2;
+
+/// glibc's `M_MMAP_THRESHOLD`: the size from which a request is mapped on its own
+const M_MMAP_THRESHOLD: i32 = -3;
+
+/// glibc's `M_ARENA_MAX`: how many arenas threads share
+const M_ARENA_MAX: i32 = -8;
+
+/// Keeps freed tensors in the heap rather than mapping and faulting in fresh pages for each
+///
+/// candle allocates every op's output anew, and glibc maps each request past its threshold on
+/// its own and unmaps it when freed, so bge spent 38% of its time in the kernel, faulting in
+/// about 75 million pages over 128 windows. With the heap kept and one arena, that fell to
+/// 126 thousand and bge-small embedded 1.7 times faster (`examples/batch.rs`). One arena slows
+/// the tokenizer's threads tenfold, though, so only a bge model's runs are tuned: potion's are
+/// mostly tokenizing.
+///
+/// # Arguments
+///
+/// * `model` - The model the command runs
+fn tune_malloc(model: ModelName) {
+    // potion runs with glibc's own settings
+    if model == ModelName::Potion {
+        return;
+    }
+    for (param, value) in [
+        (M_MMAP_THRESHOLD, 32 << 20),
+        (M_TRIM_THRESHOLD, i32::MAX),
+        (M_TOP_PAD, 256 << 20),
+        (M_ARENA_MAX, 1),
+    ] {
+        // SAFETY: mallopt only sets a parameter, before any other thread runs
+        let took = unsafe { mallopt(param, value) };
+        if took != 1 {
+            eprintln!("mallopt({param}, {value}) was refused");
+        }
+    }
+}
+
 /// X8's spike: semantic search, tried
 #[derive(Parser)]
 struct Args {
@@ -207,6 +256,8 @@ fn main() -> anyhow::Result<()> {
             corpora,
             vectors,
         } => {
+            // malloc tuned for the model before anything allocates much
+            tune_malloc(model);
             // the corpus embedded by the model, then cached
             let corpus = corpus(&corpora, &project)?;
             let chunker = Chunker::load(&chunk_tokenizer()?)?;
@@ -262,6 +313,8 @@ fn main() -> anyhow::Result<()> {
             rounds,
             out,
         } => {
+            // malloc tuned for the model before anything allocates much
+            tune_malloc(model);
             // the project's queries, timed on the model
             let texts: Vec<String> = Queries::load(&queries)?
                 .of(&project)
