@@ -26,10 +26,12 @@
 //!   holder prefers for each node's plan, so a node keeps the mode it began in. Until a planned
 //!   node's plan goes up, ExitPlanMode marking it on the loop ([`mark_planned`]), the PreToolUse
 //!   hook refuses its writes outside plan mode ([`unplanned`]).
-//! - **Handed back whole:** the node as `reef node get --md` prints it, then the queue's entries
+//! - **Handed back whole:** the node as `reef node get --md` prints it, then the notes that bear
+//!   on it and those its title and why find ([`crate::recall`], C175), then the queue's entries
 //!   passed over and why. With nothing to take, next's report says what everything waits on.
 //! - **With the steps that finish it,** for the plan to end with ([`finish_steps`]): its
-//!   criteria, its status, and a commit of everything it changed. Approving a plan may clear the
+//!   criteria, its status, a note of what it taught, and a commit of everything it changed.
+//!   Approving a plan may clear the
 //!   context, leaving the plan alone, and a seal takes only what is tracked, so a node a plan
 //!   never says to commit would be sealed without its new files. A node with a thread that
 //!   wants an answer gets steps answering it too, as a round's are.
@@ -85,7 +87,7 @@ use crate::client::Client;
 use crate::comment::{ANSWER_OTHERWISE, CHECK_RESOLVED, REPLY_FIRST, trailer_of};
 use crate::git::Checkout;
 use crate::open::Open;
-use crate::{comment, node, start, work};
+use crate::{comment, node, recall, start, work};
 
 /// What a node's first step says of its tests, so each run reaches central reef
 const TESTS: &str = "Run its tests with `reef test [ARGS]` where you would run `cargo test \
@@ -2386,13 +2388,21 @@ async fn hand_out<W: Write>(
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the node whole, as `reef node get --md` prints it
-    node::get(client, &node.plan, &node.id, true, out).await?;
+    let stored = client.node(&node.plan, &node.id).await?;
+    out.write_all(node::printed_markdown(&stored).as_bytes())?;
     // its open threads, each whole
     let mut threads = client.node_threads(node).await?;
     threads.retain(Thread::is_open);
     if !threads.is_empty() {
         writeln!(out, "\nIts open comment threads ({}):\n", threads.len())?;
         comment::show_threads(&threads, out)?;
+    }
+    // the notes that bear on it, then those its title and why find (C175), a failed read said
+    // rather than failing a node started already
+    match recall::for_node(client, node, &stored).await {
+        Ok(noted) if noted.is_empty() => (),
+        Ok(noted) => write!(out, "\n{noted}")?,
+        Err(error) => writeln!(out, "\nIts notes couldn't be read: {error:#}")?,
     }
     // and how it is finished, its threads that want an answer among it, or a round of them
     writeln!(out)?;
@@ -2429,6 +2439,32 @@ async fn hand_out<W: Write>(
     Ok(())
 }
 
+/// Where what a node taught goes besides a note, as its finishing step says (C175)
+const KEEP_LEARNED: &str = "Keep what holds only on this machine in Claude's memory, and work \
+                            found as a node, as the reef skill says.";
+
+/// The finishing step's ask for what a node taught, put as a note that the next session it
+/// bears on is handed (C175)
+///
+/// # Arguments
+///
+/// * `id` - The node's id
+///
+/// # Examples
+///
+/// ```
+/// let asked = reef::task::learned("C44");
+/// assert!(asked.starts_with("Put what `C44` taught"));
+/// assert!(asked.contains("`promote: true`"));
+/// ```
+pub fn learned(id: &str) -> String {
+    format!(
+        "Put what `{id}` taught that a later session would want, if anything, as a note with \
+         reef's note tool: a gotcha, recipe or finding, linking `node:{id}` and the pages and \
+         paths it bears on, with `promote: true` if it holds beyond this plan."
+    )
+}
+
 /// The steps that finish a node taken for the first time, or handed out again mid-node, as
 /// next_task prints them
 ///
@@ -2437,7 +2473,8 @@ async fn hand_out<W: Write>(
 /// that wants an answer is answered among them: a reply in each one the work answers, then the
 /// commit's trailer naming it. A node worked in auto mode has no plan, so its first step is the
 /// node's own work. Either way, that step runs the tests through `reef test`, so central reef
-/// follows them even where a plan left that out (C106).
+/// follows them even where a plan left that out (C106). Before the commit, what the node taught
+/// is put as a note, so the next session it bears on is handed it (C175).
 ///
 /// # Arguments
 ///
@@ -2454,11 +2491,13 @@ async fn hand_out<W: Write>(
 /// let steps = reef::task::finish_steps(&node, &[], WorkMode::Plan);
 /// assert!(steps.starts_with("How to finish it:\n1. Do what the approved plan says"));
 /// assert!(steps.contains("Run its tests with `reef test [ARGS]`"));
-/// assert!(steps.contains("3. Commit everything it changed"));
+/// // what it taught is put as a note before the commit
+/// assert!(steps.contains("3. Put what `C44` taught"));
+/// assert!(steps.contains("4. Commit everything it changed"));
 /// // a thread that wants an answer gets a reply, then the commit's trailer
 /// let steps = reef::task::finish_steps(&node, &[7], WorkMode::Plan);
 /// assert!(steps.contains("2. Answer its open comment thread #7."));
-/// assert!(steps.contains("4. Commit everything it changed"));
+/// assert!(steps.contains("5. Commit everything it changed"));
 /// assert!(steps.contains("--trailer 'Reef-Resolves: 7'"));
 /// // and a node worked in auto mode has no plan to follow
 /// let steps = reef::task::finish_steps(&node, &[], WorkMode::Auto);
@@ -2491,6 +2530,8 @@ pub fn finish_steps(node: &NodeName, wanting: &[u32], mode: WorkMode) -> String 
          the test that checks it, and mark `{id}` done with the status tool, as the reef skill \
          says."
     ));
+    // what it taught, put where the next session it bears on is handed it (C175)
+    steps.push(format!("{} {KEEP_LEARNED}", learned(id)));
     // the commit, naming the threads it answers
     let naming = match wanting.is_empty() {
         true => String::new(),
@@ -3218,10 +3259,15 @@ mod tests {
              2. Set each of `C40`'s acceptance criteria met or unmet with reef's accept tool, \
              naming the test that checks it, and mark `C40` done with the status tool, as the \
              reef skill says.\n\
-             3. Commit everything it changed, with whatever the repo's own instructions put in \
+             3. Put what `C40` taught that a later session would want, if anything, as a note \
+             with reef's note tool: a gotcha, recipe or finding, linking `node:C40` and the \
+             pages and paths it bears on, with `promote: true` if it holds beyond this plan. \
+             Keep what holds only on this machine in Claude's memory, and work found as a node, \
+             as the reef skill says.\n\
+             4. Commit everything it changed, with whatever the repo's own instructions put in \
              the same change. A seal takes only what is tracked, so a file left untracked is in \
              none of `C40`'s revisions.\n\
-             4. End the turn.\n"
+             5. End the turn.\n"
         );
         assert!(!plain.contains("reply"), "{plain}");
         // with two, each is answered with a reply first, then named in the commit's trailer
@@ -3234,8 +3280,9 @@ mod tests {
             "{steps}"
         );
         assert!(steps.contains("3. Set each of `C40`'s"), "{steps}");
+        assert!(steps.contains("4. Put what `C40` taught"), "{steps}");
         let commit = steps
-            .find("4. Commit everything it changed")
+            .find("5. Commit everything it changed")
             .unwrap_or_else(|| panic!("no commit step: {steps}"));
         assert!(
             steps[commit..]
@@ -3246,6 +3293,6 @@ mod tests {
             steps[commit..].contains("reply in any it says has no reply"),
             "{steps}"
         );
-        assert!(steps.ends_with("5. End the turn.\n"), "{steps}");
+        assert!(steps.ends_with("6. End the turn.\n"), "{steps}");
     }
 }

@@ -75,6 +75,16 @@ tools and skill:
   project or a plan ([Your preferences](preferences.md)), has each node you take worked in auto
   mode instead: the hooks put the session in auto mode as next_task hands it out, next_task asks
   for no plan, and nothing waits for one. A change takes effect at the next node.
+- **Each node comes with what reef knows about it.** next_task's reply lists the notes that
+  bear on the node, those that link it, a page its docs name, or a repo path its text names,
+  then up to five more that a search for its title and why finds, each by name and description,
+  before the steps that finish it ([Notes in the loop](notes.md#in-the-loop)). Those steps ask
+  Claude to put what the node taught as a note before the commit, marked `promote: true` where
+  it holds beyond the plan.
+- **Each session starts with the notes' index.** As Claude Code loads its own `MEMORY.md`,
+  reef's SessionStart hook adds every note the session's plan reads, its own, its project's and
+  yours, a line each, within about 6,000 characters, so Claude knows what exists before it
+  searches. Where the checkout picks no plan, it lists the project's and yours.
 - **`! reef take <node>` works one node next.** In a pane with no loop it starts one holding that
   node alone, which stops once the node is done; `! reef start` then goes on to the queue.
   Between nodes it takes the node at once, and mid-node it puts the node at the top of the

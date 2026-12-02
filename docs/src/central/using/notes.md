@@ -130,6 +130,34 @@ pages, so notes that link each other, or link the nodes the import adds, land to
 keeps it is left out, since the plan reads the project's anyway. One edited in the book becomes
 the plan's own.
 
+## In the loop
+
+A loop's sessions are handed the notes as they work, so what one session learned reaches the
+next that needs it ([With Claude Code](claude-code.md)):
+
+- **next_task hands each node the notes that bear on it.** A note bears on a node when one of its
+  `links` names the node (`node:C12`, at any heading), a page the node's `docs` name (the whole
+  page, or the same heading), or a repo path the node's text names whole, a directory naming the
+  files under it. Those come first, by name. Then come up to five more that a search for the
+  node's title and why finds, best first, its commonest English words left out so a shared "the"
+  finds nothing. Each is listed by its name, type, wider scope and description.
+- **Each session starts with the index.** SessionStart adds every note the session's plan reads
+  to its context, a line each by type and name, within about 6,000 characters, saying how many
+  more there are where they don't all fit. The plan is the one the pane's loop is held to, else
+  the one the checkout picks, and where none is picked, the project's notes and yours.
+- **Each node's finishing steps ask what it taught.** Before the commit, Claude puts any trap,
+  recipe or finding a later session would want as a note, linking the node and the pages and
+  paths it bears on, with `promote: true` where it holds beyond the plan.
+
+What goes where, as reef's skill tells Claude:
+
+- **Project knowledge is a note in reef:** what any session in any checkout would want, kept
+  where every machine and user of the project reads it.
+- **Per-machine facts stay in Claude Code's memory:** this machine's paths, ports, tunnels,
+  disk, installed binaries and where its credentials live, which other machines would read as
+  true.
+- **Work found is a node,** never a note.
+
 ## From Claude Code
 
 `mcp__reef__notes` reads the notes the plan reads and only reads, so plan mode runs it without

@@ -70,6 +70,7 @@ use crate::cli::{self, Pick, PlanPick};
 use crate::client::Client;
 use crate::follow;
 use crate::queue;
+use crate::recall;
 use crate::skill;
 use crate::task::{self, Ending, Found};
 use crate::title;
@@ -1045,7 +1046,9 @@ pub async fn ls<W: Write>(
 /// before it clears, is told the same. A plan
 /// approval's clear, mid-node, is told nothing. A pane with no loop is left as it is. Whenever
 /// the repo's skill isn't the one this `reef` writes, as after it updated itself, it says so
-/// too, and how to write it again.
+/// too, and how to write it again. Last comes the index of the notes the session's plan reads, a
+/// line each within a cap, as Claude Code loads its own `MEMORY.md` (C175); a failure to read
+/// them is said, and adds nothing.
 ///
 /// The session is named for the node its loop holds for it, once any hold is made, unless it
 /// goes by that name already ([`title`]), though Claude Code 2.1.332 takes the name only for a
@@ -1073,8 +1076,21 @@ pub async fn session_start<W: Write>(
 ) -> anyhow::Result<()> {
     // what the pane's loop hands the session, if anything
     let handed = handed(client, input, pane, pid, inbox).await?;
-    // and the skill, if this `reef` would write it otherwise
-    let context: Vec<String> = handed.into_iter().chain(skill::stale(cwd)).collect();
+    // the index of the notes its plan reads, a failure adding none since the session starts all
+    // the same (C175)
+    let notes = match recall::for_session(client, cwd, pane).await {
+        Ok(notes) => notes,
+        Err(error) => {
+            eprintln!("reef: listing the notes for the session failed: {error:#}");
+            None
+        }
+    };
+    // and the skill, if this `reef` would write it otherwise, before the index, the longest
+    let context: Vec<String> = handed
+        .into_iter()
+        .chain(skill::stale(cwd))
+        .chain(notes)
+        .collect();
     // the session's name, read once the hand-off made any hold, a failure naming nothing since
     // the session starts all the same
     let named: title::Named = serde_json::from_str(input).unwrap_or_default();

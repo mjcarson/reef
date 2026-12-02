@@ -1673,6 +1673,7 @@ nodes:
   - id: C175
     kind: feature
     title: Notes in the loop
+    status: done
     needs:
     - C171
     docs:
@@ -1680,11 +1681,23 @@ nodes:
     description:
       why: An agent starting a node knows nothing a past session learned unless it thinks to search, and the skill never asks it to record what it learned.
       what: next_task hands each node the notes linking it, its docs or paths, then the best hits for its text, SessionStart the notes' index, and the skill says what goes to reef or Claude's memory.
+      details: 'Tried live on 2026-12-02 (Claude Code 2.1.333, Sonnet at low effort, one tmux loop over an in-memory twin): N1''s session, asked by its finishing steps, put the gotcha `gen-sh-run-from-root` linking `node:N1` and `gen.sh`; N2''s next_task listed it under the notes that bear on it, since N2''s text names `gen.sh`, and N2''s plan cited it. Both sessions started with the index. SessionStart''s index lists every note the session''s plan reads, its own beside the project''s and the user''s, as decided while planning.'
     acceptance:
     - integration: next_task's reply lists the notes linking the node first, then up to five found by its title and why, each by name and description
+      status: met
+      test: central/reef-service/tests/mcp.rs::next_task_hands_a_node_its_notes
     - integration: SessionStart's context holds the project's and the user's notes, one line each, within a cap
+      status: met
+      test: central/reef-service/tests/hooks.rs::session_start_lists_the_notes_the_plan_reads
     - feature: The skill says to search before planning, to record project knowledge as notes, `promote` marking what outlives the plan, and to keep per-machine facts in Claude's memory, finish_steps asks for it, and `crates/reef/tests/skill.rs` passes
+      status: met
+      test: crates/reef/tests/skill.rs::the_skill_says_where_knowledge_goes
     - feature: Tried live in a loop, a note put by one node's session is handed to the next node it bears on
+      status: met
+      test: 'live loop: N1''s note handed to N2 (C175''s details)'
+      evidence:
+      - c175-n2-next-task.png
+      - c175-n2-plan.png
   - id: C176
     kind: feature
     title: Claude memories brought in

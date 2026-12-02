@@ -289,3 +289,37 @@ fn a_command_reef_lacks_is_found() {
     assert_eq!(unknown_in("reef promote ls --all"), None);
     assert!(unknown_in("reef node <ID>").is_some());
 }
+
+/// The skill says to search before planning, to keep project knowledge as notes, `promote`
+/// marking what outlives the plan, and per-machine facts in Claude's memory, and next_task's
+/// finishing steps ask for what a node taught (C175)
+#[test]
+fn the_skill_says_where_knowledge_goes() {
+    // the skill's own text, as `reef skill` writes it
+    let text: String = FILES.iter().map(|(_, text)| *text).collect();
+    // what it says of searching first, and of where each kind of knowledge goes
+    for said in [
+        "Search what is known before planning",
+        "search what else the project knows",
+        "Project knowledge is a note in reef.",
+        "Link what it bears on.",
+        "`promote: true` marks what outlives the plan.",
+        "Per-machine facts stay in Claude's memory.",
+        "Work found is a node, never a note.",
+    ] {
+        assert!(text.contains(said), "the skill never says {said:?}");
+    }
+    // each tool it names for them is one reef serves
+    let served: BTreeSet<String> = reef::mcp::tool_names().into_iter().collect();
+    for tool in ["note", "notes", "search"] {
+        assert!(served.contains(tool), "reef serves no `{tool}`");
+    }
+    // and the steps next_task ends a node with ask for what it taught, before the commit
+    let node = "reef/central/C1".parse().unwrap();
+    let steps = reef::task::finish_steps(&node, &[], reef_api::WorkMode::Plan);
+    let asked = steps
+        .find(&reef::task::learned("C1"))
+        .unwrap_or_else(|| panic!("the steps never ask what it taught: {steps}"));
+    let commit = steps.find("Commit everything it changed").unwrap();
+    assert!(asked < commit, "{steps}");
+}

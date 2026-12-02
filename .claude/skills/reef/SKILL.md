@@ -79,7 +79,8 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   run: they are the user's.
   1. **Call `mcp__reef__next_task` before plan mode,** since it writes. It takes the queue's next
      ready node, records its start in this checkout, marks it `in-progress`, and returns it
-     whole, with its open comment threads and the queue's entries it passed over and why. A loop
+     whole, with its open comment threads, the notes that bear on it and those its title and why
+     find, and the queue's entries it passed over and why. A loop
      takes only the user's queue, never ready work no one queued. Called again before the node
      is done, it returns the same node. With nothing queued to take, it says what everything
      waits on: tell the user, and stop.
@@ -96,7 +97,9 @@ The full key reference is in [reference.md](reference.md). Read it before writin
      - **Answer a thread that needs no change** with `mcp__reef__resolve`, saying how, or ask
        its writer with `mcp__reef__reply`, which leaves it waiting on them. Both write as
        Claude, so a thread whose last word is yours never calls for another round.
-  2. **Plan it in plan mode:** read its docs and needs in plan mode. reef's hooks put the
+  2. **Plan it in plan mode:** read its docs and needs in plan mode, and the notes next_task
+     listed that matter (`mcp__reef__notes` with `name`), and search what else the project knows
+     about it (`mcp__reef__search`) before planning. reef's hooks put the
      session in plan mode as next_task hands a node out; if it isn't, enter it (EnterPlanMode).
      Until its plan goes up for approval, reef refuses the node's writes outside plan mode, Bash
      and edits included, saying so. End the plan with the steps next_task gives for finishing
@@ -141,7 +144,8 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   - **After the group's clear, next_task may ask for each member's branch to be merged**
     (`git merge reef/<ID>`). Merge each into the loop's checkout, resolving any conflict as the
     repo's own instructions say, then call next_task again for the next group.
-- **Search what is known before reading page by page.** `search` ranks the plan's nodes, page
+- **Search what is known before planning,** and before reading page by page: a past session
+  may have found the trap you are about to walk into. `search` ranks the plan's nodes, page
   sections, design choices, session decisions and notes, its project's and yours, by BM25, each
   hit led by the link `get`, a page or `notes` opens. `all_plans` reaches every plan's. For an
   exact name, path or error text, which search's stemmed words can't find, `grep` matches the
@@ -261,9 +265,39 @@ In the same change that finishes the work:
   root, attaches it and names it in the criterion's `evidence`, which its sidebar shows.
 - If the result moved later work (it unblocked, dropped or added something), update those nodes.
 - If what was built differs from what was planned, update `description.what` to say what it does.
+- What the work taught goes where section 6 says, before the commit: project knowledge as a
+  note, `promote: true` where it outlives the plan, and per-machine facts in Claude's memory.
 - If the repo keeps an export of the plan as a book, its own instructions say how to write it.
 
-## 6. Always check
+## 6. Keeping what was learned
+
+reef holds what every session and user of the project shares, and Claude Code's memory what
+holds on one machine. A session starts with the index of the notes its plan reads, a line each,
+and next_task hands each node the notes that bear on it, so a note put now reaches the next
+session that needs it.
+
+- **Project knowledge is a note in reef.** Whatever any session in any checkout would want: a
+  trap and its way round (`gotcha`), how to run or check something (`recipe`), what trying
+  something found (`finding`), a choice made outside any page (`decision`), a pointer to an
+  outside resource (`reference`), how the user wants work done (`feedback`). Put it with
+  `mcp__reef__note` (`reef note put <FILE>`), its keys as [reference.md](reference.md) says:
+  one fact, a one-line `description`, and a body saying why it holds and how to apply it.
+- **Link what it bears on.** next_task hands a note to each node it links (`node:<ID>`), whose
+  docs it links (a page, with or without a heading), or whose text names a repo path it links.
+  So link the node it was learned on, and the pages, files or directories it is about.
+- **`promote: true` marks what outlives the plan.** A note so marked goes to the project when
+  the plan's branch merges, for every plan after it. Leave it out of what only this plan's work
+  needs. The user's own ways, across every project, are kept as theirs with `scope: mine`.
+- **Search first.** Before putting a note, search for one that says it already
+  (`mcp__reef__search`), and update that one, read with `mcp__reef__notes` and put back with its
+  `# version:` line, rather than add a twin. A note found wrong is put right or taken out.
+- **Per-machine facts stay in Claude's memory.** What holds only on this machine, such as its
+  paths, ports, tunnels, disk, the binaries installed on it or where its credentials live,
+  belongs in Claude Code's auto-memory, not in reef, where other machines would read it as true.
+- **Work found is a node, never a note.** A note says what is so; a bug or a follow-up gets a
+  node of its own (section 3).
+
+## 7. Always check
 
 Every write is checked against the whole plan, and one that would add a problem is refused. Run
 `check` after a round of edits anyway, and fix every problem it lists before you finish: unknown

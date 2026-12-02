@@ -157,6 +157,32 @@ its project's own (C174, `service/promotion.rs`). `Service::promote` decides one
   - Taking out a note or a page drops its row (`Store::drop_item`), single or by a whole-plan
     write. So one added again at its name has no base and no review.
 
+## In the loop
+
+`reef::recall` hands the notes to a loop's sessions (C175), on the client's side, from the
+notes and search routes alone:
+
+- **next_task** (`task::hand_out`, every path a node is handed out by) reads the node once,
+  prints it, its open threads, then `recall::for_node`'s notes, then the finishing steps. A
+  failed read is said in a line rather than failing next_task, since the node is started
+  already, and a service with no notes or search route gives nothing for that part.
+- **Bearing** (`recall::bears_on`) is judged on the note's links against the node as its node
+  file prints: a `node:` link by id, a page link against each of the node's `docs` (the same
+  path, and the same heading where both name one), a repo path wherever the text names it whole,
+  nothing of a path before it and nothing of a name after, so `crates/reef` matches
+  `crates/reef/src/x.rs` but not `crates/reef-api`. A `note:` link bears on no node.
+- **The search** is the plan's, for the node's title and why less `STOP_WORDS` and one-letter
+  words (`recall::query_of`). The index keeps every word and BM25 scores each shared one, so
+  without the list every note sharing a "the" would be a hit. It asks for 100 hits, since notes
+  rank among nodes and pages, keeps those that are notes and not listed already, and takes five.
+- **The index** (`recall::for_session`, from `loops::session_start`) reads the notes of the
+  plan the pane's loop is held to, else the one the checkout picks, else the project's and the
+  user's own, the project's hiding the user's of a name. `recall::index` lists them by type in
+  the reference's order, then name, each description cut at 150 characters, and stops before
+  `INDEX_CAP`, 6,000 bytes, well inside the 10,000 characters Claude Code keeps of a hook's
+  context, saying how many more there are. It comes after the loop's and the skill's lines, and
+  a failure to read it is logged to standard error and adds nothing.
+
 ## Benches
 
 `examples/index_bench.rs` reads a project from the central reef the CLI's config names, writes

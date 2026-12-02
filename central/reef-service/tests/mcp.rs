@@ -1238,3 +1238,136 @@ async fn tools_take_a_bare_id_in_their_loops_plan() -> anyhow::Result<()> {
     assert!(!failed, "{status}");
     Ok(())
 }
+
+/// next_task hands a node the notes that bear on it, linking it, its doc or a path its text
+/// names, then up to five more its title and why find, each by name and description, before the
+/// steps that finish it, which ask what it taught (C175)
+#[tokio::test]
+async fn next_task_hands_a_node_its_notes() -> anyhow::Result<()> {
+    // a twin with `reef/central` listed, and a session in a Claude Code process of its own
+    let ax = common::Fx::memory("mcp-next-task-notes")
+        .await?
+        .api()
+        .await?;
+    let client = client_of(&ax)?;
+    let here = Pane::Claude { pid: 4252 };
+    let mut session = Session::open_in(&ax, Some(here.clone())).await?;
+    // a page with a section for A's doc to name
+    let page = reef_service::PageEdit::Put {
+        page: reef_api::PageWrite::new("design/ibis.md", "# Ibis\n\n## Rows\n\nThe rows.\n"),
+        read: None,
+    };
+    ax.service
+        .edit_page(&ax.plan, page, &reef_api::NOBODY)
+        .await?;
+    // A, whose doc is that section and whose details name a file, and B
+    let a = "id: A\ntitle: A Ibis rows sent together\ndocs: [design/ibis.md#rows]\n\
+             description:\n  why: Wading ibises flood the heron ledger with rows.\n  what: \
+             Rows go out together.\n  details: Change `src/ledger.rs`.\n";
+    let b = "id: B\ntitle: B Other work\ndescription:\n  why: Without B, something is \
+             missing.\n  what: With B, it is there.\n";
+    for yaml in [a, b] {
+        let (put, failed) = session.call("put", json!({"yaml": yaml})).await?;
+        assert!(!failed, "{put}");
+    }
+    // notes linking A, its page, the file it names (the project's), and B
+    let note = |name: &str, description: &str, links: &[&str], body: &str| {
+        let links: String = links.iter().map(|link| format!("- {link}\n")).collect();
+        format!(
+            "---\nname: {name}\ntype: gotcha\ndescription: {description}\nlinks:\n{links}---\n\
+             {body}\n"
+        )
+    };
+    let bearing = [
+        (
+            note("by-node", "Linked to A", &["node:A"], "Its node."),
+            "plan",
+        ),
+        (
+            note("by-page", "On the page", &["design/ibis.md"], "Its page."),
+            "plan",
+        ),
+        (
+            note("by-path", "On the file", &["src/ledger.rs"], "Its file."),
+            "project",
+        ),
+        (
+            note("on-b", "Linked to B", &["node:B"], "Unrelated entirely."),
+            "plan",
+        ),
+    ];
+    for (text, scope) in &bearing {
+        let (put, failed) = session
+            .call("note", json!({"text": text, "scope": scope}))
+            .await?;
+        assert!(!failed, "{put}");
+    }
+    // and six that link nothing but share A's words, of which five are found
+    for n in 1..=6 {
+        let text = format!(
+            "---\nname: found-{n}\ntype: finding\ndescription: Heron ledger {n}\n---\nIbises \
+             wading through the heron ledger.\n"
+        );
+        let (put, failed) = session.call("note", json!({"text": text})).await?;
+        assert!(!failed, "{put}");
+    }
+    // A queued, and a loop in the session's pane
+    let add = QueueEdit::Add {
+        node: ax.plan.node("A")?,
+        at: Place::Bottom,
+    };
+    client.edit_queue("reef", &add).await?;
+    let start = EditLoop {
+        pane: here.clone(),
+        edit: LoopEdit::Start {
+            project: "reef".to_string(),
+            plan: None,
+            session: None,
+            width: None,
+            opens: None,
+            pid: None,
+        },
+    };
+    client.edit_loop(&start).await?;
+    // next_task takes A
+    let (took, failed) = session.call("next_task", json!({})).await?;
+    assert!(!failed, "{took}");
+    assert!(took.starts_with("Took `reef/central/A`"), "{took}");
+    // the three that bear on it first, by name, each with its type, any wider scope and its
+    // description, and never B's
+    let bear = took
+        .find(
+            "Notes that bear on it, linking it, its docs or a path it names (3):\n\
+             - by-node (gotcha): Linked to A\n\
+             - by-page (gotcha): On the page\n\
+             - by-path (gotcha, project): On the file\n",
+        )
+        .unwrap_or_else(|| panic!("no bearing notes: {took}"));
+    assert!(!took.contains("on-b"), "{took}");
+    // then five found by its title and why, none listed twice
+    let found = took
+        .find("Notes its title and why find (5):\n")
+        .unwrap_or_else(|| panic!("no found notes: {took}"));
+    assert!(bear < found, "{took}");
+    let listed: Vec<&str> = took[found..]
+        .lines()
+        .skip(1)
+        .take_while(|line| line.starts_with("- "))
+        .collect();
+    assert_eq!(listed.len(), 5, "{took}");
+    for line in &listed {
+        assert!(line.starts_with("- found-"), "{took}");
+        assert!(line.contains(" (finding): Heron ledger "), "{took}");
+    }
+    assert_eq!(took.matches("- by-node ").count(), 1, "{took}");
+    // how to read one, before the steps that finish it, which ask what it taught
+    let read = took
+        .find("Read one with reef's notes tool by its name, or `reef note get <NAME>`.\n")
+        .unwrap_or_else(|| panic!("no way to read one: {took}"));
+    let steps = took
+        .find("How to finish it:\n")
+        .unwrap_or_else(|| panic!("no steps: {took}"));
+    assert!(found < read && read < steps, "{took}");
+    assert!(took[steps..].contains(&reef::task::learned("A")), "{took}");
+    Ok(())
+}

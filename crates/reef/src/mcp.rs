@@ -647,6 +647,7 @@ impl Tools {
                        another loop holds. \
                        It records the node's start in this checkout, marks it in progress, and \
                        returns it whole (why, what, acceptance, docs, needs and body), with the \
+                       notes that bear on it and those its title and why find, and the \
                        queue's entries it passed over and why. It says whether to plan the node \
                        in plan mode or, where the user's preferences ask, work it in auto mode \
                        with no plan to approve. Called again before the node is \

@@ -4131,3 +4131,93 @@ async fn a_wide_loops_lead_is_put_in_its_nodes_mode() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Puts a note through the CLI, in a scope of the case's plan, its project or its user's own
+///
+/// # Arguments
+///
+/// * `hx` - The case
+/// * `name` - The note's name
+/// * `note_type` - Its type
+/// * `description` - Its description
+/// * `scope` - Where it is kept: `plan`, `project` or `mine`
+async fn put_note(
+    hx: &Hx,
+    name: &str,
+    note_type: &str,
+    description: &str,
+    scope: &str,
+) -> anyhow::Result<String> {
+    // the note as a file, put from the repo as a user would
+    let file = hx.ax.dir.join(format!("{name}.md"));
+    let text = format!(
+        "---\nname: {name}\ntype: {note_type}\ndescription: {description}\n---\nIts body.\n"
+    );
+    std::fs::write(&file, text)?;
+    let file = file.to_str().expect("the case's dir is utf-8");
+    hx.reef(&hx.repo, &["note", "put", file, "--scope", scope])
+        .await
+}
+
+/// SessionStart gives a session the index of the notes its plan reads, its own, its project's
+/// and the user's, a line each by type, and cuts a long one short within its cap, saying how
+/// many more there are; with no notes it adds nothing (C175)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_start_lists_the_notes_the_plan_reads() -> anyhow::Result<()> {
+    let hx = Hx::new("notes-index", &["A"]).await?;
+    let pane = "claude:4343";
+    // with no notes, a session starting is told nothing
+    let (context, _) = started(&hx.session_started(pane, "s1", "startup").await?);
+    assert_eq!(context, "");
+    // a note of the plan's, one of the project's and one of the user's own
+    put_note(&hx, "c-way", "feedback", "About c-way", "mine").await?;
+    put_note(&hx, "b-run", "recipe", "About b-run", "project").await?;
+    put_note(&hx, "a-trap", "gotcha", "About a-trap", "plan").await?;
+    // each a line, by type, after a lead naming whose they are and how to read one
+    let (context, _) = started(&hx.session_started(pane, "s2", "startup").await?);
+    assert!(
+        context.starts_with("reef keeps 3 notes for the plan `cli/docs`, its project and you:"),
+        "{context}"
+    );
+    assert!(context.contains("reef's notes tool"), "{context}");
+    assert!(
+        context.ends_with(
+            "\n- a-trap (gotcha): About a-trap\n- b-run (recipe, project): About b-run\n\
+             - c-way (feedback, mine): About c-way\n"
+        ),
+        "{context}"
+    );
+    // a clear's new session is given it too
+    let (context, _) = started(&hx.cleared_in(pane, "s3").await?);
+    assert!(context.contains("- a-trap (gotcha)"), "{context}");
+    // and fifty more, each with a long description, are cut short within the cap
+    let long = "x".repeat(200);
+    for n in 0..50 {
+        put_note(&hx, &format!("n{n:02}"), "gotcha", &long, "plan").await?;
+    }
+    let (context, _) = started(&hx.session_started(pane, "s4", "startup").await?);
+    assert!(
+        context.len() <= reef::recall::INDEX_CAP,
+        "{}",
+        context.len()
+    );
+    assert!(context.starts_with("reef keeps 53 notes"), "{context}");
+    let shown = context
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .count();
+    assert!(shown < 53, "{context}");
+    assert!(
+        context.ends_with(&format!(
+            "…and {} more: reef's notes tool lists every one.\n",
+            53 - shown
+        )),
+        "{context}"
+    );
+    // each description cut short
+    assert!(
+        context.contains(&format!("{}…\n", "x".repeat(149))),
+        "{context}"
+    );
+    Ok(())
+}

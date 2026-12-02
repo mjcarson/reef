@@ -65,6 +65,9 @@
 //!   in the session's checkout and handed back whole, or what everything waits on. A loop wider
 //!   than one node takes a group, each member worked by a session of its own. A done node whose
 //!   comments want an answer is taken again first, for a round of them.
+//! - **Notes in the loop** ([`recall`]): next_task hands a node the notes that bear on it and
+//!   those its title and why find, and SessionStart gives a session the index of the notes its
+//!   plan reads, a line each (C175).
 //! - **A node's worktree** ([`worktree`]): `.claude/worktrees/<id>` on `reef/<id>`, made for
 //!   `claude -w <id>` or `reef join`, with the node started in it.
 //! - **A member's pane** ([`open`]): `claude -w <id>` opened beside the loop's, in its zellij
@@ -134,6 +137,7 @@ pub mod page;
 pub mod preference;
 pub mod promotion;
 pub mod queue;
+pub mod recall;
 pub mod run;
 pub mod search;
 pub mod skill;

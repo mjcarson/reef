@@ -395,10 +395,21 @@ and ten rounds:
 - **next_task hands a node its notes.** It lists the notes that link the node, its docs or its
   paths, then the best few hits for its title and why, each by name and description, before
   the steps that finish it.
-- **SessionStart gives the index:** the project's and the user's notes, one line each, within a
-  cap, as Claude Code loads its own `MEMORY.md`.
+  - A note bears on a node by a `node:` link to it, a page link to one of its docs (the same
+    heading where both name one), or a repo path its text names whole, so a directory bears on
+    the files under it and `crates/reef` never on `crates/reef-api`.
+  - The hits are notes alone, at most five, from the plan's search for the title and why less
+    English's commonest words: the index keeps no stop words, so without them every note
+    sharing a "the" would be found. It reads 100 hits, since notes rank among nodes and pages.
+  - Worked out in the client from the notes and search routes, so no route was added, and a
+    service older than either gives nothing for that part.
+- **SessionStart gives the index:** every note the session's plan reads, its own, its project's
+  and the user's, one line each by type and name, within 6,000 bytes, as Claude Code loads its
+  own `MEMORY.md`. The plan is the pane's loop's, else the checkout's, and where none is picked,
+  the project's and the user's notes. A plan's own were added beside the project's and the
+  user's since a plan that never merges, as reef/central doesn't, keeps its knowledge there.
 - **A finish step asks what was learned:** any gotcha, recipe or finding worth a note, marked
-  `promote` if it holds beyond the plan.
+  `promote` if it holds beyond the plan, before the commit, so an export holds it.
 - **The skill says which goes where:**
   - project knowledge, which any session in any checkout would want, goes to reef;
   - what holds only on this machine goes to Claude's memory;
