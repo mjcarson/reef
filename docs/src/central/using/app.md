@@ -190,6 +190,16 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   - **It follows writes.** A node, page, note or decision written anywhere in the project
     searches again, with no reload. Escape, or a click outside it, closes it, and typing again
     opens it.
+- **A merged plan's review**: once a plan merges onto its project's own branch, its bar shows
+  **Review**, with how many items the merge left to promote or leave
+  ([Promotion](promotion.md)). It shows only while any are left.
+  - It opens a panel beside the graph, listing each item by its link, what it is, how it stands
+    against the project's of its name, and its title, and why a flagged one was held.
+  - **Promote** copies a note or a page to the project, or keeps a feature or an issue in the
+    project's registers, which every plan's register chapters list under **From merged plans**.
+    **Leave** keeps an item in the plan alone.
+  - An item's link opens it: a node on the graph, a note or a page in the sidebar's docs.
+  - An item decided anywhere, the terminal included, goes from the list with no reload.
 - **A plan's timeline**: **Timeline** in the plan's bar shows every write to the plan in the
   graph's place, newest first, as `reef plan log` prints them. Each says when, with the exact
   time on hover, who made it, and whether it wrote the whole plan at once, as an import does,

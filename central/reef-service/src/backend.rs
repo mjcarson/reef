@@ -11,8 +11,8 @@ use std::future::Future;
 use crate::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
     NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
-    QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow,
-    TokenRow, UserRow, WorkRow,
+    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
+    TestRunRow, TokenRow, UserRow, WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -159,6 +159,16 @@ pub enum RowKey {
         plan: String,
         /// The note's name
         name: String,
+    },
+    /// One of a plan's items as its promotion keeps it, or one of a project's register entries
+    /// (C174)
+    Promotion {
+        /// The project
+        project: String,
+        /// The plan's name within its project, or [`EVERY_PLAN`](crate::schema::EVERY_PLAN)
+        plan: String,
+        /// The item's link, or the entry's `<plan>/<ID>`
+        key: String,
     },
     /// The docs a plan names
     PlanDocs {
@@ -1009,4 +1019,41 @@ pub trait Backend: Send + Sync {
     ///
     /// * `row` - The row to delete, as it was read
     fn delete_note(&self, row: &NoteRow) -> impl Future<Output = anyhow::Result<Written>> + Send;
+
+    /// Reads the promotion rows stored in a plan's partition, or a project's register entries
+    /// under [`EVERY_PLAN`](crate::schema::EVERY_PLAN), in key order, or the one of a key (C174)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name within its project, or the empty plan's
+    /// * `key` - The one row's key, or `None` for all of them
+    fn promotions(
+        &self,
+        project: &str,
+        plan: &str,
+        key: Option<&str>,
+    ) -> impl Future<Output = anyhow::Result<Vec<PromotionRow>>> + Send;
+
+    /// Writes one promotion row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    fn write_promotion(
+        &self,
+        row: PromotionRow,
+        expect: Expect,
+    ) -> impl Future<Output = anyhow::Result<Written>> + Send;
+
+    /// Deletes one promotion row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    fn delete_promotion(
+        &self,
+        row: &PromotionRow,
+    ) -> impl Future<Output = anyhow::Result<Written>> + Send;
 }

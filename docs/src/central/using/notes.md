@@ -42,7 +42,9 @@ Format each touched file through stdin, after checking it was clean at HEAD.
   page as its path ending `.md`, with an optional `#heading`, and anything else as a path in the
   repo.
 - **`promote`** marks a note to be promoted to the project when its plan's branch merges. It is
-  `false` unless written.
+  `false` unless written ([Promotion](promotion.md)). `reef note promote <name>` promotes one
+  note by hand at any time, and a project's note `get` printed, put back with `--scope plan`, is
+  the plan's fork of it, flagged ([Forks](promotion.md#forks)).
 
 `reef note put` also takes YAML on its own, with the body as a `body` key. `reef note put` with no
 file, or with `-`, reads standard input.
@@ -70,7 +72,8 @@ reef note log trap --scope project      # the project's note's history
   the nearest of each name, and `ls` marks a wider one `(project)` or `(mine)`.
 - **A wider note says where it lives.** `get` prints `# scope: project` or `# scope: mine` after
   the version, and `put` without `--scope` puts the note back there. A flag that says otherwise
-  is refused. `put`, `rm` and `log` without either take the plan's own.
+  is refused, but for `--scope plan` over a project's note, which forks it into the plan
+  ([Forks](promotion.md#forks)). `put`, `rm` and `log` without either take the plan's own.
 - **A plan's text may link the project's notes, never yours.** A node, a page or a plan's note
   may link a project's note as `note:<name>`, so taking out one any plan links is refused, with
   each plan's problem, until the link goes or the plan keeps a note of that name. Your own notes

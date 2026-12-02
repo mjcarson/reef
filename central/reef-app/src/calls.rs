@@ -16,6 +16,7 @@ use reef_api::{
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
 #[cfg(feature = "server")]
 use reef_api::{CountsQuery, HistoryQuery, MarkReview, MarkThread, NewReply, NewThread, Writer};
+use reef_api::{Promoted, PromotionItem};
 use reef_model::{Book, ChapterText, Payload, Status};
 #[cfg(feature = "server")]
 use reef_model::{NodeSpec, PlanName};
@@ -717,6 +718,58 @@ pub async fn notes(project: String, plan: String) -> Result<Vec<StoredNote>, Ser
     let caller = caller();
     crate::server::service()
         .notes(&name, caller.asker())
+        .await
+        .map_err(failed)
+}
+
+/// What a plan's merge left to promote or leave, the open items in link order (C174)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+#[get("/app/promotions?project&plan")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::promotions", skip_all, err(Debug))
+)]
+pub async fn promotions(
+    project: String,
+    plan: String,
+) -> Result<Vec<PromotionItem>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let name = plan_name(project, plan)?;
+    crate::server::service()
+        .promotions(&name, false)
+        .await
+        .map_err(failed)
+}
+
+/// Promotes one of a plan's items to its project, or leaves one its merge listed, as the caller
+/// (C174)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `item` - The item's link: `note:<name>`, `node:<ID>` or a page's path
+/// * `leave` - Whether to leave it rather than promote it
+#[post("/app/promote")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::promote", skip_all, err(Debug))
+)]
+pub async fn promote(
+    project: String,
+    plan: String,
+    item: String,
+    leave: bool,
+) -> Result<Promoted, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let name = plan_name(project, plan)?;
+    let request = reef_api::Promote { item, leave };
+    crate::server::service()
+        .promote(&name, request, &caller().author())
         .await
         .map_err(failed)
 }

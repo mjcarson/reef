@@ -824,6 +824,40 @@ pub struct NoteRow {
     pub spec: String,
 }
 
+/// One of a plan's items as its promotion keeps it, or under [`EVERY_PLAN`] one of its project's
+/// register entries (C174)
+///
+/// Under a plan, a row is keyed by its item's link, `note:<name>`, `node:<ID>` or a page's path.
+/// It keeps a page's flag to promote it when the plan merges, the version of the project's note
+/// or page the plan's was forked from or last promoted to, and once a merge listed the item, its
+/// review: why it was listed and whether it was promoted or left. Under [`EVERY_PLAN`], which no
+/// plan's name can be, a row is a feature or an issue a plan promoted, keyed `<plan>/<ID>`, so
+/// removing the plan leaves it. Either is one JSON field, so neither needed a table of its own,
+/// and a key either gains later changes no table. It is written `if_absent` when new and over the
+/// version read to change it.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct PromotionRow {
+    /// The project the plan belongs to
+    #[shoal(partition)]
+    pub project: String,
+    /// The plan's name within its project, or [`EVERY_PLAN`] for the project's register entries
+    #[shoal(partition)]
+    pub plan: String,
+    /// The item's link, or a register entry's `<plan>/<ID>`, unique in its partition, which sorts
+    /// it
+    #[shoal(sort)]
+    pub key: String,
+    /// Bumped by every write of this row, so a later write can name the one it read
+    #[shoal(filter)]
+    pub version: u64,
+    /// What it keeps, as JSON
+    pub spec: String,
+}
+
 /// reef's database
 ///
 /// With `embedded` this is the full schema, which also generates the client. Without it only the
@@ -883,6 +917,8 @@ pub struct Reef {
     pub everyone_preferences: PersistentSortedTable<EveryonePreferencesRow, FileSystem>,
     /// Each plan's notes, by name
     pub notes: PersistentSortedTable<NoteRow, FileSystem>,
+    /// Each plan's items as its promotion keeps them, and each project's register entries
+    pub promotions: PersistentSortedTable<PromotionRow, FileSystem>,
 }
 
 #[cfg(test)]
@@ -891,7 +927,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 3669851495795976637;
+    const SCHEMA_ID: u64 = 16429551928780673627;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -921,6 +957,7 @@ mod tests {
         ("TestResultRow", 8768171402221759816),
         ("EveryonePreferencesRow", 2207494900162429368),
         ("NoteRow", 4746588826322137848),
+        ("PromotionRow", 14642083716420702528),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

@@ -10,7 +10,8 @@
 //!   those its activity names, and its notes those its partition holds and those its activity
 //!   names (C167). A project's own notes, which every plan of it reads, are found the same way
 //!   from their own partition under the empty plan's name, so a plan's removal leaves them and
-//!   the project's takes them (C168), and so are its own pages (C169).
+//!   the project's takes them (C168), and so are its own pages (C169) and its register entries
+//!   (C174). A plan's promotion rows are its own partition's, so they go with it.
 //! - **What names a row goes after the rows it names.** A node's and a page's own rows go first,
 //!   then the rows their names were found in, then the plans' rows, and for a project the clone,
 //!   the remote's row and the project's row last of all. So a removal killed partway leaves the
@@ -64,6 +65,8 @@ struct Named {
     notes: BTreeSet<String>,
     /// The name of each note its plan keeps a row of
     note_rows: Vec<String>,
+    /// The key of each item its promotion keeps a row of (C174)
+    promotion_rows: Vec<String>,
 }
 
 /// What a removal found from the names of the plans it removes: what each names, the rows
@@ -524,6 +527,11 @@ impl<B: Backend> Store<B> {
                 plan: plan.clone(),
                 name: name.clone(),
             }));
+            naming.extend(named.promotion_rows.iter().map(|key| RowKey::Promotion {
+                project: project.to_string(),
+                plan: plan.clone(),
+                key: key.clone(),
+            }));
         }
         // and the work records found
         naming.extend(found.work.iter().map(|row| RowKey::Work {
@@ -694,6 +702,11 @@ impl<B: Backend> Store<B> {
             named.notes.insert(row.name.clone());
             named.note_rows.push(row.name);
         }
+        // and what its promotion keeps of its items, which its project's register entries outlive
+        // (C174)
+        for row in self.promotion_rows(&plan.project, &plan.plan, None).await? {
+            named.promotion_rows.push(row.key);
+        }
         // and the nodes and pages each write in its activity touched, from the newest back
         let mut older: Option<String> = None;
         loop {
@@ -852,10 +865,17 @@ impl<B: Backend> Store<B> {
         let mut names = BTreeSet::new();
         let mut pages = BTreeSet::new();
         let mut naming = Vec::new();
-        // a project's own pages, which only a project's scope keeps
+        // a project's own pages and its register entries, which only a project's scope keeps
         if home.plan == EVERY_PLAN && home.project != SERVER_PROJECT {
             for page in self.project_pages(&home.project).await? {
                 pages.insert(page.path);
+            }
+            for row in self.promotion_rows(&home.project, EVERY_PLAN, None).await? {
+                naming.push(RowKey::Promotion {
+                    project: home.project.clone(),
+                    plan: home.plan.clone(),
+                    key: row.key,
+                });
             }
         }
         // the notes it keeps

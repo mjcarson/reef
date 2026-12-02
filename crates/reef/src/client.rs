@@ -38,6 +38,7 @@ use reef_api::{
 };
 use reef_api::{GrepMatches, GrepQuery, SearchHits, SearchOf, SearchQuery};
 use reef_api::{NoteEdit, NoteEdited, NoteListing, NotesOf, StoredNote};
+use reef_api::{Promote, Promoted, PromotionListing, RegisterListing};
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
 use std::path::Path;
@@ -800,6 +801,49 @@ impl Client {
         let path = paths::notes_of(of);
         let request = self.http.post(self.url(&path)).json(edit);
         self.send(request, &path).await
+    }
+
+    /// Lists what a plan's merge left to promote or leave, the open items unless `all`, or
+    /// `None` from a service older than promotion, which has no route for it (C174)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `all` - Whether to list the items promoted or left too
+    pub async fn promotions(
+        &self,
+        plan: &PlanName,
+        all: bool,
+    ) -> anyhow::Result<Option<PromotionListing>> {
+        let path = match all {
+            true => format!("{}?all=true", paths::promotions(plan)),
+            false => paths::promotions(plan),
+        };
+        self.get_if_served(&path).await
+    }
+
+    /// Promotes one of a plan's items to its project, or leaves one its merge listed (C174)
+    ///
+    /// An item the plan hasn't, or a promotion refused, is an answer, not an error.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `request` - The item, and whether to leave it
+    pub async fn promote(&self, plan: &PlanName, request: &Promote) -> anyhow::Result<Promoted> {
+        let path = paths::promotions(plan);
+        let request = self.http.post(self.url(&path)).json(request);
+        self.send(request, &path).await
+    }
+
+    /// Lists a project's register entries, or `None` from a service older than promotion
+    /// (C174)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    pub async fn registers(&self, project: &str) -> anyhow::Result<Option<RegisterListing>> {
+        self.get_if_served(&paths::registers(project)).await
     }
 
     /// Reads one of a node's attachments, its bytes as they were put (C133)

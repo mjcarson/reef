@@ -108,8 +108,23 @@ const WORK_KINDS: &[&str] = &[
 pub struct WorkChanges(pub ReadSignal<u64>);
 
 /// The changes that mean reading the notes a plan reads again: one of its own or its project's
-/// put or removed, one of the reader's own, which only their stream hears of, or a gap (C173)
-const NOTE_KINDS: &[&str] = &["notes-changed", "own-notes-changed", "missed"];
+/// put or removed, one of the reader's own, which only their stream hears of, or a gap (C173);
+/// and its book's register chapters, once its project's register entries change (C174)
+const NOTE_KINDS: &[&str] = &[
+    "notes-changed",
+    "own-notes-changed",
+    "registers-changed",
+    "missed",
+];
+
+/// The changes that mean reading what a plan's merge left to promote or leave again: an item
+/// listed, promoted or left, the plan's branch changed, or a gap (C174)
+const PROMOTION_KINDS: &[&str] = &["promotions-changed", "plan-branched", "missed"];
+
+/// How many changes to what a plan's merge left to promote or leave have come since its page
+/// opened it, which the plan's page provides to everything inside it (C174)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PromotionChanges(pub ReadSignal<u64>);
 
 /// How many changes to the notes a plan reads have come since its page opened it, which the
 /// plan's page provides to everything inside it (C173)
@@ -389,8 +404,10 @@ pub fn use_changes(project: ReadSignal<String>, plan: ReadSignal<String>) -> Rea
     let count = use_signal(|| 0u64);
     let work = use_signal(|| 0u64);
     let notes = use_signal(|| 0u64);
+    let promotions = use_signal(|| 0u64);
     use_context_provider(|| WorkChanges(work.into()));
     use_context_provider(|| NoteChanges(notes.into()));
+    use_context_provider(|| PromotionChanges(promotions.into()));
     let mut stream = use_signal(|| None::<Follow>);
     // follow the plan the route names; the stream it replaces closes as it is dropped
     use_effect(move || {
@@ -414,10 +431,30 @@ pub fn use_changes(project: ReadSignal<String>, plan: ReadSignal<String>) -> Rea
                 docs: false,
                 opened: false,
             },
+            Counter {
+                kinds: PROMOTION_KINDS,
+                count: promotions,
+                docs: false,
+                opened: false,
+            },
         ];
         stream.set(follow(&url, &counters));
     });
     count.into()
+}
+
+/// How many changes to what a plan's merge left to promote or leave have come since its page
+/// opened it (C174)
+///
+/// A resource that reads the count reads the plan's list again after each item listed, promoted
+/// or left. Outside a plan's page, nothing is followed, and the count stays at 0.
+pub fn use_promotion_changes() -> ReadSignal<u64> {
+    // the plan's page's counter, else one nothing bumps
+    let none = use_signal(|| 0u64);
+    match try_use_context::<PromotionChanges>() {
+        Some(PromotionChanges(promotions)) => promotions,
+        None => none.into(),
+    }
 }
 
 /// How many changes to the notes a plan reads have come since its page opened it (C173)

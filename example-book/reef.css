@@ -784,6 +784,7 @@ div.reef-register .reef-register-num {
     font-variant-numeric: tabular-nums;
 }
 div.reef-register .reef-register-status { white-space: nowrap; }
+div.reef-register .reef-register-plan { white-space: nowrap; font-family: monospace; font-size: 0.85em; }
 div.reef-register .reef-register-text p { margin: 0 0 0.4em; }
 div.reef-register .reef-register-text p:last-child { margin-bottom: 0; }
 .reef-register-count {

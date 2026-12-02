@@ -204,6 +204,9 @@ pub struct PageListing {
     pub revision: u64,
     /// Its pages, sorted by path
     pub pages: Vec<StoredPage>,
+    /// The path of each of its own pages flagged to promote when it merges, sorted (C174)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub promote: Vec<String>,
 }
 
 /// One change to a plan's pages
@@ -224,14 +227,31 @@ pub enum PageEdit {
         /// The version its writer read
         read: u64,
     },
+    /// Writes a plan's own copy of its project's page, edited or not, flagged to promote, which
+    /// its plan's merge writes back over the project's if the project's is still at the version
+    /// read (C174)
+    Fork {
+        /// The plan's copy as it is to be written
+        page: PageWrite,
+        /// The version of the project's page its writer read
+        from: u64,
+    },
+    /// Flags a plan's page to promote when its plan merges, or clears the flag, leaving its
+    /// text as it is (C174)
+    Flag {
+        /// The page's path
+        path: String,
+        /// Whether to promote it
+        promote: bool,
+    },
 }
 
 impl PageEdit {
     /// The path of the page this edit writes or takes out
     pub fn path(&self) -> &str {
         match self {
-            PageEdit::Put { page, .. } => &page.path,
-            PageEdit::Remove { path, .. } => path,
+            PageEdit::Put { page, .. } | PageEdit::Fork { page, .. } => &page.path,
+            PageEdit::Remove { path, .. } | PageEdit::Flag { path, .. } => path,
         }
     }
 }

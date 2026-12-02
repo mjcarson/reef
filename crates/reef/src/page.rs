@@ -5,6 +5,7 @@
 //! reef page ls [--scope S]                  # list the pages, each at its version
 //! reef page get <PATH> [--scope S]          # print a page's markdown, after the version it was read at
 //! reef page put <PATH> [FILE] [--scope S]   # put a page's markdown, from FILE or standard input
+//!   [--promote|--no-promote]                # and flag it to promote when its plan merges, or not
 //! reef page rm <PATH> [--scope S]           # take a page out
 //! reef page log <PATH> [--scope S]          # print a page's history, newest first
 //! ```
@@ -22,7 +23,10 @@
 //!   writer's is refused as stale. Markdown without it is a new page, and is refused as stale
 //!   if the path is taken.
 //! - **So does a project's page's scope.** `get` prints `<!-- scope: project -->` after the
-//!   version, and `put` with no `--scope` puts the page back where it was read.
+//!   version, and `put` with no `--scope` puts the page back where it was read. Put with
+//!   `--scope plan`, it is the plan's fork of the project's page, flagged to promote (C174).
+//! - **A plan's page can be flagged to promote** when its plan merges, by `put --promote`, and
+//!   `--no-promote` clears it. `ls` marks a flagged page `promote` (C174).
 //! - **Every edit is checked.** A page that a node's doc link names, or whose heading one
 //!   names, can't be taken out or lose that heading while the link stands. A project's page is
 //!   checked against every plan of the project, and its links to notes against the project's.
@@ -92,10 +96,10 @@ fn scope_flag(scope: PageScope) -> String {
 /// * `picked` - Whose pages to list
 /// * `out` - Where to print them
 pub async fn ls<W: Write>(client: &Client, picked: &Picked, out: &mut W) -> anyhow::Result<()> {
-    // each page as it stands, with the scope it is kept in
-    let mut listed: Vec<(StoredPage, PageScope)> = client
-        .pages(picked.of())
-        .await?
+    // each page as it stands, with the scope it is kept in, and those flagged to promote
+    let own = client.pages(picked.of()).await?;
+    let flagged = own.promote;
+    let mut listed: Vec<(StoredPage, PageScope)> = own
         .pages
         .into_iter()
         .map(|page| (page, picked.of().scope()))
@@ -119,11 +123,14 @@ pub async fn ls<W: Write>(client: &Client, picked: &Picked, out: &mut W) -> anyh
         writeln!(out, "{} keeps no pages", picked.of())?;
         return Ok(());
     }
-    // a page marked with its scope where it isn't the one listed
+    // a page marked with its scope where it isn't the one listed, and a flagged one so (C174)
     for (page, scope) in &listed {
         match (picked, scope) {
             (Picked::Under(_), PageScope::Project) => {
                 writeln!(out, "{} (version {}, project)", page.path, page.version)?
+            }
+            _ if flagged.contains(&page.path) => {
+                writeln!(out, "{} (version {}, promote)", page.path, page.version)?
             }
             _ => writeln!(out, "{} (version {})", page.path, page.version)?,
         }
@@ -201,14 +208,16 @@ pub async fn get<W: Write>(
 /// let got = "<!-- version: 2 -->\n<!-- scope: project -->\n# K\n";
 /// assert_eq!(put_scope(None, got).unwrap(), PageScope::Project);
 /// assert_eq!(put_scope(None, "# K\n").unwrap(), PageScope::Plan);
-/// assert!(put_scope(Some(PageScope::Plan), got).is_err());
+/// assert_eq!(put_scope(Some(PageScope::Plan), got).unwrap(), PageScope::Plan);
 /// ```
 pub fn put_scope(flag: Option<PageScope>, text: &str) -> anyhow::Result<PageScope> {
     // the scope line comes after the version line, if either is there
     let (_, rest) = read_version(text)?;
     let (file, _) = read_scope(rest)?;
     match (flag, file) {
-        // a flag and a page that disagree are a mistake, not a choice
+        // a project's page put in the plan is the plan's fork of it (C174)
+        (Some(PageScope::Plan), Some(PageScope::Project)) => Ok(PageScope::Plan),
+        // a flag and a page that disagree otherwise are a mistake, not a choice
         (Some(flag), Some(file)) if flag != file => anyhow::bail!(
             "`--scope {flag}` names another scope than the page's `{SCOPE_OPEN} {file} \
              {VERSION_CLOSE}` line: drop one of them"
@@ -217,43 +226,118 @@ pub fn put_scope(flag: Option<PageScope>, text: &str) -> anyhow::Result<PageScop
     }
 }
 
+/// Whether a put forks a project's page into the plan: `--scope plan` over a page whose
+/// `<!-- scope: -->` line says it was read from the project (C174)
+///
+/// # Arguments
+///
+/// * `flag` - The scope `--scope` names, if it was given
+/// * `text` - The markdown, as `get` printed it or as written by hand
+///
+/// # Examples
+///
+/// ```
+/// use reef::page::forks;
+/// use reef_api::PageScope;
+///
+/// let got = "<!-- version: 2 -->\n<!-- scope: project -->\n# K\n";
+/// assert!(forks(Some(PageScope::Plan), got).unwrap());
+/// assert!(!forks(None, got).unwrap());
+/// ```
+pub fn forks(flag: Option<PageScope>, text: &str) -> anyhow::Result<bool> {
+    let (_, rest) = read_version(text)?;
+    let (file, _) = read_scope(rest)?;
+    Ok(flag == Some(PageScope::Plan) && file == Some(PageScope::Project))
+}
+
+/// What a page's put writes: its path and markdown, whether it forks the project's page, and
+/// how to set its flag to promote
+#[derive(Debug, Clone, Copy)]
+pub struct Put<'a> {
+    /// The page's path
+    pub path: &'a str,
+    /// The markdown, after the version and scope lines `get` printed, if it was got
+    pub text: &'a str,
+    /// Whether it forks the project's page into the plan, flagged to promote (C174)
+    pub fork: bool,
+    /// Whether to flag the plan's page to promote when it merges, or clear its flag, or `None`
+    /// to leave it as it is (C174)
+    pub flag: Option<bool>,
+}
+
 /// Puts a page's markdown, unless it is stale or breaks the plan, or for a project's page the
 /// project or any plan of it
+///
+/// A fork is the plan's own copy of a project's page `get` printed, flagged to promote, its
+/// version line naming the project's version it was read at, and a flag set or cleared once the
+/// page is written (C174).
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
 /// * `of` - Whose pages to put it in
-/// * `path` - The page's path
-/// * `text` - The markdown, after the version and scope lines `get` printed, if it was got
+/// * `put` - The page, and whether it forks or flags it
 /// * `cwd` - The working directory, which may be in a clone of a remote project's repo
 /// * `out` - Where to print the page written, at its new version
 pub async fn put<W: Write>(
     client: &Client,
     of: PagesOf<'_>,
-    path: &str,
-    text: &str,
+    put: Put<'_>,
     cwd: &Path,
     out: &mut W,
 ) -> anyhow::Result<()> {
-    // a path no page can have is refused before anything is sent
+    let path = put.path;
+    // a path no page can have is refused before anything is sent, and so is a project's page
+    // flagged, since a project's pages are promoted to, never from
     check_page_path(path).map_err(|why| anyhow::anyhow!("{why}"))?;
+    if put.flag.is_some() && matches!(of, PagesOf::Project(_)) {
+        anyhow::bail!(
+            "a project's page is promoted to, never from, so it has no flag to promote: flag a \
+             plan's page"
+        );
+    }
     // the version its writer read, and the markdown without the lines that say it and its scope
-    let (read, rest) = read_version(text)?;
+    let (read, rest) = read_version(put.text)?;
     let (_, text) = read_scope(rest)?;
-    let edit = PageEdit::Put {
-        page: PageWrite::new(path, text),
-        read,
+    let page = PageWrite::new(path, text);
+    let edit = match (put.fork, read) {
+        (true, Some(from)) => PageEdit::Fork { page, from },
+        (true, None) => anyhow::bail!(
+            "a fork of project page `{path}` names the version it was read at: put the markdown \
+             `reef page get {path}` printed, its `{VERSION_OPEN} … {VERSION_CLOSE}` line kept"
+        ),
+        (false, read) => PageEdit::Put { page, read },
     };
     // checked against the whole plan, or every plan of the project
     let edited = client.edit_page(of, &edit).await?;
     let version = settled(edited, of, path, "put")?;
-    writeln!(
-        out,
-        "put page `{path}` at version {}{}",
-        version.unwrap_or_default(),
-        scope_said(of)
-    )?;
+    match (put.fork, read) {
+        (true, Some(from)) => writeln!(
+            out,
+            "forked page `{path}` from the project's version {from}, at version {}, flagged to \
+             promote",
+            version.unwrap_or_default()
+        )?,
+        _ => writeln!(
+            out,
+            "put page `{path}` at version {}{}",
+            version.unwrap_or_default(),
+            scope_said(of)
+        )?,
+    }
+    // and its flag set or cleared, once it is written
+    if let Some(promote) = put.flag {
+        let flag = PageEdit::Flag {
+            path: path.to_string(),
+            promote,
+        };
+        let edited = client.edit_page(of, &flag).await?;
+        settled(edited, of, path, "flag")?;
+        match promote {
+            true => writeln!(out, "flagged page `{path}` to promote when its plan merges")?,
+            false => writeln!(out, "page `{path}` is flagged to promote no more")?,
+        }
+    }
     // a plan's page hides its project's at its path, which is worth knowing when there is one
     let project = match of {
         PagesOf::Plan(plan) => {
@@ -552,7 +636,7 @@ fn settled(
 
 #[cfg(test)]
 mod tests {
-    use super::{printed, printed_in, put_scope, read_scope, read_version, settled};
+    use super::{forks, printed, printed_in, put_scope, read_scope, read_version, settled};
     use reef_api::{PageEdited, PageScope, PagesOf, Refusal, StoredPage};
     use reef_model::{Diagnostic, PlanName};
 
@@ -657,11 +741,13 @@ mod tests {
             put_scope(Some(PageScope::Project), &text).unwrap(),
             PageScope::Project
         );
-        // while one that disagrees is refused, naming both
-        let error = put_scope(Some(PageScope::Plan), &text)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("`--scope plan`"), "{error}");
+        // while the plan's flag over the project's line is the plan's fork of the page (C174)
+        assert_eq!(
+            put_scope(Some(PageScope::Plan), &text).unwrap(),
+            PageScope::Plan
+        );
+        assert!(forks(Some(PageScope::Plan), &text).unwrap());
+        assert!(!forks(None, &text).unwrap());
         // a scope line alone names a new page's scope
         assert_eq!(
             put_scope(None, "<!-- scope: project -->\n# K\n").unwrap(),

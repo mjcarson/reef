@@ -13,8 +13,8 @@ use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Wr
 use crate::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
     NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
-    QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow,
-    TokenRow, UserRow, WorkRow,
+    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
+    TestRunRow, TokenRow, UserRow, WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
@@ -83,6 +83,8 @@ struct Tables {
     everyone_preferences: BTreeMap<String, BTreeMap<String, EveryonePreferencesRow>>,
     /// Each plan's notes, by name
     notes: BTreeMap<PlanPartition, BTreeMap<String, NoteRow>>,
+    /// Each plan's items as its promotion keeps them, and each project's register entries, by key
+    promotions: BTreeMap<PlanPartition, BTreeMap<String, PromotionRow>>,
 }
 
 /// Removes a row from a table by its partition and sort key, and the partition with it once
@@ -1230,6 +1232,9 @@ impl Backend for MemoryBackend {
                 } => {
                     remove_from(&mut tables.notes, &(project, plan), &name);
                 }
+                RowKey::Promotion { project, plan, key } => {
+                    remove_from(&mut tables.promotions, &(project, plan), &key);
+                }
                 RowKey::Plan { project, name } => {
                     remove_from(&mut tables.plans, &project, &name);
                 }
@@ -1820,6 +1825,82 @@ impl Backend for MemoryBackend {
         // and a partition left empty is gone, as it never existed
         if partition.is_empty() {
             tables.notes.remove(&key);
+        }
+        Ok(Written::Applied)
+    }
+
+    /// Reads the promotion rows stored in a plan's partition, or a project's register entries,
+    /// in key order, or the one of a key
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name within its project, or the empty plan's
+    /// * `key` - The one row's key, or `None` for all of them
+    async fn promotions(
+        &self,
+        project: &str,
+        plan: &str,
+        key: Option<&str>,
+    ) -> anyhow::Result<Vec<PromotionRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        // the partition, whole or the one row of it
+        let partition_key = (project.to_string(), plan.to_string());
+        let Some(partition) = tables.promotions.get(&partition_key) else {
+            return Ok(Vec::new());
+        };
+        Ok(match key {
+            Some(key) => partition.get(key).cloned().into_iter().collect(),
+            None => partition.values().cloned().collect(),
+        })
+    }
+
+    /// Writes one promotion row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    async fn write_promotion(&self, row: PromotionRow, expect: Expect) -> anyhow::Result<Written> {
+        // lock the tables for the write
+        let mut tables = self.tables();
+        // the row's own partition, as its keys hash
+        let partition_key = (row.project.clone(), row.plan.clone());
+        let partition = tables.promotions.entry(partition_key).or_default();
+        // judge the condition against the row stored under its key
+        let stored = partition.get(&row.key).map(|stored| stored.version);
+        if let Err(refusal) = holds(stored, expect) {
+            return Ok(Written::Refused(refusal));
+        }
+        partition.insert(row.key.clone(), row);
+        Ok(Written::Applied)
+    }
+
+    /// Deletes one promotion row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    async fn delete_promotion(&self, row: &PromotionRow) -> anyhow::Result<Written> {
+        // lock the tables for the delete
+        let mut tables = self.tables();
+        let partition_key = (row.project.clone(), row.plan.clone());
+        let Some(partition) = tables.promotions.get_mut(&partition_key) else {
+            return Ok(Written::Refused(Refusal::Missing));
+        };
+        // judged as `if_matches` judges it: a row must be stored, and at the version read
+        match partition.get(&row.key) {
+            None => return Ok(Written::Refused(Refusal::Missing)),
+            Some(stored) if stored.version != row.version => {
+                return Ok(Written::Refused(Refusal::Moved));
+            }
+            Some(_) => {}
+        }
+        partition.remove(&row.key);
+        // and a partition left empty is gone, as it never existed
+        if partition.is_empty() {
+            tables.promotions.remove(&partition_key);
         }
         Ok(Written::Applied)
     }

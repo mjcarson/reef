@@ -919,10 +919,12 @@ impl Tools {
             let scope = scope_of(args.scope.as_deref())?;
             match (args.text, args.remove) {
                 (Some(text), None) => {
-                    // where the scope says, else where the text says, else the plan
+                    // where the scope says, else where the text says, else the plan, a
+                    // project's note put in the plan forking it (C174)
+                    let fork = note::forks(scope, &text)?;
                     let scope = note::put_scope(scope, &text)?;
                     let picked = self.picked_notes(args.plan, Some(scope)).await?;
-                    note::put(&self.client, picked.of(), &text, &mut out).await
+                    note::put(&self.client, picked.of(), &text, fork, &mut out).await
                 }
                 (None, Some(name)) => {
                     let scope = Some(scope.unwrap_or_default());

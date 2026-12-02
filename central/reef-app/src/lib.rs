@@ -13,7 +13,8 @@
 //! Each test run reported to central shows on its node's box and Tests tab, or with the
 //! project's sessions if it is on no node (`test_runs`). The plan bar searches the project's
 //! knowledge, its hits opening beside the plan (`search`), and the plan's notes end its docs, a
-//! page each, which a node's sidebar lists where they link it (`notes`).
+//! page each, which a node's sidebar lists where they link it (`notes`). A merged plan's bar
+//! opens what its merge left to promote or leave (`review`).
 //!
 //! dx builds two sides from this crate: the wasm client with `web`, and the server with
 //! `server`, or `embedded` for shoal in-process.
@@ -39,6 +40,7 @@ pub mod panel;
 pub mod panes;
 pub mod plan_switch;
 pub mod queue;
+pub mod review;
 pub mod search;
 #[cfg(feature = "server")]
 pub mod server;

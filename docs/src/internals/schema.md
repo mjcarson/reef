@@ -26,15 +26,16 @@
 | `TestResultRow` | (project, `plan/id`) | the test's last path segment, package, target and name, tab-separated | a test's last result on the node as JSON: its package, target and name, how it ended, and the run that told it and when (C108) |
 | `EveryonePreferencesRow` | project | plan name, or empty for the project's every plan | a `version`, and every preference an admin set for everyone working the project or the plan as JSON, each with who set it and when (C151) |
 | `NoteRow` | (project, plan), the plan empty for the project's own notes, and the project empty and the plan the user's name for a user's own | the note's name | a `version`, and the note as JSON: its name, type, description, links, whether it is promoted, and its body (C167, C168) |
+| `PromotionRow` | (project, plan), the plan empty for the project's register entries | an item's link, `note:<name>`, `node:<ID>` or a page's path, or an entry's `<plan>/<ID>` | a `version`, and as JSON an item's flag to promote a page, the project's version it was forked from or last promoted to, and its review once a merge listed it, or a register entry's kind, number, name, whether it was done, its what or why, and the plan, node and commit it came from (C174) |
 
 Beside the tables, one bucket: `attachment_bytes: Bucket<Attachments>`, whose generated
 `AttachmentsObjectMeta` and `AttachmentsStripeMeta` tables hold each attachment's bytes as an
 object at `attachment/<32 hex>`, inline in a pool the in-process pool binds itself and an
 external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)).
 
-The three test-run tables come after the bucket, the preferences for everyone after them, and
-the notes last, so the fingerprints before them didn't move and a data directory written before
-C108, C151 or C167 still opens.
+The three test-run tables come after the bucket, the preferences for everyone after them, then
+the notes and the promotions last, so the fingerprints before them didn't move and a data
+directory written before C108, C151, C167 or C174 still opens.
 
 `schema::tests::fingerprint_is_pinned` pins it. Shoal can't migrate a table yet, so a change to a
 row needs a fresh data directory, and then a new pin. A table added after every other leaves the

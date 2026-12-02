@@ -14,7 +14,7 @@ use crate::paths;
 use crate::source::{DocSource, Entry, Headings, doc_body};
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use reef_model::kind::{KINDS, unknown};
-use reef_model::{Book, BookItem, Graph, Node, NodeKind, Status, ViewSpec};
+use reef_model::{Book, BookItem, Graph, Node, NodeKind, RegisterEntry, Status, ViewSpec};
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -295,6 +295,31 @@ pub fn kinds_of<'a, I: IntoIterator<Item = &'a NodeKind>>(kinds: I) -> Vec<NodeK
 /// * `kind` - The kind to list
 /// * `anchor` - The HTML that opens a link to a node, or `None` to name it with no link
 pub fn html(g: &Graph, kind: &NodeKind, anchor: &dyn Fn(&Node) -> Option<String>) -> String {
+    html_with(g, kind, anchor, &[])
+}
+
+/// The heading a register lists the entries other plans promoted to the project under (C174)
+pub const PROMOTED_HEAD: &str = "From merged plans";
+
+/// A register of a plan's nodes of one kind, as [`html`] draws it, then the entries of that kind
+/// other plans promoted to the project, under [`PROMOTED_HEAD`] in a table of their numbers,
+/// names, plans, statuses and whats or whys (C174)
+///
+/// The entries are in number order, ties broken by plan and node, and a kind none of them is
+/// draws no third list.
+///
+/// # Arguments
+///
+/// * `g` - The plan, its nodes' whys and whats rendered
+/// * `kind` - The kind to list
+/// * `anchor` - The HTML that opens a link to a node, or `None` to name it with no link
+/// * `promoted` - The project's register entries other plans promoted, of any kind
+pub fn html_with(
+    g: &Graph,
+    kind: &NodeKind,
+    anchor: &dyn Fn(&Node) -> Option<String>,
+    promoted: &[RegisterEntry],
+) -> String {
     // this kind's nodes, in the plan's order
     let mut rows: Vec<usize> = g
         .whole_order()
@@ -329,8 +354,85 @@ pub fn html(g: &Graph, kind: &NodeKind, anchor: &dyn Fn(&Node) -> Option<String>
     };
     table.write(&mut s, done_head, "What", &done);
     table.write(&mut s, open_head, "Why", &open);
+    // then the entries of this kind other plans promoted, where there are any
+    let mut entries: Vec<&RegisterEntry> = promoted
+        .iter()
+        .filter(|entry| entry.kind == kind.as_str())
+        .collect();
+    if !entries.is_empty() {
+        entries.sort_by(|a, b| {
+            (a.number.is_none(), a.number, &a.plan, &a.node).cmp(&(
+                b.number.is_none(),
+                b.number,
+                &b.plan,
+                &b.node,
+            ))
+        });
+        write_promoted(&mut s, numbered, &entries);
+    }
     s.push_str("</div>");
     s
+}
+
+/// Writes the entries other plans promoted under their heading, as a table of their numbers,
+/// names, plans, statuses and whats or whys (C174)
+///
+/// # Arguments
+///
+/// * `s` - The register's HTML so far
+/// * `numbered` - Whether the kind is numbered, so its table has a column of numbers
+/// * `entries` - The entries, in order
+fn write_promoted(s: &mut String, numbered: bool, entries: &[&RegisterEntry]) {
+    // the heading, under the id mdbook would give it, with how many it lists
+    let _ = write!(
+        s,
+        r#"<h2 id="{id}">{PROMOTED_HEAD} <span class="reef-register-count">{count}</span></h2>"#,
+        id = paths::heading_id(PROMOTED_HEAD),
+        count = entries.len(),
+    );
+    s.push_str(r#"<table class="reef-register-promoted"><thead><tr>"#);
+    if numbered {
+        s.push_str(r#"<th class="reef-register-num">#</th>"#);
+    }
+    s.push_str("<th>Name</th><th>Plan</th><th>Status</th><th>What or why</th></tr></thead><tbody>");
+    for entry in entries {
+        s.push_str("<tr>");
+        // its number, for a numbered kind, blank if it has none
+        if numbered {
+            let number = entry.number.map(|n| n.to_string()).unwrap_or_default();
+            let _ = write!(s, r#"<td class="reef-register-num">{number}</td>"#);
+        }
+        // its name, and the plan and node it came from, which may be gone
+        let _ = write!(
+            s,
+            r#"<td class="reef-register-name">{}</td><td class="reef-register-plan">{}/{}</td>"#,
+            paths::escape(&entry.name),
+            paths::escape(&entry.plan),
+            paths::escape(&entry.node),
+        );
+        // done or open when it was promoted, as the badges say it
+        let (class, label) = match entry.done {
+            true => ("s-done", "done"),
+            false => ("s-todo", "open"),
+        };
+        let _ = write!(
+            s,
+            r#"<td class="reef-register-status"><span class="reef-badge {class}">{label}</span></td>"#
+        );
+        // and its what or why as it was rendered, one block with no blank line in it
+        let text = inline_html(&entry.text);
+        let text: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let _ = write!(
+            s,
+            r#"<td class="reef-register-text">{}</td>"#,
+            text.join("\n")
+        );
+        s.push_str("</tr>");
+    }
+    s.push_str("</tbody></table>");
 }
 
 /// One of a register's two lists, drawn as a heading and a table
@@ -691,6 +793,66 @@ mod tests {
         );
         // and the issue in none of it
         assert!(!html.contains("C7"), "{html}");
+    }
+
+    /// A register lists the entries of its kind other plans promoted after the plan's own nodes,
+    /// in number order, each with the plan and node it came from, and draws no third list where
+    /// none is of its kind (C174)
+    #[test]
+    fn a_register_lists_what_other_plans_promoted() {
+        // one feature of the plan's own, and two of other plans' and an issue promoted
+        let nodes = vec![node("C3", "C3 Three", "feature", Some(Status::Done))];
+        let (g, problems) = Graph::build(nodes);
+        assert!(problems.is_empty(), "{problems:?}");
+        let entry = |plan: &str, node: &str, kind: &str, number: u32, done: bool| RegisterEntry {
+            kind: kind.to_string(),
+            number: Some(number),
+            name: format!("Name {node}"),
+            done,
+            text: format!("<p>Text {node}.</p>\n"),
+            plan: plan.to_string(),
+            node: node.to_string(),
+            commit: None,
+            promoted_at: 0,
+            by: None,
+        };
+        let promoted = [
+            entry("app", "C21", "feature", 21, true),
+            entry("old", "C9", "feature", 9, false),
+            entry("app", "C5", "issue", 5, true),
+        ];
+        let feature = NodeKind::parse("feature").unwrap();
+        let html = html_with(&g, &feature, &goto, &promoted);
+        // the plan's own lists, then the promoted ones under their heading, counted
+        let own = html
+            .find(r#"<a data-goto="C3">Three</a>"#)
+            .expect("its own");
+        let head = html
+            .find(r#"<h2 id="from-merged-plans">From merged plans <span class="reef-register-count">2</span></h2>"#)
+            .unwrap_or_else(|| panic!("a promoted heading in {html}"));
+        assert!(own < head, "{html}");
+        // in number order, each naming its plan and node, its badge and its text
+        let nine = html.find("Name C9").expect("C9");
+        let twenty_one = html.find("Name C21").expect("C21");
+        assert!(head < nine && nine < twenty_one, "{html}");
+        assert!(
+            html.contains(r#"<td class="reef-register-plan">old/C9</td>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<span class="reef-badge s-todo">open</span>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains("<td class=\"reef-register-text\">Text C21.</td>"),
+            "{html}"
+        );
+        // the issue in none of it, and no blank line
+        assert!(!html.contains("Name C5"), "{html}");
+        assert!(!html.contains("\n\n"), "{html}");
+        // and a register with nothing promoted of its kind draws no third list
+        let chores = html_with(&g, &NodeKind::Chore, &goto, &promoted);
+        assert!(!chores.contains("From merged plans"), "{chores}");
     }
 
     /// An unnumbered kind's register keeps the plan's order, has no column of numbers, and

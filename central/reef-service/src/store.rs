@@ -72,6 +72,7 @@ mod loops;
 mod moving;
 mod note;
 mod project_page;
+mod promotion;
 mod remotes;
 mod removing;
 mod revision;
@@ -88,6 +89,7 @@ pub use history::BadCursor;
 pub use moving::{MoveProposal, MoveSet};
 pub use note::{NOTE_MAX_BYTES, NoteHome, PLAN_NOTES_MAX_BYTES, Wide, check_note};
 pub use project_page::PROJECT_PAGES_REVISION;
+pub use promotion::{ItemReview, ItemSpec};
 pub use remotes::{KeptRemote, SealedToken, StoredRemote};
 pub use removing::PlanRemoval;
 pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
@@ -693,9 +695,18 @@ impl<B: Backend> Store<B> {
         let row = self.plan_row(plan).await?;
         // every page of the pages' current revision
         let pages = self.page_revision(plan, row.pages_current, None).await?;
+        // and those flagged to promote when the plan merges (C174)
+        let mut promote = Vec::new();
+        for item in self.promotion_rows(&plan.project, &plan.plan, None).await? {
+            let flagged = promotion::item_flagged(&item)?;
+            if flagged && pages.iter().any(|page| page.path == item.key) {
+                promote.push(item.key);
+            }
+        }
         Ok(PageListing {
             revision: row.pages_current,
             pages,
+            promote,
         })
     }
 
@@ -755,6 +766,8 @@ impl<B: Backend> Store<B> {
             PageListing {
                 revision: row.pages_current,
                 pages,
+                // what is flagged to promote is read where it is asked for
+                promote: Vec::new(),
             },
             project_pages,
         ))
@@ -1045,8 +1058,20 @@ impl<B: Backend> Store<B> {
             .collect();
         let mut edits =
             history::plan_edits(plan, &before, &nodes, &pages_before, pages.as_deref())?;
+        // the pages it takes out, whose promotion goes with them (C174)
+        let dropped: Vec<String> = match &pages {
+            Some(pages) => pages_before
+                .keys()
+                .filter(|path| !pages.iter().any(|(page, _)| &page.path == *path))
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
         // write the new revision, make it current and prune the old one
         let rewritten = self.rewrite(plan, row, recovered, nodes, pages).await?;
+        for path in &dropped {
+            self.drop_item(plan, path).await?;
+        }
         // then its notes, if it carries them, each kept beside its nodes and pages (C167)
         let noted = match notes {
             Some(notes) => self.replace_notes(plan, notes, &mut edits).await,
@@ -1430,8 +1455,12 @@ impl<B: Backend> Store<B> {
     {
         // the page must be one the store can keep
         match &edit {
-            PageEdit::Put { page, .. } => check_page(page)?,
+            PageEdit::Put { page, .. } | PageEdit::Fork { page, .. } => check_page(page)?,
             PageEdit::Remove { path, .. } => check_page_path(path).map_err(Unkeepable)?,
+            // a flag leaves the text as it is, so nothing is judged (C174)
+            PageEdit::Flag { path, promote } => {
+                return self.flag_page(plan, path, *promote, author).await;
+            }
         }
         // one write to this plan at a time, so the check judges the plan the edit lands on
         let _write = self.writing(plan).await;
@@ -1459,6 +1488,8 @@ impl<B: Backend> Store<B> {
         let read = match &edit {
             PageEdit::Put { read, .. } => *read,
             PageEdit::Remove { read, .. } => Some(*read),
+            // a fork is the plan's own page, new to it
+            PageEdit::Fork { .. } | PageEdit::Flag { .. } => None,
         };
         let refusal = match (stored, read) {
             (None, None) => None,
@@ -1470,6 +1501,19 @@ impl<B: Backend> Store<B> {
         if let Some(refusal) = refusal {
             return Ok(PageEdited::Stale { path, refusal });
         }
+        // and a fork's project's page as its writer read it, else it forks what they never saw
+        // (C174)
+        if let PageEdit::Fork { from, .. } = &edit {
+            let theirs = self.project_page(&plan.project, &path).await?;
+            let refusal = match theirs {
+                None => Some(Refusal::Missing),
+                Some(page) if page.version != *from => Some(Refusal::Moved),
+                Some(_) => None,
+            };
+            if let Some(refusal) = refusal {
+                return Ok(PageEdited::Stale { path, refusal });
+            }
+        }
         // 4. the pages as the edit would leave them, the page put in its place or taken out
         let before: Vec<PageWrite> = pages.into_iter().map(PageWrite::from).collect();
         let mut after: Vec<PageWrite> = before
@@ -1477,7 +1521,7 @@ impl<B: Backend> Store<B> {
             .filter(|page| page.path != path)
             .cloned()
             .collect();
-        if let PageEdit::Put { page, .. } = &edit {
+        if let PageEdit::Put { page, .. } | PageEdit::Fork { page, .. } = &edit {
             after.push(page.clone());
             after.sort_by(|a, b| a.path.cmp(&b.path));
         }
@@ -1509,6 +1553,31 @@ impl<B: Backend> Store<B> {
         }
         // 5. the page written in place, one version on from the one read, or deleted outright
         match edit {
+            PageEdit::Flag { .. } => {
+                unreachable!("a flag is set before the plan's pages are read")
+            }
+            PageEdit::Fork { page, from } => {
+                // new to the plan, as its staleness found
+                let new = page_row(plan, row.pages_current, page, 1);
+                let written =
+                    self.backend
+                        .write_page(new, Expect::Absent)
+                        .await
+                        .map_err(|error| {
+                            error.context(format!("writing page `{path}` of plan `{plan}`"))
+                        })?;
+                if let Written::Refused(refusal) = written {
+                    anyhow::bail!(
+                        "page `{path}` of plan `{plan}` changed under this edit ({refusal}): \
+                         another process wrote the plan"
+                    );
+                }
+                self.keep_page_edit(plan, &path, Some(1), edited, author)
+                    .await;
+                // flagged to promote, keeping the version it was forked from (C174)
+                self.keep_fork(plan, &path, from, true).await?;
+                Ok(PageEdited::Applied { version: Some(1) })
+            }
             PageEdit::Put { page, read } => {
                 let (version, expect) = match read {
                     Some(read) => (read + 1, Expect::Version(read)),
@@ -1544,6 +1613,8 @@ impl<B: Backend> Store<B> {
                         error.context(format!("removing page `{path}` of plan `{plan}`"))
                     })?;
                 self.keep_page_edit(plan, &path, None, edited, author).await;
+                // and what its promotion kept, so one at its path later is new (C174)
+                self.drop_item(plan, &path).await?;
                 Ok(PageEdited::Applied { version: None })
             }
         }

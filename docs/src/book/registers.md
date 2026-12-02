@@ -47,3 +47,27 @@ plan names may list a register's chapter itself, and the part then leaves it out
 `reef export` writes the same chapters into the book, listed last in its summary under
 `# Registers` ([Keeping an export in git](../central/projects/export.md)), so a book built
 from an export has them too.
+
+## Promoted entries
+
+A plan's register lists its own nodes, so once the plan is removed, its delivered features and
+known issues would go with it. Promoting a done feature or an issue keeps it as one of its
+project's register entries ([Promotion](../central/using/promotion.md)). An entry keeps what
+the node was when it was promoted:
+
+- its kind, number and name;
+- whether it was done, and its what if it was, else its why;
+- the plan, node and commit it came from.
+
+On central reef, each plan's register of a kind lists the entries other plans promoted after its
+own nodes, under **From merged plans**, each with the plan and node it came from. The entries of
+the plan's own nodes it still has aren't listed twice. A plan with no node of a kind still gets
+that kind's chapter if another plan promoted an entry of it. Removing a plan leaves its entries,
+and removing the project removes them.
+
+```sh
+reef register ls                 # feature 12  Rows  (from app/C12, done)
+reef register ls --kind issue
+```
+
+`reef export` leaves them out, since a book's registers are drawn from its own nodes.

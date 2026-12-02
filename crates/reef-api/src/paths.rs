@@ -41,6 +41,8 @@
 //! | `GET`, `POST` | [`PROJECT_PAGES`] |
 //! | `GET` | [`PROJECT_PAGE`] |
 //! | `GET ?older=&limit=` | [`PROJECT_PAGE_HISTORY`] |
+//! | `GET ?all=`, `POST` | [`PROMOTIONS`] |
+//! | `GET` | [`REGISTERS`] |
 //! | `GET`, `POST` | [`MY_NOTES`] |
 //! | `GET` | [`MY_NOTE`] |
 //! | `GET ?older=&limit=` | [`MY_NOTE_HISTORY`] |
@@ -243,6 +245,15 @@ pub const PROJECT_PAGE: &str = "/api/v1/projects/{project}/pages/{*path}";
 ///
 /// It sits beside the pages, not under one, since a page's path is the route's last part.
 pub const PROJECT_PAGE_HISTORY: &str = "/api/v1/projects/{project}/page-history/{*path}";
+
+/// What a plan's merge left to promote or leave: its open items listed by `GET`, every one with
+/// `?all=true`, and one promoted or left at a time by `POST`, which promotes any note, page or
+/// node of the plan by hand too (C174)
+pub const PROMOTIONS: &str = "/api/v1/projects/{project}/plans/{plan}/promotions";
+
+/// A project's register entries: the features and issues its plans promoted, listed by `GET`
+/// (C174)
+pub const REGISTERS: &str = "/api/v1/projects/{project}/registers";
 
 /// The caller's own notes, which they read under every plan of every project: listed by `GET`,
 /// edited a note at a time by `POST`, so nobody reads or writes another user's (C168)
@@ -916,6 +927,42 @@ pub fn note(plan: &PlanName, name: &str) -> String {
 /// ```
 pub fn note_history(plan: &PlanName, name: &str) -> String {
     format!("{}/history", note(plan, name))
+}
+
+/// The path of what a plan's merge left to promote or leave (C174)
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "app").unwrap();
+/// assert_eq!(paths::promotions(&plan), "/api/v1/projects/reef/plans/app/promotions");
+/// ```
+pub fn promotions(plan: &PlanName) -> String {
+    format!("{}/promotions", self::plan(plan))
+}
+
+/// The path of a project's register entries (C174)
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+///
+/// assert_eq!(paths::registers("reef"), "/api/v1/projects/reef/registers");
+/// ```
+pub fn registers(project: &str) -> String {
+    format!("{PROJECTS}/{}/registers", encode(project))
 }
 
 /// The path of a plan's, a project's or the caller's own notes (C168)
@@ -1666,6 +1713,9 @@ mod tests {
             super::note_of(NotesOf::Plan(&plan), "rustfmt-scope"),
             filled_note(super::NOTE)
         );
+        // what a plan's merge left to promote, and its project's register entries (C174)
+        assert_eq!(super::promotions(&plan), filled_note(super::PROMOTIONS));
+        assert_eq!(super::registers("reef"), filled_note(super::REGISTERS));
         // a plan's search and a project's fill in theirs, before their query (C171)
         use crate::{SearchOf, SearchQuery};
         let query = SearchQuery::new("rows");

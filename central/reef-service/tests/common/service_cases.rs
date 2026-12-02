@@ -25,6 +25,15 @@ pub use super::knowledge_cases::{
     the_index_is_built_from_the_store_after_a_start, writes_are_searched_with_no_rebuild,
 };
 
+// promotion's cases over the service, run by the same suite (C174)
+#[allow(unused_imports)]
+pub use super::promotion_cases::{
+    a_merge_lists_the_rest_for_review_once, a_merge_promotes_flagged_notes_and_pages,
+    a_note_is_promoted_by_hand, a_note_taken_out_and_added_again_is_new,
+    following_the_projects_branch_by_name_merges, forks_update_the_project_unless_it_moved,
+    promoted_work_outlives_its_plan,
+};
+
 // a removal's case over the service, run by the same suite (C79)
 #[allow(unused_imports)]
 pub use super::remove_cases::{

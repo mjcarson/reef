@@ -221,6 +221,17 @@ Format each touched file through stdin, never the workspace.
   note its text links, marked `# scope: project`. `reef import` reads them back, leaving out a
   project's note still as the project keeps it. The app and mdbook-reef draw each note as a page
   of the plan's book, under a Notes part, which a `note:` link opens.
+- **Promotion.** A plan's branch change onto its project's own branch is a merge.
+  - **What goes at once:** each note marked `promote: true`, and each page flagged with
+    `reef page put --promote`. Each is copied to the project if it is new there, or a fork the
+    project hasn't changed since.
+  - **What is listed:** the plan's other notes and pages, its done features and its issues, for
+    `reef promote <ITEM>` or `--leave` to decide an item at a time.
+  - **Register entries:** a promoted feature or issue becomes a project register entry, which
+    outlives the plan.
+  - **Forks:** a project's note or page `get` printed, put back with `--scope plan`, is the plan's
+    fork of it, flagged to promote.
+  - **By hand:** `reef note promote <name>` promotes a note at any time.
 
 ## Tools
 
@@ -259,7 +270,13 @@ on), else `--plan`.
 reef project show                    # the project the working directory belongs to
 reef plan ls                         # its plans, each at its revision, and the branch each follows
 reef plan ls --long                  # each summed up too: active or idle, done today, who works on what
-reef plan branch central --merged    # move a plan to the branch its branch was merged into
+reef plan branch central --merged    # move a plan to the branch its branch was merged into, promoting
+                                     # what it flagged if that is the project's own
+reef promote ls                      # what the plan's merge left to promote or leave
+reef promote note:rustfmt-scope      # promote a note, page (its path) or `node:<ID>` to the project
+reef promote design/app.md --leave   # leave a listed item in the plan
+reef note promote rustfmt-scope      # promote one note by hand, at any time
+reef register ls                     # the features and issues the project's plans promoted
 reef next                            # ready work, the queue's first, then what the rest waits on
 reef next --all                      # the same across every plan, whichever the checkout picks
 reef node get C38                    # a node's YAML, after its `# version:` line
@@ -282,6 +299,7 @@ reef page ls --scope project         # only one scope's: plan or project
 reef page get design/feed-loop.md    # a page's markdown, after its `<!-- version: N -->` line
 reef page put design/feed-loop.md feed-loop.md   # put it back, keeping that line
 reef page put design/knowledge.md knowledge.md --scope project   # kept for every plan of the project
+reef page put design/app.md app.md --promote   # flagged to promote when the plan merges
 reef page rm design/knowledge.md --scope project  # taken out, unless a plan links it
 reef note ls                         # every note the plan reads under its type: its own, the project's, yours
 reef note ls --type gotcha           # only one type's

@@ -11,6 +11,8 @@
 //!   problem is [`Branched::Refused`] with check's messages.
 //! - **A change is told to the change stream** as [`Change::PlanBranched`], once it is kept in
 //!   the plan's history.
+//! - **A change onto the project's own branch is a merge** (C174): what the plan flagged is
+//!   promoted to its project and the rest listed for review, which [`Branched::Applied`] says.
 
 use reef_api::{Branched, Change};
 use reef_model::PlanName;
@@ -56,6 +58,7 @@ impl<B: Backend> Service<B> {
         }
         // the project again, holding any branch its clone just fetched
         let project = self.project_named(&plan.project).await?;
+        let merged = self.is_own_branch(&project, branch.as_deref()).await?;
         let sections = self.sections.clone();
         // judged under the plan's write lock, at the branch it follows and at the new one
         let set = self
@@ -81,6 +84,12 @@ impl<B: Backend> Service<B> {
                         branch: branch.clone(),
                     });
                 }
+                // a change onto its project's own branch is a merge, which promotes what the plan
+                // flagged and lists the rest (C174)
+                let promotion = match changed && merged {
+                    true => Some(self.promote_merged(plan, &asker.author()).await?),
+                    false => None,
+                };
                 // and the plan as its listing names it now
                 let info = self
                     .store
@@ -92,6 +101,7 @@ impl<B: Backend> Service<B> {
                 Ok(Branched::Applied {
                     plan: info,
                     changed,
+                    promotion,
                 })
             }
         }

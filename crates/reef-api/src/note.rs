@@ -168,6 +168,15 @@ pub enum NoteEdit {
         /// The version its writer read
         read: u64,
     },
+    /// Writes a plan's own copy of its project's note, edited or not, flagged to promote, which
+    /// its plan's merge writes back over the project's if the project's is still at the version
+    /// read (C174)
+    Fork {
+        /// The plan's copy as it is to be written
+        note: NoteSpec,
+        /// The version of the project's note its writer read
+        from: u64,
+    },
 }
 
 impl NoteEdit {
@@ -183,7 +192,7 @@ impl NoteEdit {
     /// ```
     pub fn name(&self) -> &str {
         match self {
-            NoteEdit::Put { note, .. } => &note.name,
+            NoteEdit::Put { note, .. } | NoteEdit::Fork { note, .. } => &note.name,
             NoteEdit::Remove { name, .. } => name,
         }
     }

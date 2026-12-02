@@ -86,4 +86,11 @@ suite!(
     a_grep_is_scoped_as_a_search,
     the_index_is_built_from_the_store_after_a_start,
     removals_drop_their_documents,
+    a_merge_promotes_flagged_notes_and_pages,
+    a_merge_lists_the_rest_for_review_once,
+    promoted_work_outlives_its_plan,
+    a_note_is_promoted_by_hand,
+    forks_update_the_project_unless_it_moved,
+    a_note_taken_out_and_added_again_is_new,
+    following_the_projects_branch_by_name_merges,
 );

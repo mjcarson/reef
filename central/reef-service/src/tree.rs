@@ -428,6 +428,34 @@ pub fn has_branch(repo: &Path, branch: &str) -> anyhow::Result<bool> {
     Ok(opened.try_find_reference(name.as_str())?.is_some())
 }
 
+/// The branch a local project's main worktree has checked out, or `None` on a detached HEAD,
+/// and the commit HEAD is at, or `None` in a repo with no commit yet (C174)
+///
+/// A local project's own branch is its working tree's, so a plan moved onto this branch is on
+/// its project's own.
+///
+/// # Arguments
+///
+/// * `repo` - The root of its main worktree
+pub fn head_of(repo: &Path) -> anyhow::Result<(Option<String>, Option<String>)> {
+    let opened = open_repo(repo)?;
+    // the branch HEAD names, by its short name
+    let branch = opened.head_name()?.map(|name| name.shorten().to_string());
+    // and the commit it is at, once there is one
+    let commit = opened.head_id().ok().map(|id| id.detach().to_string());
+    Ok((branch, commit))
+}
+
+/// The commit a local project's branch is at, as its full hex id (C174)
+///
+/// # Arguments
+///
+/// * `repo` - The root of its main worktree
+/// * `branch` - The branch, without `refs/heads/`
+pub fn tip_of(repo: &Path, branch: &str) -> anyhow::Result<String> {
+    branch_tip(&open_repo(repo)?, branch)
+}
+
 /// A project's docs, opened: its working tree, or its clone at a commit
 pub enum RepoDocs {
     /// A local project's working tree

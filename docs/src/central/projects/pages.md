@@ -36,7 +36,8 @@ reef page log design/knowledge.md --scope project
   plan. A node's doc link, a summary's chapter and the Docs pane all read the page the plan sees.
 - **A project's page says where it lives.** `get` prints `<!-- scope: project -->` after the
   version line, and `put` without `--scope` puts the page back there. A flag that says otherwise
-  is refused. `put`, `rm` and `log` without either take the plan's own, and a removal of a page
+  is refused, but for `--scope plan`, which forks the project's page into the plan
+  ([Promoted from a plan](#promoted-from-a-plan)). `put`, `rm` and `log` without either take the plan's own, and a removal of a page
   only the project keeps says so.
 - **Every plan of the project judges an edit.** Taking out a project's page, or a heading of it,
   that any plan's node, page, note or summary links is refused with that plan's problems, unless
@@ -45,3 +46,20 @@ reef page log design/knowledge.md --scope project
 - **A project's page judges only its links to notes,** which must name the project's notes, so
   taking out one it links is refused too. Its links to nodes and pages are kept as written, since
   it outlives every plan, as a project's note does ([Scopes](../using/notes.md#scopes)).
+
+## Promoted from a plan
+
+A plan's page can be flagged to promote to its project when its plan merges, by
+`reef page put --promote`, and `--no-promote` clears it ([Promotion](../using/promotion.md)).
+`reef page ls` marks a flagged page `promote`.
+
+A project's page that `get` printed, put back with `--scope plan`, is the plan's fork of it. The
+fork is flagged to promote, and its plan's merge writes it back over the project's, if the
+project's is still at the version the fork was read at. Otherwise the merge holds it for review
+([Forks](../using/promotion.md#forks)).
+
+```sh
+reef page put design/x.md x.md --promote       # flagged
+reef page get design/x.md > x.md               # the project's, `<!-- scope: project -->`
+reef page put design/x.md x.md --scope plan    # the plan's fork of it, flagged
+```

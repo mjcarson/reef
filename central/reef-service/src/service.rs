@@ -79,8 +79,8 @@ use reef_api::{
     QueueListing, check_page_path, paths,
 };
 use reef_model::{
-    Book, ChapterText, Diagnostic, Graph, Next, NodeName, NoteSpec, Payload, PlanGraph, PlanName,
-    Record, Run, nodes_from_records,
+    Book, ChapterText, Diagnostic, Graph, Next, NodeKind, NodeName, NoteSpec, Payload, PlanGraph,
+    PlanName, Record, RegisterEntry, Run, nodes_from_records,
 };
 use reef_render::chapters::{plan_book, read_book};
 use reef_render::docs::page_node_problems;
@@ -89,7 +89,7 @@ use reef_render::notes::{NOTES_DIR, note_problems};
 use reef_render::registers::{self, WithRegisters};
 use reef_render::{
     Cached, DocSource, Layered, MemSource, ROOT, Renderer, Sections, doc_body, page_title,
-    render_page, render_runs_in,
+    render_page, render_runs_with,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -124,6 +124,7 @@ mod moving;
 mod notes;
 mod pages;
 mod preferences;
+mod promotion;
 mod pushes;
 mod remotes;
 mod removing;
@@ -1189,21 +1190,45 @@ impl<B: Backend> Service<B> {
         text: &str,
         path: String,
     ) -> anyhow::Result<ChapterText> {
-        // a register is drawn from the plan's nodes, which a doc with none never builds (C148)
-        let graph = match registers::holds(doc_body(text)) {
-            true => Some(self.built(plan).await?),
-            false => None,
+        // a register is drawn from the plan's nodes, which a doc with none never builds (C148),
+        // and lists what other plans promoted to the project after them (C174)
+        let (graph, promoted) = match registers::holds(doc_body(text)) {
+            true => {
+                let graph = self.built(plan).await?;
+                let promoted = self.promoted_elsewhere(plan, &graph).await?;
+                (Some(graph), promoted)
+            }
+            false => (None, Vec::new()),
         };
         let (docs, attachments) = (paths::docs(plan), paths::attachments(plan));
         let text = text.to_string();
         // render it off the async threads, since its code may be highlighted
         let chapter = tokio::task::spawn_blocking(move || {
             let body = doc_body(&text);
-            let runs = render_runs_in(body, &path, graph.as_ref());
+            let runs = render_runs_with(body, &path, graph.as_ref(), &promoted);
             chapter_text(page_title(body, &path), runs, &docs, &attachments)
         })
         .await?;
         Ok(chapter)
+    }
+
+    /// The project's register entries a plan's registers list after its own nodes: every one but
+    /// those of its own nodes it still has, which it lists already (C174)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `graph` - The plan as built
+    async fn promoted_elsewhere(
+        &self,
+        plan: &PlanName,
+        graph: &Graph,
+    ) -> anyhow::Result<Vec<RegisterEntry>> {
+        let entries = self.store.register_entries(&plan.project).await?;
+        Ok(entries
+            .into_iter()
+            .filter(|entry| entry.plan != plan.plan || graph.index_of(&entry.node).is_none())
+            .collect())
     }
 
     /// Builds a plan as its payload is built: its nodes checked as one graph, each briefed from
@@ -1344,9 +1369,18 @@ impl<B: Backend> Service<B> {
             seen,
             docs,
         } = self.snapshot(plan).await?;
-        // the kinds its nodes have that have registers, which end its book (C148)
+        // the kinds its nodes have that have registers, which end its book (C148), and those of
+        // the entries other plans promoted, which its registers list too (C174)
         let nodes = nodes_from_records(records.clone());
-        let kinds = registers::kinds_of(nodes.iter().map(|node| &node.kind));
+        let promoted: Vec<NodeKind> = self
+            .store
+            .register_entries(&plan.project)
+            .await?
+            .iter()
+            .filter(|entry| entry.plan != plan.plan)
+            .filter_map(|entry| NodeKind::parse(&entry.kind))
+            .collect();
+        let kinds = registers::kinds_of(nodes.iter().map(|node| &node.kind).chain(&promoted));
         // and the notes it reads, which follow them (C173)
         let notes = self.book_notes(plan, user).await?;
         // read the book on a blocking thread since its docs may be files on disk or git objects

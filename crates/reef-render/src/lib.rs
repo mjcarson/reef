@@ -35,6 +35,7 @@ pub use docs::{KnownAttachments, Renderer, Sections};
 pub use markdown::{
     HeadingSpan, ROOT, heading_spans, headings_of, inline_html, is_reef, md_options, page_title,
     render, render_body, render_comment, render_page, render_runs, render_runs_in,
+    render_runs_with,
 };
 pub use source::{
     Cached, DocSource, Entry, FsSource, Headings, Layered, MemSource, RepoSource, doc_body, leaves,

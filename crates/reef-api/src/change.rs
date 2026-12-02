@@ -236,6 +236,18 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// A plan's list of what its merge left to promote or leave changed: a merge listed items,
+    /// or one was promoted or left (C174)
+    PromotionsChanged {
+        /// The plan whose list it is
+        plan: PlanName,
+    },
+    /// The project's register entries changed, a feature or an issue promoted from a plan, so
+    /// each plan's register chapters, which list them, are read again (C174)
+    RegistersChanged {
+        /// The plan told, one of the project's, each told on its own
+        plan: PlanName,
+    },
     /// A runner's session attached, reported, was acted on, or let go
     SessionChanged {
         /// The project its runner takes nodes from
@@ -287,6 +299,8 @@ impl Change {
             Change::AttachmentsChanged { .. } => "attachments-changed",
             Change::NotesChanged { .. } => "notes-changed",
             Change::OwnNotesChanged { .. } => "own-notes-changed",
+            Change::PromotionsChanged { .. } => "promotions-changed",
+            Change::RegistersChanged { .. } => "registers-changed",
             Change::SessionChanged { .. } => "session-changed",
             Change::TestRunChanged { .. } => "test-run-changed",
             Change::Missed { .. } => "missed",
@@ -304,6 +318,8 @@ impl Change {
             | Change::NodesPut { plan, .. }
             | Change::PagesPut { plan, .. }
             | Change::NotesChanged { plan, .. }
+            | Change::PromotionsChanged { plan }
+            | Change::RegistersChanged { plan }
             | Change::PlanWritten { plan, .. } => Some(plan.project.as_str()),
             Change::QueueChanged { project, .. }
             | Change::ProjectRemoved { project }
@@ -339,6 +355,8 @@ impl Change {
             | Change::NodesPut { plan, .. }
             | Change::PagesPut { plan, .. }
             | Change::NotesChanged { plan, .. }
+            | Change::PromotionsChanged { plan }
+            | Change::RegistersChanged { plan }
             | Change::PlanWritten { plan, .. } => Some(plan),
             Change::WorkRecorded { node, .. }
             | Change::RevisionCaptured { node, .. }
@@ -518,6 +536,8 @@ mod tests {
                 plan: plan.clone(),
                 name: Some("rustfmt-scope".to_string()),
             },
+            Change::PromotionsChanged { plan: plan.clone() },
+            Change::RegistersChanged { plan: plan.clone() },
             Change::PlanWritten { plan, revision: 4 },
             Change::QueueChanged {
                 project: "reef".to_string(),

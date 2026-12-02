@@ -2,7 +2,8 @@
 //! node is (`kind`), the plan as one checked graph (`graph`) built from what a plan keeps
 //! (`record`), what it says to do next (`next`), in the user's order first (`queue`), what a
 //! view of it shows (`view`), the names that hold across projects and plans (`name`), the facts
-//! it keeps beside its work (`note`), and its docs read as a book (`chapters`).
+//! it keeps beside its work (`note`), the features and issues its project keeps once promoted
+//! (`register`), and its docs read as a book (`chapters`).
 
 pub mod accept;
 pub mod attachment;
@@ -15,6 +16,7 @@ pub mod note;
 pub mod perf;
 pub mod queue;
 pub mod record;
+pub mod register;
 pub mod spec;
 pub mod view;
 
@@ -37,6 +39,7 @@ pub use note::{
 pub use perf::{Better, Metric, Performance, Value};
 pub use queue::{EntryState, PlanGraph, QueueEntry};
 pub use record::{Origin, Record, nodes_from_records};
+pub use register::RegisterEntry;
 pub use spec::{Description, NodeSpec, Status};
 pub use view::{Direction, Expand, Layout, ViewSpec, VisEdge, VisItem, Visible};
 

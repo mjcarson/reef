@@ -145,6 +145,7 @@ use crate::note;
 use crate::open;
 use crate::page;
 use crate::preference::{self, ScopePick};
+use crate::promotion;
 use crate::queue;
 use crate::run as runner;
 use crate::search::{self, Knowledge};
@@ -418,6 +419,17 @@ pub enum Command {
         #[command(flatten)]
         pick: PlanPick,
     },
+    /// Promote one of a plan's notes, pages, done features or issues to its project, or leave
+    /// one its merge listed, or list what is left with `ls`
+    ///
+    /// A merge onto the project's own branch promotes what was flagged `promote` and lists the
+    /// rest. An item is named by its link: `note:<name>`, `node:<ID>` or a page's path. A note or
+    /// a page goes over the project's of its name, and a feature or an issue is kept as one of
+    /// the project's register entries, which outlive the plan.
+    Promote(PromoteArgs),
+    /// List the features and issues a project's plans promoted to its registers
+    #[command(subcommand)]
+    Register(RegisterCommand),
     /// List, put, get and remove a node's attachments: screenshots and asciinema casts
     ///
     /// A node's text draws one as `![alt](attach:<name>)`, and a criterion names those that show
@@ -1421,7 +1433,9 @@ pub enum PageCommand {
     /// Markdown whose first line is the `<!-- version: -->` line `get` printed changes the page
     /// got; markdown without one is a new page. A page hides the repo's file at its path, and a
     /// plan's page its project's. Without `--scope`, it goes where its `<!-- scope: -->` line
-    /// says, else to the plan.
+    /// says, else to the plan. A project's page `get` printed, put with `--scope plan`, is the
+    /// plan's fork of it, flagged to promote, which its merge writes back over the project's if
+    /// the project's is still as it was read.
     Put {
         /// The page's path, as a doc link names it
         path: String,
@@ -1434,6 +1448,12 @@ pub enum PageCommand {
         /// Put it in the plan, or in its project for every plan of it
         #[command(flatten)]
         scope: PageScopeFlag,
+        /// Flag the plan's page to promote to its project when the plan merges (C174)
+        #[arg(long, conflicts_with = "no_promote")]
+        promote: bool,
+        /// Clear the plan's page's flag to promote
+        #[arg(long)]
+        no_promote: bool,
     },
     /// Take a page out of the plan, or its project, unless a node's doc link still names it
     Rm {
@@ -1459,6 +1479,54 @@ pub enum PageCommand {
         /// How far back to print
         #[command(flatten)]
         paging: Paging,
+    },
+}
+
+/// What `reef promote` takes: an item to promote or leave, or `ls` to list what is left (C174)
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct PromoteArgs {
+    /// `ls` lists what the plan's merge left to promote or leave
+    #[command(subcommand)]
+    pub command: Option<PromoteCommand>,
+    /// The item to promote or leave: `note:<name>`, `node:<ID>` or a page's path
+    #[arg(value_name = "ITEM")]
+    pub item: Option<String>,
+    /// Leave the item in the plan, listed no more, rather than promote it
+    #[arg(long)]
+    pub leave: bool,
+    /// The plan the item is in, if not the project's only plan
+    #[command(flatten)]
+    pub pick: PlanPick,
+}
+
+/// What `reef promote` lists (C174)
+#[derive(Debug, Subcommand)]
+pub enum PromoteCommand {
+    /// List what a plan's merge left to promote or leave, each by its link with what it is and
+    /// why it was listed
+    Ls {
+        /// List the items promoted or left too, each saying which and by whom
+        #[arg(long)]
+        all: bool,
+        /// The plan whose list to print, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+}
+
+/// What can be read of a project's registers (C174)
+#[derive(Debug, Subcommand)]
+pub enum RegisterCommand {
+    /// List the features and issues the project's plans promoted, each with the plan and node it
+    /// came from and whether it was done
+    Ls {
+        /// The one kind to list: `feature` or `issue`
+        #[arg(long, value_name = "KIND", value_parser = ["feature", "issue"])]
+        kind: Option<String>,
+        /// The project, if not the working directory's
+        #[command(flatten)]
+        pick: Pick,
     },
 }
 
@@ -1516,7 +1584,9 @@ pub enum NoteCommand {
     /// A note whose frontmatter has the `# version:` line `get` printed changes the note got; one
     /// without it is a new note. A note is a file, its keys as frontmatter and its body after, or
     /// YAML alone, its body as a `body` key. It goes where `--scope` says, else where its
-    /// `# scope:` line says, else to the plan.
+    /// `# scope:` line says, else to the plan. A project's note `get` printed, put with `--scope
+    /// plan`, is the plan's fork of it, flagged to promote, which its merge writes back over the
+    /// project's if the project's is still as it was read.
     Put {
         /// The note to put, else standard input, which `-` names too
         #[arg(value_name = "FILE")]
@@ -1527,6 +1597,15 @@ pub enum NoteCommand {
         /// The scope to put it in
         #[command(flatten)]
         scope: NoteScopeFlag,
+    },
+    /// Promote one of the plan's notes to its project by hand, at any time, over the project's
+    /// note of its name (C174)
+    Promote {
+        /// The note's name
+        name: String,
+        /// The plan it is in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
     },
     /// Take a note out, unless a node's, a page's or a note's text still links it
     Rm {
@@ -1982,13 +2061,28 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             file,
             pick,
             scope,
+            promote,
+            no_promote,
         }) => {
             // the markdown first, so a file that can't be read asks nothing of the service, and
-            // it goes where the flag says, else where its scope line says, else to the plan
+            // it goes where the flag says, else where its scope line says, else to the plan, a
+            // project's page put in the plan forking it (C174)
             let text = node::read_input(cwd, file.as_deref())?;
+            let fork = page::forks(scope.scope, &text)?;
             let scope = page::put_scope(scope.scope, &text)?;
             let picked = picked_pages(&client, cwd, &pick, Some(scope)).await?;
-            page::put(&client, picked.of(), &path, &text, cwd, out).await
+            let flag = match (promote, no_promote) {
+                (true, _) => Some(true),
+                (_, true) => Some(false),
+                _ => None,
+            };
+            let put = page::Put {
+                path: &path,
+                text: &text,
+                fork,
+                flag,
+            };
+            page::put(&client, picked.of(), put, cwd, out).await
         }
         Command::Page(PageCommand::Rm { path, pick, scope }) => {
             let scope = scope.scope.unwrap_or_default();
@@ -2023,9 +2117,42 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             // the note first, so a file that can't be read asks nothing of the service, and it
             // goes where the flag says, else where its file says, else to the plan
             let text = node::read_input(cwd, file.as_deref())?;
+            let fork = note::forks(scope.scope, &text)?;
             let scope = note::put_scope(scope.scope, &text)?;
             let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
-            note::put(&client, picked.of(), &text, out).await
+            note::put(&client, picked.of(), &text, fork, out).await
+        }
+        Command::Note(NoteCommand::Promote { name, pick }) => {
+            // the plan's own note, promoted as `reef promote note:<name>` promotes it (C174)
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            let item = reef_api::ItemOf::Note(&name).link();
+            promotion::decide(&client, &plan, &item, false, out).await
+        }
+        Command::Promote(PromoteArgs {
+            command: Some(PromoteCommand::Ls { all, pick }),
+            ..
+        }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            promotion::ls(&client, &plan, all, out).await
+        }
+        Command::Promote(PromoteArgs {
+            command: None,
+            item,
+            leave,
+            pick,
+        }) => {
+            let Some(item) = item else {
+                anyhow::bail!(
+                    "name an item to promote, `note:<name>`, `node:<ID>` or a page's path, or \
+                     list them with `reef promote ls`"
+                );
+            };
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            promotion::decide(&client, &plan, &item, leave, out).await
+        }
+        Command::Register(RegisterCommand::Ls { kind, pick }) => {
+            let project = picked(&client, cwd, &pick).await?;
+            promotion::registers(&client, &project.name, kind.as_deref(), out).await
         }
         Command::Note(NoteCommand::Rm { name, pick, scope }) => {
             let scope = scope.scope.unwrap_or_default();
@@ -3610,6 +3737,7 @@ async fn branched<W: Write>(
         Branched::Applied {
             plan: info,
             changed,
+            promotion,
         } => {
             // the project again, since a remote one may have just fetched the branch
             let project = client
@@ -3622,6 +3750,10 @@ async fn branched<W: Write>(
             match changed {
                 true => writeln!(out, "`{plan}` {follows}")?,
                 false => writeln!(out, "`{plan}` {follows} already")?,
+            }
+            // and what a merge onto the project's own branch promoted and listed (C174)
+            if let Some(promotion) = &promotion {
+                promotion::merged(plan, promotion, out)?;
             }
             Ok(())
         }
@@ -4546,8 +4678,9 @@ mod tests {
     use super::{
         AttachmentCommand, ClaudeCommand, Cli, Command, CommentCommand, Here, HookCommand,
         JoinArgs, LoopCommand, NodeCommand, PageCommand, PlanCommand, PreferenceCommand,
-        ProjectCommand, QueueCommand, StartArgs, TakeArgs, UserCommand, branch_plan, clear,
-        columns, listed, named_plan, pick_merged, summed_up, unpicked,
+        ProjectCommand, PromoteArgs, PromoteCommand, QueueCommand, StartArgs, TakeArgs,
+        UserCommand, branch_plan, clear, columns, listed, named_plan, pick_merged, summed_up,
+        unpicked,
     };
     use clap::{CommandFactory, Parser};
     use reef_api::{
@@ -4790,6 +4923,44 @@ mod tests {
     #[test]
     fn command_line_is_well_formed() {
         Cli::command().debug_assert();
+    }
+
+    /// `reef promote` takes an item to promote or leave, or `ls` to list what is left, and a
+    /// page's put flags it to promote or clears it, but not both (C174)
+    #[test]
+    fn promote_takes_an_item_or_ls() {
+        // an item, left
+        let left = Cli::try_parse_from(["reef", "promote", "note:a-trap", "--leave"]).unwrap();
+        match left.command {
+            Command::Promote(PromoteArgs {
+                command: None,
+                item,
+                leave,
+                ..
+            }) => assert_eq!((item.as_deref(), leave), (Some("note:a-trap"), true)),
+            other => panic!("parsed as {other:?}"),
+        }
+        // `ls`, with every item listed
+        let ls = Cli::try_parse_from(["reef", "promote", "ls", "--all", "--plan", "app"]).unwrap();
+        match ls.command {
+            Command::Promote(PromoteArgs {
+                command: Some(PromoteCommand::Ls { all, pick }),
+                item: None,
+                ..
+            }) => assert_eq!((all, pick.plan.as_deref()), (true, Some("app"))),
+            other => panic!("parsed as {other:?}"),
+        }
+        // and a page flagged and cleared at once is refused
+        let both = [
+            "reef",
+            "page",
+            "put",
+            "a.md",
+            "a.md",
+            "--promote",
+            "--no-promote",
+        ];
+        assert!(Cli::try_parse_from(both).is_err());
     }
 
     /// `--conf` goes anywhere, and `--project` only where a project is picked

@@ -251,6 +251,23 @@ the pages and the JSON API alike.
     the canvas takes it in an effect, runs `View::goto`, and opens the Decisions tab for a
     decision. A doc's hit sets the sidebar's chapter through `Panes`, and another plan's hit
     pushes that plan's route.
+- **A merged plan's review is a bar button and a stage panel** (C174, `review.rs`).
+  - **`use_review` provides `ReviewList` to both.** It holds a resource of `calls::promotions`,
+    which calls `Service::promotions` for the open items, and the panel's open signal.
+  - **`ReviewButton` draws nothing while no item is open,** unless its panel is, so a plan that
+    never merged keeps the bar C165 measured. `ReviewPanel` sits in the stage beside
+    `SessionPanel`, and is styled as it is.
+  - **The list follows the plan's stream.** `use_changes` provides a fourth counter,
+    `PromotionChanges`, for `promotions-changed` and `plan-branched`, which `use_review`'s
+    resource reads. An item promoted or left anywhere reads the list again, and a row's own
+    Promote or Leave restarts it too.
+  - **Each row's buttons call `calls::promote`,** which calls `Service::promote` as the caller,
+    and show a refusal in the row. Its link opens the item as a search hit does: a node through
+    `NodeAsk`, and a note's or a page's path in the sidebar's docs through `Panes`.
+  - **A register chapter lists other plans' promoted entries.** `Service::render_chapter` hands
+    `render_runs_with` the project's entries other plans promoted. `NoteChanges` counts
+    `registers-changed` too, so `DocsView` reads the book and its chapter again when an entry
+    is kept.
 - **Notes are pages of the book** (C173, `notes.rs`). `Service::read`, `chapter` and `doc_page`
   take the reader's user.
   - **They lay `note_pages::WithNotes` over the plan's docs.** It reads `notes/<name>.md` as

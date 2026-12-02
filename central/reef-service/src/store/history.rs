@@ -582,13 +582,16 @@ pub fn note_edits(before: Option<&NoteSpec>, after: Option<&NoteSpec>) -> Vec<Ed
 
 /// What a page edit leaves the page's text at, or `None` for one that takes it out
 ///
+/// A flag leaves the text as it is, so it is told by the store apart from every edit of text,
+/// and never asked of here.
+///
 /// # Arguments
 ///
 /// * `edit` - The page's edit
 pub fn page_text(edit: &PageEdit) -> Option<&str> {
     match edit {
-        PageEdit::Put { page, .. } => Some(page.text.as_str()),
-        PageEdit::Remove { .. } => None,
+        PageEdit::Put { page, .. } | PageEdit::Fork { page, .. } => Some(page.text.as_str()),
+        PageEdit::Remove { .. } | PageEdit::Flag { .. } => None,
     }
 }
 
@@ -992,6 +995,23 @@ impl<B: Backend> Store<B> {
         query: &HistoryQuery,
     ) -> anyhow::Result<HistoryPage> {
         self.history(&plan.project, &queue_subject(plan), query)
+            .await
+    }
+
+    /// Reads a page of a plan's own history, newest first: the branches it followed, the docs it
+    /// named, and what its merges listed, held, promoted and left (C174)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - Which page to read
+    #[instrument(name = "Store::plan_history", skip_all, err(Debug))]
+    pub async fn plan_history(
+        &self,
+        plan: &PlanName,
+        query: &HistoryQuery,
+    ) -> anyhow::Result<HistoryPage> {
+        self.history(&plan.project, &plan_subject(plan), query)
             .await
     }
 

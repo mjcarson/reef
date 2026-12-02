@@ -10,6 +10,7 @@ use crate::live::{use_changes, use_project_changes};
 use crate::panes::{PaneSwitch, use_panes};
 use crate::plan_switch::PlanSwitch;
 use crate::queue::{QueuePanel, QueueQuestion, use_queue};
+use crate::review::{ReviewButton, ReviewPanel, use_review};
 use crate::search::{SearchField, SearchPanel, use_node_ask, use_search};
 use crate::session::{SessionPanel, SessionsButton, use_runners};
 use crate::sign_in::{CallFailed, SignedInAs};
@@ -308,7 +309,7 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-question-needs li { margin: 0.15rem 0; }
 .reef-app-question-id { margin-right: 0.4rem; overflow-wrap: anywhere; }
 .reef-app-question-answers { justify-content: flex-end; flex-wrap: wrap; }
-.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue, .reef-app-plan-switch, .reef-app-plan-menu { --reef-frame: color-mix(in srgb, var(--fg) 5%, var(--bg)); --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
+.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-review, .reef-app-review-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue, .reef-app-plan-switch, .reef-app-plan-menu { --reef-frame: color-mix(in srgb, var(--fg) 5%, var(--bg)); --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
 .reef-app-sessions-toggle { margin-left: auto; }
 .reef-app-waiting { margin-left: 0.35rem; font-size: 0.75rem; color: var(--links); }
 .reef-app-sessions-toggle.some .reef-app-waiting { font-weight: 600; }
@@ -316,6 +317,17 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-sessions-head { display: flex; align-items: baseline; justify-content: space-between; }
 .reef-app-sessions-head h2, .reef-app-sessions-sub { margin: 0; font-size: 0.95rem; }
 .reef-app-sessions-sub { font-size: 0.85rem; color: var(--muted); }
+.reef-app-review { flex: none; width: 28rem; max-width: 45vw; overflow-y: auto; box-sizing: border-box; padding: 0.6rem 0.8rem; border-left: 1px solid var(--line); background: var(--panel); font-size: 0.85rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.reef-app-review-hint { margin: 0; font-size: 0.8rem; }
+.reef-app-review-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+.reef-app-review-item { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); padding: 0.4rem 0.55rem; display: grid; gap: 0.2rem; }
+.reef-app-review-top { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; }
+.reef-app-review-link { border: none; background: none; padding: 0; color: var(--links); font-family: monospace; font-size: 0.8rem; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+.reef-app-review-link:hover { text-decoration: underline; }
+.reef-app-review-kind { font-size: 0.75rem; color: var(--muted); }
+.reef-app-review-title { margin: 0; overflow-wrap: anywhere; }
+.reef-app-review-held { margin: 0; font-size: 0.78rem; color: #b26a00; overflow-wrap: anywhere; }
+.reef-app-review-acts { margin: 0.15rem 0 0; display: flex; gap: 0.4rem; }
 .reef-app-runners { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
 .reef-app-runner { border: 1px solid var(--line); border-radius: 6px; background: var(--bg); padding: 0.35rem 0.5rem; cursor: pointer; }
 .reef-app-runner.terminal { cursor: default; }
@@ -833,6 +845,8 @@ pub fn PlanPage(
     // (C173)
     let search = use_search();
     use_node_ask();
+    // what the plan's merge left to promote or leave, which the bar's button opens (C174)
+    use_review(project, plan);
     let (project_now, plan_now) = (project(), plan());
     // the node a link asked to show, if one did
     let select = Some(node()).filter(|id| !id.is_empty());
@@ -853,6 +867,7 @@ pub fn PlanPage(
                 }
                 SearchField { search }
                 SessionsButton {}
+                ReviewButton {}
                 SignedInAs {}
             }
             div { class: "reef-app-stage",
@@ -874,6 +889,8 @@ pub fn PlanPage(
                     }
                 }
                 SessionPanel {}
+                // what the plan's merge left to promote or leave, while it is open (C174)
+                ReviewPanel { project, plan, panes }
                 // the search's hits, over the stage under the bar while it is open (C173)
                 SearchPanel {
                     search,

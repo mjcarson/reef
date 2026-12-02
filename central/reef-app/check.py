@@ -4469,6 +4469,94 @@ def open_measured(page, url):
     page.wait_for_timeout(300)
 
 
+def c174_the_review_panel_promotes_and_leaves(page):
+    """C174: a merged plan's bar shows Review with how many items its merge left, its panel lists each by its link, what
+    it is and why it was listed, in the light theme and the dark, the bar one row with it; Promote keeps a feature in
+    the project's registers and Leave keeps a note in the plan, each row going with no reload, as does one the terminal
+    promotes; and another plan's features register lists the promoted feature under From merged plans."""
+    # a plan of its own on a branch of the repo, with a done feature, an open issue, a page, a note and a flagged note
+    git("branch", "reviewing")
+    reef("plan", "new", "reviewed", "--branch", "reviewing")
+    put("reviewed", node_yaml("R1", "R1 Reviews", "kind: feature\nstatus: done\n"))
+    put("reviewed", node_yaml("R2", "R2 A slow listing", "kind: issue\n"))
+    page_file = WORK / "reviewed-page.md"
+    page_file.write_text("# The review design\n\nHow a merge is reviewed.\n")
+    reef("page", "put", "design/reviewed.md", str(page_file), "--plan", "reviewed")
+    note_put("---\nname: r-tip\ntype: recipe\ndescription: How to review a merge\n---\nOpen Review.\n",
+             plan="reviewed")
+    note_put("---\nname: r-flag\ntype: gotcha\ndescription: Flagged, so promoted at once\npromote: true\n---\n"
+             "It goes.\n", plan="reviewed")
+    # merged back onto the project's own branch: the flagged note promoted, four listed
+    merged = reef("plan", "branch", "reviewed", "--clear")
+    seen = {"merged": merged}
+    toggle = ".reef-app-review-toggle"
+    row = lambda item: f".reef-app-review li[data-item='{item}']"
+    try:
+        page.goto(URL + "/plans/check/reviewed")
+        wait_drawn(page)
+        page.wait_for_selector(toggle, timeout=20000)
+        seen["button"] = page.inner_text(f"{toggle} .reef-app-count")
+        seen["bar"] = page.evaluate(BAR_MEASURE)
+        page.screenshot(path=str(SHOTS / "reef-app-review-bar.png"), clip={"x": 0, "y": 0, "width": 1400, "height": 120})
+        # its panel, which opens once the page's script runs
+        for _ in range(40):
+            page.click(toggle)
+            if page.query_selector(".reef-app-review"):
+                break
+            time.sleep(0.25)
+        page.wait_for_selector(row("node:R1"), timeout=10000)
+        seen["items"] = page.eval_on_selector_all(".reef-app-review li[data-item]",
+                                                  "items => items.map(i => i.dataset.item)")
+        seen["kinds"] = page.eval_on_selector_all(".reef-app-review .reef-app-review-kind",
+                                                  "items => items.map(i => i.textContent.trim())")
+        for theme in ["light", "dark"]:
+            page.emulate_media(color_scheme=theme)
+            page.wait_for_timeout(200)
+            page.locator(".reef-app-review").screenshot(path=str(SHOTS / f"reef-app-review-{theme}.png"))
+        page.emulate_media(color_scheme="light")
+        page.evaluate("() => { window.__kept = 'same page'; }")
+        # Promote keeps the feature in the registers, Leave keeps the note in the plan, each row going
+        page.click(f"{row('node:R1')} button[data-act=promote]")
+        page.wait_for_selector(row("node:R1"), state="detached", timeout=10000)
+        page.click(f"{row('note:r-tip')} button[data-act=leave]")
+        page.wait_for_selector(row("note:r-tip"), state="detached", timeout=10000)
+        # and the issue promoted from the terminal goes too, with no reload
+        reef("promote", "node:R2", "--plan", "reviewed")
+        page.wait_for_selector(row("node:R2"), state="detached", timeout=10000)
+        seen["left"] = page.eval_on_selector_all(".reef-app-review li[data-item]",
+                                                 "items => items.map(i => i.dataset.item)")
+        seen["kept"] = page.evaluate("() => window.__kept")
+        page.locator(".reef-app-review").screenshot(path=str(SHOTS / "reef-app-review-decided.png"))
+        seen["listed"] = reef("promote", "ls", "--all", "--plan", "reviewed")
+        seen["registers"] = reef("register", "ls")
+        # another plan's features register lists the promoted feature, from where it came
+        noted_plan()
+        page.goto(URL + "/plans/check/noted/docs/registers/feature.md")
+        wait_docs_heading(page, "Features")
+        page.wait_for_function("() => (document.querySelector('.reef-app-book-main')?.textContent ?? '')"
+                               ".includes('From merged plans')", timeout=10000)
+        seen["register"] = page.evaluate("() => document.querySelector('.reef-app-book-main')?.textContent ?? ''")
+        page.locator(".reef-app-book-main").screenshot(path=str(SHOTS / "reef-app-review-register.png"))
+    except Exception as error:
+        seen["error"] = str(error).splitlines()[0]
+    check("C174 a merged plan's bar shows Review counting what its merge left, its panel listing each item by its link, "
+          "what it is and why, the bar one row with it",
+          "promoted note:r-flag to the project" in merged and seen.get("button") == "4"
+          and seen.get("items") == ["design/reviewed.md", "node:R1", "node:R2", "note:r-tip"]
+          and seen.get("kinds", [None])[0] == "page, new" and seen.get("bar", {}).get("oneRow") is True,
+          {key: seen.get(key) for key in ["merged", "button", "items", "kinds", "error"]}
+          | {"one row": seen.get("bar", {}).get("oneRow")})
+    check("C174 Promote keeps a feature in the project's registers and Leave keeps a note in the plan, each row going "
+          "with no reload, as one the terminal promotes does",
+          seen.get("left") == ["design/reviewed.md"] and seen.get("kept") == "same page"
+          and "note:r-tip" in seen.get("listed", "") and "(left by" in seen.get("listed", "")
+          and "feature 1  Reviews  (from reviewed/R1, done)" in seen.get("registers", ""),
+          {key: seen.get(key) for key in ["left", "kept", "listed", "registers", "error"]})
+    check("C174 another plan's features register lists the promoted feature under From merged plans",
+          "From merged plans" in seen.get("register", "") and "reviewed/R1" in seen.get("register", ""),
+          {"register": seen.get("register", "")[-400:], "error": seen.get("error")})
+
+
 def c165_the_bar_stays_one_row_with_many_plans(page):
     """C165: with a dozen plans, the plan page's bar is one row at 1280 and 900 px, as tall as a lone plan's, every
     plan reachable from it with the shown one always in its row, and the Sessions button's label, count and waiting
@@ -7746,6 +7834,7 @@ def main():
                 c173_a_note_link_opens_its_note,
                 c173_an_exported_book_opens_note_links,
                 c173_search_hits_open_and_follow_writes,
+                c174_the_review_panel_promotes_and_leaves,
                 c165_the_bar_stays_one_row_with_many_plans,
                 c79_an_admin_removes_a_project_from_its_card,
                 c164_an_admin_removes_a_plan_from_its_row,

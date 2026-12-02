@@ -1636,6 +1636,7 @@ nodes:
   - id: C174
     kind: feature
     title: Promoted on merge
+    status: done
     needs:
     - C168
     - C169
@@ -1643,13 +1644,32 @@ nodes:
     - design/knowledge.md#promotion
     description:
       why: When a plan's branch merges, its notes, pages and finished work stay in a plan later plans don't read, and are lost if the plan is removed.
-      what: A merge into the project's branch moves notes and pages marked `promote` to the project, and lists the plan's other notes, design pages, done features and known issues to promote or leave.
+      what: A merge into the project's branch moves notes and pages marked `promote` to the project, over the project's own where the plan's is a fork of it, and lists the rest of its notes, pages, done features and issues to promote or leave.
     acceptance:
     - integration: '`reef plan branch <plan> --merged` onto the project''s branch copies each `promote` note and page to the project, naming the plan and node it came from, kept in history'
+      status: met
+      test: central/reef-service/tests/common/promotion_cases.rs::a_merge_promotes_flagged_notes_and_pages, central/reef-service/tests/cli.rs::promotion_from_the_command_line
     - integration: The merge leaves a review list, which `reef promote ls` lists and `reef promote` or `--leave` decides an item at a time, a decided item not listed again
+      status: met
+      test: central/reef-service/tests/common/promotion_cases.rs::a_merge_lists_the_rest_for_review_once, central/reef-service/tests/cli.rs::promotion_from_the_command_line
     - integration: A promoted feature or issue is kept as a project register entry, which survives the plan's removal
+      status: met
+      test: central/reef-service/tests/common/promotion_cases.rs::promoted_work_outlives_its_plan
     - integration: '`reef note promote <name>` promotes one note by hand at any time'
+      status: met
+      test: central/reef-service/tests/common/promotion_cases.rs::a_note_is_promoted_by_hand, central/reef-service/tests/cli.rs::promotion_from_the_command_line
     - feature: The app lists a merged plan's review items, and promotes or leaves each
+      status: met
+      test: central/reef-app/check.py::c174_the_review_panel_promotes_and_leaves
+      evidence:
+      - reef-app-review-bar.png
+      - reef-app-review-light.png
+      - reef-app-review-dark.png
+      - reef-app-review-decided.png
+      - reef-app-review-register.png
+    - integration: A promoted note or page whose name the project has goes over the project's when it is a fork of the project's version now, and is held for review as new or a conflict otherwise
+      status: met
+      test: central/reef-service/tests/common/promotion_cases.rs::forks_update_the_project_unless_it_moved, central/reef-service/tests/common/promotion_cases.rs::a_note_taken_out_and_added_again_is_new
   - id: C175
     kind: feature
     title: Notes in the loop

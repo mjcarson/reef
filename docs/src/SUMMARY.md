@@ -55,6 +55,7 @@
   - [Finding work](central/using/finding-work.md)
   - [Changing the plan](central/using/changing.md)
   - [Notes](central/using/notes.md)
+  - [Promotion](central/using/promotion.md)
   - [Searching](central/using/search.md)
   - [Recording work](central/using/recording.md)
   - [The app](central/using/app.md)

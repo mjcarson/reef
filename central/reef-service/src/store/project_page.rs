@@ -20,7 +20,8 @@
 //!   page taken out earlier too.
 
 use reef_api::{
-    Author, PLAN_PAGES_MAX_BYTES, PageEdit, PageEdited, PageWrite, StoredPage, check_page_path,
+    Author, Edited, PLAN_PAGES_MAX_BYTES, PageEdit, PageEdited, PageWrite, StoredPage,
+    check_page_path,
 };
 use reef_model::{Diagnostic, PlanName};
 use reef_render::notes::project_page_problems;
@@ -83,6 +84,8 @@ fn staleness(edit: &PageEdit, stored: Option<u64>) -> Option<Refusal> {
     let read = match edit {
         PageEdit::Put { read, .. } => *read,
         PageEdit::Remove { read, .. } => Some(*read),
+        // a fork and a flag are a plan's alone, refused before they get here
+        PageEdit::Fork { .. } | PageEdit::Flag { .. } => None,
     };
     match (stored, read) {
         (None, None) => None,
@@ -221,10 +224,41 @@ impl<B: Backend> Store<B> {
         F: Fn(Proposal) -> Fut + Send + Sync,
         Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
     {
-        // the page must be one the store can keep
+        self.edit_project_page_from(project, edit, author, check, None)
+            .await
+    }
+
+    /// Writes or takes out one of a project's own pages, as
+    /// [`Store::edit_project_page_checked`] does, its history naming where a page promoted from
+    /// a plan came from (C174)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `edit` - The page to write or take out, with the version its writer read
+    /// * `author` - Who edits it
+    /// * `check` - Finds the problems the edit would add to one plan, or none
+    /// * `promoted` - Where a promoted page came from, kept beside the edit, or `None`
+    #[instrument(name = "Store::edit_project_page_from", skip_all, fields(project = %project), err(Debug))]
+    pub async fn edit_project_page_from<F, Fut>(
+        &self,
+        project: &str,
+        edit: PageEdit,
+        author: &Author,
+        check: F,
+        promoted: Option<Edited>,
+    ) -> anyhow::Result<PageEdited>
+    where
+        F: Fn(Proposal) -> Fut + Send + Sync,
+        Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
+    {
+        // the page must be one the store can keep, and a fork or a flag is a plan's own
         match &edit {
             PageEdit::Put { page, .. } => check_page(page)?,
             PageEdit::Remove { path, .. } => check_page_path(path).map_err(Unkeepable)?,
+            PageEdit::Fork { .. } | PageEdit::Flag { .. } => anyhow::bail!(
+                "a fork or a flag to promote is a plan's own page's: edit the plan's pages"
+            ),
         }
         // 1. the projects' lock, then every plan's write lock by name, the order every other
         // write takes them in
@@ -290,6 +324,9 @@ impl<B: Backend> Store<B> {
         // 5. the page written in place, one version on from the one read, or deleted outright
         let key = project_pages_key(project);
         let version = match edit {
+            PageEdit::Fork { .. } | PageEdit::Flag { .. } => {
+                unreachable!("a fork or a flag is refused before the project's pages are read")
+            }
             PageEdit::Put { page, read } => {
                 let (version, expect) = match read {
                     Some(read) => (read + 1, Expect::Version(read)),
@@ -330,12 +367,14 @@ impl<B: Backend> Store<B> {
                 None
             }
         };
-        // 6. kept in its history, unless it was written again as it was
-        if let Some(edited) = edited {
+        // 6. kept in its history, unless it was written again as it was, a promotion naming where
+        // it came from either way (C174)
+        let edits: Vec<Edited> = edited.into_iter().chain(promoted).collect();
+        if !edits.is_empty() {
             let pending = history::Pending {
                 subject: history::project_page_subject(&path),
                 version,
-                edits: vec![edited],
+                edits,
                 went_done: false,
             };
             self.keep_edits(project, author, false, vec![pending]).await;

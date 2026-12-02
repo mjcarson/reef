@@ -5,7 +5,8 @@ reef plan new launch               # an empty plan in the working directory's pr
 reef plan new app --branch dev     # one that follows a branch of the repo
 reef plan branch launch release    # follow another branch, unless the plan's links break there
 reef plan branch launch --clear    # follow the project's own branch again
-reef plan branch launch --merged   # follow the branch its branch was merged into
+reef plan branch launch --merged   # follow the branch its branch was merged into, promoting
+                                   # what it flagged if that is the project's own
 reef plan ls                       # each plan, the revision it is at, what it follows, its docs, who listed it
 reef plan ls --long                # and each summed up: its state, nodes done, last update, who works on what
 reef plan log                      # every write to the plan, newest first: who, when, what it changed of each node and page
@@ -65,6 +66,10 @@ A project can keep plans for several lines of work at once, such as `main`'s and
   the loops held to the plan go with it, since they are the plan's. A plan remembers the
   branches it followed before, so a checkout still on one keeps working in it, and `next` and
   `next_task` there say where the plan went.
+- **A plan merged onto its project's own branch promotes what it learned.** `--merged`,
+  `--clear` or the branch's name lands it there, and the change copies the notes and pages
+  flagged `promote` to the project. It lists the rest of the plan's notes and pages, done features
+  and issues to promote or leave ([Promotion](../using/promotion.md)).
 - **A branch is checked before a plan follows it,** as every write is. A branch the repo hasn't
   is refused, a remote project's clone fetches one it lacks, and a change that would break the
   plan's links is refused with the problems it would add, leaving the plan as it was.

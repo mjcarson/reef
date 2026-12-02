@@ -22,7 +22,9 @@
 //! - **Each write is kept in its note's history**, under `note/<plan>/<name>` in its home's
 //!   project, and in its home's activity, as a page's edit is.
 
-use reef_api::{Author, NoteEdit, NoteEdited, NoteScope, PageWrite, Refusal, StoredNote};
+use reef_api::{
+    Author, Edited, ItemOf, NoteEdit, NoteEdited, NoteScope, PageWrite, Refusal, StoredNote,
+};
 use reef_model::{Diagnostic, NoteSpec, PlanName, check_note_name};
 use reef_render::notes::{project_page_problems, scope_note_problems};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -225,6 +227,8 @@ fn staleness(edit: &NoteEdit, stored: Option<u64>) -> Option<Refusal> {
     let read = match edit {
         NoteEdit::Put { read, .. } => *read,
         NoteEdit::Remove { read, .. } => Some(*read),
+        // a fork is the plan's own note, new to it
+        NoteEdit::Fork { .. } => None,
     };
     match (stored, read) {
         (None, None) => None,
@@ -249,7 +253,7 @@ fn notes_after(before: &[NoteSpec], edit: &NoteEdit) -> Vec<NoteSpec> {
         .cloned()
         .collect();
     // and the note put, in name order
-    if let NoteEdit::Put { note, .. } = edit {
+    if let NoteEdit::Put { note, .. } | NoteEdit::Fork { note, .. } = edit {
         after.push(note.clone());
         after.sort_by(|a, b| a.name.cmp(&b.name));
     }
@@ -469,6 +473,14 @@ impl<B: Backend> Store<B> {
     {
         // the note must be one the store can keep
         check_edit(&edit)?;
+        // a fork is flagged to promote, whatever its writer wrote (C174)
+        let edit = match edit {
+            NoteEdit::Fork { mut note, from } => {
+                note.promote = true;
+                NoteEdit::Fork { note, from }
+            }
+            edit => edit,
+        };
         // one write to this plan at a time, so the check judges the plan the edit lands on
         let _write = self.writing(plan).await;
         let row = self.plan_row(plan).await?;
@@ -486,6 +498,19 @@ impl<B: Backend> Store<B> {
         let stored = rows.iter().find(|row| row.name == name);
         if let Some(refusal) = staleness(&edit, stored.map(|row| row.version)) {
             return Ok(NoteEdited::Stale { name, refusal });
+        }
+        // and a fork's project's note as its writer read it, else it forks what they never saw
+        if let NoteEdit::Fork { from, .. } = &edit {
+            let project = NoteHome::of_project(&plan.project);
+            let theirs = self.note_rows(&project, Some(&name)).await?;
+            let refusal = match theirs.first() {
+                None => Some(Refusal::Missing),
+                Some(row) if row.version != *from => Some(Refusal::Moved),
+                Some(_) => None,
+            };
+            if let Some(refusal) = refusal {
+                return Ok(NoteEdited::Stale { name, refusal });
+            }
         }
         // 4. the notes as the edit would leave them, the note put in its place or taken out
         let after = notes_after(&before, &edit);
@@ -519,7 +544,23 @@ impl<B: Backend> Store<B> {
         }
         // 5 and 6. written, and kept in its history
         let stored = stored.cloned();
-        self.land_note(&home, edit, stored, &before, author).await
+        let fork = match &edit {
+            NoteEdit::Fork { from, .. } => Some(*from),
+            _ => None,
+        };
+        let removing = matches!(edit, NoteEdit::Remove { .. });
+        let edited = self
+            .land_note(&home, edit, stored, &before, author, None)
+            .await?;
+        // 7. a fork keeps the version it was forked from, and a note taken out drops what its
+        // promotion kept, so one of its name added later is new (C174)
+        let key = ItemOf::Note(&name).link();
+        if let Some(from) = fork {
+            self.keep_fork(plan, &key, from, false).await?;
+        } else if removing {
+            self.drop_item(plan, &key).await?;
+        }
+        Ok(edited)
     }
 
     /// Puts a project's or a user's own note, or takes one out, if it is as its writer read it
@@ -556,8 +597,42 @@ impl<B: Backend> Store<B> {
         F: Fn(Proposal) -> Fut + Send + Sync,
         Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
     {
+        self.edit_wide_note_from(wide, edit, author, check, None)
+            .await
+    }
+
+    /// Puts a project's or a user's own note, or takes one out, as
+    /// [`Store::edit_wide_note_checked`] does, its history naming where a note promoted from a
+    /// plan came from (C174)
+    ///
+    /// # Arguments
+    ///
+    /// * `wide` - Whose notes
+    /// * `edit` - The note to put, with the version its writer read, or the one to take out
+    /// * `author` - Who edits it
+    /// * `check` - Finds the problems a project's note's removal would add to one plan, or none
+    /// * `promoted` - Where a promoted note came from, kept beside the edit, or `None`
+    #[instrument(name = "Store::edit_wide_note_from", skip_all, fields(wide = ?wide), err(Debug))]
+    pub async fn edit_wide_note_from<F, Fut>(
+        &self,
+        wide: Wide<'_>,
+        edit: NoteEdit,
+        author: &Author,
+        check: F,
+        promoted: Option<Edited>,
+    ) -> anyhow::Result<NoteEdited>
+    where
+        F: Fn(Proposal) -> Fut + Send + Sync,
+        Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
+    {
         // the note must be one the store can keep
         check_edit(&edit)?;
+        // and a fork is a plan's own copy of its project's note, never a wider one
+        if matches!(edit, NoteEdit::Fork { .. }) {
+            anyhow::bail!(
+                "a fork is a plan's own copy of its project's note: put it in the plan's notes"
+            );
+        }
         let removing = matches!(edit, NoteEdit::Remove { .. });
         // 1. the locks the scope's edits take, in the order every other write takes them: the
         // projects', then each plan's by name, then the users'
@@ -636,7 +711,9 @@ impl<B: Backend> Store<B> {
         }
         // 5 and 6. written, and kept in its history
         let stored = stored.cloned();
-        let edited = self.land_note(&home, edit, stored, &before, author).await;
+        let edited = self
+            .land_note(&home, edit, stored, &before, author, promoted)
+            .await;
         // every lock let go of only once it is written
         drop(writes);
         edited
@@ -691,6 +768,8 @@ impl<B: Backend> Store<B> {
     /// * `stored` - The note's row as read, which the edit was judged fresh against
     /// * `before` - The scope's notes as they stand
     /// * `author` - Who edits it
+    /// * `promoted` - Where a note promoted from a plan came from, kept beside its edit, or
+    ///   `None` (C174)
     async fn land_note(
         &self,
         home: &NoteHome,
@@ -698,17 +777,36 @@ impl<B: Backend> Store<B> {
         stored: Option<NoteRow>,
         before: &[NoteSpec],
         author: &Author,
+        promoted: Option<Edited>,
     ) -> anyhow::Result<NoteEdited> {
         let name = edit.name().to_string();
         // what the edit changes of the note, told once it is written
         let was = before.iter().find(|note| note.name == name);
         let put = match &edit {
-            NoteEdit::Put { note, .. } => Some(note),
+            NoteEdit::Put { note, .. } | NoteEdit::Fork { note, .. } => Some(note),
             NoteEdit::Remove { .. } => None,
         };
-        let edits = history::note_edits(was, put);
+        let mut edits = history::note_edits(was, put);
+        // a promotion names where it came from, even one that left the note as it was
+        edits.extend(promoted);
         // the note written in place, one version on from the one read, or deleted outright
         let version = match edit {
+            // a fork is new to its plan, as its staleness found
+            NoteEdit::Fork { note, .. } => {
+                let new = note_row(home, &note, 1)?;
+                let written = self
+                    .backend
+                    .write_note(new, Expect::Absent)
+                    .await
+                    .map_err(|error| error.context(format!("writing note `{name}` of {home}")))?;
+                if let Written::Refused(refusal) = written {
+                    anyhow::bail!(
+                        "note `{name}` of {home} changed under this edit ({refusal}): another \
+                         process wrote it"
+                    );
+                }
+                Some(1)
+            }
             NoteEdit::Put { note, read } => {
                 let (version, expect) = match read {
                     Some(read) => (read + 1, Expect::Version(read)),
@@ -885,6 +983,9 @@ impl<B: Backend> Store<B> {
                 edits: history::note_edits(Some(&note), None),
                 went_done: false,
             });
+            // and what its promotion kept, so one of its name added later is new (C174)
+            self.drop_item(plan, &ItemOf::Note(&row.name).link())
+                .await?;
         }
         Ok(())
     }
@@ -897,7 +998,7 @@ impl<B: Backend> Store<B> {
 /// * `edit` - The edit
 fn check_edit(edit: &NoteEdit) -> anyhow::Result<()> {
     match edit {
-        NoteEdit::Put { note, .. } => check_note(note),
+        NoteEdit::Put { note, .. } | NoteEdit::Fork { note, .. } => check_note(note),
         NoteEdit::Remove { name, .. } => Ok(check_note_name(name)?),
     }
 }

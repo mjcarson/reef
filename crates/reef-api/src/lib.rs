@@ -16,6 +16,8 @@
 //!   what came of it, and the paths a page can have.
 //! - **Notes** ([`note`]): the facts a plan keeps beside its work, as read, an edit of one, and
 //!   what came of it.
+//! - **Promotion** ([`promotion`]): what a plan's merge moves to its project, the items it
+//!   leaves to promote or leave, and the register entries a project keeps (C174).
 //! - **Search** ([`search`]): a search of a project's knowledge, its filters, and its hits, each
 //!   with its link and a snippet (C171).
 //! - **Grep** ([`grep`]): a pattern matched line by line over the same knowledge, as ripgrep
@@ -77,6 +79,7 @@ pub mod page;
 pub mod paths;
 pub mod preference;
 pub mod project;
+pub mod promotion;
 #[cfg(feature = "prompt")]
 pub mod prompt;
 pub mod queue;
@@ -108,7 +111,7 @@ pub use grep::{
 };
 pub use history::{
     Activity, ActivityCell, ActivityCounts, ActivityPage, CountBy, CountsQuery, Edited,
-    HISTORY_MAX, HistoryPage, HistoryQuery, Logged, LoopAct, Touched, UserAct, Wrote,
+    HISTORY_MAX, HistoryPage, HistoryQuery, Logged, LoopAct, ReviewAct, Touched, UserAct, Wrote,
 };
 pub use loops::{Aside, EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Member, Pane};
 pub use node::{
@@ -127,6 +130,10 @@ pub use project::{
     NewPlan, NewProject, NewRemote, NewToken, NodeCounts, PlanBranch, PlanDocs, PlanInfo,
     PlanRemoved, PlanState, PlanSummary, Project, ProjectRemoved, PushSecret, Registered, Remote,
     RemovedPlan, RemovedProject, Tip, TokenSet, TokenShown, Updated, Working,
+};
+pub use promotion::{
+    ItemOf, ListedAs, Promote, Promoted, Promotion, PromotionItem, PromotionKind, PromotionListing,
+    PromotionState, RegisterListing,
 };
 pub use queue::{Listed, Place, Placed, QueueEdit, QueueListing, Queued, Ranked};
 pub use revision::{

@@ -3399,7 +3399,8 @@ async fn page_scopes_from_the_command_line() -> anyhow::Result<()> {
         got,
         "<!-- version: 2 -->\n<!-- scope: project -->\n# Knowledge\n\n## Rows\n\nShared.\n\nMore.\n"
     );
-    // and a flag that says otherwise is refused
+    // and `--scope plan` over it forks it into the plan, refused as stale for a version the
+    // project's page has moved on from (C174)
     let (_, error) = cx
         .failing(
             &repo,
@@ -3414,7 +3415,7 @@ async fn page_scopes_from_the_command_line() -> anyhow::Result<()> {
         )
         .await?;
     assert!(
-        error.contains("`--scope plan` names another scope"),
+        error.contains("page `design/k.md` of `reef/central` is not as it was read"),
         "{error}"
     );
     // a removal with no flag takes out the plan's own, so it says where the page is
@@ -6430,6 +6431,229 @@ async fn a_merged_branch_is_followed_with_merged() -> anyhow::Result<()> {
         .reef(&work_dir, &["plan", "ls", "--project", "up"])
         .await?;
     assert!(listed.contains("follows `main`"), "{listed}");
+    Ok(())
+}
+
+/// A merge with `--merged` promotes the plan's flagged notes and pages and lists the rest, which
+/// `reef promote ls` lists, `reef promote` and `--leave` decide, and `reef note promote`
+/// promotes by hand; a promoted feature is a register entry `reef register ls` lists, and a
+/// project's note or page put in another plan is that plan's fork of it (C174)
+#[tokio::test]
+async fn promotion_from_the_command_line() -> anyhow::Result<()> {
+    let cx = Cx::new("promotion").await?;
+    // a repo published to a bare remote, with a branch `b2`
+    let (bare, work_dir) = git::published(&cx.ax.dir.join("up"), &[("docs/main.md", "# Main\n")])?;
+    git::run(&work_dir, &["checkout", "-q", "-b", "b2"])?;
+    git::write(&work_dir, "docs/b2.md", "# B2\n")?;
+    commit_all(&work_dir, "b2's doc")?;
+    git::run(&work_dir, &["push", "-q", "origin", "b2"])?;
+    // registered by its URL, with a plan following `b2`
+    let url = format!("file://{}", bare.display());
+    cx.reef(&cx.ax.dir, &["project", "add", "up", "--url", &url])
+        .await?;
+    cx.reef(
+        &cx.ax.dir,
+        &["plan", "new", "p2", "--branch", "b2", "--project", "up"],
+    )
+    .await?;
+    // each command after this names the plan
+    fn with<'a>(args: &[&'a str]) -> Vec<&'a str> {
+        let plan = ["--project", "up", "--plan", "p2"];
+        args.iter().copied().chain(plan).collect()
+    }
+    // a done feature and an open issue
+    let feature = cx.yaml(
+        "C1.yml",
+        &format!("{}kind: feature\nstatus: done\n", work("C1", &[])),
+    )?;
+    cx.reef(&cx.ax.dir, &with(&["node", "put", &feature]))
+        .await?;
+    let issue = cx.yaml("C2.yml", &format!("{}kind: issue\n", work("C2", &[])))?;
+    cx.reef(&cx.ax.dir, &with(&["node", "put", &issue])).await?;
+    // a note flagged to promote and one not
+    let note = |name: &str, promote: bool| {
+        let flag = if promote { "promote: true\n" } else { "" };
+        format!(
+            "---\nname: {name}\ntype: gotcha\ndescription: About {name}\n{flag}---\nIt holds.\n"
+        )
+    };
+    let flagged = cx.yaml("a-trap.md", &note("a-trap", true))?;
+    cx.reef(&cx.ax.dir, &with(&["note", "put", &flagged]))
+        .await?;
+    let plain = cx.yaml("b-tip.md", &note("b-tip", false))?;
+    cx.reef(&cx.ax.dir, &with(&["note", "put", &plain])).await?;
+    // a page flagged as it is put, and one not
+    let x = cx.yaml("x.md", "# X\n\nThe design.\n")?;
+    let out = cx
+        .reef(
+            &cx.ax.dir,
+            &with(&["page", "put", "design/x.md", &x, "--promote"]),
+        )
+        .await?;
+    assert_eq!(
+        out,
+        "put page `design/x.md` at version 1\nflagged page `design/x.md` to promote when its plan \
+         merges\n"
+    );
+    let y = cx.yaml("y.md", "# Y\n\nAnother.\n")?;
+    cx.reef(&cx.ax.dir, &with(&["page", "put", "design/y.md", &y]))
+        .await?;
+    let ls = cx.reef(&cx.ax.dir, &with(&["page", "ls"])).await?;
+    assert_eq!(
+        ls,
+        "design/x.md (version 1, promote)\ndesign/y.md (version 1)\n"
+    );
+    // `b2` merged into `main` and fetched, then `--merged` promotes the flagged ones
+    git::run(&work_dir, &["checkout", "-q", "main"])?;
+    git::run(
+        &work_dir,
+        &["merge", "-q", "--no-ff", "-m", "merge b2", "b2"],
+    )?;
+    git::run(&work_dir, &["push", "-q", "origin", "main"])?;
+    cx.reef(&cx.ax.dir, &["project", "fetch", "--project", "up"])
+        .await?;
+    let out = cx
+        .reef(
+            &work_dir,
+            &["plan", "branch", "p2", "--merged", "--project", "up"],
+        )
+        .await?;
+    let (_, promoted) = out
+        .split_once(" follows `main` at ")
+        .expect("the plan follows main");
+    let promoted = promoted
+        .split_once('\n')
+        .map(|(_, rest)| rest)
+        .unwrap_or("");
+    assert_eq!(
+        promoted,
+        "promoted note:a-trap to the project\npromoted design/x.md to the project\nlisted 6 for \
+         review: `reef promote ls --plan p2`\n",
+        "{out}"
+    );
+    // the rest are listed
+    let ls = cx.reef(&cx.ax.dir, &with(&["promote", "ls"])).await?;
+    assert_eq!(
+        ls,
+        "design/y.md  page, new: Y\nnode:C1      feature: Feature 1 Some work\nnode:C2      \
+         issue: Issue 2 Some work\nnote:b-tip   note, new: About b-tip\n"
+    );
+    // decided an item at a time: a feature kept, a page left, a note promoted by hand
+    let out = cx.reef(&cx.ax.dir, &with(&["promote", "node:C1"])).await?;
+    assert_eq!(out, "kept node:C1 in the project's registers\n");
+    let out = cx
+        .reef(&cx.ax.dir, &with(&["promote", "design/y.md", "--leave"]))
+        .await?;
+    assert_eq!(out, "left design/y.md in `up/p2`\n");
+    let out = cx
+        .reef(&cx.ax.dir, &with(&["note", "promote", "b-tip"]))
+        .await?;
+    assert_eq!(out, "promoted note:b-tip to the project at version 1\n");
+    // so only the issue is left, and `--all` says what came of the rest
+    let ls = cx.reef(&cx.ax.dir, &with(&["promote", "ls"])).await?;
+    assert_eq!(ls, "node:C2  issue: Issue 2 Some work\n");
+    let all = cx
+        .reef(&cx.ax.dir, &with(&["promote", "ls", "--all"]))
+        .await?;
+    assert!(
+        all.contains("design/y.md  page, new: Y (left by tester)\n"),
+        "{all}"
+    );
+    assert!(
+        all.contains("note:a-trap  note, new: About a-trap (promoted by tester)\n"),
+        "{all}"
+    );
+    // a decided item can't be left, and an item no plan has can't be promoted
+    let (_, error) = cx
+        .failing(&cx.ax.dir, &with(&["promote", "design/y.md", "--leave"]))
+        .await?;
+    assert!(error.contains("`design/y.md` was left already"), "{error}");
+    let (_, error) = cx
+        .failing(&cx.ax.dir, &with(&["promote", "note:ghost"]))
+        .await?;
+    assert!(error.contains("the plan has no note `ghost`"), "{error}");
+    // the feature is a register entry
+    let registers = cx
+        .reef(&cx.ax.dir, &["register", "ls", "--project", "up"])
+        .await?;
+    assert_eq!(registers, "feature 1  Some work  (from p2/C1, done)\n");
+    // a project's note and page, got and put in another plan, are its forks of them
+    cx.reef(&cx.ax.dir, &["plan", "new", "p3", "--project", "up"])
+        .await?;
+    let got = cx
+        .reef(
+            &cx.ax.dir,
+            &[
+                "note",
+                "get",
+                "b-tip",
+                "--scope",
+                "project",
+                "--project",
+                "up",
+            ],
+        )
+        .await?;
+    let forked = cx.yaml("fork.md", &got)?;
+    let out = cx
+        .reef(
+            &cx.ax.dir,
+            &[
+                "note",
+                "put",
+                &forked,
+                "--scope",
+                "plan",
+                "--project",
+                "up",
+                "--plan",
+                "p3",
+            ],
+        )
+        .await?;
+    assert_eq!(
+        out,
+        "forked note `b-tip` from the project's version 1, at version 1, flagged to promote\n"
+    );
+    let got = cx
+        .reef(
+            &cx.ax.dir,
+            &[
+                "page",
+                "get",
+                "design/x.md",
+                "--scope",
+                "project",
+                "--project",
+                "up",
+            ],
+        )
+        .await?;
+    let forked = cx.yaml("fork-x.md", &got)?;
+    let out = cx
+        .reef(
+            &cx.ax.dir,
+            &[
+                "page",
+                "put",
+                "design/x.md",
+                &forked,
+                "--scope",
+                "plan",
+                "--project",
+                "up",
+                "--plan",
+                "p3",
+            ],
+        )
+        .await?;
+    assert!(
+        out.starts_with(
+            "forked page `design/x.md` from the project's version 1, at version 1, flagged to \
+             promote\n"
+        ),
+        "{out}"
+    );
     Ok(())
 }
 

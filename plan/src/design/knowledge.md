@@ -160,21 +160,51 @@ What a plan learned becomes the project's when its branch merges into the projec
 ### Design choices
 
 - **Triggered by a branch change onto the project's own branch.** A plan moved onto the branch
-  its project follows is promoted, whether by `reef plan branch <plan> --merged` or by any
-  other branch change. A merge into any other branch promotes nothing.
-- **Flagged ones go at once.** Notes and pages marked `promote` are copied to the project in the
-  same write, each naming the plan, node and commit it came from.
-- **The rest are listed for review:** the plan's other notes, its design pages, its done
-  features and its known issues. `reef promote ls` lists them, and `reef promote` decides each
-  one, or `--leave` leaves it. The app does the same. A decided item isn't listed again.
+  its project follows is promoted, whether by `reef plan branch <plan> --merged`, `--clear` or
+  any other branch change. That branch is a remote project's registered one, or the one a local
+  project's main worktree has checked out. A merge into any other branch promotes nothing.
+- **After the branch change, never inside it.** The change holds only the plan's write lock,
+  while a project's note or page write takes the projects' lock and every plan's, so the
+  promotion runs once the change has landed, each write taking its own locks.
+- **Listed first, then flagged ones go.** Every item with something to promote and no review yet
+  is listed before anything is written. So a decided item is never listed again, and a promotion
+  killed partway leaves its flagged items open rather than lost. Notes and pages marked
+  `promote` are then copied to the project, notes in rounds so those that link each other land
+  together, each copy's history naming the plan, the node and the commit it came from.
+- **An edit is told from a new item of the same name.** A plan's copy forked from the project's
+  keeps the project's version it was read at, its base, and a promotion moves the base to the
+  project's new version. The plan's item stands against the project's of its name in one of
+  five ways:
+  - *same*: it says what the project's says, so it isn't listed;
+  - *new*: the project has none of its name;
+  - *update*: its base is the project's version now, so it goes over the project's;
+  - *conflict*: its base is older, so the project changed since;
+  - *taken*: it has no base, where the project has one.
+
+  A flagged conflict or taken item, or one whose write is refused, is held on the list with why.
+  A choice by hand replaces the project's, whose history keeps the one it was.
+- **A fork is a put over what `get` read.** A project's note or page `get` printed, put with
+  `--scope plan`, is the plan's own copy, flagged to promote, its version line naming its base.
+  It is stale where the project's has moved on.
+- **A page's flag lies beside it.** A page row has no field for one, so a page is flagged by
+  `reef page put --promote`, kept in the plan's promotion rows. It isn't exported.
+- **The rest are listed for review:** the plan's other notes, its pages, its done features and
+  its issues. `reef promote ls` lists them, and `reef promote` decides each one, or `--leave`
+  leaves it. The app's Review panel does the same.
 - **Copied, never pointed at,** as moving nodes copies ([Moving nodes](store.md#moving-nodes)),
   so removing the plan leaves what was promoted.
 - **A promoted feature or issue becomes a register entry:** a row keeping its kind, number,
-  name, what or why, and where it came from. The project's registers then list the work of
-  plans since removed.
-- **By hand at any time.** `reef note promote <name>` promotes one note once it is known to
-  hold beyond its plan.
-- **Kept in history,** under the plan's `plan/<plan>` and under each promoted item's own.
+  name, what or why, and where it came from, under the empty plan's name. Each plan's register
+  of that kind lists the entries other plans promoted under **From merged plans**, so the
+  project's registers list the work of plans since removed. `reef register ls` lists them.
+- **One table for both** (`PromotionRow`). A plan's items, keyed by their links, keep a page's
+  flag, an item's base and its review, and its project's entries are kept under the empty plan's
+  name. It joined the schema last, so no other table's fingerprint moved. Taking a note or a page
+  out drops its row, so one added again at its name is new.
+- **By hand at any time.** `reef note promote <name>`, or `reef promote` of any item, promotes
+  it whether or not its plan merged, and it is listed as decided.
+- **Kept in history,** under the plan's `plan/<plan>` for each item listed, held, promoted or
+  left, and under each promoted item's own: the project's note or page, or the node.
 
 ## The index
 

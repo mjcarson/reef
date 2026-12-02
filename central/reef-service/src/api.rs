@@ -54,6 +54,9 @@
 //! | `POST …/plans/{plan}/notes` | `edit_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, 400 for a name that isn't kebab-case |
 //! | `GET …/plans/{plan}/notes/{name}` | `note` | the nearest [`StoredNote`] of the name it reads, or 404 |
 //! | `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | `note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
+//! | `GET …/plans/{plan}/promotions?all=` | `promotions` | what its merge left to promote or leave, the open items unless `all`: a [`PromotionListing`] (C174) |
+//! | `POST …/plans/{plan}/promotions` | `promote` | [`Promoted`]: 200 if promoted or left, 404 if the plan has no such item or it can't be left, 422 if the project's copy would add a problem |
+//! | `GET …/projects/{project}/registers` | `registers` | the features and issues its plans promoted: a [`RegisterListing`] (C174) |
 //! | `GET …/plans/{plan}/search?q=&scope=&kind=&type=&status=&limit=` | `search` | the plan's knowledge, its project's and the caller's own notes, the nearest of each name, ranked by BM25: [`SearchHits`], 400 for a search that can't be run as asked (C171) |
 //! | `GET …/plans/{plan}/grep?pattern=&ignore_case=&fixed_strings=&word_regexp=&context=&scope=&kind=&type=&status=&limit=` | `grep` | every line of the plan's knowledge, its project's and the caller's own notes, the nearest of each name, that a pattern matches, with its context: [`GrepMatches`], 400 for a pattern regex can't read or a grep that can't be run as asked (C172) |
 //! | `GET …/plans/{plan}/attachments` | `plan_attachments` | every [`Attachment`](reef_api::Attachment) of its nodes: an [`AttachmentListing`] |
@@ -180,6 +183,7 @@ use reef_api::{
 };
 use reef_api::{GrepMatches, GrepQuery};
 use reef_api::{NoteEdit, NoteEdited, NoteListing, SearchHits, SearchQuery, StoredNote};
+use reef_api::{Promote, Promoted, PromotionListing, RegisterListing};
 use reef_model::{
     AttachmentError, Book, Diagnostic, NameError, Next, NodeName, NoteNameError, Payload, PlanName,
 };
@@ -321,6 +325,8 @@ pub fn router<S: Serves>(serves: S) -> Router {
         )
         .route(paths::NOTE, get(note::<S>))
         .route(paths::NOTE_HISTORY, get(note_history::<S>))
+        .route(paths::PROMOTIONS, get(promotions::<S>).post(promote::<S>))
+        .route(paths::REGISTERS, get(registers::<S>))
         .route(
             paths::PROJECT_NOTES,
             get(project_notes::<S>)
@@ -1129,6 +1135,14 @@ struct SessionSegments {
 struct TestRunSegments {
     /// The run's id
     run: String,
+}
+
+/// The query a plan's promotions take (C174)
+#[derive(Deserialize)]
+struct PromotionsQuery {
+    /// Whether to list the items promoted or left too
+    #[serde(default)]
+    all: bool,
 }
 
 /// The query a session's transcript takes
@@ -2632,6 +2646,70 @@ async fn my_note_history<S: Serves>(
     Ok(Json(history))
 }
 
+/// Lists what a plan's merge left to promote or leave: its open items, or every item with
+/// `?all=true` (C174)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name
+/// * `query` - Whether to list every item
+#[instrument(name = "api::promotions", skip_all, err(Debug))]
+async fn promotions<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<PlanSegments>,
+    Params(query): Params<PromotionsQuery>,
+) -> Result<Json<PromotionListing>, Failure> {
+    let plan = segments.name()?;
+    let items = serves.service().promotions(&plan, query.all).await?;
+    Ok(Json(PromotionListing { items }))
+}
+
+/// Promotes one of a plan's items to its project, or leaves one its merge listed: 200 if
+/// promoted or left, 404 if the plan has no such item or it can't be left, 422 if the project's
+/// copy would add a problem (C174)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the write names as its author
+/// * `segments` - The plan's project and name
+/// * `request` - The item, and whether to leave it
+#[instrument(name = "api::promote", skip_all, err(Debug))]
+async fn promote<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<PlanSegments>,
+    Body(request): Body<Promote>,
+) -> Result<(StatusCode, Json<Promoted>), Failure> {
+    let plan = segments.name()?;
+    let promoted = serves
+        .service()
+        .promote(&plan, request, &caller.author())
+        .await?;
+    let status = match &promoted {
+        Promoted::Applied { .. } | Promoted::Left { .. } => StatusCode::OK,
+        Promoted::Unknown { .. } => StatusCode::NOT_FOUND,
+        Promoted::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    Ok((status, Json(promoted)))
+}
+
+/// Lists a project's register entries: the features and issues its plans promoted (C174)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+#[instrument(name = "api::registers", skip_all, err(Debug))]
+async fn registers<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+) -> Result<Json<RegisterListing>, Failure> {
+    let entries = serves.service().registers(&segments.project).await?;
+    Ok(Json(RegisterListing { entries }))
+}
+
 /// The status a note's edit answers with: 200 if written, 409 if stale, 422 if refused
 ///
 /// # Arguments
@@ -2685,6 +2763,8 @@ async fn project_pages<S: Serves>(
     Ok(Json(PageListing {
         revision: PROJECT_PAGES_REVISION,
         pages,
+        // a project's pages are promoted to, never from
+        promote: Vec::new(),
     }))
 }
 

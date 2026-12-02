@@ -3062,7 +3062,7 @@ pub async fn two_plans_follow_two_branches_of_one_remote<B: Backend + 'static>(
     let p2 = PlanName::new("two", "p2")?;
     let (status, branched) = follow(&ax, &p2, Some("b2")).await?;
     assert_eq!(status, StatusCode::OK, "{branched:?}");
-    let Branched::Applied { plan, changed } = branched else {
+    let Branched::Applied { plan, changed, .. } = branched else {
         anyhow::bail!("following `b2`: {branched:?}");
     };
     assert!(changed);

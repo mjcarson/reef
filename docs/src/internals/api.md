@@ -18,7 +18,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `GET /api/v1/projects/{project}/plan-summaries` | every `PlanSummary`, in its listing's order: the plan's `PlanInfo`, the commit its docs are read at, its nodes by status with its groups left out, its last update, its nodes done in the last 24 hours, each node in progress with who started its work, its live sessions and runs, its state (`testing`, `sessions` or `no-sessions`) and whether it is `active` |
 | `GET …/plans/{plan}` | its `PlanInfo`, naming the revision readers load and the branch it follows |
 | `DELETE …/plans/{plan}` | `PlanRemoved`: 200 with how many nodes it had, 404 if its project lists no plan of the name, 409 if a loop over every plan of the project holds one of its nodes, naming its pane and the node, 401 or 403 unless an admin asks (C164) |
-| `PUT …/plans/{plan}/branch` `PlanBranch` | `Branched`: 200 if it follows the branch now, or 422 if the repo has no such branch or the plan's links would break there |
+| `PUT …/plans/{plan}/branch` `PlanBranch` | `Branched`: 200 if it follows the branch now, its `promotion` saying what a change onto the project's own branch promoted and listed (C174), or 422 if the repo has no such branch or the plan's links would break there |
 | `GET …/plans/{plan}/nodes` | its `Listing` |
 | `POST …/plans/{plan}/nodes` `Puts` | `Checked`: 200, 409 if stale, 422 if it would add a problem |
 | `GET …/plans/{plan}/nodes/{id}` | the `StoredNode` |
@@ -31,17 +31,20 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `GET …/plans/{plan}/book` | its docs as a `Book`: what it was read from (`folder`, `summary` or `plan`), a summary's title, and its items, each a `chapter` with its title, doc, node, served `page`, mdbook number and own items, a `part` or a `separator`; or 404 if the plan isn't listed |
 | `PUT …/plans/{plan}/book` `PlanDocs` | `DocsNamed`: 200 if it reads those docs now, 422 if they aren't there or would add a problem, or 404 if the plan isn't listed |
 | `GET …/plans/{plan}/pages` | its own pages: a `PageListing` |
-| `POST …/plans/{plan}/pages` `PageEdit` | `PageEdited`: 200, 409 if stale, 422 if it would add a problem |
+| `POST …/plans/{plan}/pages` `PageEdit` | `PageEdited`: 200, 409 if stale, 422 if it would add a problem; a `fork` of a project's page, or a `flag` to promote one of the plan's, too (C174) |
 | `GET …/plans/{plan}/pages/{*path}` | the `StoredPage`, or 404 |
 | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | a `HistoryPage` of the page's `Logged` edits, newest first |
 | `GET …/plans/{plan}/notes` | the notes it reads: a `NoteListing` of each `StoredNote` by name, its own, its project's and the caller's own, the nearest of each name, each with its `scope` (C167, C168) |
-| `POST …/plans/{plan}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, 400 for a name that isn't kebab-case |
+| `POST …/plans/{plan}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, 400 for a name that isn't kebab-case; a `fork` of a project's note too, stale if the project's moved on from the version it names (C174) |
 | `GET …/plans/{plan}/notes/{name}` | the nearest `StoredNote` of the name it reads, or 404 |
 | `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | a `HistoryPage` of its own note's `Logged` edits, newest first |
 | `GET /api/v1/projects/{project}/notes` | its own notes, which every plan of it reads: a `NoteListing` (C168) |
 | `POST /api/v1/projects/{project}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, as taking out one any plan links does, 400 for a name that isn't kebab-case |
 | `GET /api/v1/projects/{project}/notes/{name}` | the `StoredNote`, or 404 |
 | `GET /api/v1/projects/{project}/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's edits, newest first |
+| `GET …/plans/{plan}/promotions?all=` | what its merge left to promote or leave: a `PromotionListing` of each `PromotionItem`, its open ones unless `all=true`, in link order, with its kind, how it stood against the project's (`ListedAs`), why a flagged one was held, its state, its title and who decided it (C174) |
+| `POST …/plans/{plan}/promotions` `Promote` | `Promoted`: 200 if promoted to the project or left, 404 if the plan has no such item or it can't be left, 422 if the project's copy would add a problem |
+| `GET /api/v1/projects/{project}/registers` | the features and issues its plans promoted: a `RegisterListing` of each `RegisterEntry`, by plan and node (C174) |
 | `GET …/plans/{plan}/search?q=&scope=&kind=&type=&status=&limit=` | the plan's knowledge, its project's and the caller's own notes, the nearest of each name, ranked by BM25: a `SearchHits` of each `SearchHit`, best first, with its link, title, scope, plan and `Snippet`; 400 for a search that can't be run as asked, 404 for a plan that isn't listed (C171) |
 | `GET /api/v1/projects/{project}/search?q=&scope=&kind=&type=&status=&limit=` | the same over every plan of the project, beside the project's and the caller's own notes |
 | `GET …/plans/{plan}/grep?pattern=&ignore_case=&fixed_strings=&word_regexp=&context=&scope=&kind=&type=&status=&limit=` | each line of the plan's knowledge, its project's and the caller's own notes, the nearest of each name, that a pattern matches, as ripgrep matches: a `GrepMatches` of each `GrepDocument` in grep's order, with its link, kind, scope, plan and `GrepLine`s (a match's `marks`, or context), and how many lines `matched` in all; 400 for a pattern regex can't read, saying where, or a grep that can't be run as asked, 404 for a plan that isn't listed (C172) |
@@ -126,7 +129,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
   `…/plans/{plan}/attachments/`, so a sidebar's image or player loads it from there.
 - **The change stream** sends each change as an event named by its kind (`project-added`,
   `project-removed`, `project-fetched`, `plan-added`, `plan-removed`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
-  `queue-changed`, `work-recorded`, `attachments-changed`, `notes-changed`, `own-notes-changed`, `test-run-changed`), its data the change as JSON. A project's note's edit is a
+  `queue-changed`, `work-recorded`, `attachments-changed`, `notes-changed`, `own-notes-changed`, `promotions-changed`, `registers-changed`, `test-run-changed`), its data the change as JSON. A plan's `promotions-changed` says its merge listed items, or one was promoted or left, and a project's register entry kept is a `registers-changed` to each of its plans (C174). A project's note's edit is a
   `notes-changed` to each of its plans. A user's own note's edit is an `own-notes-changed`
   naming them, which `Change::user` returns, and the route sends it only to a stream opened as
   that user, whatever project or plan it follows, since the stream is otherwise shared and

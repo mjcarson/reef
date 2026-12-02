@@ -826,6 +826,10 @@ pub enum Branched {
         /// Whether that changed what it followed; a plan set to the branch it follows already
         /// is left as it is
         changed: bool,
+        /// What a change onto the project's own branch promoted and listed, or `None` for any
+        /// other change (C174)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        promotion: Option<crate::Promotion>,
     },
     /// The repo has no such branch, or the remote couldn't be fetched for it, so nothing changed
     NoBranch {

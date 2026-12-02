@@ -8,8 +8,8 @@ use reef_model::PlanName;
 use reef_service::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
     NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
-    QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow,
-    TokenRow, UserRow, WorkRow,
+    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
+    TestRunRow, TokenRow, UserRow, WorkRow,
 };
 use reef_service::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1123,5 +1123,40 @@ impl<B: Backend> Backend for Faulty<B> {
     /// * `row` - The row to delete, as it was read
     async fn delete_note(&self, row: &NoteRow) -> anyhow::Result<Written> {
         self.inner.delete_note(row).await
+    }
+
+    /// Reads the promotion rows stored in a plan's partition, or a project's register entries
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name within its project, or the empty plan's
+    /// * `key` - The one row's key, or `None` for all of them
+    async fn promotions(
+        &self,
+        project: &str,
+        plan: &str,
+        key: Option<&str>,
+    ) -> anyhow::Result<Vec<PromotionRow>> {
+        self.inner.promotions(project, plan, key).await
+    }
+
+    /// Writes one promotion row, if the condition holds of the row stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    /// * `expect` - What must be stored under its key for it to be written
+    async fn write_promotion(&self, row: PromotionRow, expect: Expect) -> anyhow::Result<Written> {
+        self.inner.write_promotion(row, expect).await
+    }
+
+    /// Deletes one promotion row, if it is still at the version it was read at
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to delete, as it was read
+    async fn delete_promotion(&self, row: &PromotionRow) -> anyhow::Result<Written> {
+        self.inner.delete_promotion(row).await
     }
 }

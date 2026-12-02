@@ -511,9 +511,45 @@ pub enum Edited {
         /// The project or plan it was set for
         scope: Scope,
     },
+    /// The note, page or node was promoted to its project from a plan, kept in the project's
+    /// copy's history, or in the node's own for a feature or an issue kept as a register entry
+    /// (C174)
+    Promoted {
+        /// The plan it came from, by its name within the project
+        plan: String,
+        /// The node it came from: the node itself, a note's first `node:` link, or the first
+        /// node whose docs name a page, or `None` for none
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<String>,
+        /// The commit the plan's docs were read at, if it knew one
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+    },
+    /// An item of a plan was listed for review on its merge, held, promoted or left, kept in the
+    /// plan's own history (C174)
+    Review {
+        /// The item, as its link names it: `note:<name>`, `node:<ID>` or a page's path
+        item: String,
+        /// What was done
+        act: ReviewAct,
+    },
     /// A kind of edit a newer reef kept, which this one can't read
     #[serde(other)]
     Other,
+}
+
+/// What was done with one item a plan's merge left to promote or leave (C174)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReviewAct {
+    /// It was listed for review
+    Listed,
+    /// It was flagged to promote, but held for review
+    Held,
+    /// It was promoted to the project
+    Promoted,
+    /// It was left in the plan
+    Left,
 }
 
 impl Edited {
@@ -542,6 +578,14 @@ impl Edited {
     /// assert_eq!(branched.describe(), "follows dev, not its project's branch");
     /// let named = Edited::DocsNamed { from: None, to: Some("docs/".to_string()) };
     /// assert_eq!(named.describe(), "reads its docs from `docs/`, not its root node and pages");
+    /// let promoted = Edited::Promoted {
+    ///     plan: "app".to_string(),
+    ///     node: Some("C12".to_string()),
+    ///     commit: Some("0123456789abcdef".to_string()),
+    /// };
+    /// assert_eq!(promoted.describe(), "promoted from plan `app` (C12) at 0123456");
+    /// let left = Edited::Review { item: "note:a-trap".to_string(), act: reef_api::ReviewAct::Left };
+    /// assert_eq!(left.describe(), "left note:a-trap in the plan");
     /// ```
     pub fn describe(&self) -> String {
         // a side left unsaid reads as unset
@@ -668,6 +712,24 @@ impl Edited {
                 // set, or cleared, for everyone working the project or plan
                 Some(value) => format!("set `{key}` to `{value}` for everyone working {scope}"),
                 None => format!("cleared `{key}` for everyone working {scope}"),
+            },
+            Edited::Promoted { plan, node, commit } => {
+                // the plan, then the node and the commit's short form, where it knew them
+                let mut said = format!("promoted from plan `{plan}`");
+                if let Some(node) = node {
+                    said.push_str(&format!(" ({node})"));
+                }
+                if let Some(commit) = commit {
+                    let short: String = commit.chars().take(7).collect();
+                    said.push_str(&format!(" at {short}"));
+                }
+                said
+            }
+            Edited::Review { item, act } => match act {
+                ReviewAct::Listed => format!("listed {item} for review"),
+                ReviewAct::Held => format!("held {item} for review"),
+                ReviewAct::Promoted => format!("promoted {item} to the project"),
+                ReviewAct::Left => format!("left {item} in the plan"),
             },
             Edited::Other => "an edit this reef can't read".to_string(),
         }

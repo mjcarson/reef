@@ -394,7 +394,9 @@ pub fn read_scope(text: &str) -> anyhow::Result<Option<NoteScope>> {
 /// ```
 pub fn put_scope(flag: Option<NoteScope>, text: &str) -> anyhow::Result<NoteScope> {
     match (flag, read_scope(text)?) {
-        // a flag and a file that disagree are a mistake, not a choice
+        // a project's note put in the plan is the plan's fork of it (C174)
+        (Some(NoteScope::Plan), Some(NoteScope::Project)) => Ok(NoteScope::Plan),
+        // a flag and a file that disagree otherwise are a mistake, not a choice
         (Some(flag), Some(file)) if flag != file => anyhow::bail!(
             "`--scope {flag}` names another scope than the note's `{SCOPE_LINE} {file}` line: \
              drop one of them"
@@ -403,18 +405,46 @@ pub fn put_scope(flag: Option<NoteScope>, text: &str) -> anyhow::Result<NoteScop
     }
 }
 
+/// Whether a put forks a project's note into the plan: `--scope plan` over a note whose
+/// `# scope:` line says it was read from the project (C174)
+///
+/// # Arguments
+///
+/// * `flag` - The scope `--scope` names, if it names one
+/// * `text` - The note as a file or as YAML
+///
+/// # Examples
+///
+/// ```
+/// use reef::note::forks;
+/// use reef_api::NoteScope;
+///
+/// let file = "# scope: project\nname: a\n";
+/// assert!(forks(Some(NoteScope::Plan), file).unwrap());
+/// assert!(!forks(None, file).unwrap());
+/// assert!(!forks(Some(NoteScope::Plan), "name: a\n").unwrap());
+/// ```
+pub fn forks(flag: Option<NoteScope>, text: &str) -> anyhow::Result<bool> {
+    Ok(flag == Some(NoteScope::Plan) && read_scope(text)? == Some(NoteScope::Project))
+}
+
 /// Puts a note, unless it is stale or breaks the plan or its scope
+///
+/// A fork is the plan's own copy of a project's note `get` printed, flagged to promote, its
+/// version line naming the project's version it was read at (C174).
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
 /// * `of` - Whose notes to put it in
 /// * `text` - The note as a file or as YAML, with the version line `get` printed, if it was got
+/// * `fork` - Whether it forks the project's note into the plan
 /// * `out` - Where to print the note written, at its new version
 pub async fn put<W: Write>(
     client: &Client,
     of: NotesOf<'_>,
     text: &str,
+    fork: bool,
     out: &mut W,
 ) -> anyhow::Result<()> {
     // the version its writer read, and the note
@@ -426,15 +456,32 @@ pub async fn put<W: Write>(
     // a name no note can have is refused before anything is sent
     check_note_name(&note.name)?;
     let name = note.name.clone();
+    // a fork names the project's version it was read at, which its version line says
+    let edit = match (fork, read) {
+        (true, Some(from)) => NoteEdit::Fork { note, from },
+        (true, None) => anyhow::bail!(
+            "a fork of project note `{name}` names the version it was read at: put the file \
+             `reef note get {name}` printed, its `{VERSION_LINE}` line kept"
+        ),
+        (false, read) => NoteEdit::Put { note, read },
+    };
     // checked against the whole plan, or within its scope
-    let edited = client.edit_note(of, &NoteEdit::Put { note, read }).await?;
+    let edited = client.edit_note(of, &edit).await?;
     let version = settled(edited, of, &name, "put")?;
-    writeln!(
-        out,
-        "put note `{name}` at version {}{}",
-        version.unwrap_or_default(),
-        scope_said(of)
-    )?;
+    match (fork, read) {
+        (true, Some(from)) => writeln!(
+            out,
+            "forked note `{name}` from the project's version {from}, at version {}, flagged to \
+             promote",
+            version.unwrap_or_default()
+        )?,
+        _ => writeln!(
+            out,
+            "put note `{name}` at version {}{}",
+            version.unwrap_or_default(),
+            scope_said(of)
+        )?,
+    }
     Ok(())
 }
 

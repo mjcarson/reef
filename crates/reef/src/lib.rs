@@ -97,6 +97,8 @@
 //!   service's users, a password asked for on the terminal with echo off.
 //! - **Preferences** ([`preference`]): `reef preference ls`, `set` and `clear`, your own for
 //!   everything, or an override for a project or a plan.
+//! - **Promotion** ([`promotion`]): `reef promote` and `reef promote ls`, what a plan's merge
+//!   left to promote or leave, `reef note promote` by hand, and `reef register ls` (C174).
 //! - **This build** ([`update`]): the commit a release's `reef` was stamped with and that
 //!   commit's time, which `reef version` prints.
 //!
@@ -130,6 +132,7 @@ pub mod open;
 pub mod outline;
 pub mod page;
 pub mod preference;
+pub mod promotion;
 pub mod queue;
 pub mod run;
 pub mod search;

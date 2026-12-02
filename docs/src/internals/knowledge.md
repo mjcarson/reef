@@ -113,6 +113,50 @@ a `GrepMatches`: each document with a matched line, in order, and how many lines
   context, where a line that matched shows as a match, as ripgrep's `-m` shows one. Context runs
   up to the next match, so lines shared by two matches are returned once.
 
+## Promotion
+
+`Service::promote_merged` runs once `Service::set_plan_branch` has changed a plan's branch onto
+its project's own (C174, `service/promotion.rs`). `Service::promote` decides one item, for
+`reef promote`, `reef note promote` and the app ([Promotion](../central/using/promotion.md)).
+
+- **The project's own branch.** A plan is on it if it follows no branch, or the branch that is.
+  For a remote project that is `Remote::branch`. For a local one it is the branch its main
+  worktree has checked out, read by `tree::head_of` off the async threads. The commit an
+  item's history names is the plan's docs' commit: the remote's fetched commit of its branch,
+  or the local HEAD or branch tip.
+- **After the branch write, never inside it.** The branch change holds only the plan's write
+  lock. A promotion writes the project's notes and pages, which take the projects' lock and
+  every plan's write lock, so it runs once the change has landed. Each step takes its own
+  locks.
+- **Each item classed against the project's** (`Standing::judge`). An item saying what the
+  project's of its name says, its flag aside, is the same, and only its base moves. One the
+  project has none of is new. One whose base is the project's version now is an update. One
+  whose base is older is a conflict. One with no base, where the project has one, is taken.
+- **Listed first.** `Store::edit_items` writes each listed item's review, `if_absent` in effect,
+  since it leaves an item with one alone, under the plan's write lock. It keeps a
+  `ReviewAct::Listed` for each in the plan's history, `plan/<plan>`. So a promotion killed
+  partway leaves its flagged items open on the list, and a second merge lists nothing again.
+- **Then the flagged ones**, a note or a page that is new or an update, through the same path
+  `Service::promote` takes (`promote_item`).
+  - **Notes go in rounds** until a round promotes none, so notes that link each other land
+    together. Pages go after notes, since a project's page's note links name the project's.
+  - **Each write is judged as a project's note or page edit is.** It goes through
+    `Store::edit_wide_note_from` or `edit_project_page_from`, which keep an `Edited::Promoted`
+    beside the write's own edit in the project item's history.
+  - **A promoted item's review is marked promoted,** its base set to the project's new version.
+  - **A flagged conflict or taken item, or one refused, is held,** its review's `held` saying why.
+- **A feature or an issue becomes a register entry** (`Store::keep_register_entry`). The
+  `PromotionRow` is written under the empty plan's name, keyed `<plan>/<ID>`, under the projects'
+  lock. An `Edited::Promoted` goes in the node's own history.
+- **Forks and flags are a plan's own writes.**
+  - `NoteEdit::Fork` and `PageEdit::Fork` are judged as new puts in the plan. They are stale if
+    the project's item isn't at `from`. The plan's write lock keeps the base, and a note's spec
+    is flagged by the store.
+  - `PageEdit::Flag` writes only the item's row, and keeps a `promote` key's edit in the page's
+    history.
+  - Taking out a note or a page drops its row (`Store::drop_item`), single or by a whole-plan
+    write. So one added again at its name has no base and no review.
+
 ## Benches
 
 `examples/index_bench.rs` reads a project from the central reef the CLI's config names, writes

@@ -5,7 +5,7 @@ use crate::highlight;
 use crate::paths::{self, Target};
 use crate::registers::{self, FenceSpec};
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
-use reef_model::{Graph, Node, Run};
+use reef_model::{Graph, Node, RegisterEntry, Run};
 use std::collections::HashSet;
 
 /// Where links in rendered node bodies start. Each page replaces it with its way back to the
@@ -650,6 +650,25 @@ pub fn render_runs(md: &str, source: &str) -> Vec<Run> {
 /// * `source` - The doc's path, which its links are written relative to
 /// * `plan` - The plan its registers are drawn from, its nodes' whys and whats rendered
 pub fn render_runs_in(md: &str, source: &str, plan: Option<&Graph>) -> Vec<Run> {
+    render_runs_with(md, source, plan, &[])
+}
+
+/// Render a doc as the app's docs view draws it, as [`render_runs_in`] does, each register
+/// fence listing the entries other plans promoted to the project after the plan's own nodes
+/// (C174)
+///
+/// # Arguments
+///
+/// * `md` - The doc's markdown, without its frontmatter
+/// * `source` - The doc's path, which its links are written relative to
+/// * `plan` - The plan its registers are drawn from, its nodes' whys and whats rendered
+/// * `promoted` - The project's register entries other plans promoted
+pub fn render_runs_with(
+    md: &str,
+    source: &str,
+    plan: Option<&Graph>,
+    promoted: &[RegisterEntry],
+) -> Vec<Run> {
     // the ids mdbook gives the headings, in the order they come
     let spans = heading_spans(md);
     let mut ids = spans.iter().map(|h| CowStr::from(h.id.clone()));
@@ -684,7 +703,7 @@ pub fn render_runs_in(md: &str, source: &str, plan: Option<&Graph>) -> Vec<Run> 
             // its view is its own run, its register drawn as HTML, or why it can't be read
             Event::End(TagEnd::CodeBlock) if fence.is_some() => {
                 let body = fence.take().unwrap_or_default();
-                runs.push(fence_run(&body, plan));
+                runs.push(fence_run(&body, plan, promoted));
                 continue;
             }
             _ if fence.is_some() => continue,
@@ -707,13 +726,19 @@ pub fn render_runs_in(md: &str, source: &str, plan: Option<&Graph>) -> Vec<Run> 
 ///
 /// * `body` - The fence's body
 /// * `plan` - The plan its register is drawn from, if the doc was read with it
-fn fence_run(body: &str, plan: Option<&Graph>) -> Run {
+/// * `promoted` - The project's register entries other plans promoted (C174)
+fn fence_run(body: &str, plan: Option<&Graph>, promoted: &[RegisterEntry]) -> Run {
     match (registers::read_fence(body), plan) {
         // a view is drawn by the docs view itself, over the plan's payload
         (Ok(FenceSpec::View(spec)), _) => Run::View { spec },
         // a register is drawn here, each name a link to its node's box
         (Ok(FenceSpec::Register(kind)), Some(g)) => Run::Html {
-            html: registers::html(g, &kind, &|node: &Node| Some(node_anchor(&node.id, ""))),
+            html: registers::html_with(
+                g,
+                &kind,
+                &|node: &Node| Some(node_anchor(&node.id, "")),
+                promoted,
+            ),
         },
         (Ok(FenceSpec::Register(_)), None) => Run::Unread {
             error: "a register is drawn from its plan, which this doc was read without".to_string(),

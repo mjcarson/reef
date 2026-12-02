@@ -234,7 +234,8 @@ fn unknown_in(run: &str) -> Option<String> {
     if command.has_subcommands() && !valued {
         return Some(format!("`{}` needs a subcommand", path.join(" ")));
     }
-    if command.has_subcommands() {
+    // unless it takes a value of its own in place of one, as `reef promote <ITEM>` does
+    if command.has_subcommands() && command.get_positionals().next().is_none() {
         return Some(format!("`{}` has no subcommand in `{run}`", path.join(" ")));
     }
     None
@@ -283,4 +284,8 @@ fn a_command_reef_lacks_is_found() {
     assert_eq!(unknown_in("reef node get <ID> --md"), None);
     assert_eq!(unknown_in("reef status <ID> <STATUS> --conf x.toml"), None);
     assert_eq!(unknown_in("reef check"), None);
+    // and a command that takes a value in place of a subcommand passes with one (C174)
+    assert_eq!(unknown_in("reef promote <ITEM> --leave"), None);
+    assert_eq!(unknown_in("reef promote ls --all"), None);
+    assert!(unknown_in("reef node <ID>").is_some());
 }
