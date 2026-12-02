@@ -1701,7 +1701,7 @@ nodes:
   - id: C176
     kind: feature
     title: Claude memories brought in
-    status: in-progress
+    status: done
     needs:
     - C168
     docs:
@@ -1711,8 +1711,16 @@ nodes:
       what: '`reef note import <DIR>` reads Claude Code memory files, lists what it would put and `--apply` puts them, and this repo''s project knowledge becomes reef/central notes.'
     acceptance:
     - unit: A memory file's `name`, `description`, `metadata.type` and `[[links]]` become a note's name, description, type and links
+      status: met
+      test: crates/reef/src/memories.rs::a_memory_becomes_a_note
     - integration: '`reef note import` lists what it would put and changes nothing, and `--apply` puts the chosen notes as one batch'
+      status: met
+      test: central/reef-service/tests/cli.rs::memories_are_imported_as_notes, central/reef-service/tests/common/note_cases.rs::a_batch_of_notes_lands_together, central/reef-service/tests/common/api_cases.rs::note_batches_answer_with_their_status
     - feature: reef/central holds this repo's project-knowledge memories as notes, and Claude's memory index keeps only per-machine facts
+      status: met
+      test: 'live: reef note import ~/.claude/projects/-home-mcarson-projects-reef/memory (staged, 18 memories) --apply into reef/central on europa at 306b94f'
+      evidence:
+      - c176-memories-brought-in.cast
   - id: X8
     kind: spike
     title: Semantic search, tried
