@@ -1,0 +1,3 @@
+target/
+# the cached vectors, made from the corpora, which hold session text; `x8-semantic embed` writes them again
+vectors/

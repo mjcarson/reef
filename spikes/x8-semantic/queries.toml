@@ -1,0 +1,431 @@
+# X8's queries: X7's twenty, then forty new ones, each with the one document that answers it.
+#
+# X7's twenty are copied verbatim from `spikes/x7-search/queries.toml` (set "x7"); each is a
+# question. X8's forty (set "x8") were written from the documents `x8-semantic draw --seed 8`
+# drew at random (`runs/drawn.md`), twenty of each project in the draw's order, before any engine
+# ran: each asks what an agent would when it needs that document, in its own words, neither
+# copying nor avoiding the document's title. Their styles alternate, a whole question then a
+# short phrase as an agent types into `mcp__reef__search`.
+#
+# One draw was replaced: shoal's `features/sort-key-ranges.md#related` is only a list of links,
+# which no agent would search for, so its kind's first spare took its place.
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "is it safe to run cargo fmt over the whole workspace"
+expect = "note:rustfmt-scope"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "a test that runs a binary it just wrote sometimes fails with text file busy"
+expect = "note:etxtbsy-scripts"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "cargo refuses a dependency version that exists on crates.io"
+expect = "note:stale-cargo-index"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "when does reef-serve build a project's search index"
+expect = "design/knowledge.md#design-choices-5:2"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "how are users' passwords stored"
+expect = "design/architecture.md#design-choices-4:4"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "how do I get back in if the only admin's password is lost"
+expect = "design/architecture.md#design-choices-6:6"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "will the loop type /clear over text I'm still typing in the prompt"
+expect = "design/feed-loop.md#design-choices:5"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "which rule for the base of a node's diff held up in every case"
+expect = "design/code-and-comments.md#what-x3-found"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "how does the CLI keep up when central reef is upgraded"
+expect = "node:C118"
+
+[[query]]
+project = "reef"
+set = "x7"
+style = "question"
+text = "what should the git-lfs filter test do on a machine without git-lfs"
+expect = "node:C70#decision-1"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "does a LIMIT in a SHQL query stop reading once it has enough rows"
+expect = "api/shql.md#what-actually-happens-to-limit"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "why does a put across hosts have a long tail after its connection sits idle"
+expect = "features/slow-start-after-idle.md#context"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "what types can a table's sort field be besides String"
+expect = "api/derive-macros.md#sort-key-types"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "how do shards agree on which shard owns a partition"
+expect = "architecture/partitioning.md#why-every-shard-agrees"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "how is parity computed for a 2+1 erasure coded pool"
+expect = "object-storage/erasure-coding.md#one-parity-chunk-is-xor"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "a slow client sheds every other client's scans when nobody authenticates"
+expect = "node:I401"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "why does a tenant scanning alone get the whole scan class instead of half"
+expect = "features/scan-shares.md#design-choices:1"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "when placing a copy, which matters more, a different zone or less load"
+expect = "features/rack-and-zone-domains.md#design-choices:4"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "the lab run would not start because europa's disk was almost full"
+expect = "node:O160#decision-2"
+
+[[query]]
+project = "shoal"
+set = "x7"
+style = "question"
+text = "what chunk size does a pool on spinning disks cut its stripes into"
+expect = "features/rotational-devices.md#pools"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "how do I delete a plan that was created by mistake"
+expect = "node:C164"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "plan summaries route for the front page"
+expect = "node:C120"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "why does reef refuse to start when shoal's data directory is on tmpfs"
+expect = "node:C10"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "run shoal in process or connect to an external node"
+expect = "node:C57"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "why does building the server need nightly rust when the rest of the workspace is stable"
+expect = "design/architecture.md#shoal-in-the-build"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "shoal limitations sort keys secondary indexes transactions"
+expect = "design/store.md#context"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "what base does a node start from when two of its needs are done but not merged"
+expect = "design/code-and-comments.md#open-questions"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "bang command runs the old installed reef binary instead of the new one"
+expect = "design/feed-loop.md#what-c84-found"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "where does the timeline view sit in the app's plan bar"
+expect = "design/app.md#design-choices-15:1"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "explorer shows who works on each node"
+expect = "design/app.md#design-choices-13:4"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "how can a group and its members be written if neither is valid alone"
+expect = "design/architecture.md#design-choices-3:3"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "merge member branches before taking the next group"
+expect = "design/feed-loop.md#design-choices-1:7"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "how were the README demo clips embedded since GitHub can't play asciinema casts"
+expect = "node:C157#decision-8"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "make sign-in mandatory, first admin created on deploy"
+expect = "node:C128#decision-2"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "why isn't the plan summary route under /plans/summary"
+expect = "node:C120#decision-2"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "confirm before deleting a project, keep who removed it"
+expect = "node:C79#decision-1"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "how do I tell whether my change added new clippy warnings in central"
+expect = "note:clippy-baseline"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "run playwright checks for reef-app"
+expect = "note:browser-checks"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "question"
+text = "how do I run the ignored cluster tests for the store"
+expect = "note:shoal-cluster-checks"
+
+[[query]]
+project = "reef"
+set = "x8"
+style = "phrase"
+text = "add a parameter to a function with a hundred callers"
+expect = "note:signature-fixer"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "why did the bench's scan driver retry shed pages thousands of times a second"
+expect = "node:O148"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "M27 exit rerun after fixes, predictions held and missed"
+expect = "node:m27-exit-again"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "why does a read wait over 600 ms on a rotational disk after a run of cheap applies"
+expect = "node:I456"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "ordered page of whole rows slow, one walk per partition"
+expect = "node:O197"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "why is an encode step limited by row count and not only bytes"
+expect = "node:I347"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "paced stream limitations coordinated omission"
+expect = "features/bench-paced-stream.md#limitations"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "which tests cover two volatile voters losing their memory log at once"
+expect = "appendix/resolved/volatile-majority-loss.md#tests"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "volume contract predictions verification"
+expect = "future-work/volumes/contract.md#how-it-would-be-measured"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "how close is the row memory charge to what a heap profile shows"
+expect = "cluster-testing/performance.md#memory-in-round-16-what-a-row-is-charged"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "cold commit reads per replica stripe row"
+expect = "object-storage/stripe-row-costs.md#3-the-cold-commit"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "must every order field in a schema say order explicitly, or is it inferred"
+expect = "features/declared-order.md#design-choices:2"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "wizard node group referenced by id not name"
+expect = "features/inventory-wizard.md#design-choices:6"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "how does a cancel avoid breaking older peers that don't understand it"
+expect = "features/client-cancel.md#design-choices:7"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "scrub copies disagree which one to trust"
+expect = "features/scrub-and-repair.md#design-choices:11"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "what does the space key do in shoaladm stats"
+expect = "features/stats-tui.md#design-choices:8"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "item 366 test run scope, pin both heads"
+expect = "node:I366#decision-1"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "was I allowed to use bpftrace on europa to get kernel stacks"
+expect = "node:I375#decision-1"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "refuse oversized partition before encoding it, scan budget"
+expect = "node:O163#decision-2"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "question"
+text = "where did the detail cut from the oversized CLAUDE.md go"
+expect = "node:O178#decision-1"
+
+[[query]]
+project = "shoal"
+set = "x8"
+style = "phrase"
+text = "large partition get validation holds the shard loop, validate pieces in loader"
+expect = "node:O165#decision-2"
