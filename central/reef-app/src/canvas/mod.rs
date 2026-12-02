@@ -24,6 +24,7 @@ pub use toolbar::Chip;
 use crate::activity::MainTimeline;
 use crate::panes::{DocsSide, Main, MainDocs, Panes, Side};
 use crate::queue::{Queue, QueuePlaces, QueueSpots, spots_for};
+use crate::search::NodeAsk;
 use crate::side::{DiffMode, Sidebar, Tab};
 use dioxus::prelude::*;
 use dom::{El, Measure};
@@ -717,6 +718,22 @@ pub fn Canvas(
         // an entry of another plan shows nothing, and goto passes over an id the plan lacks
         if node.plan.to_string() == *view.name.peek() {
             view.goto(&node.id);
+        }
+    });
+    // a search hit picked shows its node, at the tab it names, on the plan page's own canvas
+    // alone, as a queue entry's click does (C173)
+    let asked = try_use_context::<NodeAsk>();
+    use_effect(move || {
+        let Some(asked) = asked.filter(|_| view.panes.is_some()) else {
+            return;
+        };
+        let Some(shown) = asked.take() else {
+            return;
+        };
+        view.goto(&shown.id);
+        if let Some(tab) = shown.tab {
+            let mut open = view.tab;
+            open.set(tab);
         }
     });
     // the docs taking the diagram's place let go of what it had under the pointer

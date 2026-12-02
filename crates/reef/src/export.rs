@@ -21,9 +21,14 @@
 //!   One the plan's own page hides isn't, and import leaves one out that is still as the project
 //!   keeps it.
 //! - **Notes as files of their own.** Each note is written to `notes/<name>.md`, its keys as
-//!   frontmatter and its body after, as written, and listed in no summary, so mdbook leaves them
-//!   be and grep finds them (C167). An export over a book writes each note whose text changed
-//!   and removes each one the plan no longer has, and never takes one for a page.
+//!   frontmatter and its body after, as written, and listed in no summary, so grep finds them
+//!   and mdbook-reef draws each as a page (C167, C173). An export over a book writes each note
+//!   whose text changed and removes each one the plan no longer has, and never takes one for a
+//!   page.
+//! - **A project's notes the plan links, beside its own.** A project's note that the plan's
+//!   nodes, pages or notes link, or that such a note links in turn, is written too, its scope in
+//!   a `# scope: project` comment, so every `note:` link in the book leads to a page. One the
+//!   plan's own note hides isn't, and import leaves out one still as the project keeps it (C173).
 //! - **The registers last.** Each kind the plan's nodes have, but generic, has a register
 //!   chapter at `registers/<kind>.md`, a ```` ```reef ```` fence naming its kind under its
 //!   title, listed under `# Registers` after the pages, which mdbook-reef draws (C148). A page
@@ -55,7 +60,8 @@ use reef_model::spec::{first_heading, frontmatter_is_yaml};
 use reef_model::{NodeKind, NodeSpec};
 use reef_render::book::{ATTACHMENTS_DIR, is_note_file, markdown_files, read_nodes};
 use reef_render::doc_body;
-use reef_render::links::{LinkError, rewrite_links, rewrite_spec};
+use reef_render::links::{LinkError, note_links, rewrite_links, rewrite_spec, spec_markdown};
+use reef_render::note_pages::wider_file;
 use reef_render::notes::{NOTES_DIR, note_path};
 use reef_render::paths::{self, Target};
 use reef_render::registers;
@@ -1271,9 +1277,11 @@ async fn write_book<W: Write>(
         std::fs::write(path, text)?;
     }
     std::fs::write(book.join("book.toml"), book_toml(&plan.to_string()))?;
-    // and its nodes' attachments, each in its node's folder, and its notes, a file each
+    // and its nodes' attachments, each in its node's folder, and its notes, a file each, with
+    // its project's its text links
     let attachments = write_attachments(client, &plan, &book.join("src")).await?;
-    let notes = write_notes(client, &plan, &book.join("src")).await?;
+    let linking = plan_text(&listing.nodes, &pages);
+    let notes = write_notes(client, &plan, &book.join("src"), &linking).await?;
     // the summary is no node's or page's file
     let what = nodes_and_pages(listing.nodes.len(), pages.len(), project);
     writeln!(
@@ -1317,6 +1325,10 @@ impl NotesWritten {
 /// its body after, where the book's text differs, then removes each note's file there the plan
 /// doesn't have, and the folder if that leaves it empty (C167)
 ///
+/// Beside the plan's own, each of its project's notes that its text links is written, its scope
+/// in a comment, so the book holds a page for every note it links (C173). A user's own notes
+/// are never written, since no plan's text links one.
+///
 /// A file there that isn't a note's is a page's, and is left to the pages. A service older than
 /// notes keeps none, so the book's are left as they are.
 ///
@@ -1325,10 +1337,12 @@ impl NotesWritten {
 /// * `client` - The service's client
 /// * `plan` - The plan's full name
 /// * `src` - The book's `src`
+/// * `linking` - The plan's markdown that may link notes: its nodes' and the pages written
 async fn write_notes(
     client: &Client,
     plan: &reef_model::PlanName,
     src: &Path,
+    linking: &[&str],
 ) -> anyhow::Result<NotesWritten> {
     let mut done = NotesWritten::default();
     // a service with no route for them keeps none
@@ -1337,15 +1351,20 @@ async fn write_notes(
         return Ok(done);
     };
     let mut kept: HashSet<String> = HashSet::new();
-    // the plan's own alone, never its project's or the user's it reads beside them (C168)
-    let own = listing
-        .notes
-        .iter()
-        .filter(|stored| stored.scope == reef_api::NoteScope::Plan);
-    for stored in own {
-        // one the book has as it is, is left as it is
+    // the plan's own, and each of its project's its text links, never the user's (C168, C173)
+    let linked = linked_project_notes(&listing.notes, linking);
+    let written = listing.notes.iter().filter(|stored| match stored.scope {
+        reef_api::NoteScope::Plan => true,
+        reef_api::NoteScope::Project => linked.contains(&stored.note.name),
+        reef_api::NoteScope::Mine => false,
+    });
+    for stored in written {
+        // one the book has as it is, is left as it is, a project's naming its scope
         let rel = note_path(&stored.note.name);
-        let text = stored.note.to_file();
+        let text = match stored.scope {
+            reef_api::NoteScope::Plan => stored.note.to_file(),
+            scope => wider_file(&stored.note, scope.as_str()),
+        };
         let path = src.join(&rel);
         kept.insert(rel);
         if std::fs::read(&path).is_ok_and(|was| was == text.as_bytes()) {
@@ -1378,6 +1397,67 @@ async fn write_notes(
     }
     done.removed.sort();
     Ok(done)
+}
+
+/// The markdown of a plan's that may link notes: each node's, and each page written
+///
+/// # Arguments
+///
+/// * `nodes` - The plan's nodes
+/// * `pages` - The pages written, its own and its project's its book lists
+fn plan_text<'a>(nodes: &'a [StoredNode], pages: &'a [StoredPage]) -> Vec<&'a str> {
+    // each node's body and description, then each page's text
+    nodes
+        .iter()
+        .flat_map(|node| spec_markdown(&node.spec, &node.body))
+        .chain(pages.iter().map(|page| page.text.as_str()))
+        .collect()
+}
+
+/// The names of the project's notes that a plan's text links, or that a note it links links in
+/// turn, among the notes it reads (C173)
+///
+/// A plan's note of a name hides its project's, so only a project's note the plan reads is
+/// named, and its own notes' links count as its text's.
+///
+/// # Arguments
+///
+/// * `notes` - The notes the plan reads, the nearest of each name
+/// * `linking` - The plan's markdown that may link notes
+fn linked_project_notes(notes: &[reef_api::StoredNote], linking: &[&str]) -> BTreeSet<String> {
+    // each note the plan reads, by name
+    let by_name: HashMap<&str, &reef_api::StoredNote> = notes
+        .iter()
+        .map(|stored| (stored.note.name.as_str(), stored))
+        .collect();
+    // the notes a note's links and body name
+    let linked_by = |stored: &reef_api::StoredNote| -> Vec<String> {
+        stored
+            .note
+            .links
+            .iter()
+            .filter_map(|link| reef_model::note_link(link).map(str::to_string))
+            .chain(note_links(&stored.note.body))
+            .collect()
+    };
+    // start from the plan's text and its own notes, then follow each project's note named
+    let mut queue: VecDeque<String> = linking.iter().flat_map(|md| note_links(md)).collect();
+    for stored in notes {
+        if stored.scope == reef_api::NoteScope::Plan {
+            queue.extend(linked_by(stored));
+        }
+    }
+    let mut linked = BTreeSet::new();
+    while let Some(name) = queue.pop_front() {
+        let Some(stored) = by_name.get(name.as_str()) else {
+            continue;
+        };
+        if stored.scope != reef_api::NoteScope::Project || !linked.insert(name) {
+            continue;
+        }
+        queue.extend(linked_by(stored));
+    }
+    linked
 }
 
 /// What an export did with a plan's attachments
@@ -1552,9 +1632,11 @@ async fn write_over<W: Write>(
             parent = emptied.parent();
         }
     }
-    // and its nodes' attachments, each in its node's folder, and its notes, a file each
+    // and its nodes' attachments, each in its node's folder, and its notes, a file each, with
+    // its project's its text links
     let attachments = write_attachments(client, &plan, &opened.src).await?;
-    let notes = write_notes(client, &plan, &opened.src).await?;
+    let linking = plan_text(&listing.nodes, &pages);
+    let notes = write_notes(client, &plan, &opened.src, &linking).await?;
     // what was written, then each file added and removed, from the book's directory
     let src = prefix(&opened.dir, &opened.src)?;
     writeln!(

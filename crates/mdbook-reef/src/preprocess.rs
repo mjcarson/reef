@@ -1,5 +1,6 @@
 //! The mdbook preprocessor.
 
+use crate::notes::Notes;
 use crate::plan::{self, Config, Plan};
 use anyhow::{Context, Result, bail};
 use mdbook_preprocessor::book::{Book, BookItem};
@@ -31,11 +32,17 @@ impl Preprocessor for Reef {
                 _ => None,
             })
             .collect();
+        // the book's notes, each drawn as a page of its own that `note:` links lead to (C173)
+        let notes = Notes::read(&src);
         let mut payload: Option<String> = None;
         let mut errors: Vec<String> = Vec::new();
         book.for_each_chapter_mut(|ch| {
             let page = ch.path.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
-            if let Some(fm) = frontmatter_is_yaml(&ch.content) {
+            let source = ch.source_path.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            if let Some(note) = notes.at(&source) {
+                // a note's file the summary lists is drawn as its note's page
+                ch.content = notes.page(note, &plan.graph, &chapters);
+            } else if let Some(fm) = frontmatter_is_yaml(&ch.content) {
                 // the node the file heads, whose attachments its body's links name
                 let id = NodeSpec::from_yaml(fm.yaml).ok().map(|spec| spec.id);
                 ch.content = match id {
@@ -43,6 +50,8 @@ impl Preprocessor for Reef {
                     None => fm.body.to_string(),
                 };
             }
+            // each link to one of the book's notes leads to its page
+            ch.content = notes.linked(&ch.content, &page, None);
             let fences = plan::find_fences(&ch.content);
             if fences.is_empty() {
                 return;
@@ -82,6 +91,8 @@ impl Preprocessor for Reef {
         if !errors.is_empty() {
             bail!("reef found {} problem(s) in its fences:\n{}", errors.len(), errors.join("\n"));
         }
+        // and the notes the summary doesn't list end the book, so each has its page
+        notes.append_part(&mut book, &plan.graph, &chapters);
         Ok(book)
     }
 

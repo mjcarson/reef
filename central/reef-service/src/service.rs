@@ -75,8 +75,8 @@
 //! pool would find the data directory locked.
 
 use reef_api::{
-    Author, Change, Edited, HistoryQuery, Listed, Placed, PutNode, PutPage, QueueListing,
-    check_page_path, paths,
+    Author, Change, Edited, HistoryQuery, Listed, NoteScope, Placed, PutNode, PutPage,
+    QueueListing, check_page_path, paths,
 };
 use reef_model::{
     Book, ChapterText, Diagnostic, Graph, Next, NodeName, NoteSpec, Payload, PlanGraph, PlanName,
@@ -84,7 +84,8 @@ use reef_model::{
 };
 use reef_render::chapters::{plan_book, read_book};
 use reef_render::docs::page_node_problems;
-use reef_render::notes::note_problems;
+use reef_render::note_pages::{self, BookNote, WithNotes};
+use reef_render::notes::{NOTES_DIR, note_problems};
 use reef_render::registers::{self, WithRegisters};
 use reef_render::{
     Cached, DocSource, Layered, MemSource, ROOT, Renderer, Sections, doc_body, page_title,
@@ -1091,18 +1092,32 @@ impl<B: Backend> Service<B> {
     ///
     /// * `plan` - The plan's full name
     /// * `page` - The page's path from the root of the plan's docs
+    /// * `user` - Who reads it, whose own notes have pages too, or `None` for no one signed in
     #[instrument(name = "Service::doc_page", skip_all, err(Debug))]
-    pub async fn doc_page(&self, plan: &PlanName, page: &str) -> anyhow::Result<Option<String>> {
+    pub async fn doc_page(
+        &self,
+        plan: &PlanName,
+        page: &str,
+        user: Option<&str>,
+    ) -> anyhow::Result<Option<String>> {
         // the plan's pages the page could be written from, over its repo
         let page = reef_render::paths::join("", page);
-        let (pages, repo) = self
-            .doc_source(plan, reef_render::paths::md_of(&page))
-            .await?;
+        let mds = reef_render::paths::md_of(&page);
+        // and the notes it reads, if the page could be one's (C173)
+        let notes = match mds.iter().any(|md| is_note_page(md)) {
+            true => self.book_notes(plan, user).await?,
+            false => Vec::new(),
+        };
+        let (pages, repo) = self.doc_source(plan, mds).await?;
         let docs = paths::docs(plan);
         // read and render it off the async threads, since its doc may be a file or a blob, a
-        // register chapter under them where neither holds a doc at its path (C148)
+        // register chapter or a note's page under them where neither holds a doc at its path
+        // (C148, C173)
         let html = tokio::task::spawn_blocking(move || {
-            let source = WithRegisters::new(Layered::new(pages, repo.source()?));
+            let source = WithNotes::new(
+                WithRegisters::new(Layered::new(pages, repo.source()?)),
+                &notes,
+            );
             anyhow::Ok(page_of(&source, &page).map(|html| html.replace(ROOT, &docs)))
         })
         .await??;
@@ -1117,26 +1132,37 @@ impl<B: Backend> Service<B> {
     /// and its runs are what that page's `<main>` holds, each heading under the id mdbook gives
     /// it and its links leading under [`paths::docs`], with its fences kept as views. A register
     /// chapter, `registers/<kind>.md`, is read where neither holds a doc at its path, and a
-    /// register fence is drawn from the plan as it stands (C148).
+    /// register fence is drawn from the plan as it stands (C148). So is a note's page,
+    /// `notes/<name>.md`, of the nearest note of that name the reader reads (C173).
     ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
     /// * `path` - The doc's path from the root of the plan's docs, such as `design/app.md`
+    /// * `user` - Who reads it, whose own notes have pages too, or `None` for no one signed in
     #[instrument(name = "Service::chapter", skip_all, err(Debug))]
     pub async fn chapter(
         &self,
         plan: &PlanName,
         path: &str,
+        user: Option<&str>,
     ) -> anyhow::Result<Option<ChapterText>> {
         // the plan's page at the path, over its repo
         let path = reef_render::paths::join("", path);
+        // and the notes it reads, if the path could be one's page
+        let notes = match is_note_page(&path) {
+            true => self.book_notes(plan, user).await?,
+            false => Vec::new(),
+        };
         let (pages, repo) = self.doc_source(plan, vec![path.clone()]).await?;
         // read it off the async threads, since its doc may be a file or a blob, a register
-        // chapter under them
+        // chapter or a note's page under them
         let at = path.clone();
         let text = tokio::task::spawn_blocking(move || {
-            let source = WithRegisters::new(Layered::new(pages, repo.source()?));
+            let source = WithNotes::new(
+                WithRegisters::new(Layered::new(pages, repo.source()?)),
+                &notes,
+            );
             anyhow::Ok(source.read(&at))
         })
         .await??;
@@ -1290,11 +1316,16 @@ impl<B: Backend> Service<B> {
     /// node's chapter names its node, whose body has no page of its own. A book's problems are
     /// left to `check`, so a chapter a summary lists that isn't there reads as a draft.
     ///
+    /// The book ends with its registers (C148), then its notes: those of the plan, its project
+    /// and the reader, the nearest of each name, a section for each type and a page for each
+    /// note (C173).
+    ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
+    /// * `user` - Who reads it, whose own notes it lists too, or `None` for no one signed in
     #[instrument(name = "Service::read", skip_all, err(Debug))]
-    pub async fn read(&self, plan: &PlanName) -> anyhow::Result<Book> {
+    pub async fn read(&self, plan: &PlanName, user: Option<&str>) -> anyhow::Result<Book> {
         // make sure the plan's project is registered
         self.project_named(&plan.project).await?;
         // find the plan in its project's listing to learn which docs it names
@@ -1316,15 +1347,21 @@ impl<B: Backend> Service<B> {
         // the kinds its nodes have that have registers, which end its book (C148)
         let nodes = nodes_from_records(records.clone());
         let kinds = registers::kinds_of(nodes.iter().map(|node| &node.kind));
+        // and the notes it reads, which follow them (C173)
+        let notes = self.book_notes(plan, user).await?;
         // read the book on a blocking thread since its docs may be files on disk or git objects
         let mut book = tokio::task::spawn_blocking(move || match info.docs {
             // read the folder or summary the plan names with the pages it sees laid over its
             // repo's files, its project's under its own, so a project's page its summary lists is
-            // a chapter (C169), and its register chapters under them
+            // a chapter (C169), and its register chapters and notes' pages under them
             Some(named) => {
-                let source = WithRegisters::new(Layered::new(&seen, docs.source()?));
+                let source = WithNotes::new(
+                    WithRegisters::new(Layered::new(&seen, docs.source()?)),
+                    &notes,
+                );
                 let mut book = read_book(&source, &named).0;
                 registers::append_part(&mut book, &kinds, &source);
+                note_pages::append_part(&mut book, &notes, &source);
                 anyhow::Ok(book)
             }
             // otherwise open the book with the plan's root node, then list its pages by path
@@ -1349,9 +1386,11 @@ impl<B: Backend> Service<B> {
                         listed.with(path, text)
                     });
                 // read the root node's chapter, a chapter for each of its own pages, then the
-                // registers, any page it sees replacing one
+                // registers, any page it sees replacing one, then the notes
                 let mut book = plan_book(root, &listed);
-                registers::append_part(&mut book, &kinds, &WithRegisters::new(&seen));
+                let source = WithNotes::new(WithRegisters::new(&seen), &notes);
+                registers::append_part(&mut book, &kinds, &source);
+                note_pages::append_part(&mut book, &notes, &source);
                 anyhow::Ok(book)
             }
         })
@@ -1364,6 +1403,30 @@ impl<B: Backend> Service<B> {
             }
         });
         Ok(book)
+    }
+
+    /// The notes a plan reads, as its book lists them: its own, its project's and the reader's,
+    /// the nearest of each name, each with the wider scope it is kept in (C173)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `user` - Who reads them, whose own notes are among them, or `None` for no one
+    #[instrument(name = "Service::book_notes", skip_all, err(Debug))]
+    async fn book_notes(
+        &self,
+        plan: &PlanName,
+        user: Option<&str>,
+    ) -> anyhow::Result<Vec<BookNote>> {
+        // the notes it reads, a plan's own named by no scope of its own
+        let notes = self.store.notes_under(plan, user).await?;
+        Ok(notes
+            .into_iter()
+            .map(|stored| {
+                let wider = (stored.scope != NoteScope::Plan).then(|| stored.scope.as_str());
+                BookNote::new(stored.note, wider)
+            })
+            .collect())
     }
 
     /// Reads a plan's records and its pages as they stand at one moment, with its project's
@@ -1605,6 +1668,18 @@ struct Snapshot {
     seen: MemSource,
     /// Where its other docs are read from
     docs: Docs,
+}
+
+/// Whether a doc's path is where a note's page is read, `notes/<name>.md` (C173)
+///
+/// # Arguments
+///
+/// * `path` - The doc's path from the root of the plan's docs
+fn is_note_page(path: &str) -> bool {
+    // a markdown file right in the notes' folder
+    path.strip_prefix(NOTES_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|file| file.ends_with(".md") && !file.contains('/'))
 }
 
 /// A payload with its links put under the path its plan's docs are served from, and its
@@ -2016,7 +2091,7 @@ mod tests {
         send(service.write_plan(&plan, Vec::new().into(), &reef_api::NOBODY));
         send(service.check(&plan));
         send(service.payload(&plan));
-        send(service.doc_page(&plan, "design.html"));
+        send(service.doc_page(&plan, "design.html", None));
         send(service.pages(&plan));
         send(service.page(&plan, "design.md"));
         let page = crate::store::PageEdit::Remove {

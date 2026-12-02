@@ -5,7 +5,8 @@ a page's *Design choices*, the plans and questions sessions asked approval for, 
 Each hit leads with its link, then its title, and a few words of its text under it with the
 words it matched in bold.
 For an exact name, path or error text, [`reef grep`](#grep) matches the same documents line by
-line, as ripgrep does.
+line, as ripgrep does. The app's plan bar searches both ways too, each hit opening what it names
+beside the plan ([The app](app.md)).
 
 ```sh
 reef search how the index is kept current     # the plan's knowledge, its project's and yours

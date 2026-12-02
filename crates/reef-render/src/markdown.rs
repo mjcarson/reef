@@ -442,6 +442,13 @@ impl<'s> Links<'s> {
                     self.open.push(true);
                     return Event::InlineHtml(CowStr::from(node_anchor(node, &title)));
                 }
+                // a link naming a note leads to the note's page in the book (C173)
+                if !matches!(link_type, LinkType::Autolink | LinkType::Email)
+                    && let Some(name) = note_name(&dest_url)
+                {
+                    self.open.push(true);
+                    return Event::InlineHtml(CowStr::from(note_anchor(name, &title)));
+                }
                 // any other leads where it did from its file
                 self.open.push(false);
                 Event::Start(Tag::Link { link_type, dest_url: rebase(link_type, self.source, &dest_url), title, id })
@@ -474,6 +481,60 @@ pub(crate) fn node_anchor(id: &str, title: &str) -> String {
         false => format!(" title=\"{}\"", paths::escape(title)),
     };
     format!("<a href=\"javascript:void 0\" data-goto=\"{}\"{title}>", paths::escape(id))
+}
+
+/// The note a link names, if it names one: the name after `note:`, any heading after a `#` left
+/// out, since a note's page is read whole
+///
+/// # Arguments
+///
+/// * `dest` - The link as written
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::markdown::note_name;
+///
+/// assert_eq!(note_name("note:rustfmt-scope"), Some("rustfmt-scope"));
+/// assert_eq!(note_name("note:a-trap#why"), Some("a-trap"));
+/// assert_eq!(note_name("note:"), None);
+/// assert_eq!(note_name("node:C12"), None);
+/// ```
+pub fn note_name(dest: &str) -> Option<&str> {
+    // the name, up to any heading, which names nothing when it is empty
+    let named = reef_model::note_link(dest)?;
+    let name = named.split('#').next().unwrap_or(named);
+    (!name.is_empty()).then_some(name)
+}
+
+/// The HTML that opens a link to a note: its page in the book, at `notes/<name>`, from [`ROOT`],
+/// and its name in `data-note`, which the app follows to open the note beside what it shows
+/// (C173)
+///
+/// # Arguments
+///
+/// * `name` - The note's name
+/// * `title` - The link's title, if it was written with one
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::markdown::note_anchor;
+///
+/// assert_eq!(
+///     note_anchor("a-trap", ""),
+///     r#"<a href="reef-root:/notes/a-trap.html" data-note="a-trap">"#
+/// );
+/// ```
+pub fn note_anchor(name: &str, title: &str) -> String {
+    // the title the link was written with, as the HTML writer gives a link's
+    let title = match title.is_empty() {
+        true => String::new(),
+        false => format!(" title=\"{}\"", paths::escape(title)),
+    };
+    // the page its book writes for the note's file
+    let href = format!("{ROOT}{}", paths::html_of(&crate::notes::note_path(name)));
+    format!("<a href=\"{}\" data-note=\"{}\"{title}>", paths::escape(&href), paths::escape(name))
 }
 
 /// A link written in `source`, made to start from [`ROOT`] if it names a file of the book, with a
@@ -826,6 +887,30 @@ mod tests {
         assert!(page.contains(r#"<a href="javascript:void 0" data-goto="M6">M6</a>"#), "{page}");
         assert!(page.contains(r#"href="reef-root:/design/f.html#x""#), "{page}");
         assert!(page.contains(r#"<h2 id="rows">"#), "{page}");
+    }
+
+    /// A link naming a note leads to the note's page in the book, its name in `data-note`, from
+    /// a node's body, a doc's page and a doc's runs alike, while an autolink is left as written
+    /// (C173)
+    #[test]
+    fn note_links_lead_to_their_pages() {
+        // inline and by reference, with a title, beside an autolink
+        let md = "See [the *scope*](note:rustfmt-scope \"Formatting\"), [ref] and <note:x>.\n\n[ref]: note:a-trap#why\n";
+        let html = render_body(md, "plan/n.md", "T");
+        assert!(
+            html.contains(r#"<a href="reef-root:/notes/rustfmt-scope.html" data-note="rustfmt-scope" title="Formatting">the <em>scope</em></a>"#),
+            "{html}"
+        );
+        assert!(html.contains(r#"<a href="reef-root:/notes/a-trap.html" data-note="a-trap">ref</a>"#), "{html}");
+        assert!(html.contains(r#"href="note:x""#), "{html}");
+        // a doc's page and its runs draw them the same, from wherever the doc is
+        let page = render_page("# D\n\n[t](note:a-trap).\n", "design/deep/d.md");
+        assert!(page.contains(r#"<a href="reef-root:/notes/a-trap.html" data-note="a-trap">t</a>"#), "{page}");
+        let runs = runs_html("# D\n\n[t](note:a-trap).\n");
+        assert!(runs.contains(r#"<a href="reef-root:/notes/a-trap.html" data-note="a-trap">t</a>"#), "{runs}");
+        // and an empty name names no note, so it is left as written
+        let empty = render_body("[t](note:)\n", "plan/n.md", "T");
+        assert!(empty.contains(r#"href="note:""#), "{empty}");
     }
 
     #[test]

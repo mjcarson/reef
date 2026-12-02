@@ -8,6 +8,10 @@
 //! link naming a node opens that node, as the view's owner says. The book and its open chapter
 //! are read again after each change to the plan, a page edited or its branch fetched among them.
 //!
+//! The book ends with the plan's notes, its own, its project's and the reader's, a section for
+//! each type and a page for each note, read again after each change to them, and a link naming a
+//! note opens its page here as a chapter (C173).
+//!
 //! On its own route a chapter opened is the route's, while in a pane of the plan's page it is
 //! the pane's, which keeps it (C124); a sidebar's pane folds its chapter bar away above the page.
 
@@ -20,7 +24,8 @@ use std::rc::Rc;
 use crate::app::Route;
 use crate::calls;
 use crate::canvas::{Canvas, Keyed, dom};
-use crate::live::use_changes;
+use crate::live::{use_changes, use_note_changes};
+use crate::notes::note_path;
 use crate::panes::{self, Main, Open};
 use crate::sign_in::{CallFailed, SignedInAs};
 
@@ -193,9 +198,11 @@ pub fn DocsView(
     #[props(default)] on_open: Option<EventHandler<Open>>,
     #[props(default)] compact: bool,
 ) -> Element {
+    // the notes it reads, which its book ends with, changing apart from the plan (C173)
+    let notes = use_note_changes();
     // the plan's book, read in the client after each change, the last one read standing meanwhile
     let book = use_resource(move || async move {
-        let _ = changes();
+        let _ = (changes(), notes());
         calls::book(project(), plan()).await
     });
     // the chapter open: the one the route names, else the book's first it can open
@@ -209,9 +216,10 @@ pub fn DocsView(
             _ => None,
         }
     });
-    // its text, read again after each change, named for the chapter it is of
+    // its text, read again after each change, a note's page after each to the notes, named for
+    // the chapter it is of
     let text = use_resource(move || async move {
-        let _ = changes();
+        let _ = (changes(), notes());
         let target = target()?;
         let read = match &target {
             Target::Doc(path) => calls::chapter(project(), plan(), path.clone()).await,
@@ -239,8 +247,9 @@ pub fn DocsView(
         }
         *on_shown.borrow_mut() = Some(at);
     });
-    // a click on a link: a node's opens it, a chapter's opens it here, and any other is the
-    // browser's, as are the clicks inside a view of the plan, whose sidebar has links of its own
+    // a click on a link: a node's opens it, a chapter's or a note's opens it here, and any other
+    // is the browser's, as are the clicks inside a view of the plan, whose sidebar has links of
+    // its own
     let on_click = move |event: MouseEvent| {
         let mods = event.modifiers();
         if mods.ctrl() || mods.meta() || mods.shift() || mods.alt() {
@@ -259,19 +268,23 @@ pub fn DocsView(
             on_node.call(id);
             return;
         }
-        let Some(href) = dom::closest(&clicked, "a[href]").and_then(|a| dom::attr(&a, "href"))
-        else {
+        let Some(link) = dom::closest(&clicked, "a[href]") else {
             return;
         };
-        // the chapter the link's page is served as, if the book lists it
+        let href = dom::attr(&link, "href").unwrap_or_default();
         let (page, anchor) = href.split_once('#').unwrap_or((&href, ""));
-        let chapter = match &*book.peek() {
-            Some(Ok(book)) => book
-                .chapters()
-                .into_iter()
-                .find(|chapter| chapter.page.as_deref() == Some(page))
-                .and_then(Target::of),
-            _ => None,
+        // a note's page, which its link names, else the chapter the link's page is served as, if
+        // the book lists it
+        let chapter = match dom::attr(&link, "data-note") {
+            Some(name) => Some(Target::Doc(note_path(&name))),
+            None => match &*book.peek() {
+                Some(Ok(book)) => book
+                    .chapters()
+                    .into_iter()
+                    .find(|chapter| chapter.page.as_deref() == Some(page))
+                    .and_then(Target::of),
+                _ => None,
+            },
         };
         let Some(chapter) = chapter else { return };
         event.prevent_default();

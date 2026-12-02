@@ -1959,15 +1959,22 @@ async fn next<S: Serves>(
 /// # Arguments
 ///
 /// * `serves` - The service
+/// * `caller` - Who reads it, whose own notes have pages too
 /// * `segments` - The plan's project and name, and the page's path
 #[instrument(name = "api::doc", skip_all, err(Debug))]
 async fn doc<S: Serves>(
     State(serves): State<S>,
+    caller: Caller,
     Segments(segments): Segments<DocSegments>,
 ) -> Result<Response, Failure> {
     let plan = PlanName::new(segments.project, segments.plan)?;
     // the doc rendered as its page, or a 404 naming the page
-    match serves.service().doc_page(&plan, &segments.path).await? {
+    let user = caller.user.as_ref().map(|user| user.name.as_str());
+    match serves
+        .service()
+        .doc_page(&plan, &segments.path, user)
+        .await?
+    {
         Some(html) => {
             let policy = HeaderValue::from_static("script-src 'none'");
             Ok(([(header::CONTENT_SECURITY_POLICY, policy)], Html(html)).into_response())
@@ -1985,16 +1992,19 @@ async fn doc<S: Serves>(
 /// # Arguments
 ///
 /// * `serves` - The service
+/// * `caller` - Who reads it, whose own notes the book lists too
 /// * `segments` - The plan's project and name
 #[instrument(name = "api::book", skip_all, err(Debug))]
 async fn book<S: Serves>(
     State(serves): State<S>,
+    caller: Caller,
     Segments(segments): Segments<PlanSegments>,
 ) -> Result<Json<Book>, Failure> {
     // build the plan's full name from the path's segments
     let plan = segments.name()?;
-    // read the plan's chapters with its pages laid over its repo's files
-    let book = serves.service().read(&plan).await?;
+    // read the plan's chapters with its pages laid over its repo's files, its notes last
+    let user = caller.user.as_ref().map(|user| user.name.as_str());
+    let book = serves.service().read(&plan, user).await?;
     Ok(Json(book))
 }
 
@@ -3634,7 +3644,8 @@ async fn project_test_runs<S: Serves>(
 /// Follows the change stream: one server-sent event a change, from now on
 ///
 /// The follower subscribes before the answer starts, so no change made after the request is
-/// missed. One that falls behind is sent a `missed` change saying how many it lost.
+/// missed. One that falls behind is sent a `missed` change saying how many it lost. A change for
+/// one user alone, such as their own notes', is sent only to a follower signed in as them.
 ///
 /// # Arguments
 ///
@@ -3656,14 +3667,20 @@ async fn changes<S: Serves>(
     }
     // subscribe now, so every change after this request is sent
     let receiver = serves.service().changes();
+    // whom it follows as, whose own changes alone it hears of (C173)
+    let user = caller.user.as_ref().map(|user| user.name.clone());
     let stream = BroadcastStream::new(receiver).filter_map(move |received| {
         // a follower that fell behind is told how many changes it missed
         let change = match received {
             Ok(change) => change,
             Err(BroadcastStreamRecvError::Lagged(count)) => Change::Missed { count },
         };
+        // a change for one user alone is that user's to hear of
+        let theirs = change
+            .user()
+            .is_none_or(|named| user.as_deref() == Some(named));
         // only the changes it asked for, each an event named by its kind
-        query.follows(&change).then(|| Ok(event(&change)))
+        (theirs && query.follows(&change)).then(|| Ok(event(&change)))
     });
     // it ends once the token it was opened with signs nobody in
     let token = caller.token;

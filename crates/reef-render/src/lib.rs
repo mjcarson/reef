@@ -16,7 +16,7 @@
 //! a central plan names are read as a book of chapters by [`chapters`], from a folder or a
 //! summary in mdbook's format, over any source that lists its folders. A fence naming a kind
 //! draws a register of the plan's nodes of that kind, and a plan's book ends with them
-//! ([`registers`]).
+//! ([`registers`]), then with its notes, a page each ([`note_pages`]).
 
 pub mod book;
 pub mod chapters;
@@ -25,6 +25,7 @@ pub mod extract;
 pub mod highlight;
 pub mod links;
 pub mod markdown;
+pub mod note_pages;
 pub mod notes;
 pub mod paths;
 pub mod registers;

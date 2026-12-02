@@ -1595,6 +1595,7 @@ nodes:
   - id: C173
     kind: feature
     title: Knowledge in the app
+    status: done
     needs:
     - C171
     - C172
@@ -1602,12 +1603,36 @@ nodes:
     - design/knowledge.md#in-the-app
     description:
       why: The app shows no notes, and its only search is the canvas's id-and-title box, so a user can't search the docs, notes or decisions from it.
-      what: The Docs pane holds a Notes part, a node's sidebar lists the notes that link it, a `note:<name>` link opens its note, and a search panel with a grep mode opens each hit's node, page section or note.
+      what: The Docs pane ends with a Notes part, a node's sidebar lists the notes that link it, a `note:<name>` link opens its note's page in the app and in an exported book, and the plan bar's search, with a grep mode, opens each hit's node, page section or note.
     acceptance:
     - feature: The Notes part lists the plan's, the project's and the user's notes by type, and follows writes without a reload
+      status: met
+      test: central/reef-app/check.py::c173_the_notes_part_lists_every_scope_and_follows_writes, central/reef-service/tests/common/service_cases.rs::a_plans_book_ends_with_its_notes (tests/service.rs, memory and shoal), central/reef-service/tests/common/sign_in_cases.rs::own_notes_are_told_only_to_their_users_streams, crates/reef-render/src/note_pages.rs::tests
+      evidence:
+      - reef-app-notes-light.png
+      - reef-app-notes-dark.png
+      - reef-app-notes-followed.png
     - feature: A node's sidebar lists the notes that link it
+      status: met
+      test: central/reef-app/check.py::c173_a_nodes_sidebar_lists_its_notes
+      evidence:
+      - reef-app-node-notes-light.png
+      - reef-app-node-notes-dark.png
     - feature: A `note:<name>` link in a node's or a page's text, in the app and in an exported book, opens the note it names
+      status: met
+      test: central/reef-app/check.py::c173_a_note_link_opens_its_note, central/reef-app/check.py::c173_an_exported_book_opens_note_links, crates/reef-render/src/markdown.rs::tests::note_links_lead_to_their_pages, crates/mdbook-reef/src/notes.rs::tests, central/reef-service/tests/cli.rs::export_writes_the_project_notes_its_plan_links
+      evidence:
+      - reef-app-note-link-sidebar.png
+      - reef-app-note-link-docs.png
+      - reef-book-note-light.png
+      - reef-book-note-coal.png
     - feature: A search's hit opens its node, page section or note, and the panel follows writes live
+      status: met
+      test: central/reef-app/check.py::c173_search_hits_open_and_follow_writes
+      evidence:
+      - reef-app-search-light.png
+      - reef-app-search-dark.png
+      - reef-app-search-grep.png
   - id: C174
     kind: feature
     title: Promoted on merge

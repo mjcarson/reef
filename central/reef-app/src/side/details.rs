@@ -7,6 +7,7 @@ use super::{Sec, Tab};
 use crate::calls;
 use crate::canvas::View;
 use crate::canvas::dom::{self, Part};
+use crate::notes::NodeNotes;
 use crate::test_runs::{CriterionTest, TestRuns};
 use dioxus::prelude::*;
 use reef_api::TestResult;
@@ -158,6 +159,8 @@ pub fn Details(project: ReadSignal<String>, plan: ReadSignal<String>, i: usize) 
                 }
             }
         }
+        // the notes that link it, which change apart from the plan (C173)
+        NodeNotes { project, plan, id: n.id.clone() }
         if !n.design.trim().is_empty() {
             Sec { head: design_head,
                 div { class: "reef-design", dangerous_inner_html: "{n.design}" }

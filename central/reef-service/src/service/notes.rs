@@ -14,7 +14,8 @@
 //!   one any plan links is refused.
 //! - **Each edit is a change**, [`Change::NotesChanged`], to the note's plan, or to each plan of
 //!   the note's project, so a reader of a plan's notes reads them again. A user's own notes'
-//!   edits are told to no one, since the change stream is shared and would name them.
+//!   edits are [`Change::OwnNotesChanged`], which the stream sends only to that user's own
+//!   followers, since it is shared and would name them to everyone else (C173).
 
 use reef_api::{Author, Change, HistoryPage, HistoryQuery, NoteEdit, NoteEdited, StoredNote};
 use reef_model::{Diagnostic, PlanName};
@@ -244,14 +245,23 @@ impl<B: Backend> Service<B> {
             };
             self.touched(touched).await;
         }
-        // tell each plan of a project that its notes changed, and no one of a user's own
-        if let (NoteEdited::Applied { .. }, Wide::Project(project)) = (&edited, wide) {
-            for plan in self.store.plans(project).await? {
-                self.publish(Change::NotesChanged {
-                    plan: plan.name,
-                    name: Some(name.clone()),
+        // tell each plan of a project that its notes changed, and a user alone of their own
+        match (&edited, wide) {
+            (NoteEdited::Applied { .. }, Wide::Project(project)) => {
+                for plan in self.store.plans(project).await? {
+                    self.publish(Change::NotesChanged {
+                        plan: plan.name,
+                        name: Some(name.clone()),
+                    });
+                }
+            }
+            (NoteEdited::Applied { .. }, Wide::User(user)) => {
+                self.publish(Change::OwnNotesChanged {
+                    user: user.to_string(),
+                    name: Some(name),
                 });
             }
+            _ => {}
         }
         Ok(edited)
     }

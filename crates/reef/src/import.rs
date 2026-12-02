@@ -44,8 +44,8 @@ use reef_api::{
     Detached, NodeWrite, PLAN_PAGES_MAX_BYTES, PageWrite, PagesOf, PlanWrite, Project, Rewrite,
     check_page_path, lift,
 };
-use reef_model::PlanName;
 use reef_model::spec::{frontmatter_is_yaml, parse_node_file};
+use reef_model::{NoteSpec, PlanName};
 use reef_render::book::{
     ATTACHMENTS_DIR, BookNode, Config, Plan, book_attachments, book_notes, is_note_file,
     markdown_files, read_nodes,
@@ -674,6 +674,8 @@ pub async fn import<W: Write>(
             lines.join("\n")
         );
     }
+    // less each still as its project keeps it, which an export wrote for a link to it (C173)
+    let (notes, unchanged_notes) = without_project_notes(client, &plan, notes).await?;
     // a plan named is listed if it isn't
     let added = named && client.add_plan(&plan).await?.added;
     // a plan that has nodes or pages loses those the book doesn't have, so is replaced only
@@ -726,11 +728,20 @@ pub async fn import<W: Write>(
                 },
                 book.display(),
                 done.revision,
-                match unchanged {
-                    0 => String::new(),
-                    unchanged => format!(
+                match (unchanged, unchanged_notes) {
+                    (0, 0) => String::new(),
+                    (pages, 0) => format!(
                         ", leaving out {} the project keeps as the book has it",
-                        counted(unchanged, "page")
+                        counted(pages, "page")
+                    ),
+                    (0, notes) => format!(
+                        ", leaving out {} the project keeps as the book has it",
+                        counted(notes, "note")
+                    ),
+                    (pages, notes) => format!(
+                        ", leaving out {} and {} the project keeps as the book has them",
+                        counted(pages, "page"),
+                        counted(notes, "note")
                     ),
                 }
             )?;
@@ -787,6 +798,46 @@ async fn without_project_pages(
     let own: Vec<PageWrite> = pages
         .into_iter()
         .filter(|page| kept.get(&page.path) != Some(&page.text))
+        .collect();
+    let unchanged = count - own.len();
+    Ok((own, unchanged))
+}
+
+/// A book's notes less each one that is still as its project keeps the note of its name, and
+/// how many were left out (C173)
+///
+/// An export writes each of a project's notes the plan's text links beside the plan's own, so
+/// one still as the project keeps it is the project's, which the plan reads under its own
+/// without keeping a copy, while one edited in the book becomes the plan's own. A service older
+/// than a project's notes keeps none, so every note is the plan's.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `plan` - The plan the import writes
+/// * `notes` - The book's notes
+async fn without_project_notes(
+    client: &Client,
+    plan: &PlanName,
+    notes: Vec<NoteSpec>,
+) -> anyhow::Result<(Vec<NoteSpec>, usize)> {
+    // the project's own notes, by name, from a service that keeps them
+    let Some(project) = client
+        .notes(reef_api::NotesOf::Project(&plan.project))
+        .await?
+    else {
+        return Ok((notes, 0));
+    };
+    let kept: HashMap<String, NoteSpec> = project
+        .notes
+        .into_iter()
+        .map(|stored| (stored.note.name.clone(), stored.note))
+        .collect();
+    // each note the project keeps just as the book has it left out
+    let count = notes.len();
+    let own: Vec<NoteSpec> = notes
+        .into_iter()
+        .filter(|note| kept.get(&note.name) != Some(note))
         .collect();
     let unchanged = count - own.len();
     Ok((own, unchanged))

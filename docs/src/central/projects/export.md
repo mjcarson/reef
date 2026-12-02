@@ -26,10 +26,13 @@ leaves out a file that is still as the project keeps it, so the plan reads the p
 rather than a copy, and keeps one edited in the book as its own, hiding the project's.
 
 Each note is written to `src/notes/<name>.md`, its keys as frontmatter and its body after, and
-listed in no summary, so mdbook leaves it be while grep on a checkout finds it
-([Notes](../using/notes.md)). Only the plan's own notes are written: its project's and yours
-stay in reef, which every plan reads. `--replace` writes one whose text changed and removes one
-the plan no longer has. `reef import` reads them back as the plan's notes, never as pages. A service older
+listed in no summary. mdbook-reef draws each as a page under a Notes part it adds, and grep on a
+checkout finds it ([Notes](../using/notes.md#in-a-book)). The plan's own notes are written, and
+so is each of its project's that the plan's nodes, pages or notes link, marked with a
+`# scope: project` comment, so every `note:` link in the book opens a page. The project's other
+notes and yours stay in reef, which every plan reads. `--replace` writes one whose text changed
+and removes one the plan no longer has. `reef import` reads them back as the plan's notes,
+never as pages, leaving out a project's note still as the project keeps it. A service older
 than notes keeps none, so an export from it leaves the book's as they are, and says so.
 
 Each node's screenshots and casts are written under `src/attachments/<ID>/`, where the book's

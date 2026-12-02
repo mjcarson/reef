@@ -16,7 +16,9 @@ reef import docs --plan launch     # the book's directory, which holds its book.
   The book can go once it is imported.
 - **Its notes come in with its nodes:** each note's file in `src/notes/`, as `reef export` writes
   it, is one of the plan's notes, in place of those the plan had, and not a page
-  ([Notes](../using/notes.md)).
+  ([Notes](../using/notes.md)). A project's note an export wrote, still as the project keeps it,
+  is left out, since the plan reads the project's anyway, and one edited in the book becomes the
+  plan's own.
 - **Its attachments come in after its nodes:** each file in `src/attachments/<ID>/` is put on
   its node, and each the plan's nodes had that the book doesn't is removed
   ([Screenshots and casts](../../book/attachments.md)).

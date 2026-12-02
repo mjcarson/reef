@@ -8,11 +8,15 @@
 //!
 //! A node's work, its captured revisions and its comments, changes apart from its plan. The plan's stream bumps
 //! a counter of its own for those, [`WorkChanges`], so a capture reads the Changes tab again
-//! without reading the plan's payload again.
+//! without reading the plan's payload again. Its notes change apart from it too, the plan's, its
+//! project's and the reader's own, on another, [`NoteChanges`], which reads the Notes part of its
+//! docs and a node's notes again (C173).
 //!
 //! A project's runners, their sessions and loops, follow its stream on a counter of their own,
 //! so a transcript is read again as each entry comes, without reading the queue or the plan. Its
-//! test runs follow the same stream on another, [`ProjectChanges::runs`].
+//! test runs follow the same stream on another, [`ProjectChanges::runs`], and what its knowledge
+//! index reads, every plan's, on another, [`ProjectChanges::index`], so a search runs again
+//! (C173).
 //!
 //! The front page follows one stream for every project, and counts each change by the project
 //! its data names, so a change reads only its own project's plans again ([`ExplorerChanges`]).
@@ -102,6 +106,28 @@ const WORK_KINDS: &[&str] = &[
 /// plan's page provides to everything inside it
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorkChanges(pub ReadSignal<u64>);
+
+/// The changes that mean reading the notes a plan reads again: one of its own or its project's
+/// put or removed, one of the reader's own, which only their stream hears of, or a gap (C173)
+const NOTE_KINDS: &[&str] = &["notes-changed", "own-notes-changed", "missed"];
+
+/// How many changes to the notes a plan reads have come since its page opened it, which the
+/// plan's page provides to everything inside it (C173)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NoteChanges(pub ReadSignal<u64>);
+
+/// The changes that mean searching a project's knowledge again: anything its index reads, a
+/// node, a page, a note or a decision, written or removed in any plan, or a gap (C173)
+const INDEX_KINDS: &[&str] = &[
+    "nodes-put",
+    "pages-put",
+    "plan-written",
+    "notes-changed",
+    "own-notes-changed",
+    "decisions-recorded",
+    "plan-removed",
+    "missed",
+];
 
 /// One counter a stream bumps, and the kinds of change that bump it
 #[derive(Clone, Copy)]
@@ -282,6 +308,8 @@ pub struct ProjectChanges {
     pub runs: ReadSignal<u64>,
     /// How many of its plans were listed or removed, or the project itself removed (C164)
     pub plans: ReadSignal<u64>,
+    /// How many writes its knowledge index reads have come, in any of its plans (C173)
+    pub index: ReadSignal<u64>,
 }
 
 /// Counts the changes to a project's runners and loops, to its test runs and to its plans,
@@ -301,6 +329,7 @@ pub fn use_project_changes(project: ReadSignal<String>) -> ProjectChanges {
     let sessions = use_signal(|| 0u64);
     let runs = use_signal(|| 0u64);
     let plans = use_signal(|| 0u64);
+    let index = use_signal(|| 0u64);
     let mut stream = use_signal(|| None::<Follow>);
     // follow the project the route names, its runners' sessions and loops, its test runs and
     // its plans
@@ -327,6 +356,12 @@ pub fn use_project_changes(project: ReadSignal<String>) -> ProjectChanges {
                 docs: false,
                 opened: false,
             },
+            Counter {
+                kinds: INDEX_KINDS,
+                count: index,
+                docs: false,
+                opened: false,
+            },
         ];
         stream.set(follow(&url, &counters));
     });
@@ -334,6 +369,7 @@ pub fn use_project_changes(project: ReadSignal<String>) -> ProjectChanges {
         sessions: sessions.into(),
         runs: runs.into(),
         plans: plans.into(),
+        index: index.into(),
     }
 }
 
@@ -342,7 +378,7 @@ pub fn use_project_changes(project: ReadSignal<String>) -> ProjectChanges {
 ///
 /// A resource that reads the count reads the plan again after each change. The changes to its
 /// nodes' work are counted apart, and provided to everything inside the page as
-/// [`WorkChanges`].
+/// [`WorkChanges`], and so are the changes to the notes it reads, as [`NoteChanges`].
 ///
 /// # Arguments
 ///
@@ -352,7 +388,9 @@ pub fn use_changes(project: ReadSignal<String>, plan: ReadSignal<String>) -> Rea
     // how many changes have come to the plan and to its nodes' work, and the stream they come on
     let count = use_signal(|| 0u64);
     let work = use_signal(|| 0u64);
+    let notes = use_signal(|| 0u64);
     use_context_provider(|| WorkChanges(work.into()));
+    use_context_provider(|| NoteChanges(notes.into()));
     let mut stream = use_signal(|| None::<Follow>);
     // follow the plan the route names; the stream it replaces closes as it is dropped
     use_effect(move || {
@@ -370,10 +408,29 @@ pub fn use_changes(project: ReadSignal<String>, plan: ReadSignal<String>) -> Rea
                 docs: false,
                 opened: false,
             },
+            Counter {
+                kinds: NOTE_KINDS,
+                count: notes,
+                docs: false,
+                opened: false,
+            },
         ];
         stream.set(follow(&url, &counters));
     });
     count.into()
+}
+
+/// How many changes to the notes a plan reads have come since its page opened it (C173)
+///
+/// A resource that reads the count reads the plan's notes, or its book, again after each note
+/// put or removed. Outside a plan's page, nothing is followed, and the count stays at 0.
+pub fn use_note_changes() -> ReadSignal<u64> {
+    // the plan's page's counter, else one nothing bumps
+    let none = use_signal(|| 0u64);
+    match try_use_context::<NoteChanges>() {
+        Some(NoteChanges(notes)) => notes,
+        None => none.into(),
+    }
 }
 
 /// How many changes to the work of the plan's nodes have come since its page opened it

@@ -5,12 +5,12 @@
 
 use dioxus::prelude::*;
 use reef_api::{
-    ActivityCounts, ActivityPage, Branched, Commented, CountBy, Decision, FileDiff, HISTORY_MAX,
-    HistoryPage, Loop, Marked, Me, PasswordChange, PasswordChanged, PlanInfo, PlanRemoved,
-    PlanSummary, Preferences, Project, ProjectRemoved, QueueEdit, QueueListing, Queued, Review,
-    ReviewState, Reviewed, Revision, Session, SessionAct, SessionActed, SetPreference, SignedOut,
-    Target, TestResult, TestRun, Thread, ThreadState, TokenInfo, TokenSet, TokenShown, Transcript,
-    User, UserRemoved,
+    ActivityCounts, ActivityPage, Branched, Commented, CountBy, Decision, FileDiff, GrepMatches,
+    GrepQuery, HISTORY_MAX, HistoryPage, Loop, Marked, Me, PasswordChange, PasswordChanged,
+    PlanInfo, PlanRemoved, PlanSummary, Preferences, Project, ProjectRemoved, QueueEdit,
+    QueueListing, Queued, Review, ReviewState, Reviewed, Revision, SearchHit, SearchQuery, Session,
+    SessionAct, SessionActed, SetPreference, SignedOut, StoredNote, Target, TestResult, TestRun,
+    Thread, ThreadState, TokenInfo, TokenSet, TokenShown, Transcript, User, UserRemoved,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -516,7 +516,13 @@ pub async fn payload(project: String, plan: String) -> Result<Payload, ServerFnE
 pub async fn book(project: String, plan: String) -> Result<Book, ServerFnError> {
     // a name that breaks the naming rule is refused before the store is read
     let name = plan_name(project, plan)?;
-    crate::server::service().read(&name).await.map_err(failed)
+    // read as the caller, whose own notes it lists too (C173)
+    let caller = caller();
+    let user = caller.user.as_ref().map(|user| user.name.as_str());
+    crate::server::service()
+        .read(&name, user)
+        .await
+        .map_err(failed)
 }
 
 /// One of a plan's docs as a chapter of its book: runs of HTML, each fence a view of the plan
@@ -539,8 +545,11 @@ pub async fn chapter(
 ) -> Result<Option<ChapterText>, ServerFnError> {
     // a name that breaks the naming rule is refused before the store is read
     let name = plan_name(project, plan)?;
+    // read as the caller, whose own notes have pages too (C173)
+    let caller = caller();
+    let user = caller.user.as_ref().map(|user| user.name.as_str());
     crate::server::service()
-        .chapter(&name, &path)
+        .chapter(&name, &path, user)
         .await
         .map_err(failed)
 }
@@ -685,6 +694,95 @@ pub async fn edit_queue(project: String, edit: QueueEdit) -> Result<Queued, Serv
     // under the queue's lock, told to the change stream once it is made
     crate::server::service()
         .edit_queue(&project, edit, &caller().author())
+        .await
+        .map_err(failed)
+}
+
+/// The notes a plan reads: its own, its project's and the caller's, the nearest of each name,
+/// by name, each with the scope it is kept in (C173)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+#[get("/app/notes?project&plan")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::notes", skip_all, err(Debug))
+)]
+pub async fn notes(project: String, plan: String) -> Result<Vec<StoredNote>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let name = plan_name(project, plan)?;
+    // read as the caller, whose own notes are among them
+    let caller = caller();
+    crate::server::service()
+        .notes(&name, caller.asker())
+        .await
+        .map_err(failed)
+}
+
+/// A project's knowledge ranked as `reef search` ranks it: from one plan, which sees its own,
+/// its project's and the caller's, or from every plan of the project, best first (C173)
+///
+/// A query with no word, or filters that can't go together, is refused with why.
+///
+/// # Arguments
+///
+/// * `project` - The project
+/// * `plan` - The plan searched from, or `None` for every plan of the project
+/// * `query` - The words, filters and limit
+#[post("/app/search")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::search", skip_all, err(Debug))
+)]
+pub async fn search(
+    project: String,
+    plan: Option<String>,
+    query: SearchQuery,
+) -> Result<Vec<SearchHit>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the index is read
+    if let Some(plan) = &plan {
+        plan_name(project.clone(), plan.clone())?;
+    }
+    // searched as the caller, whose own notes alone are found
+    let caller = caller();
+    let user = caller.user.as_ref().map(|user| user.name.as_str());
+    crate::server::service()
+        .search(&project, plan.as_deref(), &query, user)
+        .await
+        .map_err(failed)
+}
+
+/// A project's knowledge matched line by line as `reef grep` matches it, from one plan or from
+/// every plan of the project, each document's matching lines with their context (C173)
+///
+/// A pattern that doesn't compile, or filters that can't go together, is refused with why.
+///
+/// # Arguments
+///
+/// * `project` - The project
+/// * `plan` - The plan matched from, or `None` for every plan of the project
+/// * `query` - The pattern, its flags, filters, context and limit
+#[post("/app/grep")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::grep", skip_all, err(Debug))
+)]
+pub async fn grep(
+    project: String,
+    plan: Option<String>,
+    query: GrepQuery,
+) -> Result<GrepMatches, ServerFnError> {
+    // a name that breaks the naming rule is refused before the index is read
+    if let Some(plan) = &plan {
+        plan_name(project.clone(), plan.clone())?;
+    }
+    // matched as the caller, whose own notes alone are read
+    let caller = caller();
+    let user = caller.user.as_ref().map(|user| user.name.as_str());
+    crate::server::service()
+        .grep(&project, plan.as_deref(), &query, user)
         .await
         .map_err(failed)
 }

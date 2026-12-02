@@ -84,6 +84,10 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   table, change bars, before and after bars and sweeps, and on a group each metric its members
   share, followed across them ([Performance](../../book/performance.md)).
 
+  Under its documentation, the Details tab lists the **Notes** whose `links` name the node, each
+  with its type, its name and its description. A wider note also says whose it is. The list
+  follows notes put from anywhere, and a name opens the note in the sidebar's docs.
+
   | Change bars and before and after, O168 | A group's trend, M27's steps |
   |---|---|
   | ![O168's Performance section: its table, its change bars, then each metric before and after](../../media/shots/app-perf.png) | ![m27steps' trend: each metric two of its members measure, followed across them in plan order](../../media/shots/app-trend.png) |
@@ -157,11 +161,35 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   before and after it. A ```` ```reef ```` fence draws as a live view of the plan, as on the
   plan's page. The docs end with the plan's [registers](../../book/registers.md#a-plans-registers),
   a chapter for each kind its nodes have, which follow the plan as a view does. A link to another chapter opens it in the same pane, at the heading its anchor
-  names. On the docs' own page the browser's back button goes back, and a link naming a node
+  names.
+
+  After the registers comes a **Notes** part, listing every note the plan reads: its own, its
+  project's and your own ([Notes](notes.md)). Each type has a section, and each note a page.
+  The page shows the note's name, its type, whose it is, its description, its body and the links
+  it names. A note put or taken out anywhere shows with no reload, even one of your own, which no
+  one else's browser hears of. A `note:<name>` link in a page or a node's text opens that note's
+  page: in a pane of the docs as its chapter, and from the panel beside the graph in the
+  sidebar's docs. On the docs' own page the browser's back button goes back, and a link naming a node
   opens the plan's page with that node shown. A page edited, or a fetch that moves the plan's
   branch, shows with no reload. **Graph** there goes back to the plan's graph.
 
   ![shoal/demo's docs in the graph's place: its chapters on the left, the scans plan's page open](../../media/shots/app-docs.png)
+- **The bar's search** looks through what the project knows, as
+  [`reef search` and `reef grep`](search.md) do: its nodes, its pages' sections, their design
+  choices, the plans and questions sessions asked approval for, and its notes.
+  - Typing in it opens the hits over the page, under the bar. Each hit shows its link, its title
+    and a few words of its text, the words it matched marked.
+  - **Grep** matches each line against the pattern instead, with `-i`, `-F`, `-w` and the lines
+    of context either side, and marks each match.
+  - **All plans** searches every plan of the project, each plan's hit led by its plan. The
+    selects keep the hits to one scope, kind of node, status or type of note.
+  - **A hit opens what it names.** A node is shown on the graph with its panel open, and a
+    session's decision opens at its node's Decisions tab. A page's section or design choice, and
+    a note, open in the sidebar's docs, beside whatever the main area shows. Another plan's hit
+    opens that plan's page, or its docs.
+  - **It follows writes.** A node, page, note or decision written anywhere in the project
+    searches again, with no reload. Escape, or a click outside it, closes it, and typing again
+    opens it.
 - **A plan's timeline**: **Timeline** in the plan's bar shows every write to the plan in the
   graph's place, newest first, as `reef plan log` prints them. Each says when, with the exact
   time on hover, who made it, and whether it wrote the whole plan at once, as an import does,

@@ -126,9 +126,11 @@ that `Service::shared` opens. Every route is one service call, and every body an
   `…/plans/{plan}/attachments/`, so a sidebar's image or player loads it from there.
 - **The change stream** sends each change as an event named by its kind (`project-added`,
   `project-removed`, `project-fetched`, `plan-added`, `plan-removed`, `plan-branched`, `plan-docs-named`, `nodes-put`, `pages-put`, `plan-written`,
-  `queue-changed`, `work-recorded`, `attachments-changed`, `notes-changed`, `test-run-changed`), its data the change as JSON. A project's note's edit is a
-  `notes-changed` to each of its plans, and a user's own note's edit is told to no one, since
-  the stream is shared and would name it. It is live only: a client reads
+  `queue-changed`, `work-recorded`, `attachments-changed`, `notes-changed`, `own-notes-changed`, `test-run-changed`), its data the change as JSON. A project's note's edit is a
+  `notes-changed` to each of its plans. A user's own note's edit is an `own-notes-changed`
+  naming them, which `Change::user` returns, and the route sends it only to a stream opened as
+  that user, whatever project or plan it follows, since the stream is otherwise shared and
+  would name it to everyone (C173). It is live only: a client reads
   what it needs, then follows. One that falls behind by more than 256 changes is sent `missed`,
   with how many, and should read again. `plan` narrows it within a `project`, and a project's
   own changes reach it only if they concern that plan: a `project-fetched` names the branch that

@@ -11,7 +11,9 @@
 //! signs in, so the bar says whom the server takes the browser for (`sign_in`), and links to
 //! their account page, for their password and tokens, and every user to an admin (`account`).
 //! Each test run reported to central shows on its node's box and Tests tab, or with the
-//! project's sessions if it is on no node (`test_runs`).
+//! project's sessions if it is on no node (`test_runs`). The plan bar searches the project's
+//! knowledge, its hits opening beside the plan (`search`), and the plan's notes end its docs, a
+//! page each, which a node's sidebar lists where they link it (`notes`).
 //!
 //! dx builds two sides from this crate: the wasm client with `web`, and the server with
 //! `server`, or `embedded` for shoal in-process.
@@ -32,10 +34,12 @@ pub mod canvas;
 pub mod docs;
 pub mod explorer;
 pub mod live;
+pub mod notes;
 pub mod panel;
 pub mod panes;
 pub mod plan_switch;
 pub mod queue;
+pub mod search;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod session;

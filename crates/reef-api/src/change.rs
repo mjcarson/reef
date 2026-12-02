@@ -227,6 +227,15 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// One of a user's own notes was put or removed, which only that user's own streams hear of
+    /// (C173)
+    OwnNotesChanged {
+        /// The user whose notes they are
+        user: String,
+        /// The note's name
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// A runner's session attached, reported, was acted on, or let go
     SessionChanged {
         /// The project its runner takes nodes from
@@ -277,13 +286,14 @@ impl Change {
             Change::DecisionsRecorded { .. } => "decisions-recorded",
             Change::AttachmentsChanged { .. } => "attachments-changed",
             Change::NotesChanged { .. } => "notes-changed",
+            Change::OwnNotesChanged { .. } => "own-notes-changed",
             Change::SessionChanged { .. } => "session-changed",
             Change::TestRunChanged { .. } => "test-run-changed",
             Change::Missed { .. } => "missed",
         }
     }
 
-    /// The project this change is to, or `None` for a gap in the stream
+    /// The project this change is to, or `None` for a gap in the stream or a user's own notes
     pub fn project(&self) -> Option<&str> {
         match self {
             Change::ProjectAdded { project } => Some(project.name.as_str()),
@@ -309,7 +319,7 @@ impl Change {
             | Change::ReviewMarked { node, .. }
             | Change::DecisionsRecorded { node }
             | Change::AttachmentsChanged { node, .. } => Some(node.plan.project.as_str()),
-            Change::Missed { .. } => None,
+            Change::OwnNotesChanged { .. } | Change::Missed { .. } => None,
         }
     }
 
@@ -343,7 +353,29 @@ impl Change {
             | Change::ProjectFetched { .. }
             | Change::LoopChanged { .. }
             | Change::SessionChanged { .. }
+            | Change::OwnNotesChanged { .. }
             | Change::Missed { .. } => None,
+        }
+    }
+
+    /// The user this change is for alone, or `None` for a change every follower may hear of
+    ///
+    /// A user's own notes are theirs alone, so only a stream opened as that user hears that one
+    /// changed (C173).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::Change;
+    ///
+    /// let own = Change::OwnNotesChanged { user: "ada".to_string(), name: None };
+    /// assert_eq!(own.user(), Some("ada"));
+    /// assert_eq!(Change::Missed { count: 1 }.user(), None);
+    /// ```
+    pub fn user(&self) -> Option<&str> {
+        match self {
+            Change::OwnNotesChanged { user, .. } => Some(user),
+            _ => None,
         }
     }
 

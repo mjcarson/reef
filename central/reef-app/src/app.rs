@@ -10,6 +10,7 @@ use crate::live::{use_changes, use_project_changes};
 use crate::panes::{PaneSwitch, use_panes};
 use crate::plan_switch::PlanSwitch;
 use crate::queue::{QueuePanel, QueueQuestion, use_queue};
+use crate::search::{SearchField, SearchPanel, use_node_ask, use_search};
 use crate::session::{SessionPanel, SessionsButton, use_runners};
 use crate::sign_in::{CallFailed, SignedInAs};
 use crate::test_runs::use_test_runs;
@@ -576,6 +577,35 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-book-arrow { font-size: 2.2em; line-height: 1; }
 .reef-app-book-near { font-size: 0.9rem; overflow-wrap: anywhere; }
 @media (max-width: 40rem) { .reef-app-book > .reef-app-book-bar { display: none; } }
+.reef-app-bar > .reef-app-search-field { flex: 0 1 8rem; min-width: 2.5rem; box-sizing: border-box; font: inherit; font-size: 0.85rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.15rem 0.45rem; }
+.reef-app-bar > .reef-app-search-field:focus, .reef-app-bar > .reef-app-search-field:not(:placeholder-shown) { flex-basis: 14rem; min-width: 10rem; }
+.reef-app-bar > .reef-app-plan-name { flex: 0 1 auto; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
+.reef-app-search-backdrop { position: absolute; inset: 0; z-index: 24; }
+.reef-app-search-pop { position: absolute; z-index: 25; top: 0.5rem; right: 1rem; width: min(44rem, calc(100% - 2rem)); max-height: calc(100% - 1rem); overflow: auto; box-sizing: border-box; padding: 0.6rem 0.8rem; font-size: 0.9rem; color: var(--fg); background: var(--theme-popup-bg, var(--bg)); border: 1px solid var(--theme-popup-border, var(--line)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.3); }
+.reef-app-search-head { display: flex; gap: 0.8rem; align-items: center; }
+.reef-app-search-head .reef-close { position: static; float: none; margin-left: auto; }
+.reef-app-search-filters { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.5rem 0; font-size: 0.85rem; }
+.reef-app-search-filters select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.1rem 0.3rem; }
+.reef-app-search-check { display: inline-flex; gap: 0.25rem; align-items: center; font-size: 0.85rem; white-space: nowrap; }
+.reef-app-search-hits, .reef-app-search-docs { list-style: none; margin: 0; padding: 0; }
+.reef-app-search-hit, .reef-app-search-doc { border-top: 1px solid var(--line); }
+.reef-app-search-open { display: flex; flex-direction: column; gap: 0.2rem; width: 100%; box-sizing: border-box; padding: 0.4rem 0.3rem; text-align: left; font: inherit; color: var(--fg); background: none; border: 0; cursor: pointer; }
+.reef-app-search-open:hover, .reef-app-search-open:focus-visible { background: var(--panel); outline: none; }
+.reef-app-search-open:disabled { cursor: default; }
+.reef-app-search-head-line { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.reef-app-search-link { font-size: 0.8rem; color: var(--links); overflow-wrap: anywhere; }
+.reef-app-search-snippet { font-size: 0.85rem; color: var(--muted); }
+.reef-app-search-pop mark { color: inherit; background: color-mix(in srgb, var(--links) 28%, transparent); border-radius: 2px; }
+.reef-app-search-cut, .reef-app-search-none, .reef-app-search-refused { margin: 0.3rem 0; }
+.reef-app-grep-line { display: flex; gap: 0.6rem; padding: 0 0.3rem; font-family: monospace; font-size: 0.8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reef-app-grep-line:not(.matched) { color: var(--muted); }
+.reef-app-grep-num { flex: none; min-width: 2.5rem; text-align: right; color: var(--muted); }
+.reef-app-grep-gap { padding: 0 0.3rem; font-family: monospace; font-size: 0.8rem; color: var(--muted); }
+.reef-app-notes-list { list-style: none; margin: 0; padding: 0; }
+.reef-app-note-entry { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: baseline; padding: 0.2rem 0; }
+.reef-app-note-type, .reef-app-note-scope { padding: 0 0.4rem; font-size: 0.75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; }
+.reef-app-note-type { color: var(--links); border-color: var(--links); }
+.reef-app-note-description { font-size: 0.85rem; color: var(--muted); }
 "#;
 
 /// The app's pages, by path
@@ -799,6 +829,10 @@ pub fn PlanPage(
     use_test_runs(project, plan, followed.runs);
     // what its panes show, as the browser kept them for the plan
     let panes = use_panes(project, plan, node);
+    // the bar's search of the project's knowledge, and the ask its node hits leave the canvas
+    // (C173)
+    let search = use_search();
+    use_node_ask();
     let (project_now, plan_now) = (project(), plan());
     // the node a link asked to show, if one did
     let select = Some(node()).filter(|id| !id.is_empty());
@@ -806,7 +840,9 @@ pub fn PlanPage(
         div { class: "reef-app-plan",
             header { class: "reef-app-bar",
                 Link { to: Route::Explorer {}, "← Plans" }
-                strong { class: "reef-app-plan-name", "{project}/{plan}" }
+                // the name gives way to the search field in a crowded bar, the switch's tab
+                // naming the plan still (C173)
+                strong { class: "reef-app-plan-name", title: "{project}/{plan}", "{project}/{plan}" }
                 PaneSwitch { panes }
                 if let Some(Ok(listing)) = &*siblings.read() {
                     PlanSwitch { listing: listing.clone(), plan: plan_now.clone() }
@@ -815,6 +851,7 @@ pub fn PlanPage(
                 if let Some(Err(error)) = &*info.read() {
                     CallFailed { error: error.clone(), doing: "Reading the plan" }
                 }
+                SearchField { search }
                 SessionsButton {}
                 SignedInAs {}
             }
@@ -837,6 +874,14 @@ pub fn PlanPage(
                     }
                 }
                 SessionPanel {}
+                // the search's hits, over the stage under the bar while it is open (C173)
+                SearchPanel {
+                    search,
+                    project,
+                    plan,
+                    panes,
+                    index: followed.index,
+                }
             }
         }
     }

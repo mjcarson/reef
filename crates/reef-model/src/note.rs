@@ -93,6 +93,27 @@ impl NoteType {
             NoteType::Feedback => "feedback",
         }
     }
+
+    /// The type's notes, named as a book's Notes part heads them (C173)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::NoteType;
+    ///
+    /// assert_eq!(NoteType::Gotcha.plural(), "Gotchas");
+    /// assert_eq!(NoteType::Feedback.plural(), "Feedback");
+    /// ```
+    pub fn plural(&self) -> &'static str {
+        match self {
+            NoteType::Gotcha => "Gotchas",
+            NoteType::Recipe => "Recipes",
+            NoteType::Finding => "Findings",
+            NoteType::Decision => "Decisions",
+            NoteType::Reference => "References",
+            NoteType::Feedback => "Feedback",
+        }
+    }
 }
 
 /// One note as its writer gives it: its keys and its body

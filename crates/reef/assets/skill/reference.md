@@ -217,8 +217,10 @@ Format each touched file through stdin, never the workspace.
   three, the nearest of each name hiding the others. A plan's text may link a project's note,
   so one any plan links can't be taken out, but never a user's own. A wider note's `note:` links
   must name another of its scope, and its other links aren't judged.
-- `reef export` writes each of the plan's own notes to `notes/<name>.md`, and `reef import` reads
-  them back.
+- `reef export` writes each of the plan's own notes to `notes/<name>.md`, and each project's
+  note its text links, marked `# scope: project`. `reef import` reads them back, leaving out a
+  project's note still as the project keeps it. The app and mdbook-reef draw each note as a page
+  of the plan's book, under a Notes part, which a `note:` link opens.
 
 ## Tools
 

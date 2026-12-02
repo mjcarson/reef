@@ -2783,3 +2783,64 @@ pub async fn only_an_admin_removes_a_plan<B: Backend + 'static>(fx: Fx<B>) -> an
     );
     Ok(())
 }
+
+/// A user's own note put is told on the change stream to that user's own streams alone, so the
+/// app follows it, while another user's stream never hears of it (C173)
+///
+/// # Arguments
+///
+/// * `fx` - The fixture, served asking callers to sign in
+pub async fn own_notes_are_told_only_to_their_users_streams<B: Backend + 'static>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{NoteEdit, NoteEdited};
+    // ada and bob, each signed in, each following the plan's stream
+    let ax = fx.api_signing_in().await?;
+    first_admin(&ax, "ada").await?;
+    let ada = signed_in(&ax, "ada").await?;
+    add_by(&ada, "bob", false).await?;
+    let bob = signed_in(&ax, "bob").await?;
+    let path = paths::changes(Some(&ax.plan.project), Some(&ax.plan.plan));
+    let mut adas = ada.open(&path).await?;
+    let mut bobs = bob.open(&path).await?;
+    assert_eq!(
+        (adas.status(), bobs.status()),
+        (StatusCode::OK, StatusCode::OK)
+    );
+    // ada keeps a note of her own
+    let put = NoteEdit::Put {
+        note: reef_model::NoteSpec {
+            name: "my-way".to_string(),
+            note_type: "feedback".to_string(),
+            description: "Plan in plan mode".to_string(),
+            ..reef_model::NoteSpec::default()
+        },
+        read: None,
+    };
+    let (status, edited): (_, NoteEdited) = ada.post(paths::MY_NOTES, &put).await?;
+    assert_eq!(status, StatusCode::OK, "{edited:?}");
+    // which her stream hears of, naming her and the note
+    let chunk = tokio::time::timeout(Duration::from_secs(5), adas.chunk()).await??;
+    let chunk = chunk.map(|bytes| String::from_utf8_lossy(&bytes).to_string());
+    assert!(
+        chunk
+            .as_deref()
+            .is_some_and(|text| text.contains("event: own-notes-changed")
+                && text.contains("\"user\":\"ada\"")
+                && text.contains("my-way")),
+        "{chunk:?}"
+    );
+    // while bob's hears only the node put after it
+    let (status, _): (_, Checked) = ada.post(&paths::nodes(&ax.plan), &work("C2")).await?;
+    assert_eq!(status, StatusCode::OK);
+    let mut heard = String::new();
+    while !heard.contains("C2") {
+        let chunk = tokio::time::timeout(Duration::from_secs(5), bobs.chunk()).await??;
+        let Some(bytes) = chunk else { break };
+        heard.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    assert!(heard.contains("C2"), "{heard}");
+    assert!(!heard.contains("own-notes-changed"), "{heard}");
+    assert!(!heard.contains("my-way"), "{heard}");
+    Ok(())
+}

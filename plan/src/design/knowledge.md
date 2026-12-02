@@ -69,8 +69,9 @@ how the user wants work done.
   removing a node it links. A repo path isn't checked, since a note may outlive it
   ([C177](../overview.md)).
 - **Linked as `note:<name>`** in a node's or a page's markdown, as `node:<ID>` links a node. A
-  link to a missing note is a problem, so a note so linked can't be taken out. Drawing it as a
-  link that opens the note waits for the app's notes ([C173](../overview.md)).
+  link to a missing note is a problem, so a note so linked can't be taken out. It is drawn as a
+  link to the note's page in the plan's book, `notes/<name>.html`, in the app and in an
+  exported book alike ([C173](../overview.md)).
 - **Put, read, listed and removed** by `reef note`, two MCP tools and a route. `notes` reads,
   so plan mode runs it without a prompt, and `note` puts or removes one. Each write is checked
   against the whole plan, as a node's put is, and every other write is checked beside the
@@ -117,8 +118,10 @@ A note lives and dies with its plan unless it is kept wider ([C168](../overview.
 - **What outlives what:** removing a plan leaves its project's notes, and removing a project
   removes them. Personal notes outlive any project, and go with their user, so a new user of
   the same name never meets them.
-- **A user's own notes' edits are told to no one** on the change stream, which every reader
-  shares, while a project's note's edit is told to each of its plans.
+- **A user's own notes' edits are told to that user alone.** The change stream is shared by
+  every reader, so each is an `own-notes-changed` naming its user, which the stream sends only
+  to a reader signed in as them ([C173](../overview.md)). A project's note's edit is told to each of
+  its plans.
 
 ## Project pages
 
@@ -323,11 +326,35 @@ and ten rounds:
 
 ### Design choices
 
-- **A Notes part in the Docs pane,** after the Registers part. It lists the plan's notes, the
-  project's and the user's, by type, and follows writes without a reload, as the registers do.
-- **A node's sidebar lists the notes that link it.**
-- **A search panel** ranks the project's knowledge as `reef search` does, with a grep mode
-  beside it. Each hit opens its node, page section or note, and the panel follows writes live.
+- **Each note is a page of the plan's book,** at `notes/<name>.md`, where export writes its file.
+  A `note:<name>` link leads to it in every renderer, so a link and its page can't disagree.
+  - The page is drawn from the note's keys by one generator in reef-render, which the app and
+    mdbook-reef share: its name, its type, whose it is, its description, its body and its links.
+  - The note's body and links are written from the docs' root, so they are written from one
+    folder up.
+- **A Notes part in the Docs pane,** after the Registers part. It lists the notes the plan
+  reads, its own, its project's and the reader's, the nearest of each name, with a section for
+  each type in the reference's order.
+  - Its sections have no page of their own, so each folds its notes.
+  - It follows writes without a reload. The plan's stream counts `notes-changed` and
+    `own-notes-changed` apart from the plan's own changes, so a note's edit reads the book
+    again without reading the plan.
+- **A node's sidebar lists the notes whose links name it,** by type, name and description. A
+  name, like a `note:` link in a node's text, opens the note's page in the sidebar's docs,
+  beside whatever the main area shows.
+- **A search field in the plan bar,** its hits in a pop-over over the stage. It ranks the
+  project's knowledge as `reef search` does, with a grep mode beside it, and **All plans** and
+  the CLI's filters.
+  - Each hit opens what it names. A node is shown on the canvas, and a decision at its node's
+    Decisions tab. A page section, design choice or note opens in the sidebar's docs, and
+    another plan's hit opens that plan.
+  - It searches again on every write the index reads, in any plan of the project.
+- **An exported book opens the notes it links.** Export writes the plan's own notes and each
+  project note its text links, marked `# scope: project`, and import leaves out one still as
+  the project keeps it, as project pages are.
+  - mdbook-reef draws each note file as its page, under a Notes part it adds after the
+    summary's chapters, a section for each type, and leads each `note:` link to it.
+  - A user's own notes are never written, since no plan's text links one.
 
 ## Notes in the loop
 

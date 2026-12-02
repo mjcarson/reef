@@ -1543,12 +1543,15 @@ pub async fn plan_pages_are_docs_over_the_repo<B: Backend>(sx: Sx<B>) -> anyhow:
     );
     let page = sx
         .service
-        .doc_page(&sx.plan, "docs/design.html")
+        .doc_page(&sx.plan, "docs/design.html", None)
         .await?
         .expect("the page is served");
     assert!(page.contains("Pages are kept."), "{page}");
     assert!(!page.contains("Rows are slow."), "{page}");
-    let only = sx.service.doc_page(&sx.plan, "plan/only.html").await?;
+    let only = sx
+        .service
+        .doc_page(&sx.plan, "plan/only.html", None)
+        .await?;
     assert!(only.is_some_and(|page| page.contains("<h2 id=\"rows\">")));
     // a heading the page lacks is refused, though the repo's doc has it
     let mut nope = work("C", 2);
@@ -1637,7 +1640,7 @@ pub async fn a_plans_book_ends_with_its_registers<B: Backend>(sx: Sx<B>) -> anyh
         .await?;
     assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
     // the book is the root, then a part of the registers, the features' before the issues'
-    let book = sx.service.read(&sx.plan).await?;
+    let book = sx.service.read(&sx.plan, None).await?;
     let expected = [
         "R Some work -",
         "# Registers",
@@ -1651,11 +1654,14 @@ pub async fn a_plans_book_ends_with_its_registers<B: Backend>(sx: Sx<B>) -> anyh
     assert_eq!(features.page, Some(format!("{docs}registers/feature.html")));
     let page = sx
         .service
-        .doc_page(&sx.plan, "registers/feature.html")
+        .doc_page(&sx.plan, "registers/feature.html", None)
         .await?;
     assert!(page.is_some_and(|page| page.contains("<h1 id=\"features\">Features</h1>")));
     // its chapter draws the features from the plan, the done one by its what, the open by its why
-    let text = sx.service.chapter(&sx.plan, "registers/feature.md").await?;
+    let text = sx
+        .service
+        .chapter(&sx.plan, "registers/feature.md", None)
+        .await?;
     let text = text.expect("a register's chapter with no doc at its path");
     assert_eq!(text.title, "Features");
     let html = html_of(&text);
@@ -1672,13 +1678,16 @@ pub async fn a_plans_book_ends_with_its_registers<B: Backend>(sx: Sx<B>) -> anyh
     let puts = vec![NodePut::new(done, Some(1))];
     let answer = sx.service.put(&sx.plan, puts, &reef_api::NOBODY).await?;
     assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
-    let text = sx.service.chapter(&sx.plan, "registers/feature.md").await?;
+    let text = sx
+        .service
+        .chapter(&sx.plan, "registers/feature.md", None)
+        .await?;
     let html = html_of(&text.expect("the chapter again"));
     let planned = html.find(r#"<h2 id="planned">"#).expect("an open heading");
     assert!(html.find(r#"data-goto="C4""#) < Some(planned), "{html}");
     // a page at the features' path replaces their chapter, and is listed with the registers
     put_page(&sx, "registers/feature.md", "# Shipped\n\nBy hand.\n", None).await?;
-    let book = sx.service.read(&sx.plan).await?;
+    let book = sx.service.read(&sx.plan, None).await?;
     let expected = [
         "R Some work -",
         "# Registers",
@@ -1686,7 +1695,10 @@ pub async fn a_plans_book_ends_with_its_registers<B: Backend>(sx: Sx<B>) -> anyh
         "Issues registers/issue.md",
     ];
     assert_eq!(outline(&book), expected);
-    let text = sx.service.chapter(&sx.plan, "registers/feature.md").await?;
+    let text = sx
+        .service
+        .chapter(&sx.plan, "registers/feature.md", None)
+        .await?;
     let text = text.expect("the page's chapter");
     assert_eq!(text.title, "Shipped");
     assert!(html_of(&text).contains("By hand."), "{text:?}");
@@ -1710,7 +1722,7 @@ pub async fn a_plans_book_ends_with_its_registers<B: Backend>(sx: Sx<B>) -> anyh
         matches!(named, reef_api::DocsNamed::Applied { .. }),
         "{named:?}"
     );
-    let book = sx.service.read(&sx.plan).await?;
+    let book = sx.service.read(&sx.plan, None).await?;
     let titles: Vec<String> = outline(&book);
     assert_eq!(
         titles,
@@ -1720,6 +1732,164 @@ pub async fn a_plans_book_ends_with_its_registers<B: Backend>(sx: Sx<B>) -> anyh
             "Shipped registers/feature.md"
         ]
     );
+    assert_eq!(sx.service.check(&sx.plan).await?, Vec::<Diagnostic>::new());
+    Ok(())
+}
+
+/// A plan's book ends with its notes after its registers: those of the plan, its project and
+/// its reader, the nearest of each name, a section for each type in the reference's order and a
+/// page for each note, drawn from its keys, its links leading where they mean; another user's own
+/// notes are never among them (C173)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn a_plans_book_ends_with_its_notes<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    use reef_api::{NoteEdit, NoteEdited};
+    use reef_service::WideOf;
+    let put = |note, read| NoteEdit::Put { note, read };
+    let nobody = Asker::default();
+    // a root, and a feature for a register before the notes
+    let nodes = vec![work("R", 0), kinded(work("C2", 1), "feature")];
+    let answer = sx
+        .service
+        .put(&sx.plan, new(nodes), &reef_api::NOBODY)
+        .await?;
+    assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
+    // the project's recipe, and its trap, which the plan's own trap hides
+    let mut run = noting("shared-run", &[]);
+    run.note_type = "recipe".to_string();
+    let project = WideOf::Project(&sx.plan.project);
+    for note in [run, noting("plan-trap", &[])] {
+        let answer = sx
+            .service
+            .edit_wide_note(project, put(note, None), nobody)
+            .await?;
+        assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    }
+    let mut trap = noting("plan-trap", &["node:R", "note:shared-run", "src/lib.rs"]);
+    trap.body = "Read [the recipe](note:shared-run) first.\n".to_string();
+    let answer = edit_note(&sx, put(trap, None)).await?;
+    assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    // ada's own feedback, and eve's, which ada never reads
+    let ada = an_admin(&sx.service).await?;
+    let as_ada = Asker {
+        user: Some(&ada),
+        ..Asker::default()
+    };
+    let eve = reef_api::NewUser {
+        name: "eve".to_string(),
+        password: "correct horse battery".to_string(),
+        admin: false,
+    };
+    let reef_api::UserAdded::Added(eve) = sx.service.add_user(eve, as_ada).await? else {
+        anyhow::bail!("eve wasn't added");
+    };
+    let as_eve = Asker {
+        user: Some(&eve),
+        ..Asker::default()
+    };
+    for (name, asker) in [("my-way", as_ada), ("eve-way", as_eve)] {
+        let mut way = noting(name, &[]);
+        way.note_type = "feedback".to_string();
+        let answer = sx
+            .service
+            .edit_wide_note(WideOf::Mine, put(way, None), asker)
+            .await?;
+        assert_eq!(answer, NoteEdited::Applied { version: Some(1) });
+    }
+    // read as ada, the book ends with the registers, then a section a type, each note in it
+    let book = sx.service.read(&sx.plan, Some("ada")).await?;
+    let expected = [
+        "R Some work -",
+        "# Registers",
+        "Features registers/feature.md",
+        "# Notes",
+        "Gotchas -",
+        "Recipes -",
+        "Feedback -",
+    ];
+    assert_eq!(outline(&book), expected);
+    let notes: Vec<(&str, Option<&str>)> = book.chapters()[2..]
+        .iter()
+        .map(|chapter| (chapter.title.as_str(), chapter.path.as_deref()))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            ("Gotchas", None),
+            ("plan-trap", Some("notes/plan-trap.md")),
+            ("Recipes", None),
+            ("shared-run", Some("notes/shared-run.md")),
+            ("Feedback", None),
+            ("my-way", Some("notes/my-way.md")),
+        ]
+    );
+    // each note served as a page of the plan's docs
+    let docs = paths::docs(&sx.plan);
+    assert_eq!(
+        book.chapters()[3].page,
+        Some(format!("{docs}notes/plan-trap.html"))
+    );
+    // read as nobody, the book lists no one's own notes
+    let book = sx.service.read(&sx.plan, None).await?;
+    assert_eq!(outline(&book)[..6], expected[..6]);
+    assert_eq!(outline(&book).len(), 6);
+    // the plan's trap is its own, its links leading to the node and the project's recipe
+    let text = sx
+        .service
+        .chapter(&sx.plan, "notes/plan-trap.md", Some("ada"))
+        .await?;
+    let text = text.expect("the plan's note's page");
+    assert_eq!(text.title, "plan-trap");
+    let html = html_of(&text);
+    assert!(
+        html.contains(r#"<span class="reef-note-type note-gotcha">gotcha</span>"#),
+        "{html}"
+    );
+    assert!(!html.contains("reef-note-scope"), "{html}");
+    assert!(html.contains("What plan-trap says"), "{html}");
+    assert!(html.contains(r#"data-goto="R""#), "{html}");
+    let recipe = format!(r#"href="{docs}notes/shared-run.html" data-note="shared-run""#);
+    assert!(html.contains(&recipe), "{html}");
+    assert!(html.contains("<code>src/lib.rs</code>"), "{html}");
+    // the project's recipe says it is the project's, and ada's own way hers
+    let text = sx
+        .service
+        .chapter(&sx.plan, "notes/shared-run.md", None)
+        .await?;
+    let html = html_of(&text.expect("the project's note's page"));
+    assert!(
+        html.contains(r#"<span class="reef-note-scope">project</span>"#),
+        "{html}"
+    );
+    let text = sx
+        .service
+        .chapter(&sx.plan, "notes/my-way.md", Some("ada"))
+        .await?;
+    let html = html_of(&text.expect("ada's own note's page"));
+    assert!(
+        html.contains(r#"<span class="reef-note-scope">mine</span>"#),
+        "{html}"
+    );
+    // which nobody else reads, as eve's is never ada's
+    let page = sx
+        .service
+        .chapter(&sx.plan, "notes/my-way.md", None)
+        .await?;
+    assert!(page.is_none(), "{page:?}");
+    let page = sx
+        .service
+        .chapter(&sx.plan, "notes/eve-way.md", Some("ada"))
+        .await?;
+    assert!(page.is_none(), "{page:?}");
+    // and the page the plan's docs serve for a note is its page too
+    let page = sx
+        .service
+        .doc_page(&sx.plan, "notes/shared-run.html", None)
+        .await?;
+    let page = page.expect("the recipe's served page");
+    assert!(page.contains(r#"<h1 id="shared-run">"#), "{page}");
     assert_eq!(sx.service.check(&sx.plan).await?, Vec::<Diagnostic>::new());
     Ok(())
 }
@@ -1996,12 +2166,12 @@ pub async fn remotes_are_fetched_on_their_interval<B: Backend>(sx: Sx<B>) -> any
     git::write(&checkout, "docs/design.md", "# Design\n\nThe new words.\n")?;
     git::run(&checkout, &["commit", "-qam", "revised"])?;
     let tip = git::push(&checkout)?;
-    let page = service.doc_page(&plan, "docs/design.html").await?;
+    let page = service.doc_page(&plan, "docs/design.html", None).await?;
     assert!(page.is_some_and(|page| page.contains("The old words")));
     // read once the service has followed its remotes for a while
     let seen = async {
         loop {
-            let page = service.doc_page(&plan, "docs/design.html").await?;
+            let page = service.doc_page(&plan, "docs/design.html", None).await?;
             if page.is_some_and(|page| page.contains("The new words")) {
                 return anyhow::Ok(());
             }
@@ -2399,12 +2569,12 @@ pub async fn project_pages_lie_between_a_plans_pages_and_the_repo<B: Backend>(
     for plan in [&sx.plan, &side] {
         let page = sx
             .service
-            .doc_page(plan, "docs/design.html")
+            .doc_page(plan, "docs/design.html", None)
             .await?
             .expect("the project's page is served");
         assert!(page.contains("Project pages are shared."), "{plan}: {page}");
         assert!(!page.contains("Rows are slow."), "{plan}: {page}");
-        let text = sx.service.chapter(plan, "docs/design.md").await?;
+        let text = sx.service.chapter(plan, "docs/design.md", None).await?;
         let text = text.expect("the project's page's chapter");
         assert!(
             html_of(&text).contains("Project pages are shared."),
@@ -2412,11 +2582,11 @@ pub async fn project_pages_lie_between_a_plans_pages_and_the_repo<B: Backend>(
         );
     }
     // while the plan's own page hides the project's in that plan alone
-    let own = sx.service.doc_page(&sx.plan, "design/k.html").await?;
+    let own = sx.service.doc_page(&sx.plan, "design/k.html", None).await?;
     let own = own.expect("the plan's page is served");
     assert!(own.contains("Pages are kept."), "{own}");
     assert!(!own.contains("Project pages are shared."), "{own}");
-    let theirs = sx.service.doc_page(&side, "design/k.html").await?;
+    let theirs = sx.service.doc_page(&side, "design/k.html", None).await?;
     let theirs = theirs.expect("the project's page is served");
     assert!(theirs.contains("Project pages are shared."), "{theirs}");
     // and a node is briefed from the page its plan sees at the path
@@ -2631,12 +2801,12 @@ pub async fn a_plans_book_shows_the_project_pages_its_summary_lists<B: Backend>(
         "{named:?}"
     );
     // the book lists it where the summary does, and its chapter reads the project's page
-    let book = sx.service.read(&sx.plan).await?;
+    let book = sx.service.read(&sx.plan, None).await?;
     assert_eq!(
         outline(&book),
         ["Own design/own.md", "Knowledge design/k.md"]
     );
-    let text = sx.service.chapter(&sx.plan, "design/k.md").await?;
+    let text = sx.service.chapter(&sx.plan, "design/k.md", None).await?;
     let text = text.expect("the project's page's chapter");
     assert_eq!(text.title, "The project's page");
     assert!(
@@ -2656,13 +2826,18 @@ pub async fn a_plans_book_shows_the_project_pages_its_summary_lists<B: Backend>(
     // while a plan naming no docs lists its own pages alone, though it reads the project's
     let side = PlanName::new(sx.plan.project.as_str(), "side")?;
     sx.service.add_plan(&side, &reef_api::NOBODY).await?;
-    let book = sx.service.read(&side).await?;
+    let book = sx.service.read(&side, None).await?;
     assert!(
         !outline(&book)
             .iter()
             .any(|item| item.contains("design/k.md")),
         "{book:?}"
     );
-    assert!(sx.service.chapter(&side, "design/k.md").await?.is_some());
+    assert!(
+        sx.service
+            .chapter(&side, "design/k.md", None)
+            .await?
+            .is_some()
+    );
     Ok(())
 }

@@ -236,6 +236,32 @@ the pages and the JSON API alike.
   plan shows nothing. The grip and the × stop their clicks from reaching the entry. A press on
   the grip, or a drag let go, fires its click on the grip, which holds the pointer. The ×
   stops Enter too, so the key presses the button rather than showing the node.
+- **The bar's search is a field and a pop-over** (C173, `search.rs`). `use_search` keeps what is
+  typed, whether it is open, its mode, its scope and its filters as signals that `PlanPage`
+  shares between them.
+  - **The field sits in the bar.** The bar scrolls sideways and would clip the pop-over, so
+    `SearchPanel` is drawn in the stage instead, over a backdrop whose click closes it.
+  - **Its resource calls `calls::search` or `calls::grep`.** These are POSTs, since a
+    `SearchQuery` or `GrepQuery` is the body, and each calls `Service::search` or
+    `Service::grep` as the caller. The resource reads `ProjectChanges::index`, which counts every
+    kind of change the knowledge index reads, in any plan of the project, so a write anywhere
+    searches again.
+  - **`Opens::of` tells from a hit's link and kind what it opens.** A node's hit, like a queue
+    entry, can't reach the canvas's `View`. It sets `NodeAsk`, which the plan page provides, and
+    the canvas takes it in an effect, runs `View::goto`, and opens the Decisions tab for a
+    decision. A doc's hit sets the sidebar's chapter through `Panes`, and another plan's hit
+    pushes that plan's route.
+- **Notes are pages of the book** (C173, `notes.rs`). `Service::read`, `chapter` and `doc_page`
+  take the reader's user.
+  - **They lay `note_pages::WithNotes` over the plan's docs.** It reads `notes/<name>.md` as
+    reef-render's page of the nearest note of that name, and the book ends with
+    `note_pages::append_part`.
+  - **The canvas and the docs read again on note changes.** `use_changes` provides a third
+    counter, `NoteChanges`, for `notes-changed` and `own-notes-changed`. `DocsView` reads the
+    book and its chapter again on it, and `NodeNotes`, the Details tab's list of the notes whose
+    links name the node, reads `calls::notes` again on it.
+  - **reef-render draws a `note:` link** as an anchor to the note's page with `data-note`.
+    `DocsView` opens one as a chapter, and the sidebar opens one in its docs.
 - **Done entries hidden from the panel** (C139, `queue.rs`). `use_hide_done` reads the Hide
   done switch from `dom::load(HIDE_DONE_KEY)` in an effect once the page is live, so the
   server's markup draws it off, and `keep_hide_done` stores each flip. `shown_entries` pairs

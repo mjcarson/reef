@@ -2239,6 +2239,105 @@ async fn export_writes_notes_and_import_reads_them_back() -> anyhow::Result<()> 
     Ok(())
 }
 
+/// `reef export` writes each of the project's notes the plan's text links, or a note it links
+/// links in turn, beside the plan's own, its scope in a comment, and no other; `reef import`
+/// leaves out each still as the project keeps it and takes one edited in the book as the plan's
+/// own; an export over the book keeps them (C173)
+#[tokio::test]
+async fn export_writes_the_project_notes_its_plan_links() -> anyhow::Result<()> {
+    let cx = Cx::new("export-project-notes").await?;
+    let repo = cx.ax.repo.clone();
+    cx.put("c1.yml", &work("C1", &[])).await?;
+    // the project's notes: one the plan links, one that links in turn, and one no one links
+    let wide = [
+        (
+            "deeper.md",
+            "---\nname: deeper\ntype: finding\ndescription: What it found\n---\nIt found it.\n",
+        ),
+        (
+            "shared.md",
+            "---\nname: shared-run\ntype: recipe\ndescription: How to run it\nlinks:\n- note:deeper\n---\nRun it.\n",
+        ),
+        (
+            "unlinked.md",
+            "---\nname: unlinked\ntype: recipe\ndescription: Never linked\n---\nAlone.\n",
+        ),
+    ];
+    for (file, text) in wide {
+        let path = cx.yaml(file, text)?;
+        cx.reef(&repo, &["note", "put", &path, "--scope", "project"])
+            .await?;
+    }
+    // and the plan's own note linking the project's recipe from its body
+    let trap = "---\nname: a-trap\ntype: gotcha\ndescription: A trap\n---\nSee [the run](note:shared-run).\n";
+    let path = cx.yaml("trap.md", trap)?;
+    cx.reef(&repo, &["note", "put", &path]).await?;
+    // exported, the plan's own as written, the two linked of the project's naming their scope
+    let out = cx.reef(&repo, &["export", "book"]).await?;
+    assert!(out.contains(" and 3 notes of `reef/central`"), "{out}");
+    let src = repo.join("book/src");
+    assert_eq!(std::fs::read_to_string(src.join("notes/a-trap.md"))?, trap);
+    for (file, text) in &wide[..2] {
+        let name = text.lines().nth(1).unwrap().trim_start_matches("name: ");
+        let written = std::fs::read_to_string(src.join(format!("notes/{name}.md")))?;
+        let keys = text.strip_prefix("---\n").unwrap();
+        assert_eq!(written, format!("---\n# scope: project\n{keys}"), "{file}");
+    }
+    assert!(!src.join("notes/unlinked.md").exists());
+    // imported into a plan of its own, the project's left out, as it reads them anyway
+    let out = cx
+        .reef(&repo, &["import", "book", "--plan", "again"])
+        .await?;
+    assert!(
+        out.contains(" and 1 note from book into `reef/again`")
+            && out.contains("leaving out 2 notes the project keeps as the book has it"),
+        "{out}"
+    );
+    let names = |plan: PlanName| {
+        let cx = &cx;
+        async move {
+            let notes = cx.ax.service.store().notes(&plan).await?;
+            anyhow::Ok(
+                notes
+                    .into_iter()
+                    .map(|stored| stored.note.name)
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    assert_eq!(names(PlanName::new("reef", "again")?).await?, ["a-trap"]);
+    // one edited in the book becomes the plan's own
+    let shared = src.join("notes/shared-run.md");
+    let edited = std::fs::read_to_string(&shared)?.replace("Run it.", "Run it twice.");
+    std::fs::write(&shared, edited)?;
+    let out = cx
+        .reef(&repo, &["import", "book", "--plan", "edited"])
+        .await?;
+    assert!(
+        out.contains(" and 2 notes from book into `reef/edited`")
+            && out.contains("leaving out 1 note the project keeps as the book has it"),
+        "{out}"
+    );
+    assert_eq!(
+        names(PlanName::new("reef", "edited")?).await?,
+        ["a-trap", "shared-run"]
+    );
+    // and an export over the book writes the project's back, and removes neither
+    let out = cx
+        .reef(&repo, &["export", "book", "--replace", "--plan", "central"])
+        .await?;
+    assert!(out.contains(": 1 file written, "), "{out}");
+    assert!(!out.contains("removed src/notes/"), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(&shared)?,
+        format!(
+            "---\n# scope: project\n{}",
+            wide[1].1.strip_prefix("---\n").unwrap()
+        )
+    );
+    Ok(())
+}
+
 /// A book's attachments are put back by `reef import`, so a plan exported and imported again
 /// keeps them, byte for byte, and loses those the book doesn't have (C133)
 #[tokio::test]
@@ -2831,7 +2930,7 @@ async fn import_rebases_every_link() -> anyhow::Result<()> {
     let page = cx
         .ax
         .service
-        .doc_page(&cx.ax.plan, "design.html")
+        .doc_page(&cx.ax.plan, "design.html", None)
         .await?
         .expect("the page is served");
     for href in [
@@ -3799,7 +3898,7 @@ async fn links_into_node_files_name_their_nodes() -> anyhow::Result<()> {
     let page = cx
         .ax
         .service
-        .doc_page(&cx.ax.plan, "design.html")
+        .doc_page(&cx.ax.plan, "design.html", None)
         .await?
         .expect("the page is served");
     for anchor in [
@@ -3901,7 +4000,7 @@ async fn imported_pages_outlive_the_book() -> anyhow::Result<()> {
     // and serves each of its pages
     for page in &pages {
         let html = paths::html_of(page);
-        let served = cx.ax.service.doc_page(&cx.ax.plan, &html).await?;
+        let served = cx.ax.service.doc_page(&cx.ax.plan, &html, None).await?;
         assert!(
             served.is_some_and(|html| html.contains("<main>")),
             "{page} isn't served"

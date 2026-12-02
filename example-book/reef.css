@@ -796,3 +796,25 @@ div.reef-register .reef-register-text p:last-child { margin-bottom: 0; }
     vertical-align: middle;
 }
 .reef-register-none { color: var(--reef-muted); font-style: italic; }
+
+/* C173: a note's page, drawn outside any view: its type, the wider scope it is kept in and
+   whether it is promoted, as badges under its name */
+p.reef-note-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: -0.4em 0 1em;
+}
+p.reef-note-keys span {
+    font-size: 0.8em;
+    font-weight: 600;
+    padding: 1px 8px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--fg, #333) 40%, var(--bg, #fff));
+    color: color-mix(in srgb, var(--fg, #333) 70%, var(--bg, #fff));
+}
+p.reef-note-keys .reef-note-type {
+    border-color: var(--links, #2b79a2);
+    color: var(--links, #2b79a2);
+}
+p.reef-note-keys .reef-note-promote { border-style: dashed; }

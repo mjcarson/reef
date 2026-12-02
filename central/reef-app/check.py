@@ -1246,6 +1246,12 @@ def c73_a_review_holds_comments_until_submitted(page):
     page.fill(f"{composer} textarea", "Held for *later*.")
     page.click(f"{composer} [data-act=review]")
     page.wait_for_selector(".reef-app-review-bar", timeout=10000)
+    # the bar shows at once, and the thread once the change stream has the list read again
+    try:
+        page.wait_for_function("() => [...document.querySelectorAll('.reef-app-comments .reef-app-thread')]"
+                               ".some(t => t.textContent.includes('Held for later.'))", timeout=10000)
+    except PlaywrightTimeout:
+        pass
     pending = page.evaluate("""() => {
         const t = [...document.querySelectorAll('.reef-app-comments .reef-app-thread')]
             .find(t => t.textContent.includes('Held for later.'));
@@ -4088,6 +4094,326 @@ def c169_a_project_page_shows_where_a_summary_lists_it(page):
           "Edited for every plan." in text and "Every plan of the project reads this page." in html and titled,
           {"written": text, "built": built.is_file(), "titled": titled,
            "read in the built page": "Every plan of the project reads this page." in html})
+
+
+# C173's plan, `noted`: a root whose body links the plan's trap, a node the trap links, and a page linking the
+# project's recipe; the trap links the node and the recipe, and the check's user keeps a way of their own
+NOTED_ROOT = """---
+id: N1
+title: "N1 The noted root"
+description:
+  why: "The noted root is missing."
+  what: "The noted root exists."
+---
+# N1 The noted root
+
+Read [the trap](note:n-trap) before you start.
+"""
+NOTED_PAGE = "# Noted design\n\nRun it as [the recipe](note:n-run) says.\n"
+NOTED_TRAP = """---
+name: n-trap
+type: gotcha
+description: Never format the noted workspace
+links:
+- node:N2
+- note:n-run
+---
+Format each file alone, as [the recipe](note:n-run) says.
+"""
+NOTED_RUN = "---\nname: n-run\ntype: recipe\ndescription: How to run the noted checks\n---\nRun them one by one.\n"
+NOTED_WAY = "---\nname: n-way\ntype: feedback\ndescription: Plan the noted work first\n---\nPlan, then build.\n"
+NOTED_MADE = []
+
+
+def wait_docs_heading(page, heading, timeout=10000):
+    """Waits for the docs view to show a chapter whose first heading is the one given, as the first `wait_heading`
+    did before the timeline's took its name."""
+    try:
+        page.wait_for_function("(h) => document.querySelector('.reef-app-book-main h1')?.textContent.trim() === h",
+                               arg=heading, timeout=timeout)
+    except PlaywrightTimeout:
+        pass
+
+
+def note_put(text, *flags, plan="noted"):
+    """Puts a note of a plan from a file of its own, or its project's or the check's user's with `--scope`."""
+    source = WORK / f"note-{time.monotonic_ns()}.md"
+    source.write_text(text)
+    return reef("note", "put", str(source), "--plan", plan, *flags)
+
+
+def noted_plan():
+    """C173's plan, `noted`, made once: its nodes, its page, and a note of each scope."""
+    if NOTED_MADE:
+        return
+    reef("plan", "new", "noted")
+    # each put after what it links: the node and the recipe, then the trap, then what links it
+    put("noted", node_yaml("N2", "N2 Formatting"))
+    note_put(NOTED_RUN, "--scope", "project")
+    note_put(NOTED_TRAP)
+    page = WORK / "noted-page.md"
+    page.write_text(NOTED_PAGE)
+    reef("page", "put", "design/noted.md", str(page), "--plan", "noted")
+    root = WORK / "noted-root.md"
+    root.write_text(NOTED_ROOT)
+    reef("node", "put", str(root), "--plan", "noted")
+    note_put(NOTED_WAY, "--scope", "mine")
+    NOTED_MADE.append("noted")
+
+
+def notes_bar(page, root=".reef-app-book-bar"):
+    """The chapter bar's part titles and chapter lines, in order, without the numbers mdbook gives them."""
+    return page.evaluate("""(root) => [...document.querySelectorAll(root + ' .reef-app-part, ' + root
+        + ' .reef-app-chapter-line')].map((el) => el.textContent.trim().replace(/^[0-9.]+ /, '').replace(/❱$/, '').trim())""",
+                         root)
+
+
+def c173_the_notes_part_lists_every_scope_and_follows_writes(page):
+    """C173: a plan's Docs pane ends with a Notes part after its registers, a section for each type holding its notes,
+    the plan's, its project's and the reader's own, each drawn as its page with its type and scope, in the light theme
+    and the dark; a note put from the terminal, of the project or the reader's own, shows without a reload."""
+    noted_plan()
+    page.goto(URL + "/plans/check/noted/docs/notes/n-trap.md")
+    wait_docs_heading(page, "n-trap")
+    listed = notes_bar(page)
+    shown = page.evaluate("() => document.querySelector('.reef-app-book-main')?.textContent ?? ''")
+    badges = page.evaluate("() => [...document.querySelectorAll('.reef-app-book-main .reef-note-keys span')]"
+                           ".map((s) => s.textContent.trim())")
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(".reef-app-book").screenshot(path=str(SHOTS / f"reef-app-notes-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    at = lambda title: listed.index(title) if title in listed else -1
+    check("C173 the Docs pane ends with a Notes part, a section a type, listing the plan's, the project's and the "
+          "reader's own notes, the open one drawn as its page",
+          "Notes" in listed and at("Notes") < at("Gotchas") < at("n-trap") < at("Recipes") < at("Feedback")
+          and "Never format the noted workspace" in shown and "Format each file alone" in shown
+          and badges == ["gotcha"],
+          {"bar": listed, "badges": badges, "page": shown[:300]})
+    # the project's recipe and the reader's own way open as theirs
+    page.goto(URL + "/plans/check/noted/docs/notes/n-run.md")
+    wait_docs_heading(page, "n-run")
+    run_badges = page.evaluate("() => [...document.querySelectorAll('.reef-app-book-main .reef-note-keys span')]"
+                               ".map((s) => s.textContent.trim())")
+    page.goto(URL + "/plans/check/noted/docs/notes/n-way.md")
+    wait_docs_heading(page, "n-way")
+    way_badges = page.evaluate("() => [...document.querySelectorAll('.reef-app-book-main .reef-note-keys span')]"
+                               ".map((s) => s.textContent.trim())")
+    check("C173 a project's note and the reader's own say whose they are",
+          run_badges == ["recipe", "project"] and way_badges == ["feedback", "mine"],
+          {"recipe": run_badges, "way": way_badges})
+    # a project's note and one of the reader's own, put from the terminal, show with no reload
+    page.evaluate("() => { window.__kept = 'same page'; }")
+    note_put("---\nname: n-found\ntype: finding\ndescription: What the noted run found\n---\nIt found it.\n",
+             "--scope", "project")
+    note_put("---\nname: n-pointer\ntype: reference\ndescription: Where the noted logs are\n---\nIn the logs.\n",
+             "--scope", "mine")
+    try:
+        page.wait_for_function("() => { const bar = document.querySelector('.reef-app-book-bar')?.textContent ?? '';"
+                               " return bar.includes('Findings') && bar.includes('References'); }", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    followed = notes_bar(page)
+    kept = page.evaluate("() => window.__kept")
+    page.locator(".reef-app-book").screenshot(path=str(SHOTS / "reef-app-notes-followed.png"))
+    check("C173 a note put from the terminal, the project's or the reader's own, shows in the Notes part without a "
+          "reload",
+          "Findings" in followed and "References" in followed and kept == "same page",
+          {"bar": followed, "no reload": kept})
+
+
+def c173_a_nodes_sidebar_lists_its_notes(page):
+    """C173: a node's Details tab lists the notes whose links name it, by type, name and description, in the light
+    theme and the dark, follows a note put from the terminal, and a note's name opens its page in the sidebar's
+    docs."""
+    noted_plan()
+    page.goto(URL + "/plans/check/noted")
+    wait_drawn(page)
+    search_select(page, PLAN_VIEW, "N2")
+    notes = ".reef-side .reef-app-node-notes .reef-app-note-name"
+    try:
+        page.wait_for_selector(notes, timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    listed = page.evaluate("(s) => [...document.querySelectorAll(s)].map((a) => a.textContent.trim())", notes)
+    said = page.evaluate("() => document.querySelector('.reef-side .reef-app-node-notes')?.textContent ?? ''")
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(".reef-side").screenshot(path=str(SHOTS / f"reef-app-node-notes-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    check("C173 a node's sidebar lists the notes that link it",
+          listed == ["n-trap"] and "gotcha" in said and "Never format the noted workspace" in said,
+          {"listed": listed, "said": said})
+    # another note linking it, put from the terminal, joins the list
+    note_put("---\nname: n-also\ntype: decision\ndescription: Why N2 formats alone\nlinks:\n- node:N2\n---\n"
+             "Chosen so.\n")
+    try:
+        page.wait_for_function("(s) => document.querySelectorAll(s).length === 2", arg=notes, timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    followed = page.evaluate("(s) => [...document.querySelectorAll(s)].map((a) => a.textContent.trim())", notes)
+    # and a name opens the note's page in the sidebar's docs
+    page.click(notes + "[data-note='n-trap']")
+    wait_pane_heading(page, "side", "n-trap")
+    opened = pane_heading(page, "side")
+    check("C173 a note put that links a node joins its sidebar's list, and a name opens its note",
+          followed == ["n-also", "n-trap"] and opened == "n-trap", {"listed": followed, "side": opened})
+
+
+def c173_a_note_link_opens_its_note(page):
+    """C173: a `note:` link opens the note it names: in a node's body in the sidebar, in the sidebar's docs, and in a
+    page in the Docs pane, as its chapter there, at its own route."""
+    noted_plan()
+    page.goto(URL + "/plans/check/noted")
+    wait_drawn(page)
+    search_select(page, PLAN_VIEW, "N1")
+    link = ".reef-side .reef-body a[data-note='n-trap']"
+    try:
+        page.wait_for_selector(link, timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    page.click(link)
+    wait_pane_heading(page, "side", "n-trap")
+    from_body = pane_heading(page, "side")
+    page.screenshot(path=str(SHOTS / "reef-app-note-link-sidebar.png"))
+    # a page's link to the project's recipe opens it as the Docs pane's chapter
+    page.goto(URL + "/plans/check/noted/docs/design/noted.md")
+    wait_docs_heading(page, "Noted design")
+    page.click(".reef-app-book-main a[data-note='n-run']")
+    wait_docs_heading(page, "n-run")
+    from_page = docs_state(page)["heading"]
+    route = page.url
+    page.locator(".reef-app-book").screenshot(path=str(SHOTS / "reef-app-note-link-docs.png"))
+    check("C173 a note link in a node's body and in a page opens the note it names",
+          from_body == "n-trap" and from_page == "n-run" and route.endswith("/plans/check/noted/docs/notes/n-run.md"),
+          {"from the body": from_body, "from the page": from_page, "route": route})
+
+
+def c173_an_exported_book_opens_note_links(page):
+    """C173: an exported book holds the plan's notes and the project's its text links, never the reader's own, and
+    mdbook-reef draws each as a page under a Notes part, so a page's `note:` link and a node's open the note, in
+    mdbook's light theme and its coal."""
+    noted_plan()
+    book = exported_book("noted", "noted-book")
+    src = book / "src/notes"
+    written = sorted(p.name for p in src.glob("*.md"))
+    run_file = (src / "n-run.md").read_text() if (src / "n-run.md").exists() else ""
+    # a page's link to the project's recipe opens its page
+    page.goto(f"file://{book / 'book/design/noted.html'}")
+    page.click("main a:text-is('the recipe')")
+    page.wait_for_load_state()
+    from_page = page.url
+    run_heading = page.evaluate("() => document.querySelector('main h1')?.textContent.trim() ?? null")
+    run_badges = page.evaluate("() => [...document.querySelectorAll('main .reef-note-keys span')]"
+                               ".map((s) => s.textContent.trim())")
+    # a node's body's link opens the plan's trap, whose page leads on to the recipe
+    page.goto(f"file://{book / 'book' / node_page(book, 'N1')}")
+    page.click("main a:text-is('the trap')")
+    page.wait_for_load_state()
+    from_node = page.url
+    trap = page.evaluate("() => document.querySelector('main')?.textContent ?? ''")
+    chapters = page.inner_text("#mdbook-sidebar, .sidebar, nav")
+    for theme in ["light", "coal"]:
+        page.evaluate(f"() => localStorage.setItem('mdbook-theme', '{theme}')")
+        page.reload()
+        page.wait_for_selector("main h1", timeout=10000)
+        page.locator("main").screenshot(path=str(SHOTS / f"reef-book-note-{theme}.png"))
+    quietly(lambda: page.evaluate("() => localStorage.removeItem('mdbook-theme')"))
+    check("C173 an exported book holds the plan's notes and the project's it links, and its `note:` links open them",
+          written == ["n-also.md", "n-run.md", "n-trap.md"] and run_file.startswith("---\n# scope: project\n")
+          and from_page.endswith("/book/notes/n-run.html") and run_heading == "n-run"
+          and run_badges == ["recipe", "project"] and from_node.endswith("/book/notes/n-trap.html")
+          and "Never format the noted workspace" in trap and "Notes" in chapters and "Gotchas" in chapters,
+          {"written": written, "recipe's page": from_page, "heading": run_heading, "badges": run_badges,
+           "trap's page": from_node, "sidebar": chapters[-200:]})
+
+
+def search_hits(page):
+    """The search pop-over's hits, each its link and kind, or its grep's documents' links."""
+    return page.evaluate("""() => [...document.querySelectorAll('.reef-app-search-pop [data-link]')]
+        .map((li) => [li.getAttribute('data-link'), li.getAttribute('data-kind')])""")
+
+
+def search_for(page, text):
+    """Types a search into the plan bar's field, and waits for its pop-over to show what it found."""
+    page.fill(".reef-app-search-field", text)
+    try:
+        page.wait_for_function("() => { const body = document.querySelector('.reef-app-search-pop .reef-app-search-body');"
+                               " return body && !body.textContent.includes('Searching…'); }", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+
+
+def c173_search_hits_open_and_follow_writes(page):
+    """C173: the plan bar's search ranks the project's knowledge in a pop-over, in the light theme and the dark; a
+    node's hit selects it, a page's opens it in the sidebar's docs and a note's opens its page; it follows a note put
+    from the terminal; and its Grep mode shows each matching line."""
+    noted_plan()
+    page.goto(URL + "/plans/check/noted")
+    wait_drawn(page)
+    search_for(page, "noted")
+    hits = search_hits(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.screenshot(path=str(SHOTS / f"reef-app-search-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    links = [link for link, _ in hits]
+    check("C173 the bar's search ranks the plan's nodes, pages and notes",
+          "node:N1" in links and "note:n-trap" in links and any(link.startswith("design/noted.md") for link in links),
+          {"hits": hits})
+    # a node's hit selects it and closes the pop-over
+    page.click(".reef-app-search-pop [data-link='node:N1'] button")
+    try:
+        page.wait_for_function("() => document.querySelector('.reef-side .reef-id')?.textContent.trim() === 'N1'",
+                               timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    node = page.evaluate("() => document.querySelector('.reef-side .reef-id')?.textContent.trim() ?? null")
+    closed = page.query_selector(".reef-app-search-pop") is None
+    # a page's opens it in the sidebar's docs
+    page.click(".reef-app-search-field")
+    section_hit = ".reef-app-search-pop [data-kind='section'][data-link^='design/noted.md']"
+    page.wait_for_selector(section_hit, timeout=10000)
+    page.click(section_hit + " button")
+    wait_pane_heading(page, "side", "Noted design")
+    section = pane_heading(page, "side")
+    # and a note's opens its page there
+    page.click(".reef-app-search-field")
+    page.wait_for_selector(".reef-app-search-pop [data-link='note:n-trap']", timeout=10000)
+    page.click(".reef-app-search-pop [data-link='note:n-trap'] button")
+    wait_pane_heading(page, "side", "n-trap")
+    note = pane_heading(page, "side")
+    check("C173 a search hit opens its node, its page section or its note",
+          node == "N1" and closed and section == "Noted design" and note == "n-trap",
+          {"node": node, "closed": closed, "section": section, "note": note})
+    # a note put from the terminal is found with no reload
+    page.evaluate("() => { window.__kept = 'same page'; }")
+    search_for(page, "zebrafish")
+    before = search_hits(page)
+    note_put("---\nname: n-zebra\ntype: finding\ndescription: The zebrafish run\n---\nZebrafish swim.\n")
+    try:
+        page.wait_for_selector(".reef-app-search-pop [data-link='note:n-zebra']", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    after = search_hits(page)
+    kept = page.evaluate("() => window.__kept")
+    # Grep matches each line, its match marked
+    page.click(".reef-app-search-pop [data-mode='grep']")
+    search_for(page, "Zebrafish swim")
+    lines = page.evaluate("""() => [...document.querySelectorAll('.reef-app-search-pop .reef-app-grep-line.matched')]
+        .map((l) => [l.querySelector('.reef-app-grep-num')?.textContent, l.querySelector('mark')?.textContent])""")
+    grepped = search_hits(page)
+    page.screenshot(path=str(SHOTS / "reef-app-search-grep.png"))
+    page.click(".reef-app-search-pop [data-mode='ranked']")
+    page.press(".reef-app-search-field", "Escape")
+    check("C173 the search follows a note put from the terminal, and Grep shows its matching line",
+          before == [] and ["note:n-zebra", "note"] in after and kept == "same page"
+          and ["note:n-zebra", None] in grepped and any(mark == "Zebrafish swim" for _, mark in lines),
+          {"before": before, "after": after, "no reload": kept, "grep": grepped, "lines": lines})
 
 
 # what the plan page's bar measures: whether its controls sit in one row, its height, its Sessions button's and Sign
@@ -7415,6 +7741,11 @@ def main():
                 c166_a_criterions_picture_expands_in_a_pop_up,
                 c166_a_picture_in_text_expands_in_the_app_and_a_book,
                 c169_a_project_page_shows_where_a_summary_lists_it,
+                c173_the_notes_part_lists_every_scope_and_follows_writes,
+                c173_a_nodes_sidebar_lists_its_notes,
+                c173_a_note_link_opens_its_note,
+                c173_an_exported_book_opens_note_links,
+                c173_search_hits_open_and_follow_writes,
                 c165_the_bar_stays_one_row_with_many_plans,
                 c79_an_admin_removes_a_project_from_its_card,
                 c164_an_admin_removes_a_plan_from_its_row,

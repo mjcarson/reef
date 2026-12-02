@@ -69,6 +69,7 @@ suite!(
     adding_several_nodes_is_one_change,
     plan_pages_are_docs_over_the_repo,
     a_plans_book_ends_with_its_registers,
+    a_plans_book_ends_with_its_notes,
     page_edits_are_checked,
     notes_are_checked_against_the_plan,
     wide_notes_are_judged_from_every_plan,

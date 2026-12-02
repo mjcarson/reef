@@ -99,13 +99,33 @@ A note is checked against the whole plan, as a node is ([Changing the plan](chan
   refused as stale, and so is a put over a version since changed. Each edit is kept in the note's
   history and in the plan's log.
 
+## In the app
+
+A plan's docs end with a **Notes** part, after its registers: a section for each type, and a
+page for each note the plan reads, its own, its project's and yours. A note's page shows its
+name, its type, whose it is, its description, its body and the links it names. A node's panel
+lists the notes whose `links` name it, and a `note:<name>` link in a node's or a page's text
+opens the note's page. Each follows a note put or taken out anywhere, with no reload
+([The app](app.md)).
+
 ## In a book
 
-`reef export` writes each of the plan's own notes to `src/notes/<name>.md`, never its project's
-or yours, its keys as frontmatter and its body after. The file is listed in no summary, so
-mdbook leaves it alone, but grep on a checkout finds it. `reef import` reads those files back as the plan's notes, in the same write as its nodes
-and pages, so notes that link each other, or link the nodes the import adds, land together
-([Keeping an export in git](../projects/export.md)).
+`reef export` writes each of the plan's own notes to `src/notes/<name>.md`, its keys as
+frontmatter and its body after. Beside them it writes each of the project's notes that the
+plan's nodes, pages or notes link, or that such a note links in turn. Each is marked with a
+`# scope: project` comment in its frontmatter, so every `note:` link in the book has a note to
+open. Your own notes are never exported, since no plan's text links one.
+
+The files are listed in no summary, but mdbook-reef draws each note as a page, under a
+**Notes** part it adds after the summary's chapters, a section for each type. A `note:<name>`
+link in a page or a node's file leads to that page, as the app's does, and grep on a checkout
+finds the files too.
+
+`reef import` reads those files back as the plan's notes, in the same write as its nodes and
+pages, so notes that link each other, or link the nodes the import adds, land together
+([Keeping an export in git](../projects/export.md)). A project's note still as the project
+keeps it is left out, since the plan reads the project's anyway. One edited in the book becomes
+the plan's own.
 
 ## From Claude Code
 

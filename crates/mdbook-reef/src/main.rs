@@ -4,6 +4,7 @@ mod check;
 mod import;
 mod install;
 mod next;
+mod notes;
 mod plan;
 mod preprocess;
 

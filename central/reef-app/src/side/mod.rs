@@ -266,10 +266,21 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
             class: "reef-side",
             onmounted: move |event| aside.set(dom::mounted(&event.data())),
             onclick: move |event| {
+                let Some(clicked) = dom::target(&*event.data()) else {
+                    return;
+                };
                 // a link in markup the sidebar was given, such as a trend's member, goes to its node
-                if let Some(id) = dom::target(&*event.data()).and_then(|t| dom::closest(&t, "[data-goto]")).and_then(|a| dom::attr(&a, "data-goto")) {
+                if let Some(id) = dom::closest(&clicked, "[data-goto]").and_then(|a| dom::attr(&a, "data-goto")) {
                     event.prevent_default();
                     view.goto(&id);
+                    return;
+                }
+                // a link naming a note opens its page in the sidebar's docs, on a plan's page (C173)
+                if let Some(panes) = view.panes
+                    && let Some(name) = dom::closest(&clicked, "[data-note]").and_then(|a| dom::attr(&a, "data-note"))
+                {
+                    event.prevent_default();
+                    crate::notes::open_note(panes, &name);
                 }
             },
             button {
