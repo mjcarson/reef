@@ -14,6 +14,8 @@
 //!   over its repo's files, by version as nodes are.
 //! - **Notes** ([`note`]): list, put, get and remove a plan's notes, each one fact its sessions
 //!   and users want the next to know, by version as nodes are, and read each one's history.
+//! - **Memories** ([`memories`]): `reef note import`, a folder of Claude Code's memories listed,
+//!   then put as notes in one batch (C176).
 //! - **Search** ([`search`]): `reef search`, a project's knowledge ranked by BM25, scoped as a
 //!   read is and filtered, each hit led by its link with a snippet of its text (C171).
 //! - **Grep** ([`grep`]): `reef grep`, a pattern matched line by line over the same knowledge,
@@ -129,6 +131,7 @@ pub mod import;
 pub mod login;
 pub mod loops;
 pub mod mcp;
+pub mod memories;
 pub mod node;
 pub mod note;
 pub mod open;

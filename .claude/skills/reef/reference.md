@@ -308,6 +308,8 @@ reef note get rustfmt-scope          # a note as a file, its `# version:` line f
 reef note put scope.md               # put a note, new or got, keeping that line
 reef note put scope.md --scope project   # kept for every plan of the project
 reef note put way.md --scope mine    # kept for you alone, under every plan
+reef note import ~/.claude/projects/<repo>/memory           # list Claude Code's memories as notes
+reef note import ~/.claude/projects/<repo>/memory --apply   # put them, as one batch
 reef note rm rustfmt-scope           # take out a note no node's, page's or note's text links
 reef note log rustfmt-scope          # who changed a note, and how
 reef search how the index is kept current   # the plan's knowledge, its project's and yours, ranked

@@ -294,6 +294,10 @@ session that needs it.
 - **Per-machine facts stay in Claude's memory.** What holds only on this machine, such as its
   paths, ports, tunnels, disk, the binaries installed on it or where its credentials live,
   belongs in Claude Code's auto-memory, not in reef, where other machines would read it as true.
+- **Memories already kept are brought in.** `reef note import <DIR>` lists what a folder of
+  Claude Code's memories would put as notes, and `--apply` puts them as one batch. Bring in the
+  project knowledge, then take those files out of the memory folder and its `MEMORY.md`, so only
+  per-machine facts stay there.
 - **Work found is a node, never a note.** A note says what is so; a bug or a follow-up gets a
   node of its own (section 3).
 

@@ -37,7 +37,7 @@ use reef_api::{
     PushSecret, RunReport, SetPreference, TestRun, TokenSet,
 };
 use reef_api::{GrepMatches, GrepQuery, SearchHits, SearchOf, SearchQuery};
-use reef_api::{NoteEdit, NoteEdited, NoteListing, NotesOf, StoredNote};
+use reef_api::{NoteEdit, NoteEdited, NoteEdits, NoteListing, NotesEdited, NotesOf, StoredNote};
 use reef_api::{Promote, Promoted, PromotionListing, RegisterListing};
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
@@ -801,6 +801,49 @@ impl Client {
         let path = paths::notes_of(of);
         let request = self.http.post(self.url(&path)).json(edit);
         self.send(request, &path).await
+    }
+
+    /// Writes and takes out a batch of notes, judged together as one change, or `None` from a
+    /// service older than batches, which answers their method with 405 (C176)
+    ///
+    /// A stale or refused batch is an answer, not an error, and writes nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose notes
+    /// * `batch` - The notes to write or take out, each with the version its writer read
+    pub async fn edit_notes(
+        &self,
+        of: NotesOf<'_>,
+        batch: &NoteEdits,
+    ) -> anyhow::Result<Option<NotesEdited>> {
+        let path = paths::notes_of(of);
+        // the token kept for the service, if one is, and who writes
+        let request = self.http.patch(self.url(&path)).json(batch);
+        let (request, token) = self.signed(request)?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| self.unreachable(error))?;
+        // a newer `reef` the service hands out starts this one's updater
+        self.watch.notice(response.headers());
+        let status = response.status().as_u16();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| anyhow::anyhow!("reading {path}'s answer: {error}"))?;
+        // a service asking to sign in says how
+        if status == 401 {
+            let held = token.is_some().then_some(&self.held);
+            return Err(signed_out(&self.base, held).into());
+        }
+        match status {
+            // a service older than batches has the route but not the method, or no route at all
+            405 => Ok(None),
+            404 if serde_json::from_str::<ApiError>(&text).is_err() => Ok(None),
+            // else the batch's outcome, or the service's error
+            _ => decode::<NotesEdited>(status, &path, &text).map(Some),
+        }
     }
 
     /// Lists what a plan's merge left to promote or leave, the open items unless `all`, or

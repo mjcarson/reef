@@ -138,6 +138,7 @@ suite!(
     a_plans_activity_names_its_notes,
     a_whole_plans_write_replaces_its_notes,
     a_notes_edit_is_judged_beside_the_notes_it_lands_with,
+    a_batch_of_notes_lands_together,
     removing_a_plan_takes_its_notes,
     project_notes_are_read_under_every_plan,
     a_users_notes_follow_them_and_no_one_else,

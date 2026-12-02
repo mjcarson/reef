@@ -57,6 +57,7 @@ suite!(
     page_routes_answer_with_their_status,
     project_page_routes_answer_with_their_status,
     note_routes_answer_with_their_status,
+    note_batches_answer_with_their_status,
     attachment_routes_answer_with_their_status,
     whole_plan_write_over_two_mebibytes_is_taken,
     work_routes_answer_with_their_status,

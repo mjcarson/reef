@@ -19,11 +19,15 @@
 //!   refused. A user's note's edit holds the users' lock, and is refused for a user who is gone.
 //! - **A whole plan's write replaces its notes** when it carries them, as an import does, so
 //!   notes that link each other, or link nodes the same write adds, land in one judged write.
+//! - **A batch of edits is judged as one** (C176): the scope's notes as the whole batch would
+//!   leave them, so notes that link each other land together, then each written in turn, as
+//!   `reef note import` puts Claude Code's memories.
 //! - **Each write is kept in its note's history**, under `note/<plan>/<name>` in its home's
 //!   project, and in its home's activity, as a page's edit is.
 
 use reef_api::{
-    Author, Edited, ItemOf, NoteEdit, NoteEdited, NoteScope, PageWrite, Refusal, StoredNote,
+    Author, Edited, ItemOf, NoteEdit, NoteEdited, NoteScope, NotesEdited, PageWrite, Refusal,
+    StoredNote,
 };
 use reef_model::{Diagnostic, NoteSpec, PlanName, check_note_name};
 use reef_render::notes::{project_page_problems, scope_note_problems};
@@ -444,11 +448,8 @@ impl<B: Backend> Store<B> {
     /// Puts a plan's note or takes one out, if it is as its writer read it and a check finds no
     /// problem the edit would add
     ///
-    /// Under the plan's write lock, this reads the plan's nodes, pages and notes and its
-    /// project's notes' names, refuses an edit of a note other than its writer read it as stale,
-    /// and hands `check` the plan with its notes as they stand and as the edit would leave them.
-    /// A check that finds problems refuses the edit, so nothing is written. Once written, the
-    /// edit is kept in the note's history.
+    /// A batch of one, as [`Store::edit_notes_checked`] judges and writes it, answered as a single
+    /// edit.
     ///
     /// The check runs under the plan's write lock, so it must not read or write this plan
     /// through the store, or it waits forever.
@@ -471,17 +472,60 @@ impl<B: Backend> Store<B> {
         F: FnOnce(Proposal) -> Fut + Send,
         Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
     {
-        // the note must be one the store can keep
-        check_edit(&edit)?;
+        // the one note's name, which its answer is told by
+        let name = edit.name().to_string();
+        let edited = self
+            .edit_notes_checked(plan, vec![edit], author, check)
+            .await?;
+        Ok(edited.into_one(&name))
+    }
+
+    /// Puts and takes out a batch of a plan's notes, if each is as its writer read it and a check
+    /// finds no problem the batch would add (C176)
+    ///
+    /// Under the plan's write lock, this reads the plan's nodes, pages and notes and its
+    /// project's notes' names, refuses the batch if any note is other than its writer read it,
+    /// and hands `check` the plan with its notes as they stand and as the whole batch would leave
+    /// them, so notes that link each other land together. A check that finds problems refuses
+    /// the batch, so nothing is written. Each edit is then written in the batch's order and kept
+    /// in its note's history. A batch killed partway leaves the notes it wrote, and running it
+    /// again, each note read again, writes the rest.
+    ///
+    /// The check runs under the plan's write lock, so it must not read or write this plan
+    /// through the store, or it waits forever.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `edits` - The notes to put, each with the version its writer read, or to take out
+    /// * `author` - Who edits them
+    /// * `check` - Finds the problems the batch would add, or none
+    #[instrument(name = "Store::edit_notes_checked", skip_all, fields(plan = %plan), err(Debug))]
+    pub async fn edit_notes_checked<F, Fut>(
+        &self,
+        plan: &PlanName,
+        edits: Vec<NoteEdit>,
+        author: &Author,
+        check: F,
+    ) -> anyhow::Result<NotesEdited>
+    where
+        F: FnOnce(Proposal) -> Fut + Send,
+        Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
+    {
+        // each note must be one the store can keep, named once
+        check_batch(&edits)?;
         // a fork is flagged to promote, whatever its writer wrote (C174)
-        let edit = match edit {
-            NoteEdit::Fork { mut note, from } => {
-                note.promote = true;
-                NoteEdit::Fork { note, from }
-            }
-            edit => edit,
-        };
-        // one write to this plan at a time, so the check judges the plan the edit lands on
+        let edits: Vec<NoteEdit> = edits
+            .into_iter()
+            .map(|edit| match edit {
+                NoteEdit::Fork { mut note, from } => {
+                    note.promote = true;
+                    NoteEdit::Fork { note, from }
+                }
+                edit => edit,
+            })
+            .collect();
+        // one write to this plan at a time, so the check judges the plan the batch lands on
         let _write = self.writing(plan).await;
         let row = self.plan_row(plan).await?;
         // 1. prune whatever a killed write left
@@ -493,27 +537,35 @@ impl<B: Backend> Store<B> {
         let home = NoteHome::of_plan(plan);
         let rows = self.note_rows(&home, None).await?;
         let before = specs_of(&rows)?;
-        // 3. the note must be as its writer read it, before anything is judged
-        let name = edit.name().to_string();
-        let stored = rows.iter().find(|row| row.name == name);
-        if let Some(refusal) = staleness(&edit, stored.map(|row| row.version)) {
-            return Ok(NoteEdited::Stale { name, refusal });
-        }
-        // and a fork's project's note as its writer read it, else it forks what they never saw
-        if let NoteEdit::Fork { from, .. } = &edit {
-            let project = NoteHome::of_project(&plan.project);
-            let theirs = self.note_rows(&project, Some(&name)).await?;
-            let refusal = match theirs.first() {
-                None => Some(Refusal::Missing),
-                Some(row) if row.version != *from => Some(Refusal::Moved),
-                Some(_) => None,
-            };
-            if let Some(refusal) = refusal {
-                return Ok(NoteEdited::Stale { name, refusal });
+        // 3. each note must be as its writer read it, before anything is judged
+        for edit in &edits {
+            let name = edit.name();
+            let stored = rows.iter().find(|row| row.name == name);
+            if let Some(refusal) = staleness(edit, stored.map(|row| row.version)) {
+                let name = name.to_string();
+                return Ok(NotesEdited::Stale { name, refusal });
+            }
+            // and a fork's project's note as its writer read it, else it forks what they never
+            // saw
+            if let NoteEdit::Fork { from, .. } = edit {
+                let project = NoteHome::of_project(&plan.project);
+                let theirs = self.note_rows(&project, Some(name)).await?;
+                let refusal = match theirs.first() {
+                    None => Some(Refusal::Missing),
+                    Some(row) if row.version != *from => Some(Refusal::Moved),
+                    Some(_) => None,
+                };
+                if let Some(refusal) = refusal {
+                    let name = name.to_string();
+                    return Ok(NotesEdited::Stale { name, refusal });
+                }
             }
         }
-        // 4. the notes as the edit would leave them, the note put in its place or taken out
-        let after = notes_after(&before, &edit);
+        // 4. the notes as the whole batch would leave them, each note put in its place or taken
+        // out
+        let after = edits
+            .iter()
+            .fold(before.clone(), |notes, edit| notes_after(&notes, edit));
         check_notes(&after)?;
         // judged over the plan's nodes and pages as they stand, and nothing written if it adds
         // a problem
@@ -540,27 +592,35 @@ impl<B: Backend> Store<B> {
         };
         let problems = check(proposal).await?;
         if !problems.is_empty() {
-            return Ok(NoteEdited::Refused(problems));
+            return Ok(NotesEdited::Refused(problems));
         }
-        // 5 and 6. written, and kept in its history
-        let stored = stored.cloned();
-        let fork = match &edit {
-            NoteEdit::Fork { from, .. } => Some(*from),
-            _ => None,
-        };
-        let removing = matches!(edit, NoteEdit::Remove { .. });
-        let edited = self
-            .land_note(&home, edit, stored, &before, author, None)
-            .await?;
-        // 7. a fork keeps the version it was forked from, and a note taken out drops what its
-        // promotion kept, so one of its name added later is new (C174)
-        let key = ItemOf::Note(&name).link();
-        if let Some(from) = fork {
-            self.keep_fork(plan, &key, from, false).await?;
-        } else if removing {
-            self.drop_item(plan, &key).await?;
+        // 5 and 6. each written in the batch's order, and kept in its history
+        let mut versions = BTreeMap::new();
+        for edit in edits {
+            let name = edit.name().to_string();
+            let stored = rows.iter().find(|row| row.name == name).cloned();
+            let fork = match &edit {
+                NoteEdit::Fork { from, .. } => Some(*from),
+                _ => None,
+            };
+            let removing = matches!(edit, NoteEdit::Remove { .. });
+            let edited = self
+                .land_note(&home, edit, stored, &before, author, None)
+                .await?;
+            // 7. a fork keeps the version it was forked from, and a note taken out drops what its
+            // promotion kept, so one of its name added later is new (C174)
+            let key = ItemOf::Note(&name).link();
+            if let Some(from) = fork {
+                self.keep_fork(plan, &key, from, false).await?;
+            } else if removing {
+                self.drop_item(plan, &key).await?;
+            }
+            // the version it was written at, which the answer names
+            if let NoteEdited::Applied { version } = edited {
+                versions.insert(name, version);
+            }
         }
-        Ok(edited)
+        Ok(NotesEdited::Applied { versions })
     }
 
     /// Puts a project's or a user's own note, or takes one out, if it is as its writer read it
@@ -625,15 +685,82 @@ impl<B: Backend> Store<B> {
         F: Fn(Proposal) -> Fut + Send + Sync,
         Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
     {
-        // the note must be one the store can keep
-        check_edit(&edit)?;
+        // a batch of one, answered as a single edit
+        let name = edit.name().to_string();
+        let edited = self
+            .edit_wide_notes_from(wide, vec![edit], author, check, promoted)
+            .await?;
+        Ok(edited.into_one(&name))
+    }
+
+    /// Puts and takes out a batch of a project's or a user's own notes, if each is as its writer
+    /// read it and no check finds a problem the batch would add (C176)
+    ///
+    /// The batch is judged as [`Store::edit_wide_note_checked`] judges one edit, with the
+    /// scope's notes as the whole batch would leave them, so notes that link each other land
+    /// together, then written in the batch's order. A batch killed partway leaves the notes it
+    /// wrote, and running it again, each note read again, writes the rest.
+    ///
+    /// # Arguments
+    ///
+    /// * `wide` - Whose notes
+    /// * `edits` - The notes to put, each with the version its writer read, or to take out
+    /// * `author` - Who edits them
+    /// * `check` - Finds the problems the batch's removals would add to one plan, or none
+    #[instrument(name = "Store::edit_wide_notes_checked", skip_all, fields(wide = ?wide), err(Debug))]
+    pub async fn edit_wide_notes_checked<F, Fut>(
+        &self,
+        wide: Wide<'_>,
+        edits: Vec<NoteEdit>,
+        author: &Author,
+        check: F,
+    ) -> anyhow::Result<NotesEdited>
+    where
+        F: Fn(Proposal) -> Fut + Send + Sync,
+        Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
+    {
+        self.edit_wide_notes_from(wide, edits, author, check, None)
+            .await
+    }
+
+    /// Puts and takes out a batch of a project's or a user's own notes, as
+    /// [`Store::edit_wide_notes_checked`] does, each one's history naming where a note promoted
+    /// from a plan came from (C174, C176)
+    ///
+    /// # Arguments
+    ///
+    /// * `wide` - Whose notes
+    /// * `edits` - The notes to put, each with the version its writer read, or to take out
+    /// * `author` - Who edits them
+    /// * `check` - Finds the problems the batch's removals would add to one plan, or none
+    /// * `promoted` - Where a promoted note came from, kept beside each edit, or `None`
+    #[instrument(name = "Store::edit_wide_notes_from", skip_all, fields(wide = ?wide), err(Debug))]
+    async fn edit_wide_notes_from<F, Fut>(
+        &self,
+        wide: Wide<'_>,
+        edits: Vec<NoteEdit>,
+        author: &Author,
+        check: F,
+        promoted: Option<Edited>,
+    ) -> anyhow::Result<NotesEdited>
+    where
+        F: Fn(Proposal) -> Fut + Send + Sync,
+        Fut: Future<Output = anyhow::Result<Vec<Diagnostic>>> + Send,
+    {
+        // each note must be one the store can keep, named once
+        check_batch(&edits)?;
         // and a fork is a plan's own copy of its project's note, never a wider one
-        if matches!(edit, NoteEdit::Fork { .. }) {
+        if edits
+            .iter()
+            .any(|edit| matches!(edit, NoteEdit::Fork { .. }))
+        {
             anyhow::bail!(
                 "a fork is a plan's own copy of its project's note: put it in the plan's notes"
             );
         }
-        let removing = matches!(edit, NoteEdit::Remove { .. });
+        let removing = edits
+            .iter()
+            .any(|edit| matches!(edit, NoteEdit::Remove { .. }));
         // 1. the locks the scope's edits take, in the order every other write takes them: the
         // projects', then each plan's by name, then the users'
         let mut _registering = None;
@@ -666,21 +793,26 @@ impl<B: Backend> Store<B> {
         let home = wide.home();
         let rows = self.note_rows(&home, None).await?;
         let before = specs_of(&rows)?;
-        // 3. the note must be as its writer read it, before anything is judged
-        let name = edit.name().to_string();
-        let stored = rows.iter().find(|row| row.name == name);
-        if let Some(refusal) = staleness(&edit, stored.map(|row| row.version)) {
-            return Ok(NoteEdited::Stale { name, refusal });
+        // 3. each note must be as its writer read it, before anything is judged
+        for edit in &edits {
+            let name = edit.name();
+            let stored = rows.iter().find(|row| row.name == name);
+            if let Some(refusal) = staleness(edit, stored.map(|row| row.version)) {
+                let name = name.to_string();
+                return Ok(NotesEdited::Stale { name, refusal });
+            }
         }
-        // 4. the notes as the edit would leave them, judged within their scope
-        let after = notes_after(&before, &edit);
+        // 4. the notes as the whole batch would leave them, judged within their scope
+        let after = edits
+            .iter()
+            .fold(before.clone(), |notes, edit| notes_after(&notes, edit));
         check_notes(&after)?;
         let mut problems = added_problems(
             &scope_note_problems(&before, wide.kept()),
             scope_note_problems(&after, wide.kept()),
         );
-        // and a project's note taken out judged against the project's pages and every plan, each
-        // as it stands
+        // and a project's notes taken out judged against the project's pages and every plan,
+        // each as it stands
         if removing {
             let names_before: BTreeSet<String> =
                 before.iter().map(|note| note.name.clone()).collect();
@@ -707,16 +839,24 @@ impl<B: Backend> Store<B> {
             }
         }
         if !problems.is_empty() {
-            return Ok(NoteEdited::Refused(problems));
+            return Ok(NotesEdited::Refused(problems));
         }
-        // 5 and 6. written, and kept in its history
-        let stored = stored.cloned();
-        let edited = self
-            .land_note(&home, edit, stored, &before, author, promoted)
-            .await;
-        // every lock let go of only once it is written
+        // 5 and 6. each written in the batch's order, and kept in its history
+        let mut versions = BTreeMap::new();
+        for edit in edits {
+            let name = edit.name().to_string();
+            let stored = rows.iter().find(|row| row.name == name).cloned();
+            let edited = self
+                .land_note(&home, edit, stored, &before, author, promoted.clone())
+                .await?;
+            // the version it was written at, which the answer names
+            if let NoteEdited::Applied { version } = edited {
+                versions.insert(name, version);
+            }
+        }
+        // every lock let go of only once they are written
         drop(writes);
-        edited
+        Ok(NotesEdited::Applied { versions })
     }
 
     /// A plan as it stands, as a check judges an edit of its project's notes or pages against
@@ -1001,6 +1141,29 @@ fn check_edit(edit: &NoteEdit) -> anyhow::Result<()> {
         NoteEdit::Put { note, .. } | NoteEdit::Fork { note, .. } => check_note(note),
         NoteEdit::Remove { name, .. } => Ok(check_note_name(name)?),
     }
+}
+
+/// Refuses a batch naming a note the store can't keep, or naming one note twice, which would
+/// leave its writer unsure which edit lands (C176)
+///
+/// # Arguments
+///
+/// * `edits` - The batch's edits
+fn check_batch(edits: &[NoteEdit]) -> anyhow::Result<()> {
+    let mut named = BTreeSet::new();
+    for edit in edits {
+        // each edit one the store can keep
+        check_edit(edit)?;
+        // and each note named once
+        if !named.insert(edit.name()) {
+            let message = format!(
+                "a batch of notes names `{}` twice: edit each note once",
+                edit.name()
+            );
+            return Err(Unkeepable(message).into());
+        }
+    }
+    Ok(())
 }
 
 /// Where the notes a plan reads are kept, nearest first, each with the scope it is read as: the

@@ -36,10 +36,12 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | a `HistoryPage` of the page's `Logged` edits, newest first |
 | `GET …/plans/{plan}/notes` | the notes it reads: a `NoteListing` of each `StoredNote` by name, its own, its project's and the caller's own, the nearest of each name, each with its `scope` (C167, C168) |
 | `POST …/plans/{plan}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, 400 for a name that isn't kebab-case; a `fork` of a project's note too, stale if the project's moved on from the version it names (C174) |
+| `PATCH …/plans/{plan}/notes` `NoteEdits` | `NotesEdited`, a batch judged against the whole plan as one change, so notes linking each other land together: 200 with each note's version, 409 if any is stale, 422 if it would add a problem, 400 for a note named twice or a name that isn't kebab-case (C176) |
 | `GET …/plans/{plan}/notes/{name}` | the nearest `StoredNote` of the name it reads, or 404 |
 | `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | a `HistoryPage` of its own note's `Logged` edits, newest first |
 | `GET /api/v1/projects/{project}/notes` | its own notes, which every plan of it reads: a `NoteListing` (C168) |
 | `POST /api/v1/projects/{project}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, as taking out one any plan links does, 400 for a name that isn't kebab-case |
+| `PATCH /api/v1/projects/{project}/notes` `NoteEdits` | `NotesEdited`, a batch judged within the project's notes as one change: 200, 409 if any is stale, 422 if it would add a problem, 400 for a note named twice (C176) |
 | `GET /api/v1/projects/{project}/notes/{name}` | the `StoredNote`, or 404 |
 | `GET /api/v1/projects/{project}/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's edits, newest first |
 | `GET …/plans/{plan}/promotions?all=` | what its merge left to promote or leave: a `PromotionListing` of each `PromotionItem`, its open ones unless `all=true`, in link order, with its kind, how it stood against the project's (`ListedAs`), why a flagged one was held, its state, its title and who decided it (C174) |
@@ -94,6 +96,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `GET /api/v1/users` | every `User` to an admin, each naming who added them, none while there are none, 401 or 403 to anyone else |
 | `GET /api/v1/notes` | the caller's own notes, which they read under every plan: a `NoteListing`; 401 unless signed in (C168) |
 | `POST /api/v1/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, 400 for a name that isn't kebab-case, 401 unless signed in |
+| `PATCH /api/v1/notes` `NoteEdits` | `NotesEdited`, a batch of the caller's own: 200, 409 if any is stale, 422 if it would add a problem, 400 for a note named twice, 401 unless signed in (C176) |
 | `GET /api/v1/notes/{name}` | the caller's own `StoredNote`, or 404; 401 unless signed in |
 | `GET /api/v1/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's edits, newest first; 401 unless signed in |
 | `GET /api/v1/user-history?older=&limit=` | a `HistoryPage` of the acts on users, newest first, to an admin, 401 or 403 to anyone else; it isn't under `/users`, where a user named `history` would lose a route |
@@ -122,7 +125,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
   page, which starts past the last's last edit, and `?limit=` asks for fewer a page. A cursor no
   page named is `bad-request`.
 - **A whole plan or a page is a big body.** `PUT …/revision`, `POST …/pages` and each
-  `POST …/notes` take up to 48 MiB, past axum's default of 2 MiB, which the example book's pages alone exceed.
+  `POST …/notes` or `PATCH …/notes` take up to 48 MiB, past axum's default of 2 MiB, which the example book's pages alone exceed.
 - **An attachment is its bytes** (C133). Its `PUT` sends the file itself, at most 8 MiB, and its
   `GET` answers them with `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff` and a
   policy that runs nothing. A payload names each attachment it draws under

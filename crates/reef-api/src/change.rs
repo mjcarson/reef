@@ -219,11 +219,13 @@ pub enum Change {
         /// The attachment's name
         name: String,
     },
-    /// One of a plan's notes was put or removed, alone or by a whole-plan write (C167)
+    /// One of a plan's notes was put or removed, alone, by a batch or by a whole-plan write
+    /// (C167, C176)
     NotesChanged {
         /// The plan
         plan: PlanName,
-        /// The note's name, or `None` when a whole-plan write replaced its notes
+        /// The note's name, or `None` when a whole-plan write replaced its notes or a batch
+        /// changed several
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
@@ -232,7 +234,7 @@ pub enum Change {
     OwnNotesChanged {
         /// The user whose notes they are
         user: String,
-        /// The note's name
+        /// The note's name, or `None` when a batch changed several (C176)
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },

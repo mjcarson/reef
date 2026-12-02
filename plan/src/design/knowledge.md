@@ -417,6 +417,16 @@ and ten rounds:
 - **Memories brought in.** `reef note import <DIR>` reads Claude Code memory files and lists
   what it would put. Their `name`, `description`, `metadata.type` and `[[links]]` become the
   note's keys. `--apply` puts the chosen ones as one batch.
+  - Claude's `user` and `feedback` become `feedback`, `reference` stays and `project` becomes
+    `finding`, while a memory typed with a note's own type keeps it.
+  - A `[[name]]` naming a memory brought in, or a note the scope may link, becomes a `note:` link
+    and a markdown link in the body. One naming neither is dropped to plain text and listed, since
+    a link to a missing note is a problem.
+  - The batch is `PATCH` on the scope's notes route, judged as one write and landed in order, so
+    memories that link each other in a cycle land together where one put at a time is refused. A
+    note's single edit is a batch of one.
+  - A memory already as its note says is `same` and left out, so running it again puts only
+    what changed, and finishes a batch cut off partway.
 
 ### Open questions
 

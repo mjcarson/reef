@@ -2003,6 +2003,145 @@ async fn note_commands_put_get_list_and_log() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `reef note import` lists a folder of Claude Code's memories and changes nothing, and
+/// `--apply` puts them as one batch, memories that link each other together and a link to one
+/// left behind dropped; brought in again they are the same, and naming one brings in it alone
+/// (C176)
+#[tokio::test]
+async fn memories_are_imported_as_notes() -> anyhow::Result<()> {
+    let cx = Cx::new("memory-import").await?;
+    let repo = cx.ax.repo.clone();
+    let plan = cx.ax.plan.to_string();
+    // a memory folder as Claude Code keeps it: its index, two memories linking each other, the
+    // first linking one left behind too, and one of a type no note has
+    let dir = cx.ax.dir.join("memory");
+    std::fs::create_dir_all(&dir)?;
+    let memory = |name: &str, memory_type: &str, body: &str| {
+        format!(
+            "---\nname: {name}\ndescription: \"About {name}\"\nmetadata:\n  node_type: memory\n  \
+             type: {memory_type}\n  originSessionId: 8c53ae33\n---\n\n{body}"
+        )
+    };
+    let files = [
+        (
+            "MEMORY.md",
+            "- [Schema pins](schema-pins.md) — three pins\n".to_string(),
+        ),
+        (
+            "schema-pins.md",
+            memory(
+                "schema-pins",
+                "project",
+                "Move all three pins.\n\nRelated: [[central-tests]], [[disk-space]]\n",
+            ),
+        ),
+        (
+            "central-tests.md",
+            memory(
+                "central-tests",
+                "feedback",
+                "Run them from central/.\n\nRelated: [[schema-pins]]\n",
+            ),
+        ),
+        ("odd.md", memory("odd", "idea", "Odd.\n")),
+    ];
+    for (file, text) in &files {
+        std::fs::write(dir.join(file), text)?;
+    }
+    let folder = dir.to_str().expect("the case's dir is utf-8");
+    // listed, each memory as the note it would be, and nothing put
+    let tail = "passes over MEMORY.md: it has no memory's name\n\
+                skips odd.md: its type `idea` is neither a memory's (user, feedback, project, \
+                reference) nor a note's\n";
+    let listed = cx.reef(&repo, &["note", "import", folder]).await?;
+    assert_eq!(
+        listed,
+        format!(
+            "new central-tests (feedback): About central-tests\n\
+             new schema-pins (finding): About schema-pins\n\
+             drops [[disk-space]] from schema-pins: no memory brought in and no note it may link \
+             has that name\n\
+             {tail}2 notes to put in `{plan}`: --apply puts them as one batch\n"
+        )
+    );
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(ls, "the plan keeps no notes\n");
+    // put as one batch, though each links the other
+    let put = cx
+        .reef(&repo, &["note", "import", folder, "--apply"])
+        .await?;
+    assert!(
+        put.ends_with(&format!(
+            "put 2 notes in `{plan}` as one batch: central-tests at version 1, schema-pins at \
+             version 1\n"
+        )),
+        "{put}"
+    );
+    // each a note of its memory's keys, its links leading to the note brought in with it
+    let got = cx.reef(&repo, &["note", "get", "schema-pins"]).await?;
+    assert_eq!(
+        got,
+        "---\n# version: 1\nname: schema-pins\ntype: finding\ndescription: About schema-pins\n\
+         links:\n- note:central-tests\n---\nMove all three pins.\n\n\
+         Related: [central-tests](note:central-tests), `disk-space`\n"
+    );
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "finding\n  schema-pins: About schema-pins\nfeedback\n  central-tests: About central-tests\n"
+    );
+    // brought in again, each is the same, so nothing is put
+    let again = cx
+        .reef(&repo, &["note", "import", folder, "--apply"])
+        .await?;
+    assert_eq!(
+        again,
+        format!(
+            "same central-tests (feedback): About central-tests\n\
+             same schema-pins (finding): About schema-pins\n\
+             drops [[disk-space]] from schema-pins: no memory brought in and no note it may link \
+             has that name\n\
+             {tail}nothing to put in `{plan}`\n"
+        )
+    );
+    // a memory edited and named alone goes over its note, its link to the other now a note's
+    let edited = memory(
+        "central-tests",
+        "feedback",
+        "Run them from central/, always.\n\nRelated: [[schema-pins]]\n",
+    );
+    std::fs::write(dir.join("central-tests.md"), edited)?;
+    let one = cx
+        .reef(
+            &repo,
+            &["note", "import", folder, "central-tests", "--apply"],
+        )
+        .await?;
+    assert_eq!(
+        one,
+        format!(
+            "update central-tests (feedback) over version 1: About central-tests\n\
+             {tail}put 1 note in `{plan}` as one batch: central-tests at version 2\n"
+        )
+    );
+    let got = cx.reef(&repo, &["note", "get", "central-tests"]).await?;
+    assert!(
+        got.ends_with(
+            "Run them from central/, always.\n\nRelated: [schema-pins](note:schema-pins)\n"
+        ),
+        "{got}"
+    );
+    // and a memory the folder doesn't hold is named
+    let (_, error) = cx
+        .failing(&repo, &["note", "import", folder, "gone"])
+        .await?;
+    assert!(
+        error.contains("holds no memory `gone`: it holds central-tests, schema-pins"),
+        "{error}"
+    );
+    Ok(())
+}
+
 /// `--scope` puts, lists, gets, logs and takes out a project's notes and the user's own, a
 /// wider note got names its scope so a put of it lands back there, and an export writes the
 /// plan's own notes alone (C168)

@@ -12,13 +12,19 @@
 //!   plan lacks is refused with check's messages. A project's or a user's note is judged within
 //!   its scope, and a project's note's removal against every plan of the project, so taking out
 //!   one any plan links is refused.
+//! - **A batch of edits is judged as one** (C176), so notes that link each other land together,
+//!   as `reef note import` puts them.
 //! - **Each edit is a change**, [`Change::NotesChanged`], to the note's plan, or to each plan of
-//!   the note's project, so a reader of a plan's notes reads them again. A user's own notes'
+//!   the note's project, so a reader of a plan's notes reads them again. A batch of several is
+//!   one change naming no note. A user's own notes'
 //!   edits are [`Change::OwnNotesChanged`], which the stream sends only to that user's own
 //!   followers, since it is shared and would name them to everyone else (C173).
 
-use reef_api::{Author, Change, HistoryPage, HistoryQuery, NoteEdit, NoteEdited, StoredNote};
+use reef_api::{
+    Author, Change, HistoryPage, HistoryQuery, NoteEdit, NoteEdited, NotesEdited, StoredNote,
+};
 use reef_model::{Diagnostic, PlanName};
+use std::collections::BTreeMap;
 use tracing::instrument;
 
 use super::knowledge::Touched;
@@ -47,6 +53,19 @@ fn wide<'a>(of: WideOf<'a>, asker: Asker<'a>, doing: &str) -> anyhow::Result<Wid
     match of {
         WideOf::Project(project) => Ok(Wide::Project(project)),
         WideOf::Mine => Ok(Wide::User(&signed_in_user(asker, doing)?.name)),
+    }
+}
+
+/// The note a change names: the one a batch of one wrote, or `None` for a batch of several,
+/// which a reader reads again whole (C176)
+///
+/// # Arguments
+///
+/// * `versions` - Each note the batch wrote, by name
+fn one_name(versions: &BTreeMap<String, Option<u64>>) -> Option<String> {
+    match versions.len() {
+        1 => versions.keys().next().cloned(),
+        _ => None,
     }
 }
 
@@ -112,24 +131,50 @@ impl<B: Backend> Service<B> {
         edit: NoteEdit,
         author: &Author,
     ) -> anyhow::Result<NoteEdited> {
+        // a batch of one, answered as a single edit
+        let name = edit.name().to_string();
+        let edited = self.edit_notes(plan, vec![edit], author).await?;
+        Ok(edited.into_one(&name))
+    }
+
+    /// Puts and takes out a batch of a plan's own notes, judged against the whole plan as one
+    /// change, if each is as its writer read it and the plan gains no problem from them (C176)
+    ///
+    /// Notes that link each other land together. A stale note refuses the whole batch as
+    /// [`NotesEdited::Stale`], and a batch that would add a problem as [`NotesEdited::Refused`].
+    /// Either writes nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `edits` - The notes to put or take out, each with the version its writer read
+    /// * `author` - Who edits them, from the caller's token
+    #[instrument(name = "Service::edit_notes", skip_all, err(Debug))]
+    pub async fn edit_notes(
+        &self,
+        plan: &PlanName,
+        edits: Vec<NoteEdit>,
+        author: &Author,
+    ) -> anyhow::Result<NotesEdited> {
         // the plan's docs are its pages over its project's repo, at the branch it follows
         let project = self.project_named(&plan.project).await?;
         let sections = self.sections.clone();
-        let name = edit.name().to_string();
-        // judged under the plan's write lock, against the plan the edit lands on
+        // judged under the plan's write lock, against the plan the batch lands on
         let edited = self
             .store
-            .edit_note_checked(plan, edit, author, move |proposal| {
+            .edit_notes_checked(plan, edits, author, move |proposal| {
                 added_at(project, sections, proposal)
             })
             .await?;
-        // bring the project's index up to date with the note, then tell the change stream of
-        // the note written or taken out
-        if let NoteEdited::Applied { .. } = &edited {
-            self.touched(Touched::Note { plan, name: &name }).await;
+        // bring the project's index up to date with each note, then tell the change stream of
+        // the notes written or taken out
+        if let NotesEdited::Applied { versions } = &edited {
+            for name in versions.keys() {
+                self.touched(Touched::Note { plan, name }).await;
+            }
             self.publish(Change::NotesChanged {
                 plan: plan.clone(),
-                name: Some(name),
+                name: one_name(versions),
             });
         }
         Ok(edited)
@@ -210,10 +255,34 @@ impl<B: Backend> Service<B> {
         edit: NoteEdit,
         asker: Asker<'_>,
     ) -> anyhow::Result<NoteEdited> {
+        // a batch of one, answered as a single edit
+        let name = edit.name().to_string();
+        let edited = self.edit_wide_notes(of, vec![edit], asker).await?;
+        Ok(edited.into_one(&name))
+    }
+
+    /// Puts and takes out a batch of a project's notes or the caller's own, judged within their
+    /// scope as one change, if each is as its writer read it and no check finds a problem they
+    /// would add (C176)
+    ///
+    /// Notes that link each other land together, and the batch's removals are judged against
+    /// every plan of the project, as one note's removal is.
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose notes
+    /// * `edits` - The notes to put or take out, each with the version its writer read
+    /// * `asker` - Who edits them, whose own notes they are
+    #[instrument(name = "Service::edit_wide_notes", skip_all, err(Debug))]
+    pub async fn edit_wide_notes(
+        &self,
+        of: WideOf<'_>,
+        edits: Vec<NoteEdit>,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<NotesEdited> {
         // only the user signed in keeps notes of their own
         let wide = wide(of, asker, "keep notes of your own")?;
         let author = asker.author();
-        let name = edit.name().to_string();
         let edited = match wide {
             // each plan's docs are its pages over the project's repo, at the branch it follows
             Wide::Project(project) => {
@@ -222,46 +291,46 @@ impl<B: Backend> Service<B> {
                 let judge =
                     move |proposal: Proposal| added_at(project.clone(), sections.clone(), proposal);
                 self.store
-                    .edit_wide_note_checked(wide, edit, &author, judge)
+                    .edit_wide_notes_checked(wide, edits, &author, judge)
                     .await?
             }
             // while a user's own notes are judged within their scope alone
             Wide::User(_) => {
                 let judge = |_: Proposal| async { anyhow::Ok(Vec::<Diagnostic>::new()) };
                 self.store
-                    .edit_wide_note_checked(wide, edit, &author, judge)
+                    .edit_wide_notes_checked(wide, edits, &author, judge)
                     .await?
             }
         };
-        // bring the indexes holding the note up to date: its project's, or every project's for
+        let NotesEdited::Applied { versions } = &edited else {
+            return Ok(edited);
+        };
+        // bring the indexes holding each note up to date: its project's, or every project's for
         // a user's own
-        if let NoteEdited::Applied { .. } = &edited {
+        for name in versions.keys() {
             let touched = match wide {
-                Wide::Project(project) => Touched::ProjectNote {
-                    project,
-                    name: &name,
-                },
-                Wide::User(user) => Touched::UserNote { user, name: &name },
+                Wide::Project(project) => Touched::ProjectNote { project, name },
+                Wide::User(user) => Touched::UserNote { user, name },
             };
             self.touched(touched).await;
         }
         // tell each plan of a project that its notes changed, and a user alone of their own
-        match (&edited, wide) {
-            (NoteEdited::Applied { .. }, Wide::Project(project)) => {
+        let name = one_name(versions);
+        match wide {
+            Wide::Project(project) => {
                 for plan in self.store.plans(project).await? {
                     self.publish(Change::NotesChanged {
                         plan: plan.name,
-                        name: Some(name.clone()),
+                        name: name.clone(),
                     });
                 }
             }
-            (NoteEdited::Applied { .. }, Wide::User(user)) => {
+            Wide::User(user) => {
                 self.publish(Change::OwnNotesChanged {
                     user: user.to_string(),
-                    name: Some(name),
+                    name,
                 });
             }
-            _ => {}
         }
         Ok(edited)
     }

@@ -158,6 +158,41 @@ What goes where, as reef's skill tells Claude:
   true.
 - **Work found is a node,** never a note.
 
+## Memories brought in
+
+Claude Code keeps what it learns about a repo as auto-memory: a folder of markdown files, one fact
+each, at `~/.claude/projects/<repo>/memory`, on one machine for one user. `reef note import`
+brings such a folder in as notes, so every session and user of the project reads it (C176):
+
+```text
+reef note import ~/.claude/projects/<repo>/memory            # list what it would put
+reef note import ~/.claude/projects/<repo>/memory --apply    # put it, as one batch
+reef note import <DIR> schema-pins rustfmt-scope --apply     # bring in these alone
+```
+
+- **A memory's keys become a note's.** Its `name`, made kebab-case, its `description`, as one
+  line, its `metadata.type`, or the top-level `type` older memories wrote, and the `[[name]]`
+  links in its body. Claude Code's other keys, such as `originSessionId`, are left out.
+- **Claude's types become notes' types.** `user` and `feedback` become `feedback`, `reference`
+  stays `reference` and `project` becomes `finding`. A memory typed with one of a note's own
+  types, such as `gotcha`, keeps it. One of any other type is skipped, saying why.
+- **A link leads somewhere or is dropped.** A `[[name]]` naming a memory brought in, or a note the
+  scope's links may name, becomes a `note:<name>` link, and a `[name](note:name)` link in the
+  body that leads to its page in the book. One naming neither, such as a memory left on the
+  machine, becomes plain text, and the listing says so, since a link to a missing note is a
+  problem.
+- **It lists first.** Without `--apply` it changes nothing. It lists each memory as `new`,
+  `update`, over the note of its name at the version read, or `same`, then the links it drops
+  and the files it skips or passes over, such as Claude Code's own `MEMORY.md` index.
+- **`--apply` puts them as one batch,** judged as one change, so memories that link each other
+  land together, which putting them one at a time can't do. A batch that is stale, or that
+  would add a problem, writes nothing, and says why. Running it again puts only what changed,
+  and finishes a batch cut off partway.
+- **Into the plan's own notes,** or where `--scope project` or `--scope mine` says.
+- **Then trim the memory.** Once a memory is a note, take it out of Claude Code's memory, so the
+  two can't drift apart. What holds only on that machine stays there: its paths, ports, tunnels,
+  disk, the binaries installed on it, where its credentials live.
+
 ## From Claude Code
 
 `mcp__reef__notes` reads the notes the plan reads and only reads, so plan mode runs it without

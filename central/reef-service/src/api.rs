@@ -27,6 +27,7 @@
 //! | `GET …/projects/{project}/work` | `work` | every [`WorkRecord`] of its nodes, by node |
 //! | `GET …/projects/{project}/notes` | `wide_notes` | its own notes, which every plan of it reads: a [`NoteListing`] (C168) |
 //! | `POST …/projects/{project}/notes` | `edit_wide_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, as a removal is that any plan links, 400 for a name that isn't kebab-case |
+//! | `PATCH …/projects/{project}/notes` | `edit_wide_notes` | a [`NoteEdits`] batch judged as one change: [`NotesEdited`], 200, 409 if any is stale, 422 if refused, 400 for a note named twice (C176) |
 //! | `GET …/projects/{project}/notes/{name}` | `wide_note` | the [`StoredNote`], or 404 |
 //! | `GET …/projects/{project}/notes/{name}/history?older=&limit=` | `wide_note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/projects/{project}/search?q=&scope=&kind=&type=&status=&limit=` | `search` | every plan's knowledge, the project's and the caller's own notes, ranked by BM25: [`SearchHits`], 400 for a search that can't be run as asked (C171) |
@@ -52,6 +53,7 @@
 //! | `GET …/plans/{plan}/pages/{*path}` | `page` | the [`StoredPage`], or 404 |
 //! | `GET …/plans/{plan}/notes` | `notes` | the notes it reads, its own, its project's and the caller's, the nearest of each name: a [`NoteListing`] |
 //! | `POST …/plans/{plan}/notes` | `edit_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, 400 for a name that isn't kebab-case |
+//! | `PATCH …/plans/{plan}/notes` | `edit_notes` | a [`NoteEdits`] batch judged against the whole plan as one change: [`NotesEdited`], 200, 409 if any is stale, 422 if refused, 400 for a note named twice (C176) |
 //! | `GET …/plans/{plan}/notes/{name}` | `note` | the nearest [`StoredNote`] of the name it reads, or 404 |
 //! | `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | `note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}/promotions?all=` | `promotions` | what its merge left to promote or leave, the open items unless `all`: a [`PromotionListing`] (C174) |
@@ -106,6 +108,7 @@
 //! | `PUT /api/v1/preferences` | `set_preference` | the caller's [`Preferences`] once a [`SetPreference`] sets or clears one, or with `everyone` one for everyone working a project or a plan; 400 for a key reef doesn't know, a value it doesn't take or one for everyone set for everything, 404 if the project or plan isn't there, 403 for one for everyone unless an admin, 401 unless signed in |
 //! | `GET /api/v1/notes` | `wide_notes` | the caller's own notes, which they read under every plan: a [`NoteListing`]; 401 unless signed in (C168) |
 //! | `POST /api/v1/notes` | `edit_wide_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, 400 for a name that isn't kebab-case, 401 unless signed in |
+//! | `PATCH /api/v1/notes` | `edit_wide_notes` | a [`NoteEdits`] batch of the caller's own: [`NotesEdited`], 200, 409 if any is stale, 422 if refused, 400 for a note named twice, 401 unless signed in (C176) |
 //! | `GET /api/v1/notes/{name}` | `wide_note` | the caller's own [`StoredNote`], or 404; 401 unless signed in |
 //! | `GET /api/v1/notes/{name}/history?older=&limit=` | `wide_note_history` | a page of the note's edits, newest first: a [`HistoryPage`]; 401 unless signed in |
 //! | `GET /api/v1/client` | `served_client` | the [`Build`] of the `reef` it hands its users, or 404 if it hands them none |
@@ -182,7 +185,9 @@ use reef_api::{
     Transcript, User, UserAdded, WRITE_BODY_MAX, WorkRecord, paths,
 };
 use reef_api::{GrepMatches, GrepQuery};
-use reef_api::{NoteEdit, NoteEdited, NoteListing, SearchHits, SearchQuery, StoredNote};
+use reef_api::{
+    NoteEdit, NoteEdited, NoteEdits, NoteListing, NotesEdited, SearchHits, SearchQuery, StoredNote,
+};
 use reef_api::{Promote, Promoted, PromotionListing, RegisterListing};
 use reef_model::{
     AttachmentError, Book, Diagnostic, NameError, Next, NodeName, NoteNameError, Payload, PlanName,
@@ -321,6 +326,7 @@ pub fn router<S: Serves>(serves: S) -> Router {
             paths::NOTES,
             get(notes::<S>)
                 .post(edit_note::<S>)
+                .patch(edit_notes::<S>)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
         )
         .route(paths::NOTE, get(note::<S>))
@@ -331,6 +337,7 @@ pub fn router<S: Serves>(serves: S) -> Router {
             paths::PROJECT_NOTES,
             get(project_notes::<S>)
                 .post(edit_project_note::<S>)
+                .patch(edit_project_notes::<S>)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
         )
         .route(paths::PROJECT_NOTE, get(project_note::<S>))
@@ -347,6 +354,7 @@ pub fn router<S: Serves>(serves: S) -> Router {
             paths::MY_NOTES,
             get(my_notes::<S>)
                 .post(edit_my_note::<S>)
+                .patch(edit_my_notes::<S>)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
         )
         .route(paths::MY_NOTE, get(my_note::<S>))
@@ -2304,6 +2312,31 @@ async fn edit_note<S: Serves>(
     Ok((note_edited_status(&edited), Json(edited)))
 }
 
+/// Writes and takes out a batch of a plan's notes, judged as one change: 200 if written, 409 if
+/// any is stale, 422 if refused, 400 for one named twice (C176)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the writes name as their author
+/// * `segments` - The plan's project and name
+/// * `batch` - The notes to write or take out, each with the version its writer read
+#[instrument(name = "api::edit_notes", skip_all, err(Debug))]
+async fn edit_notes<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<PlanSegments>,
+    Body(batch): Body<NoteEdits>,
+) -> Result<(StatusCode, Json<NotesEdited>), Failure> {
+    let plan = segments.name()?;
+    // checked against the whole plan, under its write lock, as one change
+    let edited = serves
+        .service()
+        .edit_notes(&plan, batch.edits, &caller.author())
+        .await?;
+    Ok((notes_edited_status(&edited), Json(edited)))
+}
+
 /// Gets the note of a name a plan reads, the nearest of its own, its project's and the caller's
 /// own, at the version an edit of it names
 ///
@@ -2505,6 +2538,32 @@ async fn edit_project_note<S: Serves>(
     Ok((note_edited_status(&edited), Json(edited)))
 }
 
+/// Writes and takes out a batch of a project's notes, judged as one change: 200 if written, 409
+/// if any is stale, 422 if refused, as a removal is that any plan links, 400 for one named twice
+/// (C176)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the writes name as their author
+/// * `segments` - The project's name
+/// * `batch` - The notes to write or take out, each with the version its writer read
+#[instrument(name = "api::edit_project_notes", skip_all, err(Debug))]
+async fn edit_project_notes<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(batch): Body<NoteEdits>,
+) -> Result<(StatusCode, Json<NotesEdited>), Failure> {
+    // judged within the project's notes, and removals against every plan of it
+    let of = WideOf::Project(&segments.project);
+    let edited = serves
+        .service()
+        .edit_wide_notes(of, batch.edits, caller.asker())
+        .await?;
+    Ok((notes_edited_status(&edited), Json(edited)))
+}
+
 /// Gets one of a project's notes, at the version an edit of it names (C168)
 ///
 /// # Arguments
@@ -2596,6 +2655,28 @@ async fn edit_my_note<S: Serves>(
         .edit_wide_note(WideOf::Mine, edit, caller.asker())
         .await?;
     Ok((note_edited_status(&edited), Json(edited)))
+}
+
+/// Writes and takes out a batch of the caller's own notes, judged as one change: 200 if written,
+/// 409 if any is stale, 422 if refused, 400 for one named twice (C176)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes they are and whom the writes name as their author
+/// * `batch` - The notes to write or take out, each with the version its writer read
+#[instrument(name = "api::edit_my_notes", skip_all, err(Debug))]
+async fn edit_my_notes<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Body(batch): Body<NoteEdits>,
+) -> Result<(StatusCode, Json<NotesEdited>), Failure> {
+    // judged within the caller's own notes
+    let edited = serves
+        .service()
+        .edit_wide_notes(WideOf::Mine, batch.edits, caller.asker())
+        .await?;
+    Ok((notes_edited_status(&edited), Json(edited)))
 }
 
 /// Gets one of the caller's own notes, at the version an edit of it names (C168)
@@ -2720,6 +2801,20 @@ fn note_edited_status(edited: &NoteEdited) -> StatusCode {
         NoteEdited::Applied { .. } => StatusCode::OK,
         NoteEdited::Stale { .. } => StatusCode::CONFLICT,
         NoteEdited::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+    }
+}
+
+/// The status a batch of note edits answers with: 200 if written, 409 if stale, 422 if refused
+/// (C176)
+///
+/// # Arguments
+///
+/// * `edited` - What came of the batch
+fn notes_edited_status(edited: &NotesEdited) -> StatusCode {
+    match edited {
+        NotesEdited::Applied { .. } => StatusCode::OK,
+        NotesEdited::Stale { .. } => StatusCode::CONFLICT,
+        NotesEdited::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
 

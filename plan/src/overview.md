@@ -1701,6 +1701,7 @@ nodes:
   - id: C176
     kind: feature
     title: Claude memories brought in
+    status: in-progress
     needs:
     - C168
     docs:

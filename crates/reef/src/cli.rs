@@ -140,6 +140,7 @@ use crate::import;
 use crate::login;
 use crate::loops;
 use crate::mcp::{self, Tools};
+use crate::memories;
 use crate::node;
 use crate::note;
 use crate::open;
@@ -1618,6 +1619,31 @@ pub enum NoteCommand {
         #[command(flatten)]
         scope: NoteScopeFlag,
     },
+    /// Bring a folder of Claude Code's memories in as notes: list what it would put, and with
+    /// `--apply` put them as one batch (C176)
+    ///
+    /// Each memory's `name`, `description`, `metadata.type` and `[[name]]` links become a note's
+    /// name, description, type and `note:` links. Claude's `user` and `feedback` become
+    /// `feedback`, `reference` stays `reference` and `project` becomes `finding`. A link to a
+    /// memory not brought in, and no note it may link, is dropped and listed. A memory already
+    /// as its note says is left out, so running it again puts only what changed.
+    Import {
+        /// The memory folder, such as `~/.claude/projects/<repo>/memory`
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
+        /// The memories to bring in, by name or by file, else every one
+        #[arg(value_name = "NAME")]
+        names: Vec<String>,
+        /// Put them, as one batch, rather than list what would be put
+        #[arg(long)]
+        apply: bool,
+        /// The plan to put them in, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+        /// The scope to put them in, else the plan's own
+        #[command(flatten)]
+        scope: NoteScopeFlag,
+    },
     /// Print a note's history: who edited it and when, newest first, 200 edits at a time
     Log {
         /// The note's name
@@ -2121,6 +2147,19 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let scope = note::put_scope(scope.scope, &text)?;
             let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
             note::put(&client, picked.of(), &text, fork, out).await
+        }
+        Command::Note(NoteCommand::Import {
+            dir,
+            names,
+            apply,
+            pick,
+            scope,
+        }) => {
+            // the plan's own notes unless another scope is named, the folder read from here
+            let scope = scope.scope.unwrap_or_default();
+            let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
+            let dir = cwd.join(dir);
+            memories::import(&client, picked.of(), &dir, &names, apply, out).await
         }
         Command::Note(NoteCommand::Promote { name, pick }) => {
             // the plan's own note, promoted as `reef promote note:<name>` promotes it (C174)

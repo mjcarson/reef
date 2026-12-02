@@ -3,7 +3,7 @@
 
 use reef_api::{
     Author, Checked, Edited, HistoryQuery, NOBODY, NodePut, NoteEdit, NoteEdited, NoteScope,
-    PlanWrite, Puts, Refusal, Rewrite, StoredNote, Writer,
+    NotesEdited, PlanWrite, Puts, Refusal, Rewrite, StoredNote, Writer,
 };
 use reef_model::{Diagnostic, NoteSpec, PlanName};
 use reef_service::store::{Proposal, Wide};
@@ -408,6 +408,191 @@ pub async fn a_notes_edit_is_judged_beside_the_notes_it_lands_with<B: Reopen>(
         })
         .await?;
     assert!(matches!(checked, Checked::Applied { .. }), "{checked:?}");
+    Ok(())
+}
+
+/// A note linking each of the others, as Claude Code's memories link each other
+///
+/// # Arguments
+///
+/// * `name` - The note's name
+/// * `links` - The notes it links, by name
+fn linking(name: &str, links: &[&str]) -> NoteSpec {
+    NoteSpec {
+        links: links.iter().map(|link| format!("note:{link}")).collect(),
+        ..note(name, "recipe", "")
+    }
+}
+
+/// A batch of puts of new notes, as `reef note import` sends one
+///
+/// # Arguments
+///
+/// * `notes` - The notes to put
+fn new_notes(notes: Vec<NoteSpec>) -> Vec<NoteEdit> {
+    notes
+        .into_iter()
+        .map(|note| NoteEdit::Put { note, read: None })
+        .collect()
+}
+
+/// A batch of note edits is judged as one: notes that link each other land together, in a
+/// plan's and a project's notes alike, and a batch that is stale, refused or names a note twice
+/// writes nothing (C176)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_batch_of_notes_lands_together<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let ada = user("ada");
+    // two notes linking each other land in one batch, the check seeing both after it
+    let batch = new_notes(vec![
+        linking("a-run", &["b-run"]),
+        linking("b-run", &["a-run"]),
+    ]);
+    let edited = fx
+        .store
+        .edit_notes_checked(&fx.plan, batch, &ada, |proposal: Proposal| async move {
+            let after: Vec<String> = proposal
+                .notes_after
+                .expect("a batch names the notes after it")
+                .iter()
+                .map(|n| n.name.clone())
+                .collect();
+            assert_eq!(after, ["a-run", "b-run"]);
+            Ok(Vec::new())
+        })
+        .await?;
+    let versions = [
+        ("a-run".to_string(), Some(1)),
+        ("b-run".to_string(), Some(1)),
+    ];
+    assert_eq!(
+        edited,
+        NotesEdited::Applied {
+            versions: versions.into()
+        }
+    );
+    let stored = fx.store.notes(&fx.plan).await?;
+    let read: Vec<(&str, &[String])> = stored
+        .iter()
+        .map(|stored| (stored.note.name.as_str(), stored.note.links.as_slice()))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("a-run", &["note:b-run".to_string()][..]),
+            ("b-run", &["note:a-run".to_string()][..])
+        ]
+    );
+    // each kept in its own history
+    let history = fx
+        .store
+        .note_history(&fx.plan, "b-run", &HistoryQuery::default())
+        .await?;
+    assert_eq!(history.edits.len(), 1);
+    // a batch the check refuses writes none of it, neither the new note nor the update
+    let batch = vec![
+        NoteEdit::Put {
+            note: note("c-run", "recipe", ""),
+            read: None,
+        },
+        NoteEdit::Put {
+            note: linking("a-run", &["b-run", "c-run"]),
+            read: Some(1),
+        },
+    ];
+    let refused = fx
+        .store
+        .edit_notes_checked(&fx.plan, batch, &ada, |_: Proposal| async {
+            Ok(vec![Diagnostic {
+                source: "note `a-run`".to_string(),
+                line: None,
+                message: "refused".to_string(),
+            }])
+        })
+        .await?;
+    assert!(matches!(refused, NotesEdited::Refused(_)), "{refused:?}");
+    assert!(fx.store.note(&fx.plan, "c-run").await?.is_none());
+    assert_eq!(
+        fx.store.note(&fx.plan, "a-run").await?.map(|n| n.version),
+        Some(1)
+    );
+    // and so does one any of whose notes moved since it was read, naming that note
+    let batch = vec![
+        NoteEdit::Put {
+            note: note("d-run", "recipe", ""),
+            read: None,
+        },
+        NoteEdit::Put {
+            note: note("b-run", "recipe", "Moved on."),
+            read: Some(4),
+        },
+    ];
+    let stale = fx
+        .store
+        .edit_notes_checked(&fx.plan, batch, &ada, no_problems)
+        .await?;
+    assert_eq!(
+        stale,
+        NotesEdited::Stale {
+            name: "b-run".to_string(),
+            refusal: Refusal::Moved
+        }
+    );
+    assert!(fx.store.note(&fx.plan, "d-run").await?.is_none());
+    // while one naming a note twice is refused before anything is read
+    let twice = new_notes(vec![
+        note("e-run", "recipe", ""),
+        note("e-run", "gotcha", ""),
+    ]);
+    let error = fx
+        .store
+        .edit_notes_checked(&fx.plan, twice, &ada, no_problems)
+        .await
+        .expect_err("a note named twice is refused");
+    assert!(error.to_string().contains("`e-run` twice"), "{error}");
+    // a project's notes linking each other are refused one at a time, its own scope judging them
+    let project = Wide::Project(fx.plan.project.as_str());
+    let alone = put_wide(&fx.store, project, linking("x-run", &["y-run"]), None, &ada).await?;
+    assert!(matches!(alone, NoteEdited::Refused(_)), "{alone:?}");
+    // but land together in one batch
+    let batch = new_notes(vec![
+        linking("x-run", &["y-run"]),
+        linking("y-run", &["x-run"]),
+    ]);
+    let edited = fx
+        .store
+        .edit_wide_notes_checked(project, batch, &ada, no_problems)
+        .await?;
+    assert!(matches!(edited, NotesEdited::Applied { .. }), "{edited:?}");
+    let names: Vec<String> = fx
+        .store
+        .wide_notes(project)
+        .await?
+        .into_iter()
+        .map(|stored| stored.note.name)
+        .collect();
+    assert_eq!(names, ["x-run", "y-run"]);
+    // and a batch with one link to a note the project lacks writes nothing
+    let batch = new_notes(vec![
+        note("z-run", "recipe", ""),
+        linking("w-run", &["gone"]),
+    ]);
+    let refused = fx
+        .store
+        .edit_wide_notes_checked(project, batch, &ada, no_problems)
+        .await?;
+    let NotesEdited::Refused(problems) = refused else {
+        panic!("a link to a missing note was kept: {refused:?}");
+    };
+    assert!(problems[0].to_string().contains("gone"), "{problems:?}");
+    assert!(fx.store.wide_note(project, "z-run").await?.is_none());
+    // all of it as it was after a restart
+    let fx = fx.reopen().await?;
+    assert_eq!(fx.store.notes(&fx.plan).await?.len(), 2);
+    let project = Wide::Project(fx.plan.project.as_str());
+    assert_eq!(fx.store.wide_notes(project).await?.len(), 2);
     Ok(())
 }
 

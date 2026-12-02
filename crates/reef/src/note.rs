@@ -7,6 +7,7 @@
 //! reef note put [FILE] [--scope S]      # put a note, from FILE or standard input
 //! reef note rm <NAME> [--scope S]       # take a note out
 //! reef note log <NAME> [--scope S]      # print a note's history, newest first
+//! reef note import <DIR> [--apply]      # bring Claude Code's memories in (C176, `memories`)
 //! ```
 //!
 //! A note is one fact a session or a user wants the next to know: its keys as frontmatter, and
@@ -166,7 +167,7 @@ pub async fn ls<W: Write>(
 ///
 /// * `client` - The service's client
 /// * `of` - Whose notes to read
-async fn listing(client: &Client, of: NotesOf<'_>) -> anyhow::Result<NoteListing> {
+pub(crate) async fn listing(client: &Client, of: NotesOf<'_>) -> anyhow::Result<NoteListing> {
     client.notes(of).await?.ok_or_else(|| match of {
         NotesOf::Plan(_) => {
             anyhow::anyhow!("this reef-serve keeps no notes: it needs upgrading to keep them")

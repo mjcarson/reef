@@ -11,6 +11,7 @@
 use crate::node::Refusal;
 use reef_model::{Diagnostic, NoteSpec, PlanName};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Where a note is kept, nearest first, so the nearer of two scopes sorts first (C168)
 #[derive(
@@ -218,9 +219,68 @@ pub enum NoteEdited {
     Refused(Vec<Diagnostic>),
 }
 
+/// A batch of changes to one scope's notes, judged together as one change and written in order
+/// (C176)
+///
+/// Notes that link each other land together, which one edit at a time can't do, since a note
+/// linking a note not yet there is a problem. Each note is named at most once.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteEdits {
+    /// The edits, each with the version its writer read
+    pub edits: Vec<NoteEdit>,
+}
+
+/// What came of a batch of note edits (C176)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotesEdited {
+    /// Every edit was written
+    Applied {
+        /// Each note's new version by its name, or `None` for one taken out
+        versions: BTreeMap<String, Option<u64>>,
+    },
+    /// A note was other than its writer read it, so nothing was written
+    Stale {
+        /// The first such note's name
+        name: String,
+        /// How the note differs from what its writer read
+        refusal: Refusal,
+    },
+    /// The check found problems the batch would add, so nothing was written
+    Refused(Vec<Diagnostic>),
+}
+
+impl NotesEdited {
+    /// What came of a batch of one edit, as a single edit answers it
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The one edit's note's name
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::{NoteEdited, NotesEdited};
+    ///
+    /// let versions = [("a-trap".to_string(), Some(2))].into();
+    /// let edited = NotesEdited::Applied { versions }.into_one("a-trap");
+    /// assert_eq!(edited, NoteEdited::Applied { version: Some(2) });
+    /// ```
+    pub fn into_one(self, name: &str) -> NoteEdited {
+        match self {
+            // the one note's version, which a batch of one names
+            NotesEdited::Applied { mut versions } => NoteEdited::Applied {
+                version: versions.remove(name).flatten(),
+            },
+            NotesEdited::Stale { name, refusal } => NoteEdited::Stale { name, refusal },
+            NotesEdited::Refused(problems) => NoteEdited::Refused(problems),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{NoteEdit, NoteEdited, NoteScope, StoredNote};
+    use super::{NoteEdit, NoteEdited, NoteEdits, NoteScope, NotesEdited, StoredNote};
     use crate::node::Refusal;
     use reef_model::NoteSpec;
 
@@ -247,6 +307,44 @@ mod tests {
         };
         let json = serde_json::to_string(&stale).unwrap();
         assert_eq!(serde_json::from_str::<NoteEdited>(&json).unwrap(), stale);
+    }
+
+    #[test]
+    fn batches_and_their_answers_read_back() {
+        // a batch of a put and a removal
+        let batch = NoteEdits {
+            edits: vec![
+                NoteEdit::Put {
+                    note: NoteSpec {
+                        name: "a-trap".to_string(),
+                        note_type: "gotcha".to_string(),
+                        description: "A trap".to_string(),
+                        links: vec!["note:b-run".to_string()],
+                        ..NoteSpec::default()
+                    },
+                    read: None,
+                },
+                NoteEdit::Remove {
+                    name: "old".to_string(),
+                    read: 3,
+                },
+            ],
+        };
+        let json = serde_json::to_string(&batch).unwrap();
+        assert!(json.starts_with("{\"edits\":[{\"put\":"), "{json}");
+        assert_eq!(serde_json::from_str::<NoteEdits>(&json).unwrap(), batch);
+        // and an applied answer naming each note's version, a removal's none
+        let applied = NotesEdited::Applied {
+            versions: [("a-trap".to_string(), Some(1)), ("old".to_string(), None)].into(),
+        };
+        let json = serde_json::to_string(&applied).unwrap();
+        assert_eq!(json, r#"{"applied":{"versions":{"a-trap":1,"old":null}}}"#);
+        assert_eq!(serde_json::from_str::<NotesEdited>(&json).unwrap(), applied);
+        // which a batch of one answers as a single edit would
+        assert_eq!(
+            applied.into_one("old"),
+            NoteEdited::Applied { version: None }
+        );
     }
 
     #[test]

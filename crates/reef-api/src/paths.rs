@@ -213,7 +213,8 @@ pub const PAGE: &str = "/api/v1/projects/{project}/plans/{plan}/pages/{*path}";
 pub const PAGE_HISTORY: &str = "/api/v1/projects/{project}/plans/{plan}/page-history/{*path}";
 
 /// A plan's notes: listed by `GET` with its project's and the caller's own, the nearest of each
-/// name, and its own edited a note at a time by `POST` (C167, C168)
+/// name, and its own edited a note at a time by `POST` (C167, C168), or a batch at a time by
+/// `PATCH` (C176)
 pub const NOTES: &str = "/api/v1/projects/{project}/plans/{plan}/notes";
 
 /// The nearest of a plan's notes of a name, its own, its project's or the caller's:
@@ -225,7 +226,7 @@ pub const NOTE: &str = "/api/v1/projects/{project}/plans/{plan}/notes/{name}";
 pub const NOTE_HISTORY: &str = "/api/v1/projects/{project}/plans/{plan}/notes/{name}/history";
 
 /// A project's notes, which every plan of it reads: listed by `GET`, edited a note at a time by
-/// `POST` (C168)
+/// `POST` (C168), or a batch at a time by `PATCH` (C176)
 pub const PROJECT_NOTES: &str = "/api/v1/projects/{project}/notes";
 
 /// One of a project's notes, by its name
@@ -256,7 +257,8 @@ pub const PROMOTIONS: &str = "/api/v1/projects/{project}/plans/{plan}/promotions
 pub const REGISTERS: &str = "/api/v1/projects/{project}/registers";
 
 /// The caller's own notes, which they read under every plan of every project: listed by `GET`,
-/// edited a note at a time by `POST`, so nobody reads or writes another user's (C168)
+/// edited a note at a time by `POST`, or a batch at a time by `PATCH` (C176), so nobody reads or
+/// writes another user's (C168)
 pub const MY_NOTES: &str = "/api/v1/notes";
 
 /// One of the caller's own notes, by its name

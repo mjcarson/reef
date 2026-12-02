@@ -183,6 +183,38 @@ notes and search routes alone:
   context, saying how many more there are. It comes after the loop's and the skill's lines, and
   a failure to read it is logged to standard error and adds nothing.
 
+## Memories brought in
+
+`reef note import` (`reef::memories`, C176) puts a folder of Claude Code's memories as notes,
+read on the client's side and written by one batch route:
+
+- **Read on the client.** `read_memory` splits each `*.md` file's frontmatter
+  (`reef_model::spec::split_frontmatter`) and reads `name`, `description` and `metadata.type`,
+  or the top-level `type` older memories wrote, with `serde_yaml_ng`, leaving out Claude Code's
+  own keys. A file with no frontmatter or no `name`, such as `MEMORY.md`, is passed over. A
+  memory's name is made kebab-case by `slug`, and its type by `note_type`: `user` becomes
+  `feedback` and `project` `finding`, and any of a note's own types is kept.
+- **Links settled against what the scope may link.** `wiki_links` finds each `[[name]]` outside
+  code blocks and spans, `[[name|shown]]` too. `settle` keeps one that names a memory brought in
+  or a note the scope's links may name (a plan's own and its project's, else the scope's own) as
+  a `note:` link and `[shown](note:name)` in the body, and turns the rest into code text, so no
+  link leads nowhere.
+- **Compared before it puts.** Each note is `new`, `update` over the scope's own note of its name
+  at the version read, keeping that note's `promote`, or `same`, which is left out. Without
+  `--apply` nothing is sent.
+- **One batch, one judgement.** `--apply` sends every `new` and `update` as `NoteEdits` by
+  `PATCH` to the scope's notes route. `Store::edit_notes_checked` and
+  `Store::edit_wide_notes_checked` take each scope's lock once, refuse the batch if any note is
+  stale or named twice, fold the edits over the notes as they stand and judge the result once,
+  then write each in order, each kept in its own history. So notes linking each other in a
+  cycle, which one put at a time refuses, land together. The single-note edits are batches of
+  one, answered as a `NoteEdited`. A batch killed partway leaves the notes it wrote, and running
+  the import again finds them `same` and puts the rest.
+- **One change for a batch.** A batch of several notes publishes one `notes-changed`, or
+  `own-notes-changed`, naming no note, and touches the index once a note.
+- **An older service** answers `PATCH` with 405, which `Client::edit_notes` reads as `None`, so
+  the import says the service needs upgrading.
+
 ## Benches
 
 `examples/index_bench.rs` reads a project from the central reef the CLI's config names, writes

@@ -15,6 +15,9 @@ reef-model = { workspace = true, features = ["parse"] }
 reef-render.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# a Claude Code memory's frontmatter, read for `reef note import`, at the version reef-model's
+# `parse` resolves already
+serde_yaml_ng = "0.10"
 anyhow.workspace = true
 clap = { version = "4", features = ["derive"] }
 toml = "1"

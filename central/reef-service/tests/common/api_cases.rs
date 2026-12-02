@@ -1048,6 +1048,89 @@ async fn put_attachment<B: Backend + 'static>(
     Ok((status, response.json().await?))
 }
 
+/// A batch of note edits sent by `PATCH` to a plan's notes, or a project's, is judged as one:
+/// notes linking each other land together, a stale batch is a conflict, one adding a problem
+/// unprocessable, and one naming a note twice a bad request (C176)
+///
+/// # Arguments
+///
+/// * `ax` - The served service and its plan
+pub async fn note_batches_answer_with_their_status<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{NoteEdit, NoteEdits, NoteListing, NotesEdited, NotesOf};
+    use reef_model::NoteSpec;
+    use reqwest::Method;
+    // a note linking others, put as new
+    let note = |name: &str, links: &[&str]| NoteSpec {
+        name: name.to_string(),
+        note_type: "recipe".to_string(),
+        description: format!("How {name} runs"),
+        links: links.iter().map(|link| format!("note:{link}")).collect(),
+        ..NoteSpec::default()
+    };
+    let batch = |notes: Vec<NoteSpec>| NoteEdits {
+        edits: notes
+            .into_iter()
+            .map(|note| NoteEdit::Put { note, read: None })
+            .collect(),
+    };
+    for of in [NotesOf::Plan(&ax.plan), NotesOf::Project(&ax.plan.project)] {
+        let notes = paths::notes_of(of);
+        // two notes linking each other land together, each at version 1
+        let both = batch(vec![note("a-run", &["b-run"]), note("b-run", &["a-run"])]);
+        let (status, edited): (_, NotesEdited) =
+            ax.client.send(Method::PATCH, &notes, Some(&both)).await?;
+        let versions = [
+            ("a-run".to_string(), Some(1)),
+            ("b-run".to_string(), Some(1)),
+        ];
+        assert_eq!(
+            (status, edited),
+            (
+                StatusCode::OK,
+                NotesEdited::Applied {
+                    versions: versions.into()
+                }
+            ),
+            "{of}"
+        );
+        // the same batch again is stale, the first note naming why
+        let (status, edited): (_, NotesEdited) =
+            ax.client.send(Method::PATCH, &notes, Some(&both)).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{of}");
+        assert_eq!(
+            edited,
+            NotesEdited::Stale {
+                name: "a-run".to_string(),
+                refusal: Refusal::Exists
+            }
+        );
+        // one linking a note there is none of is unprocessable, and writes none of the batch
+        let dangling = batch(vec![note("c-run", &[]), note("d-run", &["gone"])]);
+        let (status, edited): (_, NotesEdited) = ax
+            .client
+            .send(Method::PATCH, &notes, Some(&dangling))
+            .await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{of}");
+        let NotesEdited::Refused(problems) = edited else {
+            panic!("a link to a missing note was kept: {edited:?}");
+        };
+        assert!(problems[0].to_string().contains("`gone`"), "{problems:?}");
+        // and one naming a note twice is a bad request
+        let twice = batch(vec![note("e-run", &[]), note("e-run", &[])]);
+        let (status, error): (_, ApiError) =
+            ax.client.send(Method::PATCH, &notes, Some(&twice)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{of}: {error:?}");
+        assert!(error.message.contains("twice"), "{error:?}");
+    }
+    // so the plan reads its own pair, hiding the project's of the same names, and nothing else
+    let (_, listing): (_, NoteListing) = ax.client.get(&paths::notes(&ax.plan)).await?;
+    let names: Vec<&str> = listing.notes.iter().map(|n| n.note.name.as_str()).collect();
+    assert_eq!(names, ["a-run", "b-run"]);
+    Ok(())
+}
+
 /// An attachment put through the API reads back byte for byte, as its kind, beside its node's
 /// listing and its plan's, and one past the cap, of another kind than its name says, of a name
 /// no attachment can have or on a node the plan lacks is refused; a node's text can name only
