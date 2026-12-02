@@ -29,6 +29,7 @@
 //! | `POST …/projects/{project}/notes` | `edit_wide_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, as a removal is that any plan links, 400 for a name that isn't kebab-case |
 //! | `GET …/projects/{project}/notes/{name}` | `wide_note` | the [`StoredNote`], or 404 |
 //! | `GET …/projects/{project}/notes/{name}/history?older=&limit=` | `wide_note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
+//! | `GET …/projects/{project}/search?q=&scope=&kind=&type=&status=&limit=` | `search` | every plan's knowledge, the project's and the caller's own notes, ranked by BM25: [`SearchHits`], 400 for a search that can't be run as asked (C171) |
 //! | `GET …/projects/{project}/pages` | `project_pages` | its own pages, which every plan of it reads under its own: a [`PageListing`] (C169) |
 //! | `POST …/projects/{project}/pages` | `edit_project_page` | [`PageEdited`]: 200, 409 if stale, 422 if refused, by the project or any plan of it |
 //! | `GET …/projects/{project}/pages/{*path}` | `project_page` | the [`StoredPage`], or 404 |
@@ -52,6 +53,7 @@
 //! | `POST …/plans/{plan}/notes` | `edit_note` | [`NoteEdited`]: 200, 409 if stale, 422 if refused, 400 for a name that isn't kebab-case |
 //! | `GET …/plans/{plan}/notes/{name}` | `note` | the nearest [`StoredNote`] of the name it reads, or 404 |
 //! | `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | `note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
+//! | `GET …/plans/{plan}/search?q=&scope=&kind=&type=&status=&limit=` | `search` | the plan's knowledge, its project's and the caller's own notes, the nearest of each name, ranked by BM25: [`SearchHits`], 400 for a search that can't be run as asked (C171) |
 //! | `GET …/plans/{plan}/attachments` | `plan_attachments` | every [`Attachment`](reef_api::Attachment) of its nodes: an [`AttachmentListing`] |
 //! | `GET …/plans/{plan}/attachments/{id}` | `attachments` | the node's [`AttachmentListing`] |
 //! | `GET …/plans/{plan}/attachments/{id}/{name}` | `attachment` | its bytes as their kind, 304 if its `ETag` matches, or 404 |
@@ -174,7 +176,7 @@ use reef_api::{
     SessionActed, SignIn, SignedOut, StartWork, Started, StoredNode, StoredPage, Thread, TokenKind,
     Transcript, User, UserAdded, WRITE_BODY_MAX, WorkRecord, paths,
 };
-use reef_api::{NoteEdit, NoteEdited, NoteListing, StoredNote};
+use reef_api::{NoteEdit, NoteEdited, NoteListing, SearchHits, SearchQuery, StoredNote};
 use reef_model::{
     AttachmentError, Book, Diagnostic, NameError, Next, NodeName, NoteNameError, Payload, PlanName,
 };
@@ -198,7 +200,8 @@ use crate::conf::Conf;
 use crate::push;
 use crate::remote::{BadRemote, FetchFailed};
 use crate::service::{
-    NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries, Unsigned, WideOf,
+    BadSearch, NoSession, NoTestRun, NoUser, NotAllowed, NotSignedIn, Service, TooManyTries,
+    Unsigned, WideOf,
 };
 use crate::store::{
     BadCounts, BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, PROJECT_PAGES_REVISION,
@@ -339,6 +342,8 @@ pub fn router<S: Serves>(serves: S) -> Router {
         )
         .route(paths::MY_NOTE, get(my_note::<S>))
         .route(paths::MY_NOTE_HISTORY, get(my_note_history::<S>))
+        .route(paths::PLAN_SEARCH, get(search::<S>))
+        .route(paths::PROJECT_SEARCH, get(project_search::<S>))
         .route(paths::PLAN_ATTACHMENTS, get(plan_attachments::<S>))
         .route(paths::NODE_ATTACHMENTS, get(attachments::<S>))
         .route(
@@ -728,6 +733,7 @@ impl From<anyhow::Error> for Failure {
             || error.downcast_ref::<BadRemote>().is_some()
             || error.downcast_ref::<BadCursor>().is_some()
             || error.downcast_ref::<BadCounts>().is_some()
+            || error.downcast_ref::<BadSearch>().is_some()
         {
             ErrorCode::BadRequest
         } else if error.downcast_ref::<FetchFailed>().is_some() {
@@ -2319,6 +2325,59 @@ async fn note_history<S: Serves>(
         .note_history(&plan, &segments.name, &query)
         .await?;
     Ok(Json(history))
+}
+
+/// Searches a plan's knowledge, its project's and the caller's own notes, the nearest of each
+/// name, ranked by BM25: 400 for a search that can't be run as asked (C171)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes alone may be hits
+/// * `segments` - The plan's project and name
+/// * `query` - The search's words, filters and limit
+#[instrument(name = "api::search", skip_all, err(Debug))]
+async fn search<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<PlanSegments>,
+    Params(query): Params<SearchQuery>,
+) -> Result<Json<SearchHits>, Failure> {
+    let plan = segments.name()?;
+    // the plan's own, its project's and the caller's own, best first
+    let asker = caller.asker();
+    let user = asker.user.map(|user| user.name.as_str());
+    let hits = serves
+        .service()
+        .search(&plan.project, Some(&plan.plan), &query, user)
+        .await?;
+    Ok(Json(SearchHits { hits }))
+}
+
+/// Searches every plan of a project's knowledge, the project's and the caller's own notes,
+/// ranked by BM25: 400 for a search that can't be run as asked (C171)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes alone may be hits
+/// * `segments` - The project's name
+/// * `query` - The search's words, filters and limit
+#[instrument(name = "api::project_search", skip_all, err(Debug))]
+async fn project_search<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+    Params(query): Params<SearchQuery>,
+) -> Result<Json<SearchHits>, Failure> {
+    // every plan's, the project's and the caller's own, best first
+    let asker = caller.asker();
+    let user = asker.user.map(|user| user.name.as_str());
+    let hits = serves
+        .service()
+        .search(&segments.project, None, &query, user)
+        .await?;
+    Ok(Json(SearchHits { hits }))
 }
 
 /// Lists a project's own notes, which every plan of it reads, by name (C168)

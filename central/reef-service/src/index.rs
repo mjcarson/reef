@@ -8,11 +8,17 @@
 //! against tantivy and chose the in-house one ([`bm25`]): it ranks as tantivy does, answers
 //! faster, updates in place in microseconds, and adds no engine to reef-serve. Text is split by
 //! one [`analyze::Analyzer`], lowercased and stemmed by English Snowball.
+//!
+//! A search ([`query`], C171) is scoped as a read is and filtered by scope, node kind, status and
+//! note type, and each hit carries a [`snippet`] of its text around the words it matched.
 
 pub mod analyze;
 pub mod bm25;
 pub mod documents;
+pub mod query;
+pub mod snippet;
 
 pub use analyze::Analyzer;
 pub use bm25::{Bm25, Hit};
 pub use documents::{Document, Facets, Kind, Scope, Source};
+pub use query::Filter;

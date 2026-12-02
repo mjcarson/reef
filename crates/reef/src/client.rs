@@ -37,6 +37,7 @@ use reef_api::{
     PushSecret, RunReport, SetPreference, TestRun, TokenSet,
 };
 use reef_api::{NoteEdit, NoteEdited, NoteListing, NotesOf, StoredNote};
+use reef_api::{SearchHits, SearchOf, SearchQuery};
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
 use std::path::Path;
@@ -726,6 +727,22 @@ impl Client {
             404 if serde_json::from_str::<ApiError>(&text).is_err() => Ok(None),
             _ => decode::<T>(status, path, &text).map(Some),
         }
+    }
+
+    /// Searches a plan's knowledge, with its project's and the caller's own notes, or every plan
+    /// of a project's, ranked by BM25, or `None` from a service older than search, which has no
+    /// route for it (C171)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose knowledge
+    /// * `query` - The search's words, filters and limit
+    pub async fn search(
+        &self,
+        of: SearchOf<'_>,
+        query: &SearchQuery,
+    ) -> anyhow::Result<Option<SearchHits>> {
+        self.get_if_served(&paths::search_of(of, query)).await
     }
 
     /// Lists notes by name, each at the version an edit of it names: those a plan reads, its

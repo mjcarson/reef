@@ -62,6 +62,7 @@ suite!(
     tokens_are_listed_and_revoked_by_their_user,
     preferences_are_checked_and_kept_per_user,
     personal_notes_are_their_users_alone,
+    searches_find_only_their_askers_notes,
     only_an_admin_sets_preferences_for_everyone,
     a_change_stream_ends_when_its_token_is_revoked,
     the_host_recovers_a_lost_admin,

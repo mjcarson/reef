@@ -2179,6 +2179,96 @@ pub async fn personal_notes_are_their_users_alone<B: Backend + 'static>(
     Ok(())
 }
 
+/// A search over the API is scoped as a read is: a plan's finds its own and its asker's own
+/// notes, a project's every plan's, and neither ever another user's own notes; a search that
+/// can't be run as asked is a 400, and no one signed in searches (C171)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn searches_find_only_their_askers_notes<B: Backend + 'static>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    use reef_api::{NoteEdit, NoteEdited, NoteScope, SearchHits, SearchOf, SearchQuery};
+    let ax = fx.api_signing_in().await?;
+    // a second plan of the project, with a node of its own
+    let side = PlanName::new(ax.plan.project.as_str(), "side")?;
+    ax.service.add_plan(&side, &reef_api::NOBODY).await?;
+    let mut node = super::work("S1", 0);
+    node.body = "# S1\n\nThe okapi grazes.\n".to_string();
+    let puts = vec![reef_api::NodePut::new(node, None)];
+    let put = ax.service.put(&side, puts, &reef_api::NOBODY).await?;
+    anyhow::ensure!(
+        matches!(put, reef_service::Checked::Applied { .. }),
+        "not put: {put:?}"
+    );
+    // ada and bob, each signed in, each keeping a note of their own about okapis
+    first_admin(&ax, "ada").await?;
+    let ada = signed_in(&ax, "ada").await?;
+    add_by(&ada, "bob", false).await?;
+    let bob = signed_in(&ax, "bob").await?;
+    for (who, name) in [(&ada, "ada-okapi"), (&bob, "bob-okapi")] {
+        let put = NoteEdit::Put {
+            note: reef_model::NoteSpec {
+                name: name.to_string(),
+                note_type: "finding".to_string(),
+                description: "Okapis graze".to_string(),
+                body: "The okapi is shy.\n".to_string(),
+                ..reef_model::NoteSpec::default()
+            },
+            read: None,
+        };
+        let (status, edited): (_, NoteEdited) = who.post(paths::MY_NOTES, &put).await?;
+        assert_eq!(status, StatusCode::OK, "{edited:?}");
+    }
+    let query = SearchQuery::new("okapis");
+    let plan_search = paths::search_of(SearchOf::Plan(&ax.plan), &query);
+    let project_search = paths::search_of(SearchOf::Project(&ax.plan.project), &query);
+    // each one's search of the plan finds their own note alone, the other plan's node unseen
+    for (who, name) in [(&ada, "note:ada-okapi"), (&bob, "note:bob-okapi")] {
+        let (status, found): (_, SearchHits) = who.get(&plan_search).await?;
+        assert_eq!(status, StatusCode::OK);
+        let links: Vec<(&str, NoteScope)> = found
+            .hits
+            .iter()
+            .map(|hit| (hit.link.as_str(), hit.scope))
+            .collect();
+        assert_eq!(links, vec![(name, NoteScope::Mine)]);
+        // and their search of every plan finds the other plan's node beside it
+        let (status, found): (_, SearchHits) = who.get(&project_search).await?;
+        assert_eq!(status, StatusCode::OK);
+        let mut links: Vec<&str> = found.hits.iter().map(|hit| hit.link.as_str()).collect();
+        links.sort();
+        assert_eq!(links, vec!["node:S1", name]);
+        let side_hit = found.hits.iter().find(|hit| hit.link == "node:S1");
+        assert_eq!(side_hit.and_then(|hit| hit.plan.as_deref()), Some("side"));
+    }
+    // a filter that names nothing is a bad request, saying what it takes
+    let mut bad = query.clone();
+    bad.note_type = Some("tip".to_string());
+    let (status, error): (_, ApiError) = ada
+        .get(&paths::search_of(SearchOf::Plan(&ax.plan), &bad))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        error.message.starts_with("`tip` is no note's type"),
+        "{error:?}"
+    );
+    // as is a status no node has
+    let raw = format!("{plan_search}&status=finished-ish");
+    let (status, _): (_, ApiError) = ada.get(&raw).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // a plan that isn't listed is a 404
+    let nowhere = PlanName::new(ax.plan.project.as_str(), "nowhere")?;
+    let (status, _): (_, ApiError) = ada
+        .get(&paths::search_of(SearchOf::Plan(&nowhere), &query))
+        .await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // and no one signed in searches
+    is_refused(ax.client.open(&plan_search).await?, "an anonymous search").await?;
+    Ok(())
+}
+
 /// A user's preferences are their own: only one signed in reads or sets them, a key reef doesn't
 /// know, a value its key doesn't take and an override for a project or plan that isn't there are
 /// refused and write nothing, an override for a listed plan is kept, each change is logged with

@@ -16,6 +16,8 @@
 //!   what came of it, and the paths a page can have.
 //! - **Notes** ([`note`]): the facts a plan keeps beside its work, as read, an edit of one, and
 //!   what came of it.
+//! - **Search** ([`search`]): a search of a project's knowledge, its filters, and its hits, each
+//!   with its link and a snippet (C171).
 //! - **The queue** ([`queue`]): a project's order of work, where an edit puts an entry, and
 //!   what came of one.
 //! - **Work records** ([`work`]): where a node's work happens and what it started from, as
@@ -76,6 +78,7 @@ pub mod project;
 pub mod prompt;
 pub mod queue;
 pub mod revision;
+pub mod search;
 pub mod session;
 pub mod test_result;
 pub mod test_run;
@@ -122,6 +125,10 @@ pub use project::{
 pub use queue::{Listed, Place, Placed, QueueEdit, QueueListing, Queued, Ranked};
 pub use revision::{
     Anchor, FileDiff, FileStatus, FileSummary, Hunk, Line, LineKind, Revision, Side,
+};
+pub use search::{
+    HitKind, SEARCH_LIMIT, SEARCH_MAX, SearchHit, SearchHits, SearchOf, SearchQuery, Snippet,
+    Wanted,
 };
 pub use session::{
     Answer, Attach, Choice, Entry, EntryKind, Order, Ordered, Prompt, PromptKind, Question, Report,

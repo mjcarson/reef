@@ -19,7 +19,7 @@
 //! project's at the same path or name, so the index keys a document by both.
 
 use reef_api::{Decision, DecisionKind, StoredNode, StoredNote};
-use reef_model::{NodeKind, Status};
+use reef_model::{NodeKind, NodeSpec, Status};
 use reef_render::markdown::heading_spans;
 
 /// Where a document is kept, which its link is unique within
@@ -70,6 +70,8 @@ pub struct Facets {
     pub status: Option<Status>,
     /// A note's type, as written
     pub note_type: Option<String>,
+    /// A node's name as text lists print it, its kind's tag first, which its hit shows (C171)
+    pub listed: Option<String>,
 }
 
 /// One document of a project's index
@@ -164,8 +166,25 @@ pub fn node(scope: &Scope, stored: &StoredNode) -> Document {
             node_kind: spec.kind.clone(),
             status: spec.status,
             note_type: None,
+            listed: Some(listed(spec)),
         },
     }
+}
+
+/// A node's name as text lists print it: its kind's tag, then its name or title, as `reef next`
+/// prints it
+///
+/// # Arguments
+///
+/// * `spec` - The node as written
+fn listed(spec: &NodeSpec) -> String {
+    // its title as written, else its id, which a numbered kind may name it by instead
+    let title = spec.title.as_deref().unwrap_or(&spec.id);
+    spec.kind
+        .clone()
+        .unwrap_or_default()
+        .resolve(&spec.id, title)
+        .listed(title)
 }
 
 /// A page's documents: a section for each heading, a document for each *Design choices* bullet
@@ -371,9 +390,8 @@ pub fn note(scope: &Scope, stored: &StoredNote) -> Document {
         description: note.description.clone(),
         body: note.body.trim().to_string(),
         facets: Facets {
-            node_kind: None,
-            status: None,
             note_type: Some(note.note_type.clone()),
+            ..Facets::default()
         },
     }
 }
@@ -478,6 +496,15 @@ mod tests {
         assert_eq!(doc.description, "Rows are slow.\nRows go out together.");
         assert_eq!(doc.body, "The body.\nOne write");
         assert_eq!(doc.source, Source::Node("C12".to_string()));
+        // a generic node is listed by its title, and a feature by its tag and name (C171)
+        assert_eq!(doc.facets.listed.as_deref(), Some("Rows in batches"));
+        let mut featured = stored.clone();
+        featured.spec.kind = reef_model::NodeKind::parse("feature");
+        let doc = node(&Scope::Plan("central".to_string()), &featured);
+        assert_eq!(
+            doc.facets.listed.as_deref(),
+            Some("Feature 12 Rows in batches")
+        );
     }
 
     /// A decision is titled by its plan's first heading and described by what came of it, and a

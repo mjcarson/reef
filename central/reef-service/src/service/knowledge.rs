@@ -13,12 +13,16 @@
 //!   order; re-reading, rather than indexing what each write held, means whichever runs last
 //!   reads the newest rows. A build holds the same lock, so an update waits for it and then
 //!   applies.
+//! - **Searched as a read is** ([`query`](crate::index::query), C171): a plan's search sees its
+//!   own, its project's and its asker's, the nearest of each name, and a search with no plan sees
+//!   every plan's. A search that can't be run as asked is a [`BadSearch`].
 //! - **An index not built is left alone,** since its first search reads a store that already
 //!   holds the write, and **one whose re-read fails is dropped,** so the next search builds it
 //!   again rather than search what may be stale.
 
 use futures_util::future::{BoxFuture, FutureExt};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
+use reef_api::{SearchHit, SearchQuery};
 use reef_model::{NodeName, PlanName};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,7 +32,7 @@ use tracing::instrument;
 use super::Service;
 use crate::backend::Backend;
 use crate::index::documents::{self, Document, Scope, Source, is_indexed_page};
-use crate::index::{Bm25, Hit};
+use crate::index::{Bm25, Filter, query};
 use crate::store::Wide;
 
 /// How many nodes' decisions a build reads at once, each node's partition a read of its own
@@ -36,6 +40,24 @@ const DECISION_READS: usize = 16;
 
 /// A project's index: built, or not yet
 type Slot = Arc<RwLock<Option<Bm25>>>;
+
+/// A search that can't be run as asked: no word to look for, a filter that names nothing it
+/// knows, filters that together find nothing, or a limit out of range (C171)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadSearch(pub String);
+
+impl std::fmt::Display for BadSearch {
+    /// Says what is wrong with the search
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BadSearch {}
 
 /// Each project's index, by the project's name
 #[derive(Default)]
@@ -178,35 +200,59 @@ fn plan_scope(plan: &PlanName) -> Scope {
 }
 
 impl<B: Backend> Service<B> {
-    /// The best hits in a project's knowledge for a query, best first, building the project's
-    /// index from the store on its first search
+    /// The best hits in a project's knowledge for a search, best first, each with its snippet,
+    /// building the project's index from the store on its first search (C171)
     ///
-    /// Every plan's knowledge is searched, with the project's and the asker's own notes. No other
-    /// user's own notes are ever a hit.
+    /// A plan's search sees its own knowledge, its project's and the asker's own notes, the
+    /// nearest of each name; with no plan, every plan's is searched beside the project's and the
+    /// asker's. No other user's own notes are ever a hit.
     ///
     /// # Arguments
     ///
     /// * `project` - The project's name
-    /// * `query` - The query's text
+    /// * `plan` - The plan searched, within the project, or `None` for every plan
+    /// * `query` - The search's words, filters and limit
     /// * `user` - Who asks, whose own notes may be hits, or `None` for no one signed in
-    /// * `limit` - How many hits to return at most
     #[instrument(name = "Service::search", skip_all, err(Debug))]
     pub async fn search(
         &self,
         project: &str,
-        query: &str,
+        plan: Option<&str>,
+        query: &SearchQuery,
         user: Option<&str>,
-        limit: usize,
-    ) -> anyhow::Result<Vec<Hit>> {
-        // a user's own notes are a hit for that user alone
-        let keep = |doc: &Document| match &doc.scope {
-            Scope::User(name) => Some(name.as_str()) == user,
-            Scope::Plan(_) | Scope::Project => true,
+    ) -> anyhow::Result<Vec<SearchHit>> {
+        // its words, filters and limit, refused before anything is read
+        let wanted = query.checked().map_err(BadSearch)?;
+        // a plan's search refused if the plan isn't listed
+        if let Some(plan) = plan {
+            self.listed(&PlanName::new(project, plan)?).await?;
+        }
+        let filter = Filter {
+            plan,
+            user,
+            wanted: &wanted,
         };
+        self.with_index(project, |index| query::hits(index, &query.q, &filter))
+            .await
+    }
+
+    /// Runs a closure over a project's index, building it from the store first if no search has,
+    /// as a bench or a check reads it
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `with` - What to do with its index
+    #[instrument(name = "Service::with_index", skip_all, err(Debug))]
+    pub async fn with_index<T, F: FnOnce(&Bm25) -> T>(
+        &self,
+        project: &str,
+        with: F,
+    ) -> anyhow::Result<T> {
         let slot = self.knowledge.slot_or_new(project);
-        // searched at once if it is built
+        // read at once if it is built
         if let Some(index) = slot.read().await.as_ref() {
-            return Ok(index.search(query, limit, keep));
+            return Ok(with(index));
         }
         // else built by the first search to hold its lock, which every other waits for
         let mut held = slot.write().await;
@@ -222,7 +268,7 @@ impl<B: Backend> Service<B> {
             }
         }
         let index = held.as_ref().expect("an index just built");
-        Ok(index.search(query, limit, keep))
+        Ok(with(index))
     }
 
     /// Builds a project's index from the store, reading each thing it holds by its partitions

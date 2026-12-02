@@ -1747,6 +1747,58 @@ async fn export_writes_attachments() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `reef search` ranks the plan's knowledge, titles over bodies, each hit led by its link with
+/// a snippet under it, refuses a filter that names nothing before asking, and says when nothing
+/// matches (C171)
+#[tokio::test]
+async fn search_prints_ranked_hits() -> anyhow::Result<()> {
+    let cx = Cx::new("search").await?;
+    let repo = cx.ax.repo.clone();
+    // a node whose title holds the word, one whose body does, and one without it
+    let titled = "id: C1\ntitle: Gecko rows\nkind: feature\nstatus: done\ndescription:\n  \
+                  why: Rows are slow.\n  what: Rows go out together.\n";
+    cx.put("c1.yml", titled).await?;
+    let bodied = "id: C2\ntitle: C2 Other work\ndescription:\n  why: Without C2, a gecko \
+                  waits.\n  what: With C2, it is there.\n";
+    cx.put("c2.yml", bodied).await?;
+    cx.put("c3.yml", &work("C3", &[])).await?;
+    // the title's hit first, by its kind's name and its status, then the body's, each snippet
+    // marking the word as written
+    let found = cx.reef(&repo, &["search", "geckos"]).await?;
+    assert_eq!(
+        found,
+        "node:C1  Feature 1 Gecko rows (done)\n  Rows are slow. Rows go out together.\n\
+         node:C2  C2 Other work\n  Without C2, a **gecko** waits. With C2, it is there.\n"
+    );
+    // a node's filter leaves the other out
+    let found = cx
+        .reef(&repo, &["search", "gecko", "--status", "todo"])
+        .await?;
+    assert!(found.starts_with("node:C2  "), "{found}");
+    assert!(!found.contains("node:C1"), "{found}");
+    // every plan's, the one plan's hits marked with it
+    let found = cx.reef(&repo, &["search", "gecko", "--all-plans"]).await?;
+    assert!(
+        found.starts_with("node:C1  Feature 1 Gecko rows (done, plan central)\n"),
+        "{found}"
+    );
+    // nothing found says so, and a filter that names nothing is refused
+    let found = cx.reef(&repo, &["search", "zebra"]).await?;
+    assert_eq!(found, "nothing matches `zebra`\n");
+    let (_, error) = cx
+        .failing(&repo, &["search", "gecko", "--type", "tip"])
+        .await?;
+    assert!(error.contains("`tip` is no note's type"), "{error}");
+    let (_, error) = cx
+        .failing(
+            &repo,
+            &["search", "gecko", "--kind", "feature", "--type", "gotcha"],
+        )
+        .await?;
+    assert!(error.contains("together they find nothing"), "{error}");
+    Ok(())
+}
+
 /// A note is put from a file, got back as a file after its version, listed under its type, put
 /// again over that version and taken out, and its history names who changed what (C167)
 #[tokio::test]

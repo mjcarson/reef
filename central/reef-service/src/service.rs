@@ -135,6 +135,7 @@ mod users;
 mod work;
 
 pub use history::Filled;
+pub use knowledge::BadSearch;
 pub use notes::WideOf;
 pub use pushes::Unsigned;
 pub use sessions::{KEPT_ENTRIES, NoSession, ORDERS_WAIT_MAX};

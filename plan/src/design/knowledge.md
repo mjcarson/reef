@@ -273,18 +273,32 @@ and ten rounds:
 - **BM25, titles over bodies.** Fields are weighted: title, then description, then body.
   Terms are lowercased and stemmed, so "decisions" finds "decision".
 - **Scoped as a read is.** A plan's search sees its own knowledge, its project's and its
-  user's. `--all-plans` searches every plan of the project. Another user's personal notes
-  never appear.
-- **Filtered** by scope, plan, node kind, note type and status.
+  user's, and the nearest scope wins a name: a plan's page or note hides the project's at its
+  path or name, and the project's note hides the user's. `--all-plans` searches every plan of
+  the project, where no one plan is nearest, so only the project's notes hide the user's, and
+  each plan's hit names its plan. Another user's personal notes never appear.
+- **Filtered, never rescored,** by scope, node kind, node status and note type, within the plan
+  searched. Every document counts toward the scores, so a filter only leaves hits out. A node's
+  kind or status with a note's type finds nothing, so together they are refused. A node's
+  status is the one it writes, an unwritten one todo, since the index doesn't work out a group's
+  from its members.
 - **Each hit leads with its link,** such as `node:C12`, `design/store.md#plans-branches` or
-  `note:<name>`, then its title and a snippet with the matched terms.
+  `note:<name>`, then its title and a snippet with the matched terms. A node is titled as text
+  lists name it (`Feature 171 Ranked search`), and a title the link says already is left out.
+  A search answers its best 10 unless it asks for up to 100.
 - **Grep over the same documents.** `reef grep` matches a regex or a literal line by line,
   takes ripgrep's `-i`, `-F`, `-w` and `-C`, and prints as ripgrep does, each line led by its
   link and line number.
 - **Read-only MCP tools.** `search` and `grep` are read-only, so a session in plan mode
-  searches without a prompt. The CLI, the tools and the route print the same text.
+  searches without a prompt. The CLI and the tools print the same text, and the route answers
+  the same hits as JSON.
 - **Names stay with the canvas box.** Typo-tolerant matching of ids and titles stays in
   `reef_draw::search`. Semantic search waits on X8.
+- **Snippets from the analyzer's ranges,** since there is no tantivy to cut them. Of a hit's
+  description and body, the window of about 160 bytes with the most distinct query terms, then
+  the most matches, cut at words with `…` where the text goes on. Its whitespace is one line and
+  markdown's bold is dropped. Each match is a byte range in it, which the CLI prints in bold and
+  the app can draw as it likes. A hit only its title matched shows its text's opening.
 
 ## In the app
 

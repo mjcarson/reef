@@ -44,6 +44,8 @@
 //! | `GET`, `POST` | [`MY_NOTES`] |
 //! | `GET` | [`MY_NOTE`] |
 //! | `GET ?older=&limit=` | [`MY_NOTE_HISTORY`] |
+//! | `GET ?q=&scope=&kind=&type=&status=&limit=` | [`PLAN_SEARCH`] |
+//! | `GET ?q=&scope=&kind=&type=&status=&limit=` | [`PROJECT_SEARCH`] |
 //! | `GET ?older=&limit=` | [`PLAN_ACTIVITY`] |
 //! | `GET ?by=&tz=&from=&to=` | [`PLAN_ACTIVITY_COUNTS`] |
 //! | `GET` | [`PLAN_ATTACHMENTS`] |
@@ -84,6 +86,7 @@
 
 use crate::note::NotesOf;
 use crate::page::PagesOf;
+use crate::search::{SearchOf, SearchQuery};
 use reef_model::{NodeName, PlanName};
 
 /// What every route's path starts with
@@ -247,6 +250,13 @@ pub const MY_NOTE: &str = "/api/v1/notes/{name}";
 
 /// One of the caller's own notes' history, by its name, a page at a time ([`history_page`])
 pub const MY_NOTE_HISTORY: &str = "/api/v1/notes/{name}/history";
+
+/// A search of a plan's knowledge, its project's and the caller's own, the nearest of each name,
+/// ranked by BM25 (C171)
+pub const PLAN_SEARCH: &str = "/api/v1/projects/{project}/plans/{plan}/search";
+
+/// A search of every plan of a project's knowledge, its project's and the caller's own (C171)
+pub const PROJECT_SEARCH: &str = "/api/v1/projects/{project}/search";
 
 /// Every attachment of a plan's nodes, listed by `GET`, as export reads them (C133)
 pub const PLAN_ATTACHMENTS: &str = "/api/v1/projects/{project}/plans/{plan}/attachments";
@@ -960,6 +970,60 @@ pub fn note_history_of(of: NotesOf<'_>, name: &str) -> String {
     format!("{}/history", note_of(of, name))
 }
 
+/// The path of a search of a plan's knowledge or every plan of a project's, with its query
+/// (C171)
+///
+/// # Arguments
+///
+/// * `of` - Whose knowledge
+/// * `query` - The search's words, filters and limit
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{NoteScope, SearchOf, SearchQuery, paths};
+/// use reef_model::{PlanName, Status};
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// let mut query = SearchQuery::new("design choices");
+/// assert_eq!(
+///     paths::search_of(SearchOf::Plan(&plan), &query),
+///     "/api/v1/projects/reef/plans/central/search?q=design%20choices"
+/// );
+/// query.scope = Some(NoteScope::Project);
+/// query.status = Some(Status::InProgress);
+/// query.limit = Some(5);
+/// assert_eq!(
+///     paths::search_of(SearchOf::Project("reef"), &query),
+///     "/api/v1/projects/reef/search?q=design%20choices&scope=project&status=in-progress&limit=5"
+/// );
+/// ```
+pub fn search_of(of: SearchOf<'_>, query: &SearchQuery) -> String {
+    // the route, then its words, then each filter it names
+    let mut path = match of {
+        SearchOf::Plan(plan) => format!("{}/search", self::plan(plan)),
+        SearchOf::Project(project) => format!("{PROJECTS}/{}/search", encode(project)),
+    };
+    path.push_str("?q=");
+    path.push_str(&encode(&query.q));
+    let filters = [
+        ("scope", query.scope.map(|scope| scope.as_str().to_string())),
+        ("kind", query.kind.clone()),
+        ("type", query.note_type.clone()),
+        (
+            "status",
+            query.status.map(|status| status.as_str().to_string()),
+        ),
+        ("limit", query.limit.map(|limit| limit.to_string())),
+    ];
+    for (key, value) in filters {
+        if let Some(value) = value {
+            path.push_str(&format!("&{key}={}", encode(&value)));
+        }
+    }
+    path
+}
+
 /// The path every attachment of a plan's nodes is under, ending in `/`
 ///
 /// A payload's attachments start from it, each as `<id>/<name>`, as a book's start from its
@@ -1529,6 +1593,17 @@ mod tests {
         assert_eq!(
             super::note_of(NotesOf::Plan(&plan), "rustfmt-scope"),
             filled_note(super::NOTE)
+        );
+        // a plan's search and a project's fill in theirs, before their query (C171)
+        use crate::{SearchOf, SearchQuery};
+        let query = SearchQuery::new("rows");
+        assert_eq!(
+            super::search_of(SearchOf::Plan(&plan), &query),
+            format!("{}?q=rows", filled_note(super::PLAN_SEARCH))
+        );
+        assert_eq!(
+            super::search_of(SearchOf::Project("reef"), &query),
+            format!("{}?q=rows", filled_note(super::PROJECT_SEARCH))
         );
         let node: reef_model::NodeName = "reef/central/C50".parse().unwrap();
         assert_eq!(

@@ -54,10 +54,44 @@ held by `Service` and searched by `Service::search`. Its design is reef's own pa
   index whose re-read fails is dropped with a warning, so the next search builds it again.
   A project removed drops its index.
 
+## Search
+
+`Service::search` takes a project, the plan searched or none for every plan, a `SearchQuery`
+and who asks, and answers each `SearchHit` best first (C171). `reef search`, the MCP tool and
+the two routes all run it ([Searching](../central/using/search.md)).
+
+- **Checked first.** `SearchQuery::checked` reads its filters and limit, refusing a query with
+  no word, a kind or type reef doesn't know, a node's filter with a note's, or a limit outside 1
+  to 100, as a `BadSearch` the API answers with 400. The CLI checks the same before it asks.
+- **Scoped as a read is** (`index::query::Filter`). A plan's search keeps its own documents, the
+  project's and the asker's, and asks the index whether a nearer scope has a document of the
+  same source: a project's page or note that the plan has its own of is left out, as is an
+  asker's note that the plan or the project names. A search of every plan keeps each plan's, and
+  only the project's notes hide the asker's.
+- **Filters only pick.** `Bm25::ranked` scores every live document, so a filter, asked only of a
+  document that would make the top, changes which are returned and never their scores. A node's
+  kind and status keep only nodes, an unwritten kind generic and an unwritten status todo, and a
+  note's type keeps only notes.
+- **A node is titled as text lists name it,** `Feature 170 A project's knowledge indexed`, which
+  `documents::node` keeps in its facets, while its indexed title keeps its id first.
+- **Snippets from the analyzer's ranges** (`index::snippet`). Of a hit's description and body,
+  the field with a window of at most 160 bytes holding the most distinct query terms, then the
+  most matches, the description winning a tie. The snippet opens up to 40 bytes before the
+  window, at a word's start, and runs 160 bytes to a word's end, with `…` where it cut. Its
+  whitespace runs become one space and markdown's `**` is dropped, and each matched word's byte
+  range in it is a mark, which the CLI prints in bold. A hit only its title matched opens its
+  description, else its body. English Snowball only changes a word's end, so a snippet stems
+  only the words whose first letter starts a query term (`Analyzer::each_starting`).
+
+## Benches
+
 `examples/index_bench.rs` reads a project from the central reef the CLI's config names, writes
 it into a fresh store, and times the index built by the first search of a fresh service over it
 (`index-build-ms`), and the index alone from its documents (`index-only-ms`), over the twin and,
-with `embedded`, an in-process pool:
+with `embedded`, an in-process pool. It then asks X7's twenty queries
+(`spikes/x7-search/queries.toml`) of the index in hand each round, their p50 and p99 pooled:
+its own top 10 (`search-ms`), the same with snippets (`search-hits-ms`), and through
+`Service::search` of one plan (`search-service-ms`):
 
 ```sh
 cargo run --release -p reef-service --example index_bench

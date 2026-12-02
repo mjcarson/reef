@@ -285,6 +285,8 @@ const WRITERS: &[&str] = &["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"]
 /// assert_eq!(asked("Bash"), Asked::Write);
 /// assert_eq!(asked("mcp__reef__status"), Asked::Write);
 /// assert_eq!(asked("mcp__reef__get"), Asked::Other);
+/// // a search only reads, so a plan not yet approved holds it back no more than a read (C171)
+/// assert_eq!(asked("mcp__reef__search"), Asked::Other);
 /// assert_eq!(asked("Read"), Asked::Other);
 /// ```
 pub fn asked(tool: &str) -> Asked {

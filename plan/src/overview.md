@@ -1530,20 +1530,47 @@ nodes:
   - id: C171
     kind: feature
     title: Ranked search
+    status: done
     needs:
     - C170
     docs:
     - design/knowledge.md#search
     description:
       why: Finding what is known about a subject means reading pages and nodes one by one, and the canvas searches ids and titles only.
-      what: '`reef search`, an MCP `search` tool and a route rank a project''s knowledge by BM25, titles over bodies, filtered by scope, plan, kind, type and status, each hit with its link and a snippet.'
-      details: X7 chose an in-house BM25 index over tantivy ([What X7 found](design/knowledge.md#what-x7-found)), so there is no tantivy `SnippetGenerator` to lean on. C171 writes its own snippets, from the byte ranges the shared analyzer gives each query term in the hit's kept text.
+      what: '`reef search`, an MCP `search` tool and two routes rank a project''s knowledge by BM25, titles over bodies, scoped as a read is and filtered by scope, kind, status and type, each hit led by its link with a snippet.'
+      details: X7 chose an in-house BM25 index over tantivy ([What X7 found](design/knowledge.md#what-x7-found)), so there is no tantivy `SnippetGenerator` to lean on. C171 cuts its own snippets from the byte ranges the shared analyzer gives each query term in the hit's description and body (`reef_service::index::snippet`), and scopes and filters hits in `index::query`, so a filter never changes a score. `Service::search` takes the plan searched, or none for every plan, and a `reef_api::SearchQuery`; the routes are `GET …/plans/{plan}/search` and `GET …/projects/{project}/search`.
+    performance:
+      labels:
+      - X7's spike
+      - reef-serve
+      metrics:
+      - name: A query's top 10 from reef/central's index, in process, p50 ms
+        key: search-ms
+        unit: ms
+        before: 0.008
+        after: 0.0107
+      - name: A query's top 10 from reef/central's index, in process, p99 ms
+        key: search-p99-ms
+        unit: ms
+        before: 0.013
+        after: 0.0154
+      note: 'X7''s side is its spike''s in-house index, its p50 and p99 pooled over its twenty queries and ten rounds. reef-serve''s is `central/reef-service/examples/index_bench.rs`, which read reef/central from europa''s central reef (958 documents: 203 nodes, 116 sections, 521 design choices, 118 decisions; europa''s 28da463 keeps no notes or project pages yet), built the index from them, and asked X7''s twenty queries (`spikes/x7-search/queries.toml`) of it each round, three warm-up rounds then ten, each query''s `Bm25::search` top 10 timed and the 200 times pooled. The hits with their snippets, as a search makes them, took p50 0.242 and p99 0.433 ms (0.336 and 0.449 before snippets stemmed only the words starting as a query term does), and `Service::search` of the plan, scoped, filtered and snippeted, p50 0.244 and p99 0.434 ms over the twin and 0.358 and 0.556 ms over an in-process shoal pool of two shards. Ryzen 9 9950X, release builds by nightly rustc with `-C target-cpu=native`.'
     acceptance:
     - unit: A term in a title outranks the same term in a body, and inflected forms match, "decisions" finding "decision"
+      status: met
+      test: central/reef-service/src/index/query.rs::a_title_outranks_a_body_and_inflections_match
     - integration: The CLI and MCP tool print the same hits, each led by `node:C12`, `design/store.md#plans-branches` or `note:<name>`
+      status: met
+      test: central/reef-service/tests/mcp.rs::the_search_tool_prints_what_search_prints, central/reef-service/tests/cli.rs::search_prints_ranked_hits
     - integration: A plan's search sees its own, its project's and its user's knowledge, `--all-plans` every plan's, and never another user's personal notes
+      status: met
+      test: central/reef-service/tests/common/knowledge_cases.rs::a_search_is_scoped_as_a_read, central/reef-service/tests/common/sign_in_cases.rs::searches_find_only_their_askers_notes
     - feature: The MCP tool is read-only, so a session in plan mode searches without a prompt
+      status: met
+      test: central/reef-service/tests/mcp.rs::read_only_tools_say_so_and_writes_say_why_they_fail
     - perf: A query over reef/central answers within 0.02 ms, the index's own top 10 in process, the target X7 set at about 2.5 times its in-house p50 of 0.008 ms (search-ms)
+      metric: search-ms
+      at-most: 0.02
   - id: C172
     kind: feature
     title: Grep over the knowledge

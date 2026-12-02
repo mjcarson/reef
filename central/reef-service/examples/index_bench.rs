@@ -19,7 +19,12 @@
 //! - the whole build, as reef-serve does it: a fresh `Service` over the store each round, whose
 //!   first `search` reads every partition the index holds and builds it (`index-build-ms`);
 //! - the index alone, from the documents already in hand, as X7's spike timed it
-//!   (`index-only-ms`).
+//!   (`index-only-ms`);
+//! - a query's top 10, X7's twenty queries from `spikes/x7-search/queries.toml` asked of the
+//!   index in hand each round, its p50 and p99 pooled over every query and round (`search-ms`,
+//!   C171), then the same with each hit's snippet, as a search's hits are made (`search-hits-ms`);
+//! - each of those queries through `Service::search` of one plan, scoped, filtered and snippeted
+//!   as a route asks it, in process (`search-service-ms`).
 //!
 //! It runs over the in-memory twin, and with `embedded` over an in-process pool of two shards
 //! too, its data under `central/target`.
@@ -28,14 +33,14 @@
 #![recursion_limit = "256"]
 
 use reef_api::{
-    Decision, NewUser, NoteEdit, NoteScope, NotesOf, PageWrite, PagesOf, StoredNote, StoredPage,
-    UserAdded,
+    Decision, NewUser, NoteEdit, NoteScope, NotesOf, PageWrite, PagesOf, SearchQuery, StoredNote,
+    StoredPage, UserAdded, Wanted,
 };
 use reef_model::{NodeName, PlanName};
 #[cfg(feature = "embedded")]
 use reef_service::Conf;
-use reef_service::index::Bm25;
 use reef_service::index::documents::{self, Document, Kind, Scope, is_indexed_page};
+use reef_service::index::{Bm25, Filter, query};
 use reef_service::{Asker, Backend, NodeWrite, PlanWrite, Service, Store, WideOf};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -43,6 +48,23 @@ use std::time::{Duration, Instant};
 
 /// How many untimed rounds each figure runs first
 const WARMUP: usize = 3;
+
+/// How many hits each timed query asks for, as X7 timed them
+const TOP: usize = 10;
+
+/// X7's queries, each asked of the index every round
+#[derive(serde::Deserialize)]
+struct Queries {
+    /// Each query
+    query: Vec<Query>,
+}
+
+/// One of X7's queries
+#[derive(serde::Deserialize)]
+struct Query {
+    /// What it asks
+    text: String,
+}
 
 /// One plan of the project, as central reef served it
 struct Plan {
@@ -107,6 +129,44 @@ async fn main() -> anyhow::Result<()> {
     println!(
         "index-only-ms (the index from its documents): {}",
         figures(&mut alone)
+    );
+    // X7's queries asked of the index in hand: its own top 10, then the hits with snippets
+    let queries = queries()?;
+    let index = Bm25::build(docs.clone());
+    let mut ranked = Vec::with_capacity(rounds * queries.len());
+    let mut snipped = Vec::with_capacity(rounds * queries.len());
+    let wanted = Wanted {
+        limit: TOP,
+        ..Wanted::default()
+    };
+    let every = Filter {
+        plan: None,
+        user: None,
+        wanted: &wanted,
+    };
+    for round in 0..WARMUP + rounds {
+        for text in &queries {
+            let started = Instant::now();
+            let hits = index.search(text, TOP, |_| true);
+            let took = started.elapsed();
+            std::hint::black_box(&hits);
+            let started = Instant::now();
+            let made = query::hits(&index, text, &every);
+            let made_in = started.elapsed();
+            std::hint::black_box(&made);
+            if round >= WARMUP {
+                ranked.push(took);
+                snipped.push(made_in);
+            }
+        }
+    }
+    println!(
+        "search-ms (a query's top {TOP} from the index): {}",
+        percentiles(&mut ranked)
+    );
+    println!(
+        "search-hits-ms (the same with each hit's snippet): {}",
+        percentiles(&mut snipped)
     );
     // the whole build over the twin, always
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/bench/index");
@@ -322,7 +382,9 @@ async fn bench<B: Backend>(
     for round in 0..WARMUP + rounds {
         let service = Service::new(store);
         let started = Instant::now();
-        let hits = service.search(&corpus.project, "index", None, 10).await?;
+        let hits = service
+            .search(&corpus.project, None, &SearchQuery::new("index"), None)
+            .await?;
         let took = started.elapsed();
         anyhow::ensure!(!hits.is_empty(), "a search for `index` found nothing");
         if round >= WARMUP {
@@ -343,16 +405,44 @@ async fn bench<B: Backend>(
         Kind::Decision,
         Kind::Note,
     ];
-    let found = service
-        .search(&corpus.project, "the", None, expected)
+    let held: Vec<Kind> = service
+        .with_index(&corpus.project, |index| {
+            index.documents().map(|doc| doc.kind).collect()
+        })
         .await?;
     eprintln!(
-        "{label}: a search for `the` found {} of {expected} documents, of kinds {:?}",
-        found.len(),
+        "{label}: the index holds {} of {expected} documents, of kinds {:?}",
+        held.len(),
         kinds
             .iter()
-            .map(|kind| found.iter().filter(|hit| hit.kind == *kind).count())
+            .map(|kind| held.iter().filter(|held| *held == kind).count())
             .collect::<Vec<_>>()
+    );
+    // X7's queries through the service, scoped to the first plan as a route asks
+    let plan = corpus
+        .plans
+        .first()
+        .map(|plan| plan.name.plan.clone())
+        .ok_or_else(|| anyhow::anyhow!("`{}` has no plans", corpus.project))?;
+    let queries = queries()?;
+    let mut served = Vec::with_capacity(rounds * queries.len());
+    for round in 0..WARMUP + rounds {
+        for text in &queries {
+            let search = SearchQuery::new(text.as_str());
+            let started = Instant::now();
+            let hits = service
+                .search(&corpus.project, Some(&plan), &search, Some("bench"))
+                .await?;
+            let took = started.elapsed();
+            std::hint::black_box(&hits);
+            if round >= WARMUP {
+                served.push(took);
+            }
+        }
+    }
+    println!(
+        "{label}: search-service-ms (Service::search of `{plan}`, in process): {}",
+        percentiles(&mut served)
     );
     Ok(service.into_store())
 }
@@ -372,6 +462,34 @@ fn figures(rounds: &mut [Duration]) -> String {
         "[{median:.3}, {lo:.3}, {hi:.3}] ms over {} rounds",
         rounds.len()
     )
+}
+
+/// Each query's time pooled as its p50 and p99 in milliseconds
+///
+/// # Arguments
+///
+/// * `took` - Each query's time, sorted in place
+fn percentiles(took: &mut [Duration]) -> String {
+    took.sort();
+    let ms = |at: f64| {
+        let index = ((took.len() as f64 * at).ceil() as usize).clamp(1, took.len()) - 1;
+        took[index].as_secs_f64() * 1000.0
+    };
+    format!(
+        "p50 {:.4}, p99 {:.4} ms over {} queries",
+        ms(0.50),
+        ms(0.99),
+        took.len()
+    )
+}
+
+/// X7's queries' texts, from the spike's `queries.toml`
+fn queries() -> anyhow::Result<Vec<String>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spikes/x7-search/queries.toml");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| anyhow::anyhow!("reading {}: {error}", path.display()))?;
+    let queries: Queries = toml::from_str(&text)?;
+    Ok(queries.query.into_iter().map(|query| query.text).collect())
 }
 
 /// The number of timed rounds and the project a command line asks for

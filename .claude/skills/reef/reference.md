@@ -241,6 +241,7 @@ carrying the message, and writes nothing.
 | `mcp__reef__attach` | writes | `id`, `file`, the path from the repo's root; `name` | `reef attachment put <ID> <FILE>` |
 | `mcp__reef__notes` | reads | nothing for every note the plan reads, or `type`; `name` for one; `name` and `log` for its history, `older`; `scope` for one scope's alone | `reef note ls`, `reef note get <NAME>`, `reef note log <NAME>` |
 | `mcp__reef__note` | writes | `text`, the note's file or YAML, or `remove`, a note's name; `scope`: `plan`, `project` or `mine` | `reef note put <FILE>`, `reef note rm <NAME>` |
+| `mcp__reef__search` | reads | `query`; `all_plans` for every plan's; `scope`, `kind`, `status` and `type` to leave hits out; `limit`, 1 to 100 | `reef search <WORDS>` |
 | `mcp__reef__comments` | reads | `id`, else the plan's; `all` for resolved ones too | `reef comment ls` |
 | `mcp__reef__reply` | writes, as Claude | `thread`, `body` | `reef comment reply <N> <TEXT>` |
 | `mcp__reef__resolve` | writes, as Claude | `thread`, `reply` | `reef comment resolve <N> --reply <TEXT>` |
@@ -288,6 +289,11 @@ reef note put scope.md --scope project   # kept for every plan of the project
 reef note put way.md --scope mine    # kept for you alone, under every plan
 reef note rm rustfmt-scope           # take out a note no node's, page's or note's text links
 reef note log rustfmt-scope          # who changed a note, and how
+reef search how the index is kept current   # the plan's knowledge, its project's and yours, ranked
+reef search rustfmt --type gotcha    # only notes of one type
+reef search scan --kind issue --status todo   # only nodes of one kind, at one status
+reef search index --all-plans        # every plan's, each hit naming its plan
+reef search rows --scope project --limit 5   # one scope's alone, the best five
 reef queue ls                        # the user's order, and what next makes of each entry
 reef start                           # start this pane's loop on the queue, typed as `! reef start`
 reef take                            # the loop's next node, started here, as next_task takes it

@@ -9,8 +9,11 @@
 //! too.
 //!
 //! - **Read-only tools are marked `readOnlyHint`:** `get`, `history`, `check`, `next`,
-//!   `comments` and `notes`. Plan mode runs them without a prompt, and asks for every other tool,
-//!   so nothing Claude needs while it plans writes (X4).
+//!   `comments`, `notes` and `search`. Plan mode runs them without a prompt, and asks for every
+//!   other tool, so nothing Claude needs while it plans writes (X4).
+//! - **`search` ranks the project's knowledge,** as `reef search` does (C171): a plan's own, its
+//!   project's and the user's own notes, or every plan's with `all_plans`, each hit led by its
+//!   link with a snippet.
 //! - **Writes are the CLI's:** `put` takes a node's YAML, as `reef node put` does, `status` and
 //!   `accept` set a node's status and a criterion's, and `note` puts a note or takes one out, as
 //!   `reef note put` and `rm` do (C167), in the plan, its project or the user's own (C168).
@@ -29,7 +32,7 @@
 //! - **Nothing else writes to standard output** while it serves, since the protocol runs there.
 
 use reef_api::loops::member_of;
-use reef_api::{Loop, NoteScope, Pane};
+use reef_api::{Loop, NoteScope, Pane, SearchOf, SearchQuery};
 use reef_model::{Met, PlanName, Status};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
@@ -44,7 +47,7 @@ use crate::attachment::{self, Upload};
 use crate::cli::{Pick, PlanPick, moved_here, next_plan, picked, picked_plan};
 use crate::client::Client;
 use crate::comment::{self, Answering};
-use crate::{history, node, note, open, task, work};
+use crate::{history, node, note, open, search, task, work};
 use reef_api::Writer;
 
 /// The tools one session's server offers, over the service reef's config names
@@ -304,6 +307,33 @@ pub struct NoteArgs {
     /// user's alone, under every plan); none puts where the text's `# scope:` line says, else
     /// in the plan, and takes out of the plan
     pub scope: Option<String>,
+    /// The plan's name within the project, such as `central`, if the project has several and
+    /// neither the server nor this session's loop names one
+    pub plan: Option<String>,
+}
+
+/// Searches the project's knowledge, ranked by BM25 (C171)
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct SearchArgs {
+    /// The words to look for, matched lowercased and stemmed, so "decisions" finds "decision"
+    pub query: String,
+    /// Whether to search every plan of the project, rather than the plan's own, its project's
+    /// and the user's own notes
+    #[serde(default)]
+    pub all_plans: bool,
+    /// The one scope a hit may be kept in: `plan` (a plan's own), `project` or `mine` (the
+    /// user's own notes)
+    pub scope: Option<String>,
+    /// The one kind of node a hit may be, such as `feature`, `issue` or `spike`
+    pub kind: Option<String>,
+    /// The one type of note a hit may be: gotcha, recipe, finding, decision, reference or
+    /// feedback
+    #[serde(rename = "type")]
+    pub note_type: Option<String>,
+    /// The one status a node hit may have written; an unwritten one is `todo`
+    pub status: Option<WorkStatus>,
+    /// How many hits to return at most, from 1 to 100; 10 if none
+    pub limit: Option<usize>,
     /// The plan's name within the project, such as `central`, if the project has several and
     /// neither the server nor this session's loop names one
     pub plan: Option<String>,
@@ -848,6 +878,57 @@ impl Tools {
         .await;
         said(out, done)
     }
+
+    /// Searches the project's knowledge, ranked by BM25
+    #[tool(
+        description = "Search reef's knowledge of the project, ranked by BM25: nodes, page \
+                       sections, design-choice bullets, session decisions and notes. A plan's \
+                       search sees its own, its project's and the user's own notes, the nearest \
+                       of each name; with `all_plans`, every plan's. Words are matched \
+                       lowercased and stemmed, so \"decisions\" finds \"decision\", and a word in a \
+                       title outranks one in a body. `scope` (`plan`, `project` or `mine`), \
+                       `kind` (a node's, such as `feature`), `status` (a node's) and `type` (a \
+                       note's, such as `gotcha`) leave hits out, and `limit` (1 to 100, else 10) \
+                       caps them. Each hit leads with its link, `node:<ID>`, `path.md#anchor` or \
+                       `note:<name>`, then its title and what it is, with a snippet of its text \
+                       under it, its matched words in bold, as `reef search` prints it.",
+        annotations(read_only_hint = true)
+    )]
+    async fn search(&self, Parameters(args): Parameters<SearchArgs>) -> Result<String, String> {
+        // as `reef search` prints it
+        let mut out = Vec::new();
+        let done = async {
+            let query = SearchQuery {
+                q: args.query,
+                scope: scope_of(args.scope.as_deref())?,
+                kind: args.kind,
+                note_type: args.note_type,
+                status: args.status.map(Status::from),
+                limit: args.limit,
+            };
+            if args.all_plans {
+                // every plan of the project, which no one plan narrows
+                if args.plan.is_some() {
+                    anyhow::bail!("`all_plans` searches every plan, so it takes no `plan`");
+                }
+                let pick = self.pick_of(None);
+                let project = picked(&self.client, &self.cwd, &pick.project).await?;
+                search::search(
+                    &self.client,
+                    SearchOf::Project(&project.name),
+                    &query,
+                    &mut out,
+                )
+                .await
+            } else {
+                // the plan's own, its project's and the user's own notes
+                let plan = self.plan(args.plan).await?;
+                search::search(&self.client, SearchOf::Plan(&plan), &query, &mut out).await
+            }
+        }
+        .await;
+        said(out, done)
+    }
 }
 
 #[tool_handler(
@@ -864,7 +945,8 @@ impl Tools {
                     reads the notes the plan reads, the facts sessions keep for the next, its \
                     own, its project's and the user's own, and only reads, and `note` puts or \
                     removes one, in the plan, the project (`scope: project`) or the user's own \
-                    (`scope: mine`). `reply` answers a comment \
+                    (`scope: mine`). `search` ranks the project's knowledge, nodes, pages, \
+                    decisions and notes, by BM25, and only reads. `reply` answers a comment \
                     and `resolve` resolves one answered without a change. Every write is checked \
                     against the whole plan, and one that is stale or adds a problem writes \
                     nothing and says why."

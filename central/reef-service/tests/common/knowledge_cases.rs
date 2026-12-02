@@ -5,14 +5,14 @@
 //! it.
 
 use reef_api::{
-    Decided, DecisionKind, NewUser, NoteEdit, NoteEdited, Outcome, PlanRemoved, ProjectRemoved,
-    RecordDecisions, User, UserAdded, UserRemoved, Via,
+    Decided, DecisionKind, NewUser, NoteEdit, NoteEdited, NoteScope, Outcome, PlanRemoved,
+    ProjectRemoved, RecordDecisions, SearchQuery, User, UserAdded, UserRemoved, Via,
 };
-use reef_model::{NoteSpec, PlanName};
+use reef_model::{NodeKind, NoteSpec, PlanName, Status};
 use reef_service::index::Scope;
 use reef_service::{
-    Asker, Backend, Checked, NodePut, NodeRemove, NodeWrite, PageEdit, PageEdited, PageWrite, Puts,
-    WideOf,
+    Asker, Backend, BadSearch, Checked, NodePut, NodeRemove, NodeWrite, NotListed, PageEdit,
+    PageEdited, PageWrite, Puts, WideOf,
 };
 
 use super::{Reopen, Sx, an_admin, work};
@@ -28,9 +28,24 @@ type Found = Vec<(Scope, String)>;
 /// * `query` - The query
 /// * `user` - Who asks, or `None` for no one signed in
 async fn found<B: Backend>(sx: &Sx<B>, query: &str, user: Option<&str>) -> anyhow::Result<Found> {
-    // every hit, by its scope and link
-    let hits = sx.service.search(&sx.plan.project, query, user, 50).await?;
-    Ok(hits.into_iter().map(|hit| (hit.scope, hit.link)).collect())
+    // every plan's hits, by the scope the index keeps each in and its link
+    let mut search = SearchQuery::new(query);
+    search.limit = Some(50);
+    let hits = sx
+        .service
+        .search(&sx.plan.project, None, &search, user)
+        .await?;
+    Ok(hits
+        .into_iter()
+        .map(|hit| {
+            let scope = match hit.scope {
+                NoteScope::Plan => Scope::Plan(hit.plan.unwrap_or_default()),
+                NoteScope::Project => Scope::Project,
+                NoteScope::Mine => Scope::User(user.unwrap_or_default().to_string()),
+            };
+            (scope, hit.link)
+        })
+        .collect())
 }
 
 /// One hit of the case's plan
@@ -319,6 +334,189 @@ pub async fn writes_are_searched_with_no_rebuild<B: Backend>(sx: Sx<B>) -> anyho
     );
     // and still nothing rebuilt it
     assert!(found(&sx, "pangolin", None).await?.is_empty());
+    Ok(())
+}
+
+/// What a search of one plan, or of every plan, found: each hit's scope, plan and link, sorted
+type Searched = Vec<(NoteScope, Option<String>, String)>;
+
+/// Searches the case's project as a read is scoped: one plan's, or every plan's, as a user
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+/// * `plan` - The plan searched, or `None` for every plan
+/// * `query` - The search
+/// * `user` - Who asks
+async fn searched<B: Backend>(
+    sx: &Sx<B>,
+    plan: Option<&str>,
+    query: &SearchQuery,
+    user: Option<&str>,
+) -> anyhow::Result<Searched> {
+    // every hit, by where it is kept and its link, sorted so the order of equals doesn't matter
+    let hits = sx
+        .service
+        .search(&sx.plan.project, plan, query, user)
+        .await?;
+    let mut found: Searched = hits
+        .into_iter()
+        .map(|hit| (hit.scope, hit.plan, hit.link))
+        .collect();
+    found.sort();
+    Ok(found)
+}
+
+/// A plan's search sees its own knowledge, its project's and its asker's own, the nearest of each
+/// name; a search of every plan sees each plan's; nobody sees another user's own notes; and the
+/// filters only leave hits out (C171)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn a_search_is_scoped_as_a_read<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    let nobody = Asker::default();
+    let central = sx.plan.plan.clone();
+    // the plan's own: a done feature, a page and a note, each about lemurs
+    let mut feature = saying("C1", 0, "lemur");
+    feature.spec.title = Some("Lemur tracking".to_string());
+    feature.spec.kind = NodeKind::parse("feature");
+    feature.spec.status = Some(Status::Done);
+    put_new(&sx, &sx.plan, vec![feature, saying("C2", 1, "lemur")]).await?;
+    put_page(
+        &sx,
+        false,
+        "design.md",
+        "# Design\n\nThe lemur leaps.\n",
+        None,
+    )
+    .await?;
+    put_note(&sx, None, nobody, note("plan-lemur", "lemur")).await?;
+    // another plan's node
+    let side = PlanName::new(sx.plan.project.as_str(), "side")?;
+    sx.service.add_plan(&side, &reef_api::NOBODY).await?;
+    put_new(&sx, &side, vec![saying("S1", 0, "lemur")]).await?;
+    // the project's page at the plan's page's path, which the plan's hides, another of its own,
+    // and a note
+    let text = "# Design\n\nThe project's lemur.\n";
+    put_page(&sx, true, "design.md", text, None).await?;
+    put_page(&sx, true, "shared.md", "# Shared\n\nA lemur.\n", None).await?;
+    let project = WideOf::Project(&sx.plan.project);
+    put_note(&sx, Some(project), nobody, note("lemur-ways", "lemur")).await?;
+    // ada's own notes, one of them named as the project's, and bob's
+    let ada = an_admin(&sx.service).await?;
+    let bob = a_user(&sx, &ada, "bob").await?;
+    let as_ada = Asker {
+        user: Some(&ada),
+        ..Asker::default()
+    };
+    let as_bob = Asker {
+        user: Some(&bob),
+        ..Asker::default()
+    };
+    put_note(&sx, Some(WideOf::Mine), as_ada, note("lemur-ways", "lemur")).await?;
+    put_note(&sx, Some(WideOf::Mine), as_ada, note("ada-lemur", "lemur")).await?;
+    put_note(&sx, Some(WideOf::Mine), as_bob, note("bob-lemur", "lemur")).await?;
+    let mut query = SearchQuery::new("lemurs");
+    query.limit = Some(50);
+    let own = |link: &str| (NoteScope::Plan, Some(central.clone()), link.to_string());
+    let wide = |scope, link: &str| (scope, None, link.to_string());
+    // the plan's: its own, the project's but its page the plan hides, and ada's but the note the
+    // project names too
+    let found = searched(&sx, Some(&central), &query, Some("ada")).await?;
+    assert_eq!(
+        found,
+        vec![
+            own("design.md#design"),
+            own("node:C1"),
+            own("node:C2"),
+            own("note:plan-lemur"),
+            wide(NoteScope::Project, "note:lemur-ways"),
+            wide(NoteScope::Project, "shared.md#shared"),
+            wide(NoteScope::Mine, "note:ada-lemur"),
+        ]
+    );
+    // every plan's: the other plan's node and the project's page too, but never bob's
+    let found = searched(&sx, None, &query, Some("ada")).await?;
+    let side_node = (
+        NoteScope::Plan,
+        Some("side".to_string()),
+        "node:S1".to_string(),
+    );
+    assert!(found.contains(&side_node), "{found:?}");
+    assert!(found.contains(&wide(NoteScope::Project, "design.md#design")));
+    assert!(!found.contains(&wide(NoteScope::Mine, "note:bob-lemur")));
+    assert_eq!(found.len(), 9, "{found:?}");
+    // bob's search finds his own note, never ada's, and no one's finds a user's own
+    let found = searched(&sx, Some(&central), &query, Some("bob")).await?;
+    let mine: Vec<&String> = found
+        .iter()
+        .filter(|(scope, _, _)| *scope == NoteScope::Mine)
+        .map(|(_, _, link)| link)
+        .collect();
+    assert_eq!(mine, vec!["note:bob-lemur"]);
+    let found = searched(&sx, None, &query, None).await?;
+    assert!(found.iter().all(|(scope, _, _)| *scope != NoteScope::Mine));
+    // a feature's hit is named as text lists name it, its snippet marking the word
+    let hits = sx
+        .service
+        .search(&sx.plan.project, Some(&central), &query, Some("ada"))
+        .await?;
+    let c1 = hits
+        .iter()
+        .find(|hit| hit.link == "node:C1")
+        .ok_or_else(|| anyhow::anyhow!("no C1 in {hits:?}"))?;
+    assert_eq!(c1.title, "Feature 1 Lemur tracking");
+    assert_eq!(c1.status, Some(Status::Done));
+    let [from, to] = c1.snippet.marks[0];
+    assert_eq!(c1.snippet.text[from..to].to_lowercase(), "lemur");
+    // the filters: one scope's, one node kind's, one status's, one note type's
+    let narrowed = |edit: fn(&mut SearchQuery)| {
+        let mut query = query.clone();
+        edit(&mut query);
+        query
+    };
+    let projects = narrowed(|query| query.scope = Some(NoteScope::Project));
+    assert_eq!(
+        searched(&sx, Some(&central), &projects, Some("ada")).await?,
+        vec![
+            wide(NoteScope::Project, "note:lemur-ways"),
+            wide(NoteScope::Project, "shared.md#shared"),
+        ]
+    );
+    let features = narrowed(|query| query.kind = Some("feature".to_string()));
+    assert_eq!(
+        searched(&sx, None, &features, Some("ada")).await?,
+        vec![own("node:C1")]
+    );
+    let todo = narrowed(|query| query.status = Some(Status::Todo));
+    assert_eq!(
+        searched(&sx, Some(&central), &todo, Some("ada")).await?,
+        vec![own("node:C2")]
+    );
+    let gotchas = narrowed(|query| query.note_type = Some("gotcha".to_string()));
+    assert_eq!(
+        searched(&sx, Some(&central), &gotchas, Some("ada")).await?,
+        vec![
+            own("note:plan-lemur"),
+            wide(NoteScope::Project, "note:lemur-ways"),
+            wide(NoteScope::Mine, "note:ada-lemur"),
+        ]
+    );
+    // a search that can't be run as asked, and a plan that isn't listed, are refused
+    let refused = narrowed(|query| query.kind = Some("epic".to_string()));
+    let error = sx
+        .service
+        .search(&sx.plan.project, Some(&central), &refused, None)
+        .await
+        .expect_err("an unknown kind is refused");
+    assert!(error.downcast_ref::<BadSearch>().is_some(), "{error:#}");
+    let error = sx
+        .service
+        .search(&sx.plan.project, Some("nowhere"), &query, None)
+        .await
+        .expect_err("a plan that isn't listed is refused");
+    assert!(error.downcast_ref::<NotListed>().is_some(), "{error:#}");
     Ok(())
 }
 

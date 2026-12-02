@@ -523,6 +523,122 @@ async fn the_note_tools_print_what_note_prints() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The search tool prints what `reef search` prints, each hit led by its link, for a plan's own,
+/// its project's and the user's own, or every plan's; its filters leave hits out, and one that
+/// names nothing is a tool error (C171)
+#[tokio::test]
+async fn the_search_tool_prints_what_search_prints() -> anyhow::Result<()> {
+    use reef_api::{SearchOf, SearchQuery};
+    // a twin asking every caller to sign in, and ada, its first user, signed in
+    let ax = common::Fx::memory("mcp-search-tool")
+        .await?
+        .api_signing_in()
+        .await?;
+    common::sign_in_cases::first_admin(&ax, "ada").await?;
+    let request = reef_api::SignIn {
+        name: "ada".to_string(),
+        password: common::sign_in_cases::PASSWORD.to_string(),
+        label: Some("a case".to_string()),
+    };
+    let (_, issued): (_, reef_api::IssuedToken) =
+        ax.client.post(reef_api::paths::TOKENS, &request).await?;
+    let mut session =
+        Session::open_over(&ax, signed_client_of(&ax, "ada", &issued.token)?, None).await?;
+    let client = signed_client_of(&ax, "ada", &issued.token)?;
+    // a node, a page section, a plan's note and one of ada's own, each about ibises
+    let yaml = "id: C1\ntitle: Ibis rows\ndescription:\n  why: Rows are slow.\n  what: Rows \
+                go out together.\n";
+    let (put, failed) = session.call("put", json!({"yaml": yaml})).await?;
+    assert!(!failed, "{put}");
+    let page = reef_service::PageEdit::Put {
+        page: reef_api::PageWrite::new("design/birds.md", "# Birds\n\nThe ibis wades.\n"),
+        read: None,
+    };
+    ax.service
+        .edit_page(&ax.plan, page, &reef_api::NOBODY)
+        .await?;
+    let trap = "---\nname: ibis-trap\ntype: gotcha\ndescription: A trap\n---\nIbises bite.\n";
+    let (put, failed) = session.call("note", json!({"text": trap})).await?;
+    assert!(!failed, "{put}");
+    let mine = "---\nname: my-ibis\ntype: feedback\ndescription: Mine\n---\nAn ibis.\n";
+    let (put, failed) = session
+        .call("note", json!({"text": mine, "scope": "mine"}))
+        .await?;
+    assert!(!failed, "{put}");
+    // the tool prints what the command prints
+    let (found, failed) = session.call("search", json!({"query": "ibis"})).await?;
+    assert!(!failed, "{found}");
+    let mut printed = Vec::new();
+    let query = SearchQuery::new("ibis");
+    reef::search::search(&client, SearchOf::Plan(&ax.plan), &query, &mut printed).await?;
+    assert_eq!(found, String::from_utf8(printed)?);
+    // each hit led by its link, with its snippet under it
+    let mut leads: Vec<&str> = found
+        .lines()
+        .filter(|line| !line.starts_with("  "))
+        .map(|line| line.split(' ').next().unwrap_or_default())
+        .collect();
+    leads.sort();
+    assert_eq!(
+        leads,
+        vec![
+            "design/birds.md#birds",
+            "node:C1",
+            "note:ibis-trap",
+            "note:my-ibis"
+        ],
+        "{found}"
+    );
+    assert!(found.contains("note:my-ibis (feedback, mine)\n"), "{found}");
+    assert!(found.contains("  The **ibis** wades.\n"), "{found}");
+    // every plan's, as the command prints it too
+    let (every, failed) = session
+        .call("search", json!({"query": "ibis", "all_plans": true}))
+        .await?;
+    assert!(!failed, "{every}");
+    let mut printed = Vec::new();
+    let project = SearchOf::Project(&ax.plan.project);
+    reef::search::search(&client, project, &query, &mut printed).await?;
+    assert_eq!(every, String::from_utf8(printed)?);
+    assert!(
+        every.contains("node:C1  Ibis rows (plan central)\n"),
+        "{every}"
+    );
+    // filters leave hits out
+    let (notes, failed) = session
+        .call("search", json!({"query": "ibis", "type": "gotcha"}))
+        .await?;
+    assert!(!failed, "{notes}");
+    assert!(notes.starts_with("note:ibis-trap (gotcha)\n"), "{notes}");
+    assert_eq!(notes.lines().count(), 2, "{notes}");
+    let (todo, failed) = session
+        .call(
+            "search",
+            json!({"query": "ibis", "status": "todo", "limit": 1}),
+        )
+        .await?;
+    assert!(!failed, "{todo}");
+    assert!(todo.starts_with("node:C1  Ibis rows\n"), "{todo}");
+    // and a filter that names nothing, or a plan beside every plan, is a tool error
+    let (wrong, failed) = session
+        .call("search", json!({"query": "ibis", "kind": "epic"}))
+        .await?;
+    assert!(failed, "{wrong}");
+    assert!(wrong.contains("`epic` is no node's kind"), "{wrong}");
+    let (wrong, failed) = session
+        .call(
+            "search",
+            json!({"query": "ibis", "all_plans": true, "plan": "central"}),
+        )
+        .await?;
+    assert!(failed, "{wrong}");
+    // nothing found says so
+    let (none, failed) = session.call("search", json!({"query": "zebra"})).await?;
+    assert!(!failed, "{none}");
+    assert_eq!(none, "nothing matches `zebra`\n");
+    Ok(())
+}
+
 /// Exactly the tools that only read say so, the tools say what the CLI does, and a put that
 /// breaks the plan comes back as a tool error with check's message
 #[tokio::test]
@@ -530,7 +646,7 @@ async fn read_only_tools_say_so_and_writes_say_why_they_fail() -> anyhow::Result
     // a twin with `reef/central` listed, served on a port of its own
     let ax = common::Fx::memory("mcp-tools").await?.api().await?;
     let mut session = Session::open(&ax).await?;
-    // every tool is listed, and only get, check and next are marked read-only
+    // every tool is listed, and only those that read are marked read-only
     let listed = session.request("tools/list", json!({})).await?;
     let mut tools: Vec<(String, bool)> = listed["tools"]
         .as_array()
@@ -557,6 +673,7 @@ async fn read_only_tools_say_so_and_writes_say_why_they_fail() -> anyhow::Result
         ("put", false),
         ("reply", false),
         ("resolve", false),
+        ("search", true),
         ("status", false),
     ];
     let expected: Vec<(String, bool)> = expected

@@ -116,6 +116,7 @@ use reef_api::{
     TokenShown, WorkRecord, Writer,
 };
 use reef_api::{NOTE_SCOPES, NoteScope, PAGE_SCOPES, PageScope};
+use reef_api::{SEARCH_LIMIT, SearchOf, SearchQuery};
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
 use std::ffi::OsString;
@@ -145,6 +146,7 @@ use crate::page;
 use crate::preference::{self, ScopePick};
 use crate::queue;
 use crate::run as runner;
+use crate::search;
 use crate::skill;
 use crate::start;
 use crate::task;
@@ -331,6 +333,41 @@ pub enum Command {
     /// nodes, pages, notes and files it bears on. Markdown links one as `note:<name>`.
     #[command(subcommand)]
     Note(NoteCommand),
+    /// Search the project's knowledge, ranked by BM25: nodes, page sections, design choices,
+    /// session decisions and notes, each hit led by its link with a snippet of its text
+    ///
+    /// A plan's search sees its own, its project's and your own notes, the nearest of each name,
+    /// and `--all-plans` every plan's. Words are matched lowercased and stemmed, so "decisions"
+    /// finds "decision", and a word in a title outranks the same word in a body. The filters only
+    /// leave hits out.
+    Search {
+        /// The words to look for
+        #[arg(required = true, value_name = "WORDS")]
+        words: Vec<String>,
+        /// Search every plan of the project, rather than the picked plan's own, its project's and
+        /// yours
+        #[arg(long, conflicts_with = "plan")]
+        all_plans: bool,
+        /// The one scope a hit may be kept in: `plan`, its `project`, or `mine`
+        #[arg(long, value_name = "SCOPE", value_parser = note_scope_parser())]
+        scope: Option<NoteScope>,
+        /// The one kind of node a hit may be, such as feature, issue or spike
+        #[arg(long, value_name = "KIND")]
+        kind: Option<String>,
+        /// The one type of note a hit may be: gotcha, recipe, finding, decision, reference or
+        /// feedback
+        #[arg(long = "type", value_name = "TYPE")]
+        note_type: Option<String>,
+        /// The one status a node hit may have written: todo, in-progress, done or blocked
+        #[arg(long, value_name = "STATUS", value_parser = work::parse_status)]
+        status: Option<Status>,
+        /// How many hits to print at most, from 1 to 100
+        #[arg(long, value_name = "N", default_value_t = SEARCH_LIMIT)]
+        limit: usize,
+        /// The plan to search, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
     /// List, put, get and remove a node's attachments: screenshots and asciinema casts
     ///
     /// A node's text draws one as `![alt](attach:<name>)`, and a criterion names those that show
@@ -1955,6 +1992,35 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let picked = picked_notes(&client, cwd, &pick, Some(scope)).await?;
             let older = paging.older.as_deref();
             history::note(&client, picked.of(), &name, older, paging.all, out).await
+        }
+        Command::Search {
+            words,
+            all_plans,
+            scope,
+            kind,
+            note_type,
+            status,
+            limit,
+            pick,
+        } => {
+            // its words and filters, refused before anything is read if they can't be searched
+            let query = SearchQuery {
+                q: words.join(" "),
+                scope,
+                kind,
+                note_type,
+                status,
+                limit: Some(limit),
+            };
+            query.checked().map_err(anyhow::Error::msg)?;
+            // every plan of the project, or the picked plan's own, its project's and yours
+            if all_plans {
+                let project = picked(&client, cwd, &pick.project).await?;
+                search::search(&client, SearchOf::Project(&project.name), &query, out).await
+            } else {
+                let plan = picked_plan(&client, cwd, &pick).await?;
+                search::search(&client, SearchOf::Plan(&plan), &query, out).await
+            }
         }
         Command::Attachment(AttachmentCommand::Ls { id, pick }) => {
             let plan = picked_plan(&client, cwd, &pick).await?;

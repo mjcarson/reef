@@ -151,6 +151,11 @@ impl Bm25 {
         index
     }
 
+    /// The analyzer its documents and queries are split by, which a snippet finds its words by
+    pub fn analyzer(&self) -> &Analyzer {
+        &self.analyzer
+    }
+
     /// How many documents are live
     pub fn len(&self) -> usize {
         self.slots.len()
@@ -252,6 +257,33 @@ impl Bm25 {
     /// * `limit` - How many hits to return at most
     /// * `keep` - Whether a document may be a hit
     pub fn search<F: Fn(&Document) -> bool>(&self, query: &str, limit: usize, keep: F) -> Vec<Hit> {
+        // each of the best documents by its link and title
+        self.ranked(query, limit, keep)
+            .into_iter()
+            .map(|(doc, score)| Hit {
+                scope: doc.scope.clone(),
+                link: doc.link.clone(),
+                kind: doc.kind,
+                title: doc.title.clone(),
+                score,
+            })
+            .collect()
+    }
+
+    /// The best documents for a query among those `keep` keeps, each with its score, best first,
+    /// as [`search`](Bm25::search) ranks them
+    ///
+    /// # Arguments
+    ///
+    /// * `query` - The query's text
+    /// * `limit` - How many documents to return at most
+    /// * `keep` - Whether a document may be a hit
+    pub fn ranked<F: Fn(&Document) -> bool>(
+        &self,
+        query: &str,
+        limit: usize,
+        keep: F,
+    ) -> Vec<(&Document, f32)> {
         // nothing to find in an empty index, nor anything to return for no hits
         if self.is_empty() || limit == 0 {
             return Vec::new();
@@ -298,18 +330,14 @@ impl Bm25 {
             }
             best.push(Reverse(scored));
         }
-        // best first, each by its document
+        // best first, each with its document
         let mut best: Vec<Scored> = best.into_iter().map(|Reverse(scored)| scored).collect();
         best.sort_by(|a, b| b.cmp(a));
         best.into_iter()
             .filter_map(|scored| {
-                self.docs[scored.slot as usize].as_ref().map(|doc| Hit {
-                    scope: doc.scope.clone(),
-                    link: doc.link.clone(),
-                    kind: doc.kind,
-                    title: doc.title.clone(),
-                    score: scored.score,
-                })
+                self.docs[scored.slot as usize]
+                    .as_ref()
+                    .map(|doc| (doc, scored.score))
             })
             .collect()
     }

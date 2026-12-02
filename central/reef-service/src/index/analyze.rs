@@ -30,7 +30,30 @@ impl Analyzer {
     ///
     /// * `text` - The text to analyze
     /// * `found` - Called with each term, its first byte and the byte after its last
-    pub fn each<F: FnMut(&str, usize, usize)>(&self, text: &str, mut found: F) {
+    pub fn each<F: FnMut(&str, usize, usize)>(&self, text: &str, found: F) {
+        // every word stemmed
+        self.each_starting(text, None, found);
+    }
+
+    /// Calls `found` with each term of a text that starts with one of some letters, and the byte
+    /// range it was cut from, stemming no other (C171)
+    ///
+    /// English Snowball only ever changes a word's end, so a word's stem starts with the
+    /// lowercased word's first letter, and a word whose first letter starts none of a query's
+    /// terms can't stem to one. A snippet finds a query's words this way, stemming a few words of
+    /// a hit's text rather than all of it.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text to analyze
+    /// * `firsts` - The letters a term must start with, or `None` for every term
+    /// * `found` - Called with each term, its first byte and the byte after its last
+    pub fn each_starting<F: FnMut(&str, usize, usize)>(
+        &self,
+        text: &str,
+        firsts: Option<&[char]>,
+        mut found: F,
+    ) {
         // the start of the run of alphanumerics we are in, if we are in one
         let mut start = None;
         // a buffer each piece is lowercased into, reused for every piece
@@ -45,12 +68,22 @@ impl Analyzer {
                 (true, None) => start = Some(offset),
                 // a run goes on
                 (true, Some(_)) => (),
-                // a run ends here: lowercase it, stem it and hand it on
+                // a run ends here: lowercase it, stem it and hand it on, unless it can't stem to
+                // a term asked for
                 (false, Some(from)) => {
+                    start = None;
+                    if let Some(firsts) = firsts {
+                        let first = text[from..]
+                            .chars()
+                            .next()
+                            .and_then(|c| c.to_lowercase().next());
+                        if !first.is_some_and(|first| firsts.contains(&first)) {
+                            continue;
+                        }
+                    }
                     lower.clear();
                     lower.extend(text[from..offset].chars().flat_map(char::to_lowercase));
                     found(&self.stemmer.stem(&lower), from, offset);
-                    start = None;
                 }
                 // between runs
                 (false, None) => (),
@@ -106,5 +139,33 @@ mod tests {
             analyzer.unique_terms("decision Decisions index"),
             vec!["decis", "index"]
         );
+    }
+
+    /// Only the words starting with a letter asked for are stemmed, and each of those is the
+    /// term `each` gives it, so no word that stems to a term starting so is missed (C171)
+    #[test]
+    fn a_stem_keeps_its_words_first_letter() {
+        let analyzer = Analyzer::default();
+        // words whose stems change most: Snowball's exceptions, its y and its long suffixes
+        let text = "Dying lying tying skies skis idly gently ugly early only singly news \
+                    Yearly yelling generously Ärger Über Decisions RUNNING happily x7-search";
+        let mut every = Vec::new();
+        analyzer.each(text, |term, from, to| {
+            every.push((term.to_string(), from, to))
+        });
+        // each term's first letter is its word's, lowercased
+        for (term, from, _) in &every {
+            let word = text[*from..].chars().next().unwrap().to_lowercase().next();
+            assert_eq!(term.chars().next(), word, "{term}");
+        }
+        // so asking for some letters gives exactly the terms starting with them
+        let firsts = ['d', 'y', 'ä', 'r'];
+        let mut some = Vec::new();
+        analyzer.each_starting(text, Some(&firsts), |term, from, to| {
+            some.push((term.to_string(), from, to))
+        });
+        every.retain(|(term, _, _)| term.starts_with(&firsts[..]));
+        assert_eq!(some, every);
+        assert_eq!(some.len(), 6, "{some:?}");
     }
 }

@@ -42,6 +42,8 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST /api/v1/projects/{project}/notes` `NoteEdit` | `NoteEdited`: 200, 409 if stale, 422 if it would add a problem, as taking out one any plan links does, 400 for a name that isn't kebab-case |
 | `GET /api/v1/projects/{project}/notes/{name}` | the `StoredNote`, or 404 |
 | `GET /api/v1/projects/{project}/notes/{name}/history?older=&limit=` | a `HistoryPage` of the note's edits, newest first |
+| `GET …/plans/{plan}/search?q=&scope=&kind=&type=&status=&limit=` | the plan's knowledge, its project's and the caller's own notes, the nearest of each name, ranked by BM25: a `SearchHits` of each `SearchHit`, best first, with its link, title, scope, plan and `Snippet`; 400 for a search that can't be run as asked, 404 for a plan that isn't listed (C171) |
+| `GET /api/v1/projects/{project}/search?q=&scope=&kind=&type=&status=&limit=` | the same over every plan of the project, beside the project's and the caller's own notes |
 | `GET /api/v1/projects/{project}/pages` | its own pages, which every plan of it reads under its own: a `PageListing` at revision 0 (C169) |
 | `POST /api/v1/projects/{project}/pages` `PageEdit` | `PageEdited`: 200, 409 if stale, 422 if it would add a problem to the project or any plan of it |
 | `GET /api/v1/projects/{project}/pages/{*path}` | the `StoredPage`, or 404 |
