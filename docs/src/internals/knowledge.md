@@ -83,6 +83,36 @@ the two routes all run it ([Searching](../central/using/search.md)).
   description, else its body. English Snowball only changes a word's end, so a snippet stems
   only the words whose first letter starts a query term (`Analyzer::each_starting`).
 
+## Grep
+
+`Service::grep` takes what `Service::search` takes, with a `GrepQuery` for its query, and answers
+a `GrepMatches`: each document with a matched line, in order, and how many lines matched in all
+(C172). `reef grep`, the MCP tool and the two routes all run it
+([Searching](../central/using/search.md#grep)).
+
+- **Checked, then compiled** (`index::grep::matcher`). `GrepQuery::checked` refuses an empty
+  pattern, more than 20 lines of context, a limit outside 1 to 1,000, and the filters a search
+  refuses. The pattern is then compiled by the `regex` crate, escaped for `-F`, with `-i` as
+  case-insensitivity. It is compiled as written first, so regex's error shows the asker's own
+  pattern with a caret under its fault, and only then wrapped for `-w` as
+  `\b{start-half}(?:…)\b{end-half}`, the half word boundaries ripgrep 14 on uses. Either refusal
+  is a `BadSearch`, a 400.
+- **What was written, line by line** (`index::grep::written`). A node's title, description and
+  body, and a note's name, description and body, are read in turn, numbered from 1. A section
+  reads its heading and text. A design choice, a session decision and a page's opening read
+  their bodies alone, since their titles and descriptions are made from other text: a section's
+  description is the headings above it, which would match under every section of a page.
+- **Scoped and filtered by search's `Filter`,** over every live document in the index, under its
+  read lock.
+- **In a stable order** (`index::grep::ordered`), whatever slots the index holds them in: by
+  scope, a plan's own first, then pages by path, nodes by id with each node's decisions after
+  it, and notes by name, comparing runs of digits as numbers. A sort that keeps equal keys in
+  order keeps a page's sections in page order.
+- **Cut at the limit after the order.** Every matching line is counted into `matched`, and
+  documents are returned until the limit's matches are. The last kept match keeps its trailing
+  context, where a line that matched shows as a match, as ripgrep's `-m` shows one. Context runs
+  up to the next match, so lines shared by two matches are returned once.
+
 ## Benches
 
 `examples/index_bench.rs` reads a project from the central reef the CLI's config names, writes

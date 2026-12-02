@@ -112,36 +112,9 @@ impl SearchQuery {
         if !self.q.chars().any(char::is_alphanumeric) {
             return Err("a search needs a word to look for".to_string());
         }
-        // a kind and a type each one that is known
-        let node_kind = self
-            .kind
-            .as_deref()
-            .map(|kind| {
-                NodeKind::parse(kind).ok_or_else(|| {
-                    format!("`{kind}` is no node's kind: one of {}", KINDS.join(", "))
-                })
-            })
-            .transpose()?;
-        let note_type = self
-            .note_type
-            .as_deref()
-            .map(|note_type| {
-                NoteType::parse(note_type).ok_or_else(|| {
-                    format!(
-                        "`{note_type}` is no note's type: one of {}",
-                        NOTE_TYPES.join(", ")
-                    )
-                })
-            })
-            .transpose()?;
-        // a node's filters and a note's together find nothing
-        if note_type.is_some() && (node_kind.is_some() || self.status.is_some()) {
-            return Err(
-                "`kind` and `status` find nodes and `type` finds notes, so together they find \
-                 nothing"
-                    .to_string(),
-            );
-        }
+        // a kind and a type each one that is known, and not a node's with a note's
+        let (node_kind, note_type) =
+            filters(self.kind.as_deref(), self.note_type.as_deref(), self.status)?;
         // and a limit a search may ask for
         let limit = self.limit.unwrap_or(SEARCH_LIMIT);
         if !(1..=SEARCH_MAX).contains(&limit) {
@@ -157,6 +130,47 @@ impl SearchQuery {
             limit,
         })
     }
+}
+
+/// A search's or a grep's filters of a node's kind and a note's type, each read, or what is wrong
+/// with them: a kind or type that names nothing known, or a node's filter with a note's, which
+/// together find nothing (C172)
+///
+/// # Arguments
+///
+/// * `kind` - The one kind of node a hit may be, as asked
+/// * `note_type` - The one type of note a hit may be, as asked
+/// * `status` - The one status a node hit may have
+pub(crate) fn filters(
+    kind: Option<&str>,
+    note_type: Option<&str>,
+    status: Option<Status>,
+) -> Result<(Option<NodeKind>, Option<NoteType>), String> {
+    // a kind and a type each one that is known
+    let node_kind = kind
+        .map(|kind| {
+            NodeKind::parse(kind)
+                .ok_or_else(|| format!("`{kind}` is no node's kind: one of {}", KINDS.join(", ")))
+        })
+        .transpose()?;
+    let note_type = note_type
+        .map(|note_type| {
+            NoteType::parse(note_type).ok_or_else(|| {
+                format!(
+                    "`{note_type}` is no note's type: one of {}",
+                    NOTE_TYPES.join(", ")
+                )
+            })
+        })
+        .transpose()?;
+    // a node's filters and a note's together find nothing
+    if note_type.is_some() && (node_kind.is_some() || status.is_some()) {
+        return Err(
+            "`kind` and `status` find nodes and `type` finds notes, so together they find nothing"
+                .to_string(),
+        );
+    }
+    Ok((node_kind, note_type))
 }
 
 /// What a hit opens

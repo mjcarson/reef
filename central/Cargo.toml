@@ -60,6 +60,8 @@ base64 = "0.22"
 # English Snowball, the stemmer a project's knowledge index splits its text with (C170), as
 # X7's spike chose it
 frostem = { version = "1.20260821.8", default-features = false, features = ["english"] }
+# grep's patterns over the knowledge index, matched as ripgrep matches them (C172)
+regex = "1.13.2"
 
 # No debuginfo: a debug build of shoal's engine with it runs to several gigabytes.
 [profile.dev]

@@ -123,11 +123,38 @@ impl Filter<'_> {
 /// # Arguments
 ///
 /// * `scope` - Where the index keeps the document
-fn scope_of(scope: &Scope) -> NoteScope {
+pub(super) fn scope_of(scope: &Scope) -> NoteScope {
     match scope {
         Scope::Plan(_) => NoteScope::Plan,
         Scope::Project => NoteScope::Project,
         Scope::User(_) => NoteScope::Mine,
+    }
+}
+
+/// The plan a document is kept in, for a plan's own
+///
+/// # Arguments
+///
+/// * `scope` - Where the index keeps the document
+pub(super) fn plan_of(scope: &Scope) -> Option<String> {
+    match scope {
+        Scope::Plan(plan) => Some(plan.clone()),
+        Scope::Project | Scope::User(_) => None,
+    }
+}
+
+/// What a hit on a document of a kind opens
+///
+/// # Arguments
+///
+/// * `kind` - What the document is
+pub(super) fn hit_kind(kind: Kind) -> HitKind {
+    match kind {
+        Kind::Node => HitKind::Node,
+        Kind::Section => HitKind::Section,
+        Kind::Choice => HitKind::Choice,
+        Kind::Decision => HitKind::Decision,
+        Kind::Note => HitKind::Note,
     }
 }
 
@@ -146,13 +173,7 @@ pub fn hits(index: &Bm25, query: &str, filter: &Filter<'_>) -> Vec<SearchHit> {
         .into_iter()
         .map(|(doc, score)| SearchHit {
             link: doc.link.clone(),
-            kind: match doc.kind {
-                Kind::Node => HitKind::Node,
-                Kind::Section => HitKind::Section,
-                Kind::Choice => HitKind::Choice,
-                Kind::Decision => HitKind::Decision,
-                Kind::Note => HitKind::Note,
-            },
+            kind: hit_kind(doc.kind),
             // a node by its name as text lists print it, anything else by its title
             title: doc
                 .facets
@@ -160,10 +181,7 @@ pub fn hits(index: &Bm25, query: &str, filter: &Filter<'_>) -> Vec<SearchHit> {
                 .clone()
                 .unwrap_or_else(|| doc.title.clone()),
             scope: scope_of(&doc.scope),
-            plan: match &doc.scope {
-                Scope::Plan(plan) => Some(plan.clone()),
-                Scope::Project | Scope::User(_) => None,
-            },
+            plan: plan_of(&doc.scope),
             score,
             snippet: snippet(index.analyzer(), doc, &terms),
             node_kind: doc.facets.node_kind.clone(),

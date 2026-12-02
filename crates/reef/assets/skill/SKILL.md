@@ -29,7 +29,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
 - **Tools first, the CLI where there are none.** Claude Code serves reef's tools as
   `mcp__reef__*` when the repo's `.mcp.json` runs `reef mcp`. Plan mode blocks Bash, but it
   runs `mcp__reef__next`, `mcp__reef__get`, `mcp__reef__history`, `mcp__reef__check`,
-  `mcp__reef__comments`, `mcp__reef__notes` and `mcp__reef__search` without a prompt, since they only read. The others write, so they wait until the plan is approved. Each tool's text is
+  `mcp__reef__comments`, `mcp__reef__notes`, `mcp__reef__search` and `mcp__reef__grep` without a prompt, since they only read. The others write, so they wait until the plan is approved. Each tool's text is
   what its command prints.
 - **With no `mcp__reef__*` tools, the repo isn't set up for them.** `reef claude install`, run
   from the repo's root, writes the MCP entry, Claude Code's and git's hooks and this skill. It
@@ -60,6 +60,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Read the plan's notes, its project's and yours | `mcp__reef__notes` | `reef note ls`, `reef note get <NAME>` |
   | Put or remove a note | `mcp__reef__note` | `reef note put <FILE> [--scope project\|mine]`, `reef note rm <NAME>` |
   | Search what the project knows | `mcp__reef__search` | `reef search <WORDS> [--all-plans]` |
+  | Find an exact name, path or error in it | `mcp__reef__grep` | `reef grep <PATTERN> [-i] [-F] [-w] [-C N]` |
   | See the user's order | | `reef queue ls` |
   | List open comments | `mcp__reef__comments` | `reef comment ls` |
   | Reply to a comment | `mcp__reef__reply` | `reef comment reply <N> <TEXT>` |
@@ -142,7 +143,9 @@ The full key reference is in [reference.md](reference.md). Read it before writin
     repo's own instructions say, then call next_task again for the next group.
 - **Search what is known before reading page by page.** `search` ranks the plan's nodes, page
   sections, design choices, session decisions and notes, its project's and yours, by BM25, each
-  hit led by the link `get`, a page or `notes` opens. `all_plans` reaches every plan's.
+  hit led by the link `get`, a page or `notes` opens. `all_plans` reaches every plan's. For an
+  exact name, path or error text, which search's stemmed words can't find, `grep` matches the
+  same line by line as ripgrep does, each line led by its link.
 - **Before starting work, read its node** by id with `get`. Read its `needs`, its group, and
   its `docs` page (`reef page get <PATH>`, or the repo's file at that path): they say what the
   work is gated on and how it was meant to be done.

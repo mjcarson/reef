@@ -30,6 +30,7 @@
 //! | `GET …/projects/{project}/notes/{name}` | `wide_note` | the [`StoredNote`], or 404 |
 //! | `GET …/projects/{project}/notes/{name}/history?older=&limit=` | `wide_note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/projects/{project}/search?q=&scope=&kind=&type=&status=&limit=` | `search` | every plan's knowledge, the project's and the caller's own notes, ranked by BM25: [`SearchHits`], 400 for a search that can't be run as asked (C171) |
+//! | `GET …/projects/{project}/grep?pattern=&ignore_case=&fixed_strings=&word_regexp=&context=&scope=&kind=&type=&status=&limit=` | `project_grep` | every line of every plan's knowledge, the project's and the caller's own notes, that a pattern matches, as ripgrep matches: [`GrepMatches`], 400 for a pattern regex can't read or a grep that can't be run as asked (C172) |
 //! | `GET …/projects/{project}/pages` | `project_pages` | its own pages, which every plan of it reads under its own: a [`PageListing`] (C169) |
 //! | `POST …/projects/{project}/pages` | `edit_project_page` | [`PageEdited`]: 200, 409 if stale, 422 if refused, by the project or any plan of it |
 //! | `GET …/projects/{project}/pages/{*path}` | `project_page` | the [`StoredPage`], or 404 |
@@ -54,6 +55,7 @@
 //! | `GET …/plans/{plan}/notes/{name}` | `note` | the nearest [`StoredNote`] of the name it reads, or 404 |
 //! | `GET …/plans/{plan}/notes/{name}/history?older=&limit=` | `note_history` | a page of the note's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}/search?q=&scope=&kind=&type=&status=&limit=` | `search` | the plan's knowledge, its project's and the caller's own notes, the nearest of each name, ranked by BM25: [`SearchHits`], 400 for a search that can't be run as asked (C171) |
+//! | `GET …/plans/{plan}/grep?pattern=&ignore_case=&fixed_strings=&word_regexp=&context=&scope=&kind=&type=&status=&limit=` | `grep` | every line of the plan's knowledge, its project's and the caller's own notes, the nearest of each name, that a pattern matches, with its context: [`GrepMatches`], 400 for a pattern regex can't read or a grep that can't be run as asked (C172) |
 //! | `GET …/plans/{plan}/attachments` | `plan_attachments` | every [`Attachment`](reef_api::Attachment) of its nodes: an [`AttachmentListing`] |
 //! | `GET …/plans/{plan}/attachments/{id}` | `attachments` | the node's [`AttachmentListing`] |
 //! | `GET …/plans/{plan}/attachments/{id}/{name}` | `attachment` | its bytes as their kind, 304 if its `ETag` matches, or 404 |
@@ -176,6 +178,7 @@ use reef_api::{
     SessionActed, SignIn, SignedOut, StartWork, Started, StoredNode, StoredPage, Thread, TokenKind,
     Transcript, User, UserAdded, WRITE_BODY_MAX, WorkRecord, paths,
 };
+use reef_api::{GrepMatches, GrepQuery};
 use reef_api::{NoteEdit, NoteEdited, NoteListing, SearchHits, SearchQuery, StoredNote};
 use reef_model::{
     AttachmentError, Book, Diagnostic, NameError, Next, NodeName, NoteNameError, Payload, PlanName,
@@ -344,6 +347,8 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(paths::MY_NOTE_HISTORY, get(my_note_history::<S>))
         .route(paths::PLAN_SEARCH, get(search::<S>))
         .route(paths::PROJECT_SEARCH, get(project_search::<S>))
+        .route(paths::PLAN_GREP, get(grep::<S>))
+        .route(paths::PROJECT_GREP, get(project_grep::<S>))
         .route(paths::PLAN_ATTACHMENTS, get(plan_attachments::<S>))
         .route(paths::NODE_ATTACHMENTS, get(attachments::<S>))
         .route(
@@ -2378,6 +2383,59 @@ async fn project_search<S: Serves>(
         .search(&segments.project, None, &query, user)
         .await?;
     Ok(Json(SearchHits { hits }))
+}
+
+/// Greps a plan's knowledge, its project's and the caller's own notes, the nearest of each name,
+/// line by line: 400 for a pattern regex can't read or a grep that can't be run as asked (C172)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes alone may be matched
+/// * `segments` - The plan's project and name
+/// * `query` - The grep's pattern, flags, filters and limit
+#[instrument(name = "api::grep", skip_all, err(Debug))]
+async fn grep<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<PlanSegments>,
+    Params(query): Params<GrepQuery>,
+) -> Result<Json<GrepMatches>, Failure> {
+    let plan = segments.name()?;
+    // the plan's own, its project's and the caller's own, in grep's order
+    let asker = caller.asker();
+    let user = asker.user.map(|user| user.name.as_str());
+    let matches = serves
+        .service()
+        .grep(&plan.project, Some(&plan.plan), &query, user)
+        .await?;
+    Ok(Json(matches))
+}
+
+/// Greps every plan of a project's knowledge, the project's and the caller's own notes, line by
+/// line: 400 for a pattern regex can't read or a grep that can't be run as asked (C172)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whose own notes alone may be matched
+/// * `segments` - The project's name
+/// * `query` - The grep's pattern, flags, filters and limit
+#[instrument(name = "api::project_grep", skip_all, err(Debug))]
+async fn project_grep<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+    Params(query): Params<GrepQuery>,
+) -> Result<Json<GrepMatches>, Failure> {
+    // every plan's, the project's and the caller's own, in grep's order
+    let asker = caller.asker();
+    let user = asker.user.map(|user| user.name.as_str());
+    let matches = serves
+        .service()
+        .grep(&segments.project, None, &query, user)
+        .await?;
+    Ok(Json(matches))
 }
 
 /// Lists a project's own notes, which every plan of it reads, by name (C168)

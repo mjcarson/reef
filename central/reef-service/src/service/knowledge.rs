@@ -16,13 +16,16 @@
 //! - **Searched as a read is** ([`query`](crate::index::query), C171): a plan's search sees its
 //!   own, its project's and its asker's, the nearest of each name, and a search with no plan sees
 //!   every plan's. A search that can't be run as asked is a [`BadSearch`].
+//! - **Grepped the same way** ([`grep`](crate::index::grep), C172): a pattern matched line by
+//!   line against the same documents' written text, scoped and filtered as a search is. A pattern
+//!   regex can't read is a [`BadSearch`] too, showing where.
 //! - **An index not built is left alone,** since its first search reads a store that already
 //!   holds the write, and **one whose re-read fails is dropped,** so the next search builds it
 //!   again rather than search what may be stale.
 
 use futures_util::future::{BoxFuture, FutureExt};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
-use reef_api::{SearchHit, SearchQuery};
+use reef_api::{GrepMatches, GrepQuery, SearchHit, SearchQuery};
 use reef_model::{NodeName, PlanName};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -32,7 +35,7 @@ use tracing::instrument;
 use super::Service;
 use crate::backend::Backend;
 use crate::index::documents::{self, Document, Scope, Source, is_indexed_page};
-use crate::index::{Bm25, Filter, query};
+use crate::index::{Bm25, Filter, grep, query};
 use crate::store::Wide;
 
 /// How many nodes' decisions a build reads at once, each node's partition a read of its own
@@ -41,8 +44,9 @@ const DECISION_READS: usize = 16;
 /// A project's index: built, or not yet
 type Slot = Arc<RwLock<Option<Bm25>>>;
 
-/// A search that can't be run as asked: no word to look for, a filter that names nothing it
-/// knows, filters that together find nothing, or a limit out of range (C171)
+/// A search or a grep that can't be run as asked: no word to look for, a pattern regex can't
+/// read, a filter that names nothing it knows, filters that together find nothing, or a limit or
+/// context out of range (C171, C172)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadSearch(pub String);
 
@@ -233,6 +237,45 @@ impl<B: Backend> Service<B> {
             wanted: &wanted,
         };
         self.with_index(project, |index| query::hits(index, &query.q, &filter))
+            .await
+    }
+
+    /// Every line of a project's knowledge a grep's pattern matches, with the lines of context
+    /// around each, each document led by its link, building the project's index from the store on
+    /// its first search (C172)
+    ///
+    /// A grep is scoped and filtered as a search is: a plan's sees its own knowledge, its
+    /// project's and the asker's own notes, the nearest of each name, and with no plan every
+    /// plan's. No other user's own notes are ever matched.
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan grepped, within the project, or `None` for every plan
+    /// * `query` - The grep's pattern, flags, filters and limit
+    /// * `user` - Who asks, whose own notes may be matched, or `None` for no one signed in
+    #[instrument(name = "Service::grep", skip_all, err(Debug))]
+    pub async fn grep(
+        &self,
+        project: &str,
+        plan: Option<&str>,
+        query: &GrepQuery,
+        user: Option<&str>,
+    ) -> anyhow::Result<GrepMatches> {
+        // its filters, limit and context, then its pattern, refused before anything is read
+        let wanted = query.checked().map_err(BadSearch)?;
+        let regex = grep::matcher(query).map_err(BadSearch)?;
+        // a plan's grep refused if the plan isn't listed
+        if let Some(plan) = plan {
+            self.listed(&PlanName::new(project, plan)?).await?;
+        }
+        let filter = Filter {
+            plan,
+            user,
+            wanted: &wanted,
+        };
+        let context = query.context_lines();
+        self.with_index(project, |index| grep::grep(index, &regex, &filter, context))
             .await
     }
 

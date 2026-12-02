@@ -115,8 +115,8 @@ use reef_api::{
     PlanRemoved, PlanSummary, Project, ProjectRemoved, PushSecret, SessionState, TokenSet,
     TokenShown, WorkRecord, Writer,
 };
+use reef_api::{GREP_LIMIT, GrepQuery, SEARCH_LIMIT, SearchQuery};
 use reef_api::{NOTE_SCOPES, NoteScope, PAGE_SCOPES, PageScope};
-use reef_api::{SEARCH_LIMIT, SearchOf, SearchQuery};
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
 use std::ffi::OsString;
@@ -133,6 +133,7 @@ use crate::conf::Conf;
 use crate::export;
 use crate::follow;
 use crate::git::Checkout;
+use crate::grep;
 use crate::history;
 use crate::hook;
 use crate::import;
@@ -146,7 +147,7 @@ use crate::page;
 use crate::preference::{self, ScopePick};
 use crate::queue;
 use crate::run as runner;
-use crate::search;
+use crate::search::{self, Knowledge};
 use crate::skill;
 use crate::start;
 use crate::task;
@@ -365,6 +366,55 @@ pub enum Command {
         #[arg(long, value_name = "N", default_value_t = SEARCH_LIMIT)]
         limit: usize,
         /// The plan to search, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Grep the project's knowledge line by line, as ripgrep greps files: nodes, page sections,
+    /// design choices, session decisions and notes, each line led by its link
+    ///
+    /// It reads the same documents a search ranks, scoped and filtered as a search is, and
+    /// matches what was written of each: a node's title, why, what and details and body, a note's
+    /// name, description and body, a section's heading and text. A match prints as
+    /// `note:schema-pins:3:text` and a line of context as `note:schema-pins-4-text`, with `--`
+    /// between groups that don't meet. With `--all-plans`, a plan's own line leads with its plan.
+    Grep {
+        /// The regex to match each line against, or with `-F` the text; a pattern starting with
+        /// `-` goes after `--`
+        #[arg(value_name = "PATTERN")]
+        pattern: String,
+        /// Match case-insensitively
+        #[arg(short = 'i', long)]
+        ignore_case: bool,
+        /// Match the pattern as plain text, not a regex
+        #[arg(short = 'F', long)]
+        fixed_strings: bool,
+        /// Match only whole words
+        #[arg(short = 'w', long)]
+        word_regexp: bool,
+        /// Show N lines either side of each match, up to 20
+        #[arg(short = 'C', long, value_name = "N")]
+        context: Option<usize>,
+        /// Grep every plan of the project, rather than the picked plan's own, its project's and
+        /// yours
+        #[arg(long, conflicts_with = "plan")]
+        all_plans: bool,
+        /// The one scope a matched document may be kept in: `plan`, its `project`, or `mine`
+        #[arg(long, value_name = "SCOPE", value_parser = note_scope_parser())]
+        scope: Option<NoteScope>,
+        /// The one kind of node a matched document may be, such as feature, issue or spike
+        #[arg(long, value_name = "KIND")]
+        kind: Option<String>,
+        /// The one type of note a matched document may be: gotcha, recipe, finding, decision,
+        /// reference or feedback
+        #[arg(long = "type", value_name = "TYPE")]
+        note_type: Option<String>,
+        /// The one status a matched node may have written: todo, in-progress, done or blocked
+        #[arg(long, value_name = "STATUS", value_parser = work::parse_status)]
+        status: Option<Status>,
+        /// How many matching lines to print at most, from 1 to 1000
+        #[arg(long, value_name = "N", default_value_t = GREP_LIMIT)]
+        limit: usize,
+        /// The plan to grep, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
     },
@@ -2014,13 +2064,41 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             };
             query.checked().map_err(anyhow::Error::msg)?;
             // every plan of the project, or the picked plan's own, its project's and yours
-            if all_plans {
-                let project = picked(&client, cwd, &pick.project).await?;
-                search::search(&client, SearchOf::Project(&project.name), &query, out).await
-            } else {
-                let plan = picked_plan(&client, cwd, &pick).await?;
-                search::search(&client, SearchOf::Plan(&plan), &query, out).await
-            }
+            let of = knowledge(&client, cwd, all_plans, &pick).await?;
+            search::search(&client, of.of(), &query, out).await
+        }
+        Command::Grep {
+            pattern,
+            ignore_case,
+            fixed_strings,
+            word_regexp,
+            context,
+            all_plans,
+            scope,
+            kind,
+            note_type,
+            status,
+            limit,
+            pick,
+        } => {
+            // its pattern, flags and filters, refused before anything is read if they can't be
+            // grepped
+            let query = GrepQuery {
+                pattern,
+                ignore_case,
+                fixed_strings,
+                word_regexp,
+                context,
+                scope,
+                kind,
+                note_type,
+                status,
+                limit: Some(limit),
+            };
+            query.checked().map_err(anyhow::Error::msg)?;
+            // every plan of the project, or the picked plan's own, its project's and yours
+            let of = knowledge(&client, cwd, all_plans, &pick).await?;
+            grep::grep(&client, of.of(), &query, out).await
         }
         Command::Attachment(AttachmentCommand::Ls { id, pick }) => {
             let plan = picked_plan(&client, cwd, &pick).await?;
@@ -4022,6 +4100,30 @@ pub(crate) async fn picked(client: &Client, cwd: &Path, pick: &Pick) -> anyhow::
             cwd.display()
         )
     })
+}
+
+/// Whose knowledge a search or a grep reads: every plan of the picked project's, or the picked
+/// plan's own, its project's and the user's own (C172)
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory
+/// * `all_plans` - Whether every plan of the project is read
+/// * `pick` - The project and plan named, if they were
+pub async fn knowledge(
+    client: &Client,
+    cwd: &Path,
+    all_plans: bool,
+    pick: &PlanPick,
+) -> anyhow::Result<Knowledge> {
+    if all_plans {
+        // every plan of the project, which no one plan narrows
+        let project = picked(client, cwd, &pick.project).await?;
+        Ok(Knowledge::Project(project.name))
+    } else {
+        Ok(Knowledge::Plan(picked_plan(client, cwd, pick).await?))
+    }
 }
 
 /// The plan a node command works in: the one named in the picked project, else its only plan,

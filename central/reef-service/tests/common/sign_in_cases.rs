@@ -2181,7 +2181,8 @@ pub async fn personal_notes_are_their_users_alone<B: Backend + 'static>(
 
 /// A search over the API is scoped as a read is: a plan's finds its own and its asker's own
 /// notes, a project's every plan's, and neither ever another user's own notes; a search that
-/// can't be run as asked is a 400, and no one signed in searches (C171)
+/// can't be run as asked is a 400, and no one signed in searches (C171). A grep's routes are
+/// scoped the same, and a pattern regex can't read is a 400 showing where (C172)
 ///
 /// # Arguments
 ///
@@ -2189,6 +2190,7 @@ pub async fn personal_notes_are_their_users_alone<B: Backend + 'static>(
 pub async fn searches_find_only_their_askers_notes<B: Backend + 'static>(
     fx: Fx<B>,
 ) -> anyhow::Result<()> {
+    use reef_api::{GrepMatches, GrepQuery};
     use reef_api::{NoteEdit, NoteEdited, NoteScope, SearchHits, SearchOf, SearchQuery};
     let ax = fx.api_signing_in().await?;
     // a second plan of the project, with a node of its own
@@ -2266,6 +2268,46 @@ pub async fn searches_find_only_their_askers_notes<B: Backend + 'static>(
     assert_eq!(status, StatusCode::NOT_FOUND);
     // and no one signed in searches
     is_refused(ax.client.open(&plan_search).await?, "an anonymous search").await?;
+    // each one's grep of the plan finds their own note's lines alone, its name and its body, and
+    // of every plan the other plan's node first (C172)
+    let grep = GrepQuery::new("okapi");
+    let plan_grep = paths::grep_of(SearchOf::Plan(&ax.plan), &grep);
+    let project_grep = paths::grep_of(SearchOf::Project(&ax.plan.project), &grep);
+    for (who, name) in [(&ada, "note:ada-okapi"), (&bob, "note:bob-okapi")] {
+        let (status, found): (_, GrepMatches) = who.get(&plan_grep).await?;
+        assert_eq!(status, StatusCode::OK);
+        let lines: Vec<(&str, usize, NoteScope)> = found
+            .documents
+            .iter()
+            .flat_map(|doc| {
+                doc.lines
+                    .iter()
+                    .map(|line| (doc.link.as_str(), line.number, doc.scope))
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            vec![(name, 1, NoteScope::Mine), (name, 3, NoteScope::Mine)]
+        );
+        let (status, found): (_, GrepMatches) = who.get(&project_grep).await?;
+        assert_eq!(status, StatusCode::OK);
+        let links: Vec<(&str, Option<&str>)> = found
+            .documents
+            .iter()
+            .map(|doc| (doc.link.as_str(), doc.plan.as_deref()))
+            .collect();
+        assert_eq!(links, vec![("node:S1", Some("side")), (name, None)]);
+    }
+    // a pattern regex can't read is a bad request, showing where
+    let bad = GrepQuery::new("okapi(");
+    let (status, error): (_, ApiError) = ada
+        .get(&paths::grep_of(SearchOf::Plan(&ax.plan), &bad))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(error.message.contains("unclosed group"), "{error:?}");
+    assert!(error.message.contains("    okapi(\n"), "{error:?}");
+    // and no one signed in greps
+    is_refused(ax.client.open(&plan_grep).await?, "an anonymous grep").await?;
     Ok(())
 }
 

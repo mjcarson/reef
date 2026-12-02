@@ -46,6 +46,8 @@
 //! | `GET ?older=&limit=` | [`MY_NOTE_HISTORY`] |
 //! | `GET ?q=&scope=&kind=&type=&status=&limit=` | [`PLAN_SEARCH`] |
 //! | `GET ?q=&scope=&kind=&type=&status=&limit=` | [`PROJECT_SEARCH`] |
+//! | `GET ?pattern=&ignore_case=&fixed_strings=&word_regexp=&context=&scope=&kind=&type=&status=&limit=` | [`PLAN_GREP`] |
+//! | `GET ?pattern=&ignore_case=&fixed_strings=&word_regexp=&context=&scope=&kind=&type=&status=&limit=` | [`PROJECT_GREP`] |
 //! | `GET ?older=&limit=` | [`PLAN_ACTIVITY`] |
 //! | `GET ?by=&tz=&from=&to=` | [`PLAN_ACTIVITY_COUNTS`] |
 //! | `GET` | [`PLAN_ATTACHMENTS`] |
@@ -84,6 +86,7 @@
 //! | `GET ?next=`, `POST` | [`SIGN_IN`] |
 //! | `POST` | [`SIGN_OUT`] |
 
+use crate::grep::GrepQuery;
 use crate::note::NotesOf;
 use crate::page::PagesOf;
 use crate::search::{SearchOf, SearchQuery};
@@ -257,6 +260,13 @@ pub const PLAN_SEARCH: &str = "/api/v1/projects/{project}/plans/{plan}/search";
 
 /// A search of every plan of a project's knowledge, its project's and the caller's own (C171)
 pub const PROJECT_SEARCH: &str = "/api/v1/projects/{project}/search";
+
+/// A grep of a plan's knowledge, its project's and the caller's own, the nearest of each name,
+/// line by line (C172)
+pub const PLAN_GREP: &str = "/api/v1/projects/{project}/plans/{plan}/grep";
+
+/// A grep of every plan of a project's knowledge, its project's and the caller's own (C172)
+pub const PROJECT_GREP: &str = "/api/v1/projects/{project}/grep";
 
 /// Every attachment of a plan's nodes, listed by `GET`, as export reads them (C133)
 pub const PLAN_ATTACHMENTS: &str = "/api/v1/projects/{project}/plans/{plan}/attachments";
@@ -1024,6 +1034,68 @@ pub fn search_of(of: SearchOf<'_>, query: &SearchQuery) -> String {
     path
 }
 
+/// The path of a grep of a plan's knowledge or every plan of a project's, with its query (C172)
+///
+/// # Arguments
+///
+/// * `of` - Whose knowledge
+/// * `query` - The grep's pattern, flags, filters and limit
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{GrepQuery, SearchOf, paths};
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// let mut query = GrepQuery::new("next_task(");
+/// query.fixed_strings = true;
+/// query.context = Some(2);
+/// assert_eq!(
+///     paths::grep_of(SearchOf::Plan(&plan), &query),
+///     "/api/v1/projects/reef/plans/central/grep?pattern=next_task%28&fixed_strings=true&context=2"
+/// );
+/// query.ignore_case = true;
+/// query.word_regexp = true;
+/// query.note_type = Some("gotcha".to_string());
+/// query.limit = Some(5);
+/// assert_eq!(
+///     paths::grep_of(SearchOf::Project("reef"), &query),
+///     "/api/v1/projects/reef/grep?pattern=next_task%28&ignore_case=true&fixed_strings=true\
+///      &word_regexp=true&context=2&type=gotcha&limit=5"
+/// );
+/// ```
+pub fn grep_of(of: SearchOf<'_>, query: &GrepQuery) -> String {
+    // the route, then its pattern, then each flag and filter it names
+    let mut path = match of {
+        SearchOf::Plan(plan) => format!("{}/grep", self::plan(plan)),
+        SearchOf::Project(project) => format!("{PROJECTS}/{}/grep", encode(project)),
+    };
+    path.push_str("?pattern=");
+    path.push_str(&encode(&query.pattern));
+    let on = |flag: bool| flag.then(|| "true".to_string());
+    let filters = [
+        ("ignore_case", on(query.ignore_case)),
+        ("fixed_strings", on(query.fixed_strings)),
+        ("word_regexp", on(query.word_regexp)),
+        ("context", query.context.map(|context| context.to_string())),
+        ("scope", query.scope.map(|scope| scope.as_str().to_string())),
+        ("kind", query.kind.clone()),
+        ("type", query.note_type.clone()),
+        (
+            "status",
+            query.status.map(|status| status.as_str().to_string()),
+        ),
+        ("limit", query.limit.map(|limit| limit.to_string())),
+    ];
+    for (key, value) in filters {
+        if let Some(value) = value {
+            path.push_str(&format!("&{key}={}", encode(&value)));
+        }
+    }
+    path
+}
+
 /// The path every attachment of a plan's nodes is under, ending in `/`
 ///
 /// A payload's attachments start from it, each as `<id>/<name>`, as a book's start from its
@@ -1604,6 +1676,16 @@ mod tests {
         assert_eq!(
             super::search_of(SearchOf::Project("reef"), &query),
             format!("{}?q=rows", filled_note(super::PROJECT_SEARCH))
+        );
+        // and a plan's grep and a project's, before their query (C172)
+        let query = crate::GrepQuery::new("rows");
+        assert_eq!(
+            super::grep_of(SearchOf::Plan(&plan), &query),
+            format!("{}?pattern=rows", filled_note(super::PLAN_GREP))
+        );
+        assert_eq!(
+            super::grep_of(SearchOf::Project("reef"), &query),
+            format!("{}?pattern=rows", filled_note(super::PROJECT_GREP))
         );
         let node: reef_model::NodeName = "reef/central/C50".parse().unwrap();
         assert_eq!(

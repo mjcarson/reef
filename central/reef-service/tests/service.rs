@@ -82,6 +82,7 @@ suite!(
     a_plan_removal_killed_partway_is_finished_again,
     writes_are_searched_with_no_rebuild,
     a_search_is_scoped_as_a_read,
+    a_grep_is_scoped_as_a_search,
     the_index_is_built_from_the_store_after_a_start,
     removals_drop_their_documents,
 );

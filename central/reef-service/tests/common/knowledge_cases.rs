@@ -5,8 +5,8 @@
 //! it.
 
 use reef_api::{
-    Decided, DecisionKind, NewUser, NoteEdit, NoteEdited, NoteScope, Outcome, PlanRemoved,
-    ProjectRemoved, RecordDecisions, SearchQuery, User, UserAdded, UserRemoved, Via,
+    Decided, DecisionKind, GrepQuery, NewUser, NoteEdit, NoteEdited, NoteScope, Outcome,
+    PlanRemoved, ProjectRemoved, RecordDecisions, SearchQuery, User, UserAdded, UserRemoved, Via,
 };
 use reef_model::{NodeKind, NoteSpec, PlanName, Status};
 use reef_service::index::Scope;
@@ -514,6 +514,220 @@ pub async fn a_search_is_scoped_as_a_read<B: Backend>(sx: Sx<B>) -> anyhow::Resu
     let error = sx
         .service
         .search(&sx.plan.project, Some("nowhere"), &query, None)
+        .await
+        .expect_err("a plan that isn't listed is refused");
+    assert!(error.downcast_ref::<NotListed>().is_some(), "{error:#}");
+    Ok(())
+}
+
+/// Each line a grep returned: its document's scope, plan and link, its number, and whether it
+/// matched rather than shown as context
+type Grepped = Vec<(NoteScope, Option<String>, String, usize, bool)>;
+
+/// Greps the case's project as a read is scoped: one plan's, or every plan's, as a user
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+/// * `plan` - The plan grepped, or `None` for every plan
+/// * `query` - The grep
+/// * `user` - Who asks
+async fn grepped<B: Backend>(
+    sx: &Sx<B>,
+    plan: Option<&str>,
+    query: &GrepQuery,
+    user: Option<&str>,
+) -> anyhow::Result<Grepped> {
+    // every line in grep's own order, which is part of what it answers
+    let found = sx.service.grep(&sx.plan.project, plan, query, user).await?;
+    Ok(found
+        .documents
+        .into_iter()
+        .flat_map(|doc| {
+            doc.lines.into_iter().map(move |line| {
+                let (scope, plan, link) = (doc.scope, doc.plan.clone(), doc.link.clone());
+                (scope, plan, link, line.number, line.matched)
+            })
+        })
+        .collect())
+}
+
+/// A grep is scoped and filtered as a search is: a plan's sees its own knowledge, its project's
+/// and its asker's own, the nearest of each name, line by line in grep's order; every plan's sees
+/// each plan's, named by its plan; nobody sees another user's own notes; ripgrep's flags pass
+/// through; and a pattern regex can't read is refused (C172)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn a_grep_is_scoped_as_a_search<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    let nobody = Asker::default();
+    let central = sx.plan.plan.clone();
+    let busy = "ETXTBSY (os error 26)";
+    // the plan's own: a done feature, a node to do, a page and a note, each holding the error
+    let mut feature = saying("C1", 0, busy);
+    feature.spec.kind = NodeKind::parse("feature");
+    feature.spec.status = Some(Status::Done);
+    put_new(&sx, &sx.plan, vec![feature, saying("C2", 1, busy)]).await?;
+    let text = format!("# Design\n\nThe {busy} comes back.\n");
+    put_page(&sx, false, "design.md", &text, None).await?;
+    put_note(&sx, None, nobody, note("plan-busy", busy)).await?;
+    // another plan's node
+    let side = PlanName::new(sx.plan.project.as_str(), "side")?;
+    sx.service.add_plan(&side, &reef_api::NOBODY).await?;
+    put_new(&sx, &side, vec![saying("S1", 0, busy)]).await?;
+    // the project's page at the plan's page's path, which the plan's hides, another of its own,
+    // and a note
+    let text = format!("# Design\n\nThe project's {busy}.\n");
+    put_page(&sx, true, "design.md", &text, None).await?;
+    let text = format!("# Shared\n\nAn {busy}.\n");
+    put_page(&sx, true, "shared.md", &text, None).await?;
+    let project = WideOf::Project(&sx.plan.project);
+    put_note(&sx, Some(project), nobody, note("busy-ways", busy)).await?;
+    // ada's own notes, one of them named as the project's, and bob's
+    let ada = an_admin(&sx.service).await?;
+    let bob = a_user(&sx, &ada, "bob").await?;
+    let as_ada = Asker {
+        user: Some(&ada),
+        ..Asker::default()
+    };
+    let as_bob = Asker {
+        user: Some(&bob),
+        ..Asker::default()
+    };
+    put_note(&sx, Some(WideOf::Mine), as_ada, note("busy-ways", busy)).await?;
+    put_note(&sx, Some(WideOf::Mine), as_ada, note("ada-busy", busy)).await?;
+    put_note(&sx, Some(WideOf::Mine), as_bob, note("bob-busy", busy)).await?;
+    let mut query = GrepQuery::new("(os error 26)");
+    query.fixed_strings = true;
+    let own = |link: &str, number| {
+        let plan = Some(central.clone());
+        (NoteScope::Plan, plan, link.to_string(), number, true)
+    };
+    let wide = |scope, link: &str, number| (scope, None, link.to_string(), number, true);
+    // the plan's, in grep's order: its own pages, nodes and notes, a node's text after its title,
+    // why and what, a note's after its name and description; then the project's but the page the
+    // plan hides; then ada's but the note the project names too
+    let plan_lines = vec![
+        own("design.md#design", 2),
+        own("node:C1", 6),
+        own("node:C2", 6),
+        own("note:plan-busy", 3),
+        wide(NoteScope::Project, "shared.md#shared", 2),
+        wide(NoteScope::Project, "note:busy-ways", 3),
+        wide(NoteScope::Mine, "note:ada-busy", 3),
+    ];
+    assert_eq!(
+        grepped(&sx, Some(&central), &query, Some("ada")).await?,
+        plan_lines
+    );
+    // every plan's: the other plan's node, named by its plan, and the project's page, never bob's
+    let every = grepped(&sx, None, &query, Some("ada")).await?;
+    let side_line = (
+        NoteScope::Plan,
+        Some("side".to_string()),
+        "node:S1".to_string(),
+        6,
+        true,
+    );
+    assert_eq!(every[4], side_line, "{every:?}");
+    assert!(every.contains(&wide(NoteScope::Project, "design.md#design", 2)));
+    assert!(!every.iter().any(|line| line.2 == "note:bob-busy"));
+    assert_eq!(every.len(), 9, "{every:?}");
+    // bob's grep finds his own note, never ada's, and no one's finds a user's own
+    let mine = |found: Grepped| -> Vec<String> {
+        found
+            .into_iter()
+            .filter(|line| line.0 == NoteScope::Mine)
+            .map(|line| line.2)
+            .collect()
+    };
+    let found = grepped(&sx, Some(&central), &query, Some("bob")).await?;
+    assert_eq!(mine(found), vec!["note:bob-busy"]);
+    assert!(mine(grepped(&sx, None, &query, None).await?).is_empty());
+    // ripgrep's flags pass through: a lowercase pattern matches only ignoring case
+    let mut lower = GrepQuery::new("etxtbsy");
+    assert!(
+        grepped(&sx, Some(&central), &lower, Some("ada"))
+            .await?
+            .is_empty()
+    );
+    lower.ignore_case = true;
+    let found = grepped(&sx, Some(&central), &lower, Some("ada")).await?;
+    assert_eq!(found, plan_lines);
+    // context around the plan's note, its description before its body
+    let narrowed = |edit: fn(&mut GrepQuery)| {
+        let mut query = query.clone();
+        edit(&mut query);
+        query
+    };
+    let around = narrowed(|query| {
+        query.context = Some(1);
+        query.scope = Some(NoteScope::Plan);
+        query.note_type = Some("gotcha".to_string());
+    });
+    let plan = Some(central.clone());
+    assert_eq!(
+        grepped(&sx, Some(&central), &around, Some("ada")).await?,
+        vec![
+            (
+                NoteScope::Plan,
+                plan.clone(),
+                "note:plan-busy".to_string(),
+                2,
+                false
+            ),
+            own("note:plan-busy", 3),
+        ]
+    );
+    // search's filters: a node's kind, a node's status, one scope's
+    let features = narrowed(|query| query.kind = Some("feature".to_string()));
+    assert_eq!(
+        grepped(&sx, None, &features, Some("ada")).await?,
+        vec![own("node:C1", 6)]
+    );
+    let todo = narrowed(|query| query.status = Some(Status::Todo));
+    assert_eq!(
+        grepped(&sx, Some(&central), &todo, Some("ada")).await?,
+        vec![own("node:C2", 6)]
+    );
+    let projects = narrowed(|query| query.scope = Some(NoteScope::Project));
+    assert_eq!(
+        grepped(&sx, Some(&central), &projects, Some("ada")).await?,
+        plan_lines[4..6].to_vec()
+    );
+    // a limit cuts the lines in grep's order and says how many matched in all
+    let two = narrowed(|query| query.limit = Some(2));
+    let found = sx
+        .service
+        .grep(&sx.plan.project, Some(&central), &two, Some("ada"))
+        .await?;
+    assert_eq!(found.returned(), 2);
+    assert_eq!(found.matched, 7);
+    // a pattern regex can't read, a filter that names nothing, and a plan that isn't listed are
+    // refused
+    let error = sx
+        .service
+        .grep(
+            &sx.plan.project,
+            Some(&central),
+            &GrepQuery::new("(os error"),
+            None,
+        )
+        .await
+        .expect_err("an open group is refused");
+    assert!(error.downcast_ref::<BadSearch>().is_some(), "{error:#}");
+    assert!(error.to_string().contains("unclosed group"), "{error:#}");
+    let refused = narrowed(|query| query.kind = Some("epic".to_string()));
+    let error = sx
+        .service
+        .grep(&sx.plan.project, Some(&central), &refused, None)
+        .await
+        .expect_err("an unknown kind is refused");
+    assert!(error.downcast_ref::<BadSearch>().is_some(), "{error:#}");
+    let error = sx
+        .service
+        .grep(&sx.plan.project, Some("nowhere"), &query, None)
         .await
         .expect_err("a plan that isn't listed is refused");
     assert!(error.downcast_ref::<NotListed>().is_some(), "{error:#}");

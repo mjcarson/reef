@@ -639,6 +639,107 @@ async fn the_search_tool_prints_what_search_prints() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The grep tool prints what `reef grep` prints, each line led by its link, for a plan's own, its
+/// project's and the user's own, or every plan's; ripgrep's flags and search's filters pass
+/// through, and a pattern regex can't read is a tool error showing where (C172)
+#[tokio::test]
+async fn the_grep_tool_prints_what_grep_prints() -> anyhow::Result<()> {
+    use reef_api::{GrepQuery, SearchOf};
+    // a twin asking every caller to sign in, and ada, its first user, signed in
+    let ax = common::Fx::memory("mcp-grep-tool")
+        .await?
+        .api_signing_in()
+        .await?;
+    common::sign_in_cases::first_admin(&ax, "ada").await?;
+    let request = reef_api::SignIn {
+        name: "ada".to_string(),
+        password: common::sign_in_cases::PASSWORD.to_string(),
+        label: Some("a case".to_string()),
+    };
+    let (_, issued): (_, reef_api::IssuedToken) =
+        ax.client.post(reef_api::paths::TOKENS, &request).await?;
+    let mut session =
+        Session::open_over(&ax, signed_client_of(&ax, "ada", &issued.token)?, None).await?;
+    let client = signed_client_of(&ax, "ada", &issued.token)?;
+    // a node, a page section, a plan's note and one of ada's own, each naming `Text file busy`
+    let yaml = "id: C1\ntitle: Busy scripts\ndescription:\n  why: A script hits `Text file \
+                busy`.\n  what: It retries.\n";
+    let (put, failed) = session.call("put", json!({"yaml": yaml})).await?;
+    assert!(!failed, "{put}");
+    let page = reef_service::PageEdit::Put {
+        page: reef_api::PageWrite::new("design/run.md", "# Run\n\nOn Text file busy, retry.\n"),
+        read: None,
+    };
+    ax.service
+        .edit_page(&ax.plan, page, &reef_api::NOBODY)
+        .await?;
+    let trap = "---\nname: etxtbsy\ntype: gotcha\ndescription: A trap\n---\nText file busy (os \
+                error 26).\n";
+    let (put, failed) = session.call("note", json!({"text": trap})).await?;
+    assert!(!failed, "{put}");
+    let mine = "---\nname: my-busy\ntype: feedback\ndescription: Mine\n---\ntext file BUSY.\n";
+    let (put, failed) = session
+        .call("note", json!({"text": mine, "scope": "mine"}))
+        .await?;
+    assert!(!failed, "{put}");
+    // the tool prints what the command prints
+    let args = json!({"pattern": "text file busy", "ignore_case": true});
+    let (found, failed) = session.call("grep", args).await?;
+    assert!(!failed, "{found}");
+    let mut printed = Vec::new();
+    let mut query = GrepQuery::new("text file busy");
+    query.ignore_case = true;
+    reef::grep::grep(&client, SearchOf::Plan(&ax.plan), &query, &mut printed).await?;
+    assert_eq!(found, String::from_utf8(printed)?);
+    assert_eq!(
+        found,
+        "design/run.md#run:2:On Text file busy, retry.\n\
+         node:C1:2:A script hits `Text file busy`.\n\
+         note:etxtbsy:3:Text file busy (os error 26).\n\
+         note:my-busy:3:text file BUSY.\n"
+    );
+    // every plan's, as the command prints it too, a plan's own lines led by its plan
+    let args = json!({"pattern": "Text file busy", "all_plans": true});
+    let (every, failed) = session.call("grep", args).await?;
+    assert!(!failed, "{every}");
+    let mut printed = Vec::new();
+    let project = SearchOf::Project(&ax.plan.project);
+    reef::grep::grep(
+        &client,
+        project,
+        &GrepQuery::new("Text file busy"),
+        &mut printed,
+    )
+    .await?;
+    assert_eq!(every, String::from_utf8(printed)?);
+    assert!(every.contains("central/node:C1:2:A script hits"), "{every}");
+    // plain text, context and a note's type pass through
+    let args = json!({
+        "pattern": "(os error 26)",
+        "fixed_strings": true,
+        "context": 1,
+        "type": "gotcha",
+    });
+    let (around, failed) = session.call("grep", args).await?;
+    assert!(!failed, "{around}");
+    assert_eq!(
+        around,
+        "note:etxtbsy-2-A trap\nnote:etxtbsy:3:Text file busy (os error 26).\n"
+    );
+    // a pattern regex can't read is a tool error with a caret under its fault, and nothing
+    // matched says so
+    let (wrong, failed) = session
+        .call("grep", json!({"pattern": "(os error"}))
+        .await?;
+    assert!(failed, "{wrong}");
+    assert!(wrong.contains("unclosed group"), "{wrong}");
+    assert!(wrong.contains("    (os error\n    ^\n"), "{wrong}");
+    let (none, failed) = session.call("grep", json!({"pattern": "zebra"})).await?;
+    assert!(!failed, "{none}");
+    assert_eq!(none, "nothing matches `zebra`\n");
+    Ok(())
+}
+
 /// Exactly the tools that only read say so, the tools say what the CLI does, and a put that
 /// breaks the plan comes back as a tool error with check's message
 #[tokio::test]
@@ -665,6 +766,7 @@ async fn read_only_tools_say_so_and_writes_say_why_they_fail() -> anyhow::Result
         ("check", true),
         ("comments", true),
         ("get", true),
+        ("grep", true),
         ("history", true),
         ("next", true),
         ("next_task", false),

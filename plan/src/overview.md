@@ -1574,6 +1574,7 @@ nodes:
   - id: C172
     kind: feature
     title: Grep over the knowledge
+    status: done
     needs:
     - C170
     docs:
@@ -1583,8 +1584,14 @@ nodes:
       what: '`reef grep`, an MCP `grep` tool and a route match a regex or literal against the same documents line by line, printed as ripgrep prints, each line led by its link.'
     acceptance:
     - unit: '`-i`, `-F`, `-w` and `-C N` behave as ripgrep''s, and a bad pattern is an error naming where'
+      status: met
+      test: central/reef-service/src/index/grep.rs::tests
     - integration: 'It takes search''s scopes and filters, and prints `note:schema-pins:3: …` lines'
+      status: met
+      test: central/reef-service/tests/cli.rs::grep_prints_lines_as_ripgrep
     - feature: The MCP tool is read-only and runs in plan mode without a prompt
+      status: met
+      test: central/reef-service/tests/mcp.rs::read_only_tools_say_so_and_writes_say_why_they_fail
   - id: C173
     kind: feature
     title: Knowledge in the app

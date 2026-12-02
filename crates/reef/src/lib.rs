@@ -16,6 +16,9 @@
 //!   and users want the next to know, by version as nodes are, and read each one's history.
 //! - **Search** ([`search`]): `reef search`, a project's knowledge ranked by BM25, scoped as a
 //!   read is and filtered, each hit led by its link with a snippet of its text (C171).
+//! - **Grep** ([`grep`]): `reef grep`, a pattern matched line by line over the same knowledge,
+//!   with ripgrep's `-i`, `-F`, `-w` and `-C`, printed as ripgrep prints, each line led by its
+//!   link (C172).
 //! - **Work** ([`work`]): set a node's status and whether each criterion is met, check the plan,
 //!   and say what is ready to start, the user's queue first, and what the rest waits on.
 //! - **Starting work** ([`start`]): a node started in the working directory's checkout, its
@@ -114,6 +117,7 @@ pub mod decisions;
 pub mod export;
 pub mod follow;
 pub mod git;
+pub mod grep;
 pub mod history;
 pub mod hook;
 pub mod import;

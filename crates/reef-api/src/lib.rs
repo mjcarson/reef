@@ -18,6 +18,8 @@
 //!   what came of it.
 //! - **Search** ([`search`]): a search of a project's knowledge, its filters, and its hits, each
 //!   with its link and a snippet (C171).
+//! - **Grep** ([`grep`]): a pattern matched line by line over the same knowledge, as ripgrep
+//!   matches, and each document's matched lines and their context (C172).
 //! - **The queue** ([`queue`]): a project's order of work, where an edit puts an entry, and
 //!   what came of one.
 //! - **Work records** ([`work`]): where a node's work happens and what it started from, as
@@ -65,6 +67,7 @@ pub mod comment;
 pub mod config;
 pub mod decision;
 pub mod error;
+pub mod grep;
 pub mod history;
 pub mod loops;
 pub mod node;
@@ -100,6 +103,9 @@ pub use decision::{
     Decided, Decision, DecisionKind, DecisionsRecorded, Outcome, RecordDecisions, Via,
 };
 pub use error::{ApiError, ErrorCode};
+pub use grep::{
+    GREP_CONTEXT_MAX, GREP_LIMIT, GREP_MAX, GrepDocument, GrepLine, GrepMatches, GrepQuery,
+};
 pub use history::{
     Activity, ActivityCell, ActivityCounts, ActivityPage, CountBy, CountsQuery, Edited,
     HISTORY_MAX, HistoryPage, HistoryQuery, Logged, LoopAct, Touched, UserAct, Wrote,

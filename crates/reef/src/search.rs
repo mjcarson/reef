@@ -20,9 +20,40 @@
 //! - **The MCP tool prints the same,** since it runs the same function.
 
 use reef_api::{NoteScope, SearchHits, SearchOf, SearchQuery, Snippet};
+use reef_model::PlanName;
 use std::io::Write;
 
 use crate::client::Client;
+
+/// Whose knowledge a search or a grep reads, once picked: one plan's, or every plan of a
+/// project's (C172)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Knowledge {
+    /// A plan's own, its project's and the user's own, the nearest of each name
+    Plan(PlanName),
+    /// Every plan of a project's, its project's and the user's own, by the project's name
+    Project(String),
+}
+
+impl Knowledge {
+    /// Whose knowledge, as a route's path names it
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef::search::Knowledge;
+    /// use reef_api::SearchOf;
+    ///
+    /// let every = Knowledge::Project("reef".to_string());
+    /// assert_eq!(every.of(), SearchOf::Project("reef"));
+    /// ```
+    pub fn of(&self) -> SearchOf<'_> {
+        match self {
+            Knowledge::Plan(plan) => SearchOf::Plan(plan),
+            Knowledge::Project(project) => SearchOf::Project(project),
+        }
+    }
+}
 
 /// Searches a plan's knowledge, or every plan of a project's, and prints the hits, best first
 ///

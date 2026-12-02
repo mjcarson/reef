@@ -286,9 +286,26 @@ and ten rounds:
   `note:<name>`, then its title and a snippet with the matched terms. A node is titled as text
   lists name it (`Feature 171 Ranked search`), and a title the link says already is left out.
   A search answers its best 10 unless it asks for up to 100.
-- **Grep over the same documents.** `reef grep` matches a regex or a literal line by line,
-  takes ripgrep's `-i`, `-F`, `-w` and `-C`, and prints as ripgrep does, each line led by its
-  link and line number.
+- **Grep over the same documents** ([C172](../overview.md)). `reef grep` matches a regex or a literal
+  line by line, takes ripgrep's `-i`, `-F`, `-w` and `-C`, and prints as ripgrep does, each line
+  led by its link and line number: `note:schema-pins:3:…` for a match, `…-4-…` for context, and
+  `--` between groups that don't meet.
+- **What was written, numbered from 1.** Grep reads a node's title, why, what and details and
+  body, a note's name, description and body, and a section's heading and text, in turn. It reads
+  only the body of a design choice, a session decision and a page's opening. Their other fields
+  are made from other text: a section's description is the headings above it, which would match
+  under every section of a page.
+- **ripgrep's own semantics, run in reef-serve.** The `regex` crate matches over the index's
+  kept text, under its read lock. `-w` wraps the pattern in half word boundaries, as ripgrep 14
+  on does, so `-w -- -foo` matches `-foo`. The pattern is compiled as written before `-w` wraps
+  it, so a bad one is refused with a caret under its fault in the asker's own pattern.
+- **A stable order, cut at a limit:**
+  - by scope, a plan's own first;
+  - then pages by path, nodes by id with each node's decisions after it, and notes by name, with
+    numbers compared as numbers;
+  - at most 100 matching lines, or up to 1,000 asked for, and a cut grep says how many matched;
+  - `--all-plans` leads a plan's own line with its plan, `central/node:C12:3:…`, since two plans
+    may each have a `node:C12`.
 - **Read-only MCP tools.** `search` and `grep` are read-only, so a session in plan mode
   searches without a prompt. The CLI and the tools print the same text, and the route answers
   the same hits as JSON.

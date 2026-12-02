@@ -1799,6 +1799,112 @@ async fn search_prints_ranked_hits() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `reef grep` prints each matched line as ripgrep prints a file's, led by its document's link
+/// and numbered over what was written of it, with context and `--` between groups; takes
+/// search's scopes and filters and ripgrep's flags; and refuses a pattern regex can't read,
+/// showing where (C172)
+#[tokio::test]
+async fn grep_prints_lines_as_ripgrep() -> anyhow::Result<()> {
+    let cx = Cx::new("grep").await?;
+    let repo = cx.ax.repo.clone();
+    // a done feature and a node to do, each naming a path in its why or what, and a note on it
+    let feature = "id: C1\ntitle: Pinned schemas\nkind: feature\nstatus: done\ndescription:\n  \
+                   why: A new table moves schema.rs's pin.\n  what: Each pin moves with it.\n";
+    cx.put("c1.yml", feature).await?;
+    let todo = "id: C2\ntitle: C2 Other work\ndescription:\n  why: Without C2, nothing.\n  \
+                what: With C2, schema.rs is read.\n";
+    cx.put("c2.yml", todo).await?;
+    let pins = "---\nname: schema-pins\ntype: gotcha\ndescription: A new table moves the pinned \
+                schema id\n---\nMove the pin in schema.rs,\nreef-serve.rs and reefadm's schema.rs.\n";
+    let file = cx.yaml("pins.md", pins)?;
+    cx.reef(&repo, &["note", "put", &file]).await?;
+    // each line led by its link and number, nodes before notes, a note's body from line 3
+    let found = cx.reef(&repo, &["grep", "-F", "schema.rs"]).await?;
+    assert_eq!(
+        found,
+        "node:C1:2:A new table moves schema.rs's pin.\n\
+         node:C2:3:With C2, schema.rs is read.\n\
+         note:schema-pins:3:Move the pin in schema.rs,\n\
+         note:schema-pins:4:reef-serve.rs and reefadm's schema.rs.\n"
+    );
+    // a line of context either side, and `--` between groups that don't meet
+    let found = cx
+        .reef(&repo, &["grep", "-F", "-C", "1", "schema.rs"])
+        .await?;
+    assert_eq!(
+        found,
+        "node:C1-1-C1 Pinned schemas\n\
+         node:C1:2:A new table moves schema.rs's pin.\n\
+         node:C1-3-Each pin moves with it.\n\
+         --\n\
+         node:C2-2-Without C2, nothing.\n\
+         node:C2:3:With C2, schema.rs is read.\n\
+         --\n\
+         note:schema-pins-2-A new table moves the pinned schema id\n\
+         note:schema-pins:3:Move the pin in schema.rs,\n\
+         note:schema-pins:4:reef-serve.rs and reefadm's schema.rs.\n"
+    );
+    // whole words, ignoring case: `pin` but not `pinned` or `Pinned`
+    let found = cx.reef(&repo, &["grep", "-w", "-i", "PIN"]).await?;
+    assert_eq!(
+        found,
+        "node:C1:2:A new table moves schema.rs's pin.\n\
+         node:C1:3:Each pin moves with it.\n\
+         note:schema-pins:3:Move the pin in schema.rs,\n"
+    );
+    // search's filters: a node's kind and status, a note's type
+    let leads = |found: &str| -> Vec<String> {
+        found
+            .lines()
+            .map(|line| line.split(':').take(2).collect::<Vec<_>>().join(":"))
+            .collect()
+    };
+    let found = cx
+        .reef(&repo, &["grep", "-F", "schema.rs", "--kind", "feature"])
+        .await?;
+    assert_eq!(leads(&found), vec!["node:C1"]);
+    let found = cx
+        .reef(&repo, &["grep", "-F", "schema.rs", "--status", "todo"])
+        .await?;
+    assert_eq!(leads(&found), vec!["node:C2"]);
+    let found = cx
+        .reef(&repo, &["grep", "-F", "schema.rs", "--type", "gotcha"])
+        .await?;
+    assert_eq!(leads(&found), vec!["note:schema-pins", "note:schema-pins"]);
+    // every plan's leads each plan's own line with its plan
+    let found = cx
+        .reef(&repo, &["grep", "-F", "schema.rs", "--all-plans"])
+        .await?;
+    assert!(
+        found.starts_with("central/node:C1:2:A new table"),
+        "{found}"
+    );
+    assert!(found.contains("\ncentral/note:schema-pins:4:"), "{found}");
+    // a limit cuts the lines and says how many matched in all
+    let found = cx
+        .reef(&repo, &["grep", "-F", "schema.rs", "--limit", "1"])
+        .await?;
+    assert_eq!(
+        found,
+        "node:C1:2:A new table moves schema.rs's pin.\n\
+         … 1 of 4 matching lines shown; a higher limit, up to 1000, shows more\n"
+    );
+    // nothing matched says so; a pattern regex can't read is refused showing where, and a filter
+    // that names nothing before anything is asked
+    let found = cx.reef(&repo, &["grep", "zebra"]).await?;
+    assert_eq!(found, "nothing matches `zebra`\n");
+    let (_, error) = cx.failing(&repo, &["grep", "schema(rs"]).await?;
+    assert!(
+        error.contains("grep can't read `schema(rs` as a regex"),
+        "{error}"
+    );
+    assert!(error.contains("unclosed group"), "{error}");
+    assert!(error.contains("      ^"), "{error}");
+    let (_, error) = cx.failing(&repo, &["grep", "pin", "--type", "tip"]).await?;
+    assert!(error.contains("`tip` is no note's type"), "{error}");
+    Ok(())
+}
+
 /// A note is put from a file, got back as a file after its version, listed under its type, put
 /// again over that version and taken out, and its history names who changed what (C167)
 #[tokio::test]

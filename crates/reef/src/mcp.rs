@@ -9,11 +9,13 @@
 //! too.
 //!
 //! - **Read-only tools are marked `readOnlyHint`:** `get`, `history`, `check`, `next`,
-//!   `comments`, `notes` and `search`. Plan mode runs them without a prompt, and asks for every
-//!   other tool, so nothing Claude needs while it plans writes (X4).
+//!   `comments`, `notes`, `search` and `grep`. Plan mode runs them without a prompt, and asks for
+//!   every other tool, so nothing Claude needs while it plans writes (X4).
 //! - **`search` ranks the project's knowledge,** as `reef search` does (C171): a plan's own, its
 //!   project's and the user's own notes, or every plan's with `all_plans`, each hit led by its
 //!   link with a snippet.
+//! - **`grep` matches it line by line,** as `reef grep` does (C172), with ripgrep's flags, each
+//!   line led by its link as ripgrep leads a line with its file.
 //! - **Writes are the CLI's:** `put` takes a node's YAML, as `reef node put` does, `status` and
 //!   `accept` set a node's status and a criterion's, and `note` puts a note or takes one out, as
 //!   `reef note put` and `rm` do (C167), in the plan, its project or the user's own (C168).
@@ -32,7 +34,7 @@
 //! - **Nothing else writes to standard output** while it serves, since the protocol runs there.
 
 use reef_api::loops::member_of;
-use reef_api::{Loop, NoteScope, Pane, SearchOf, SearchQuery};
+use reef_api::{GrepQuery, Loop, NoteScope, Pane, SearchQuery};
 use reef_model::{Met, PlanName, Status};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
@@ -47,7 +49,8 @@ use crate::attachment::{self, Upload};
 use crate::cli::{Pick, PlanPick, moved_here, next_plan, picked, picked_plan};
 use crate::client::Client;
 use crate::comment::{self, Answering};
-use crate::{history, node, note, open, search, task, work};
+use crate::search::Knowledge;
+use crate::{grep, history, node, note, open, search, task, work};
 use reef_api::Writer;
 
 /// The tools one session's server offers, over the service reef's config names
@@ -339,6 +342,44 @@ pub struct SearchArgs {
     pub plan: Option<String>,
 }
 
+/// Greps the project's knowledge line by line, as ripgrep greps files (C172)
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct GrepArgs {
+    /// The regex to match each line against, or with `fixed_strings` the plain text
+    pub pattern: String,
+    /// Whether to match case-insensitively, as ripgrep's `-i`
+    #[serde(default)]
+    pub ignore_case: bool,
+    /// Whether the pattern is plain text rather than a regex, as ripgrep's `-F`
+    #[serde(default)]
+    pub fixed_strings: bool,
+    /// Whether to match only whole words, as ripgrep's `-w`
+    #[serde(default)]
+    pub word_regexp: bool,
+    /// How many lines to show either side of each match, as ripgrep's `-C`, up to 20
+    pub context: Option<usize>,
+    /// Whether to grep every plan of the project, rather than the plan's own, its project's and
+    /// the user's own notes
+    #[serde(default)]
+    pub all_plans: bool,
+    /// The one scope a matched document may be kept in: `plan` (a plan's own), `project` or
+    /// `mine` (the user's own notes)
+    pub scope: Option<String>,
+    /// The one kind of node a matched document may be, such as `feature`, `issue` or `spike`
+    pub kind: Option<String>,
+    /// The one type of note a matched document may be: gotcha, recipe, finding, decision,
+    /// reference or feedback
+    #[serde(rename = "type")]
+    pub note_type: Option<String>,
+    /// The one status a matched node may have written; an unwritten one is `todo`
+    pub status: Option<WorkStatus>,
+    /// How many matching lines to return at most, from 1 to 1000; 100 if none
+    pub limit: Option<usize>,
+    /// The plan's name within the project, such as `central`, if the project has several and
+    /// neither the server nor this session's loop names one
+    pub plan: Option<String>,
+}
+
 impl Tools {
     /// The tools of a server started in a directory
     ///
@@ -452,6 +493,27 @@ impl Tools {
             },
             plan: plan.or_else(|| self.pick.plan.clone()),
         }
+    }
+
+    /// Whose knowledge a search or a grep reads: every plan of the project's, which takes no
+    /// plan, or the plan's own, its project's and the user's own notes (C172)
+    ///
+    /// # Arguments
+    ///
+    /// * `all_plans` - Whether every plan of the project is read
+    /// * `plan` - The plan the call names, if it named one
+    async fn knowledge(&self, all_plans: bool, plan: Option<String>) -> anyhow::Result<Knowledge> {
+        if !all_plans {
+            // the plan's own, its project's and the user's own notes
+            return Ok(Knowledge::Plan(self.plan(plan).await?));
+        }
+        // every plan of the project, which no one plan narrows
+        if plan.is_some() {
+            anyhow::bail!("`all_plans` reads every plan, so it takes no `plan`");
+        }
+        let pick = self.pick_of(None);
+        let project = picked(&self.client, &self.cwd, &pick.project).await?;
+        Ok(Knowledge::Project(project.name))
     }
 }
 
@@ -906,25 +968,50 @@ impl Tools {
                 status: args.status.map(Status::from),
                 limit: args.limit,
             };
-            if args.all_plans {
-                // every plan of the project, which no one plan narrows
-                if args.plan.is_some() {
-                    anyhow::bail!("`all_plans` searches every plan, so it takes no `plan`");
-                }
-                let pick = self.pick_of(None);
-                let project = picked(&self.client, &self.cwd, &pick.project).await?;
-                search::search(
-                    &self.client,
-                    SearchOf::Project(&project.name),
-                    &query,
-                    &mut out,
-                )
-                .await
-            } else {
-                // the plan's own, its project's and the user's own notes
-                let plan = self.plan(args.plan).await?;
-                search::search(&self.client, SearchOf::Plan(&plan), &query, &mut out).await
-            }
+            // every plan's, or the plan's own, its project's and the user's own notes
+            let of = self.knowledge(args.all_plans, args.plan).await?;
+            search::search(&self.client, of.of(), &query, &mut out).await
+        }
+        .await;
+        said(out, done)
+    }
+
+    /// Greps the project's knowledge line by line, as ripgrep greps files
+    #[tool(
+        description = "Grep reef's knowledge of the project line by line, as ripgrep greps \
+                       files: the same nodes, page sections, design-choice bullets, session \
+                       decisions and notes `search` ranks, for an exact name, path or error text \
+                       that words stemmed by search can't find. It matches what was written: a \
+                       node's title, why, what and details and body; a note's name, description \
+                       and body; a section's heading and text. `pattern` is a regex, or plain \
+                       text with `fixed_strings`; `ignore_case`, `word_regexp` and `context` (up \
+                       to 20 lines either side) are ripgrep's `-i`, `-w` and `-C`. It is scoped \
+                       and filtered as `search` is (`all_plans`, `scope`, `kind`, `status`, \
+                       `type`), and `limit` (1 to 1000, else 100) caps the matching lines. Each \
+                       line prints as ripgrep prints it, led by its document's link: \
+                       `note:schema-pins:3:text` for a match, `note:schema-pins-4-text` for \
+                       context, `--` between groups, as `reef grep` prints it.",
+        annotations(read_only_hint = true)
+    )]
+    async fn grep(&self, Parameters(args): Parameters<GrepArgs>) -> Result<String, String> {
+        // as `reef grep` prints it
+        let mut out = Vec::new();
+        let done = async {
+            let query = GrepQuery {
+                pattern: args.pattern,
+                ignore_case: args.ignore_case,
+                fixed_strings: args.fixed_strings,
+                word_regexp: args.word_regexp,
+                context: args.context,
+                scope: scope_of(args.scope.as_deref())?,
+                kind: args.kind,
+                note_type: args.note_type,
+                status: args.status.map(Status::from),
+                limit: args.limit,
+            };
+            // every plan's, or the plan's own, its project's and the user's own notes
+            let of = self.knowledge(args.all_plans, args.plan).await?;
+            grep::grep(&self.client, of.of(), &query, &mut out).await
         }
         .await;
         said(out, done)
@@ -946,8 +1033,10 @@ impl Tools {
                     own, its project's and the user's own, and only reads, and `note` puts or \
                     removes one, in the plan, the project (`scope: project`) or the user's own \
                     (`scope: mine`). `search` ranks the project's knowledge, nodes, pages, \
-                    decisions and notes, by BM25, and only reads. `reply` answers a comment \
-                    and `resolve` resolves one answered without a change. Every write is checked \
+                    decisions and notes, by BM25, and `grep` matches the same line by line, as \
+                    ripgrep does, for exact names, paths and errors; both only read. `reply` \
+                    answers a comment and `resolve` resolves one answered without a change. \
+                    Every write is checked \
                     against the whole plan, and one that is stale or adds a problem writes \
                     nothing and says why."
 )]

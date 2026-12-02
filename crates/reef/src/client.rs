@@ -36,8 +36,8 @@ use reef_api::{
     Build, DocsNamed, MoveNodes, Moved, NewToken, OpenRun, PlanDocs, PlanSummary, Preferences,
     PushSecret, RunReport, SetPreference, TestRun, TokenSet,
 };
+use reef_api::{GrepMatches, GrepQuery, SearchHits, SearchOf, SearchQuery};
 use reef_api::{NoteEdit, NoteEdited, NoteListing, NotesOf, StoredNote};
-use reef_api::{SearchHits, SearchOf, SearchQuery};
 use reef_model::{Book, Diagnostic, Next, NodeName, PlanName};
 use serde::de::DeserializeOwned;
 use std::path::Path;
@@ -743,6 +743,22 @@ impl Client {
         query: &SearchQuery,
     ) -> anyhow::Result<Option<SearchHits>> {
         self.get_if_served(&paths::search_of(of, query)).await
+    }
+
+    /// Greps a plan's knowledge, with its project's and the caller's own notes, or every plan of
+    /// a project's, line by line, or `None` from a service older than grep, which has no route for
+    /// it (C172)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - Whose knowledge
+    /// * `query` - The grep's pattern, flags, filters and limit
+    pub async fn grep(
+        &self,
+        of: SearchOf<'_>,
+        query: &GrepQuery,
+    ) -> anyhow::Result<Option<GrepMatches>> {
+        self.get_if_served(&paths::grep_of(of, query)).await
     }
 
     /// Lists notes by name, each at the version an edit of it names: those a plan reads, its

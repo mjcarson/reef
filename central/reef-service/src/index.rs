@@ -11,10 +11,14 @@
 //!
 //! A search ([`query`], C171) is scoped as a read is and filtered by scope, node kind, status and
 //! note type, and each hit carries a [`snippet`] of its text around the words it matched.
+//!
+//! [`grep`] (C172) matches a pattern line by line against the same documents' written text, as
+//! ripgrep matches a file's lines, scoped and filtered as a search is.
 
 pub mod analyze;
 pub mod bm25;
 pub mod documents;
+pub mod grep;
 pub mod query;
 pub mod snippet;
 

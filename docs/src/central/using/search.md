@@ -4,6 +4,8 @@
 a page's *Design choices*, the plans and questions sessions asked approval for, and its notes.
 Each hit leads with its link, then its title, and a few words of its text under it with the
 words it matched in bold.
+For an exact name, path or error text, [`reef grep`](#grep) matches the same documents line by
+line, as ripgrep does.
 
 ```sh
 reef search how the index is kept current     # the plan's knowledge, its project's and yours
@@ -63,8 +65,67 @@ Filters leave hits out and never change a hit's score, so what is left keeps its
 and are refused. A group's status is its members', which a search doesn't work out: a group is
 found by the status it writes, else as todo.
 
+## Grep
+
+Search stems words and drops punctuation, so an exact name, path or error text is found by
+`reef grep`. It matches a regex, or with `-F` plain text, against each line of the same
+documents, and prints each match as ripgrep prints a file's, led by its link and line number:
+
+```sh
+reef grep -F schema.rs               # every line naming it exactly
+reef grep -i -w etxtbsy -C 2         # whole words, any case, two lines either side
+reef grep 'C1[0-9]{2}' --type gotcha # a regex, over notes of one type
+reef grep next_task --all-plans      # every plan's, each plan's own line led by its plan
+```
+
+```text
+node:C1:2:A new table moves schema.rs's pin.
+node:C2:3:With C2, schema.rs is read.
+note:schema-pins:3:Move the pin in schema.rs,
+note:schema-pins:4:reef-serve.rs and reefadm's schema.rs.
+```
+
+- **ripgrep's flags:** `-i` ignores case, `-F` matches the pattern as plain text, `-w` only
+  whole words, bounded where the pattern starts or ends with a letter, digit or `_`, and `-C N`
+  shows N lines either side of each match, up to 20. A pattern that starts with `-` goes after
+  `--`.
+- **Printed as ripgrep prints:** `link:N:text` for a match and `link-N-text` for a line of
+  context. With `-C`, `--` goes between groups of lines that don't meet. With `--all-plans`, a
+  plan's own line leads with its plan, `central/node:C12:3:…`, since two plans may each have a
+  `node:C12`.
+- **What was written, numbered from 1:**
+  - a node's title, then its why, what and details, then its body and criteria;
+  - a note's name, description and body, so its body opens at line 3;
+  - a section's heading, then its text;
+  - a design choice's, a session decision's or a page's opening's text alone.
+
+  The headings above a section are left out, so `Knowledge` doesn't match every section under
+  that heading.
+- **In the same order every time:**
+  1. The plan's own lines, then the project's, then yours.
+  2. Within each, pages by path, then nodes by id, each node followed by its decisions, then
+     notes by name.
+  3. Numbers in names count as numbers, so `C9` comes before `C10`.
+- **Scoped and filtered as a search is**, by `--all-plans`, `--scope`, `--kind`, `--status` and
+  `--type`.
+- **At most 100 matching lines**, unless `--limit` asks for up to 1,000. A cut grep ends with a
+  line saying how many matched in all.
+- **A pattern regex can't read is refused**, with a caret under the fault:
+
+  ```text
+  grep can't read `schema(rs` as a regex (`-F` matches it as plain text):
+  regex parse error:
+      schema(rs
+            ^
+  error: unclosed group
+  ```
+
 ## With Claude Code
 
 The MCP tool `mcp__reef__search` takes the same: `query`, `all_plans`, `scope`, `kind`,
 `status`, `type`, `limit` and `plan`, and prints what `reef search` prints. It only reads, so a
 session in plan mode searches without asking ([With Claude Code](claude-code.md)).
+
+`mcp__reef__grep` takes `pattern`, `ignore_case`, `fixed_strings`, `word_regexp` and `context`
+for ripgrep's `-i`, `-F`, `-w` and `-C`, and the same filters, `limit` and `plan`. It prints what
+`reef grep` prints, and only reads too.
