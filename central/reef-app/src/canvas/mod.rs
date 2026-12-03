@@ -1134,7 +1134,16 @@ fn keyed(view: View, event: KeyboardEvent) {
 #[component]
 fn Stage(changes: ReadSignal<u64>, project: String, plan: String) -> Element {
     let view = use_context::<View>();
-    let style = view.side_style();
+    // the stage's width as it was last laid out, which keeps a chapter bar opened over the
+    // graph from the sidebar's docs inside the stage (C179)
+    let mut stage_w = use_signal(|| None::<f64>);
+    let style = [
+        view.side_style(),
+        stage_w().map(|w| format!("--reef-stage-w: {w:.0}px")),
+    ]
+    .into_iter()
+    .flatten()
+    .reduce(|a, b| format!("{a}; {b}"));
     // the diagram, or the docs or the timeline in its place
     let board = view.board_shown();
     let main = match (board, view.panes) {
@@ -1167,8 +1176,16 @@ fn Stage(changes: ReadSignal<u64>, project: String, plan: String) -> Element {
                 let mut stage = view.stage;
                 stage.set(dom::mounted(&event.data()));
             },
-            // the window changing size brings a floating sidebar back inside it
-            onresize: move |_| view.keep_float_in(),
+            // the window changing size brings a floating sidebar back inside it, and the stage's
+            // new width is kept for its style
+            onresize: move |event| {
+                view.keep_float_in();
+                if let Ok(size) = event.data().get_border_box_size()
+                    && stage_w.peek().is_none_or(|w| (w - size.width).abs() >= 0.5)
+                {
+                    stage_w.set(Some(size.width));
+                }
+            },
             {main}
             SideSlot { {side} }
             Grip {}

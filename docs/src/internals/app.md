@@ -63,12 +63,24 @@ the pages and the JSON API alike.
   fitted, as it does a node a route names. Selecting a node turns the sidebar to its tabs, and
   its × or Escape closes the docs in it too. `DocsView` takes `on_open`, which a pane gives to
   keep a chapter opened as its own: its links are router `Link`s with `onclick_only`, so a click
-  with a modifier still opens the chapter's own route in a tab. `compact` folds its chapter bar
-  into a `details` above the page, keyed by the open chapter so it closes for each one opened.
-  Clicks inside a view are told by `.reef-app-fence`, since inside the canvas every click is in
-  a `.reef`. Keys pressed in the docs' text, or while the docs fill the main area, are the
-  page's, but Escape. **Graph** on the docs' own route keeps the main area's choice as the graph
+  with a modifier still opens the chapter's own route in a tab. Clicks inside a view are told
+  by `.reef-app-fence`, since inside the canvas every click is in a `.reef`. Keys pressed in
+  the docs' text, or while the docs fill the main area, are the page's, but Escape. **Graph** on the docs' own route keeps the main area's choice as the graph
   before it goes.
+- **The chapter bar pops out** (C179). `DocsView` draws a menu row above the page, its toggle
+  at the top left, and takes `bar` (open or not) and `on_bar` from its owner, which keeps them:
+  `Kept` holds `main_bar` and `side_bar`, the main area's open and the sidebar's closed by
+  default, and the docs' own route has the main area's through `use_panes`. The bar is a `nav`
+  that clips, and its `.reef-app-book-bar-in` scrolls. Beside the page it slides by its
+  `margin-left`, and the page takes its width. `side` marks the sidebar's docs, whose `aside` is
+  a size container: under 600px, twice the bar's 300px, reef-app's CSS places the bar
+  absolutely to the aside's left, over the graph, and slides its inner part in from behind the
+  sidebar's edge. The aside is `overflow: visible` for that, and `.reef-app-book` stays
+  unpositioned, so its `overflow: hidden` doesn't clip the bar. Two variables keep the bar
+  inside: `Stage` writes `--reef-stage-w` from its `onresize`, and `SideSlot` writes a floating
+  panel's `--reef-float-x`. With no room, the bar covers the sidebar's edge, and the toggle,
+  positioned above it, still closes it. The slide runs only after a toggle in that view
+  (`.slides`), so the kept state read after hydration, or a resize across 600px, doesn't animate.
 - **A plan's timeline is a third main pane** (C141, `activity.rs`). `Main::Timeline` is kept in
   `Kept` as the others are, and `Stage` draws `MainTimeline` in the diagram's place for it, so
   everything that waits for the board while the docs show waits for it here too.

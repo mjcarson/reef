@@ -2742,15 +2742,17 @@ def c124_the_panes_are_kept_across_reloads(page):
     wait_pane_heading(page, "main", "Views")
     # and the section's own page in the sidebar, from its folded bar
     page.click(".reef-app-bar [data-pane=side-docs]")
-    toc = PANE_DOCS["side"] + " .reef-app-book-toc"
-    page.wait_for_selector(toc, timeout=10000)
-    folded = page.locator(toc + "[open]").count()
-    page.click(toc + " > summary")
-    page.locator(toc + " .reef-app-book-bar a", has_text="Part one").first.click()
+    toggle = PANE_DOCS["side"] + " .reef-app-book-toggle"
+    page.wait_for_selector(toggle, timeout=10000)
+    folded = page.get_attribute(toggle, "aria-expanded")
+    page.click(toggle)
+    page.locator(PANE_DOCS["side"] + " .reef-app-book-bar a", has_text="Part one").first.click()
     wait_pane_heading(page, "side", "Part one")
-    refolded = page.locator(toc + "[open]").count()
+    refolded = page.get_attribute(toggle, "aria-expanded")
     url = page.url
     picked = plan_state(page)
+    # the sidebar's bar closed again, as the checks after expect it (C179)
+    page.click(toggle)
     # a reload shows both again
     page.reload()
     wait_pane_heading(page, "main", "Views")
@@ -2776,10 +2778,10 @@ def c124_the_panes_are_kept_across_reloads(page):
     page.click(".reef-app-bar [data-pane=side-docs]")
     page.wait_for_timeout(200)
     left = plan_state(page)
-    check("C124 a chapter opened in either pane stays on the plan's page, the sidebar's bar folding away",
+    check("C124 a chapter opened in either pane stays on the plan's page, the sidebar's bar staying as it was left",
           url.endswith("/plans/check/book") and picked["main"] == "Views" and picked["side"] == "Part one"
-          and folded == 0 and refolded == 0,
-          {"url": url, "state": picked, "folded": (folded, refolded)})
+          and folded == "false" and refolded == "true",
+          {"url": url, "state": picked, "expanded": (folded, refolded)})
     check("C124 each pane's choice and chapter are kept across a reload",
           reloaded["main"] == "Views" and reloaded["side"] == "Part one" and reloaded["camera"] is None
           and reloaded["pressed"].get("bar docs") == "true" and reloaded["pressed"].get("bar side-docs") == "true",
@@ -2791,6 +2793,265 @@ def c124_the_panes_are_kept_across_reloads(page):
     check("C124 the docs' own Graph link opens the plan's graph",
           graphed["camera"] is not None and graphed["main"] is None and left["side"] is None,
           {"graphed": graphed, "left": left})
+
+
+def book_bar(page, pane):
+    """A docs pane's chapter bar on the plan's page (C179): what its toggle says, whether the bar shows, and as
+    [x, y, w, h] the bar's chapters, the pane's page, the pane, the stage and the floating panel, each None if not
+    drawn."""
+    return page.evaluate("""([pane, stage]) => {
+        const box = (el) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+        };
+        const root = document.querySelector(pane);
+        const bar = root?.querySelector('.reef-app-book-bar');
+        return {
+            expanded: root?.querySelector('.reef-app-book-toggle')?.getAttribute('aria-expanded') ?? null,
+            shown: bar ? getComputedStyle(bar).visibility === 'visible' : null,
+            bar: box(bar?.querySelector('.reef-app-book-bar-in')),
+            page: box(root?.querySelector('.reef-app-book-page')),
+            pane: box(root),
+            stage: box(document.querySelector(stage)),
+            float: box(document.querySelector('.reef-float')),
+        };
+    }""", [PANE_DOCS[pane], PLAN_VIEW + " > .reef-stage"])
+
+
+# the plan page's own sidebar edge, not a fence's in its docs
+PLAN_GRIP = PLAN_VIEW + " > .reef-stage > .reef-side-grip"
+
+
+def bar_out(seen):
+    """Whether a sidebar's chapter bar shows to the sidebar's left, over the graph: its right edge on the sidebar's
+    left edge, as tall as the sidebar."""
+    bar, pane = seen["bar"], seen["pane"]
+    return (seen["shown"] is True and bar is not None and pane is not None
+            and abs(bar[0] + bar[2] - pane[0]) <= 2 and bar[2] >= 290 and abs(bar[3] - pane[3]) <= 2)
+
+
+def bar_inside(seen):
+    """Whether a sidebar's chapter bar shows within the sidebar, beside its page."""
+    bar, page, pane = seen["bar"], seen["page"], seen["pane"]
+    return (seen["shown"] is True and bar is not None and pane is not None and page is not None
+            and bar[0] >= pane[0] and bar[0] + bar[2] <= pane[0] + pane[2] and page[0] >= bar[0] + bar[2] - 2)
+
+
+def wait_slid(page):
+    """Waits out the chapter bar's slide, 0.3 s."""
+    page.wait_for_timeout(450)
+
+
+def c179_the_toggle_slides_the_bar(page):
+    """C179: a toggle at the docs' top left slides the chapter bar out from the left and back: in the main area, where
+    it starts open beside the page, and in the sidebar, where it starts closed and opens over the graph at the
+    sidebar's default width."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    seen = {}
+    # the main area's docs, the bar open beside the page, the toggle at the page's top left
+    page.click(".reef-app-bar [data-pane=docs]")
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-main h1", timeout=10000)
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-bar a", timeout=10000)
+    seen["main open"] = book_bar(page, "main")
+    toggle = page.locator(PANE_DOCS["main"] + " .reef-app-book-toggle").bounding_box()
+    seen["toggle"] = [round(toggle["x"]), round(toggle["y"])]
+    page.screenshot(path=str(SHOTS / "reef-app-c179-main-open.png"))
+    # the toggle slides it away, the page taking its width
+    page.click(PANE_DOCS["main"] + " .reef-app-book-toggle")
+    wait_slid(page)
+    seen["main closed"] = book_bar(page, "main")
+    page.screenshot(path=str(SHOTS / "reef-app-c179-main-closed.png"))
+    # and back, part way across while it slides
+    page.click(PANE_DOCS["main"] + " .reef-app-book-toggle")
+    page.wait_for_timeout(120)
+    seen["main sliding"] = book_bar(page, "main")
+    wait_slid(page)
+    seen["main again"] = book_bar(page, "main")
+    # the sidebar's docs, the bar closed, then opened by its own toggle over the graph
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-bar a", state="attached", timeout=10000)
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_plan_drawn(page)
+    seen["side closed"] = book_bar(page, "side")
+    page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
+    wait_slid(page)
+    seen["side open"] = book_bar(page, "side")
+    page.screenshot(path=str(SHOTS / "reef-app-c179-side-out.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(SHOTS / "reef-app-c179-side-out-dark.png"))
+    page.emulate_media(color_scheme="light")
+    # a chapter picked from it opens in the sidebar, the bar staying open
+    page.locator(PANE_DOCS["side"] + " .reef-app-book-bar a", has_text="Views").first.click()
+    wait_pane_heading(page, "side", "Views")
+    seen["side picked"] = book_bar(page, "side")
+    # and its toggle slides it back behind the sidebar
+    page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
+    wait_slid(page)
+    seen["side shut"] = book_bar(page, "side")
+    # the plan left with no docs in the sidebar
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    open_, closed, sliding, again = (seen["main open"], seen["main closed"], seen["main sliding"],
+                                     seen["main again"])
+    main_ok = (open_["expanded"] == "true" and open_["shown"] is True and open_["bar"][0] == open_["pane"][0]
+               and open_["bar"][2] >= 290 and open_["page"][0] >= open_["bar"][0] + open_["bar"][2] - 2
+               and closed["expanded"] == "false" and closed["shown"] is False
+               and closed["page"][0] == closed["pane"][0] and closed["page"][2] == closed["pane"][2]
+               and 0 <= seen["toggle"][0] - open_["page"][0] <= 16 and 0 <= seen["toggle"][1] - open_["pane"][1] <= 10
+               and again == open_)
+    slid = (sliding["page"] is not None
+            and closed["page"][0] + 5 < sliding["page"][0] < open_["page"][0] - 5)
+    side_closed, side_open = seen["side closed"], seen["side open"]
+    side_ok = (side_closed["expanded"] == "false" and side_closed["shown"] is False
+               and side_open["expanded"] == "true" and bar_out(side_open)
+               and side_open["bar"][0] >= side_open["stage"][0]
+               and seen["side picked"]["expanded"] == "true" and bar_out(seen["side picked"])
+               and seen["side shut"]["expanded"] == "false" and seen["side shut"]["shown"] is False)
+    check("C179 the main area's toggle slides its chapter bar away and back, the page taking its width",
+          main_ok and slid, {k: v for k, v in seen.items() if k.startswith("main") or k == "toggle"})
+    check("C179 the sidebar's toggle slides its chapter bar out over the graph and back, open as chapters are picked",
+          side_ok, {k: v for k, v in seen.items() if k.startswith("side")})
+
+
+def c179_the_bar_moves_with_the_sidebar(page):
+    """C179: the sidebar's chapter bar opens within the sidebar while the bar is at most half its width, and to its
+    left over the graph past that, moving between the two as the sidebar is resized, kept inside the stage when docked
+    and inside the window when floating."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    page.evaluate("(key) => localStorage.removeItem(key)", FLOAT_KEY)
+    page.reload()
+    wait_plan_drawn(page)
+    seen = {}
+    # the sidebar's docs, the bar opened over the graph at the default width
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
+    page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
+    wait_slid(page)
+    seen["out"] = book_bar(page, "side")
+    # the sidebar's edge dragged out past twice the bar's width brings the bar inside it
+    drag_by(page, PLAN_GRIP, -240, 0)
+    page.wait_for_timeout(200)
+    seen["wide"] = book_bar(page, "side")
+    page.screenshot(path=str(SHOTS / "reef-app-c179-side-inside.png"))
+    # and dragged back in, the bar goes out over the graph again
+    drag_by(page, PLAN_GRIP, 300, 0)
+    page.wait_for_timeout(200)
+    seen["narrow"] = book_bar(page, "side")
+    # a stage with no room for it to the sidebar's left keeps it inside the stage, over the sidebar's own edge
+    page.set_viewport_size({"width": 800, "height": 900})
+    page.wait_for_timeout(300)
+    drag_by(page, PLAN_GRIP, to=(240, 450))
+    page.wait_for_timeout(300)
+    seen["cramped"] = book_bar(page, "side")
+    page.screenshot(path=str(SHOTS / "reef-app-c179-side-cramped.png"))
+    # where it covers the sidebar's edge, the toggle stays above it, so it still closes
+    page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
+    wait_slid(page)
+    seen["cramped shut"] = book_bar(page, "side")
+    page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.evaluate("() => localStorage.removeItem('reef:side-w:page')")
+    page.reload()
+    wait_plan_drawn(page)
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
+    page.wait_for_timeout(300)
+    # floated where it was docked, its bar opens to its left still
+    page.click(PANE_DOCS["side"] + " [data-act=detach]")
+    page.wait_for_selector(FLOAT, timeout=5000)
+    page.wait_for_timeout(200)
+    seen["floating"] = book_bar(page, "side")
+    # and moved to the window's left edge, the bar stops at the window's edge, over the panel's own
+    drag_by(page, FLOAT_HEAD, to=(1, 450))
+    page.wait_for_timeout(200)
+    seen["floating left"] = book_bar(page, "side")
+    page.screenshot(path=str(SHOTS / "reef-app-c179-float-left.png"))
+    # its toggle still closes it there
+    page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
+    wait_slid(page)
+    seen["floating shut"] = book_bar(page, "side")
+    # docked again and the docs out of the sidebar, as the checks after expect
+    page.click(PANE_DOCS["side"] + " [data-act=dock]")
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.wait_for_timeout(200)
+    out, wide, narrow, cramped = seen["out"], seen["wide"], seen["narrow"], seen["cramped"]
+    floating, left = seen["floating"], seen["floating left"]
+    moves = (bar_out(out) and out["pane"][2] < 600 and wide["pane"][2] >= 600 and bar_inside(wide)
+             and narrow["pane"][2] < 600 and bar_out(narrow))
+    kept_in = (cramped["shown"] is True and cramped["pane"][2] < 600 and cramped["bar"] is not None
+               and abs(cramped["bar"][0] - cramped["stage"][0]) <= 2 and cramped["bar"][2] >= 290
+               and cramped["bar"][0] + cramped["bar"][2] > cramped["pane"][0])
+    floats = (floating["float"] is not None and bar_out(floating) and left["float"] is not None
+              and left["float"][0] == 0 and left["shown"] is True and left["bar"] is not None
+              and 0 <= left["bar"][0] <= 2 and left["bar"][2] >= 290)
+    check("C179 the sidebar's chapter bar opens within it past twice its width, and over the graph short of that, "
+          "as the sidebar is resized", moves, {"out": out, "wide": wide, "narrow": narrow})
+    shut = (seen["cramped shut"]["expanded"] == "false" and seen["cramped shut"]["shown"] is False
+            and seen["floating shut"]["expanded"] == "false" and seen["floating shut"]["shown"] is False)
+    check("C179 the sidebar's chapter bar stays inside the stage docked and inside the window floating, its toggle "
+          "above it", kept_in and floats and shut,
+          {"cramped": cramped, "floating": floating, "floating left": left,
+           "shut": [seen["cramped shut"], seen["floating shut"]]})
+
+
+def c179_the_bars_are_kept_across_reloads(page):
+    """C179: each pane's chapter bar, open or closed, is kept across reloads, per plan, and the docs' own page's bar is
+    the main area's."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    # the main area's bar closed and the sidebar's opened
+    page.click(".reef-app-bar [data-pane=docs]")
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-main h1", timeout=10000)
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
+    page.click(PANE_DOCS["main"] + " .reef-app-book-toggle")
+    page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
+    wait_slid(page)
+    left = {"main": book_bar(page, "main"), "side": book_bar(page, "side")}
+    # a reload shows both as they were left, with no slide
+    page.reload()
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-main h1", timeout=10000)
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
+    page.wait_for_timeout(300)
+    reloaded = {"main": book_bar(page, "main"), "side": book_bar(page, "side")}
+    # the docs' own page has the main area's bar
+    page.goto(URL + "/plans/check/book/docs")
+    wait_heading(page, "The book")
+    page.wait_for_timeout(300)
+    own = page.evaluate("""() => [document.querySelector('.reef-app-book-toggle')?.getAttribute('aria-expanded'),
+        getComputedStyle(document.querySelector('.reef-app-book-bar')).visibility]""")
+    # another plan of the project has the bars as a plan's page first opens them
+    page.goto(URL + "/plans/check/first")
+    wait_plan_drawn(page)
+    page.click(".reef-app-bar [data-pane=docs]")
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-toggle", timeout=10000)
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-toggle", timeout=10000)
+    other = {"main": book_bar(page, "main"), "side": book_bar(page, "side")}
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.click(".reef-app-bar [data-pane=graph]")
+    # the book's bars set back as they first open, and its panes on the graph
+    page.goto(URL + "/plans/check/book")
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-toggle", timeout=10000)
+    page.wait_for_timeout(300)
+    page.click(PANE_DOCS["main"] + " .reef-app-book-toggle")
+    page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
+    page.click(".reef-app-bar [data-pane=side-docs]")
+    page.click(".reef-app-bar [data-pane=graph]")
+    page.wait_for_timeout(200)
+    ok_left = (left["main"]["expanded"] == "false" and left["main"]["shown"] is False
+               and left["side"]["expanded"] == "true" and left["side"]["shown"] is True)
+    ok_reloaded = (reloaded["main"]["expanded"] == "false" and reloaded["main"]["shown"] is False
+                   and reloaded["side"]["expanded"] == "true" and bar_out(reloaded["side"]))
+    ok_other = (other["main"]["expanded"] == "true" and other["main"]["shown"] is True
+                and other["side"]["expanded"] == "false" and other["side"]["shown"] is False)
+    check("C179 each pane's chapter bar is kept across a reload, the docs' own page's with the main area's",
+          ok_left and ok_reloaded and own == ["false", "hidden"], {"left": left, "reloaded": reloaded, "own": own})
+    check("C179 the chapter bars are kept per plan", ok_other, other)
 
 
 # the C141 checks' plan, made once: two nodes put, one set done, then a page put, each a write of its own
@@ -7794,6 +8055,9 @@ def main():
                 c124_the_sidebar_shows_the_docs,
                 c124_a_node_link_opens_it_in_the_sidebar,
                 c124_the_panes_are_kept_across_reloads,
+                c179_the_toggle_slides_the_bar,
+                c179_the_bar_moves_with_the_sidebar,
+                c179_the_bars_are_kept_across_reloads,
                 c141_the_timeline_shows_the_plans_writes,
                 c141_a_write_from_the_terminal_shows_live,
                 c141_a_node_id_selects_it_on_the_graph,

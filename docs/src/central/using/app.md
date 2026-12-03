@@ -155,8 +155,14 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   docs also have a page of their own, at `/plans/{project}/{plan}/docs/{path}`, which a
   Ctrl-click on a chapter's link opens.
 
-  The chapter bar on the left lists the chapters as mdbook does, and in the sidebar it folds
-  away under **Chapters**. A section folds and unfolds with its ❱, and the one holding the open
+  The chapter bar on the left lists the chapters as mdbook does. The ☰ at the page's top left
+  slides it out and back, in the main area and in the sidebar alike, and each pane keeps it open
+  or closed for the plan, over a reload: the main area's starts open and the sidebar's closed. In
+  the main area it opens beside the page. In the sidebar it opens beside the page too while the
+  sidebar is at least twice its width, and past that it slides out from the sidebar's left edge,
+  over the graph, moving between the two as you resize the sidebar. It stays inside the stage,
+  or the window for a floating sidebar, covering the sidebar's own edge where there is no room,
+  with the ☰ still above it. A section folds and unfolds with its ❱, and the one holding the open
   chapter starts unfolded. The chapter shows in mdbook's column, with links to the chapters
   before and after it. A ```` ```reef ```` fence draws as a live view of the plan, as on the
   plan's page. The docs end with the plan's [registers](../../book/registers.md#a-plans-registers),

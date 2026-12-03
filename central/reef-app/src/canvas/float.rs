@@ -467,10 +467,12 @@ pub(super) fn SideSlot(children: Element) -> Element {
     // floating only while there is a sidebar to float
     let rect = (*view.floating.read()).filter(|_| view.side_shown());
     let floating = rect.is_some();
+    // its place and size, and its left edge again for a chapter bar opened to its left from the
+    // docs in it, which stops at the window's edge (C179)
     let style = rect.map(|r| {
         format!(
-            "left: {:.0}px; top: {:.0}px; width: {:.0}px; height: {:.0}px",
-            r.x, r.y, r.w, r.h
+            "left: {:.0}px; top: {:.0}px; width: {:.0}px; height: {:.0}px; --reef-float-x: {:.0}px",
+            r.x, r.y, r.w, r.h, r.x
         )
     });
     rsx! {

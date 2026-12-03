@@ -489,7 +489,7 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-write-version { font-size: 0.8rem; color: var(--muted); }
 .reef-app-write-title { color: var(--fg); }
 .reef-app-write-what { color: var(--muted); }
-.reef-side.reef-app-side-docs { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.reef-side.reef-app-side-docs { display: flex; flex-direction: column; overflow: visible; padding-bottom: 0; container: reef-side / inline-size; }
 .reef-app-side-head { flex: none; display: flex; align-items: flex-start; gap: 0.5rem; }
 .reef-app-side-head .reef-close { position: static; float: none; margin-left: auto; }
 .reef-app-side-docs > .reef-app-book { flex: 1; min-height: 0; }
@@ -523,19 +523,34 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-side-head .reef-dock ~ .reef-close { margin-left: 0; }
 .reef-dock-zone { position: absolute; top: 0; right: 0; bottom: 0; z-index: 9; width: 10px; pointer-events: none; background: color-mix(in srgb, var(--links) 30%, transparent); transition: width 120ms, background 120ms; }
 .reef-dock-zone.on { width: var(--reef-side-w); background: color-mix(in srgb, var(--links) 16%, transparent); box-shadow: inset 3px 0 0 var(--links); }
-.reef-app-book.compact { flex-direction: column; }
-.reef-app-book-toc { flex: none; max-height: 45%; overflow-y: auto; border-bottom: 1px solid var(--line); font-size: 0.875rem; }
-.reef-app-book-toc > summary { cursor: pointer; padding: 0.2rem 0 0.4rem; color: var(--muted); }
-.reef-app-book.compact .reef-app-book-bar { width: auto; max-width: none; padding: 0 0 0.5rem; background: none; border-right: 0; }
-.reef-app-book.compact .reef-app-book-page { padding: 0 2px 24px; }
+.reef-app-book.side .reef-app-book-page { padding: 0 2px 24px; }
 .reef-side .reef-app-chapter { margin-top: 0.6em; }
 .reef-side .reef-app-book-main { font-size: 14px; }
 .reef-side .reef-app-book-main h1 { font-size: 1.6em; margin: 0.6em 0 0.4em; }
 .reef-side .reef-app-book-main h2 { font-size: 1.3em; margin: 2em 0 0.4em; }
 .reef-side .reef-app-book-main h3 { font-size: 1.1em; text-transform: none; letter-spacing: normal; color: inherit; margin: 1.8em 0 0.4em; }
 .reef-side .reef-app-book-main ul { padding-left: 1.6em; list-style: disc; }
-.reef-app-book { flex: 1; min-width: 0; display: flex; --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
-.reef-app-book-bar { flex: none; width: 300px; max-width: 40vw; overflow-y: auto; box-sizing: border-box; padding: 10px 15px; background: var(--panel); border-right: 1px solid var(--line); font-size: 0.875rem; }
+.reef-app-book { flex: 1; min-width: 0; display: flex; overflow: hidden; --reef-book-bar-w: min(300px, 40vw); --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
+.reef-app-book.side { --reef-book-bar-w: 300px; }
+.reef-app-book-bar { flex: none; display: flex; width: var(--reef-book-bar-w); margin-left: calc(-1 * var(--reef-book-bar-w)); visibility: hidden; overflow: hidden; box-sizing: border-box; background: var(--panel); border-right: 1px solid var(--line); font-size: 0.875rem; }
+.reef-app-book.open > .reef-app-book-bar { margin-left: 0; visibility: visible; }
+.reef-app-book-bar-in { flex: 1; min-width: 0; overflow-y: auto; box-sizing: border-box; padding: 10px 15px; }
+.reef-app-book.slides > .reef-app-book-bar { transition: margin-left 0.3s ease, visibility 0.3s; }
+.reef-app-book.slides > .reef-app-book-bar > .reef-app-book-bar-in { transition: transform 0.3s ease; }
+@container reef-side (max-width: 599.98px) {
+  .reef-app-book.side > .reef-app-book-bar { position: absolute; z-index: 2; top: 0; bottom: 0; left: max(calc(-1 * var(--reef-book-bar-w)), calc(100% + 1px - var(--reef-stage-w, 100vw))); margin-left: 0; background: none; border-right: 0; }
+  .reef-float .reef-app-book.side > .reef-app-book-bar { left: max(calc(-1 * var(--reef-book-bar-w)), calc(-1px - var(--reef-float-x, 0px))); }
+  .reef-app-book.side > .reef-app-book-bar > .reef-app-book-bar-in { background: var(--panel); border-left: 1px solid var(--line); box-shadow: inset -6px 0 10px -8px rgba(0, 0, 0, 0.3); transform: translateX(100%); }
+  .reef-app-book.side.open > .reef-app-book-bar > .reef-app-book-bar-in { transform: none; }
+  .reef-app-book.side.slides > .reef-app-book-bar { transition: visibility 0.3s; }
+}
+@media (prefers-reduced-motion: reduce) { .reef-app-book-bar, .reef-app-book-bar-in { transition: none !important; } }
+.reef-app-book-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.reef-app-book-menu { flex: none; display: flex; align-items: center; height: 36px; padding: 0 8px; }
+.reef-app-book.side .reef-app-book-menu { height: 28px; padding: 0; }
+.reef-app-book-toggle { position: relative; z-index: 3; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: var(--bg); color: var(--muted); cursor: pointer; }
+.reef-app-book-toggle:hover, .reef-app-book-toggle:focus-visible { color: var(--links); }
+.reef-app-book-toggle-icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .reef-app-book-title { margin: 0.4em 0 0.6em; font-weight: 700; }
 .reef-app-chapters { list-style: none; margin: 0; padding: 0; line-height: 2.2em; }
 .reef-app-section { padding-left: 20px; line-height: 1.9em; }
@@ -550,7 +565,7 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-chapter.expanded > .reef-app-chapter-line > .reef-app-fold { transform: rotate(90deg); }
 .reef-app-part { margin: 5px 0; font-weight: 700; }
 .reef-app-spacer { height: 3px; margin: 5px 0; background: var(--line); }
-.reef-app-book-page { flex: 1; min-width: 0; overflow-y: auto; box-sizing: border-box; padding: 0 15px 50px; }
+.reef-app-book-page { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 0 15px 50px; }
 .reef-app-book-main { max-width: 750px; margin: 0 auto; font-size: 1rem; line-height: 1.45; }
 .reef-app-book-main.fills { max-width: none; height: 100%; display: flex; flex-direction: column; box-sizing: border-box; padding-bottom: 8px; }
 .reef-app-book-page:has(.reef-app-book-main.fills) { padding-bottom: 0; overflow: hidden; }
@@ -588,7 +603,6 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-book-next { margin-left: auto; text-align: right; }
 .reef-app-book-arrow { font-size: 2.2em; line-height: 1; }
 .reef-app-book-near { font-size: 0.9rem; overflow-wrap: anywhere; }
-@media (max-width: 40rem) { .reef-app-book > .reef-app-book-bar { display: none; } }
 .reef-app-bar > .reef-app-search-field { flex: 0 1 8rem; min-width: 2.5rem; box-sizing: border-box; font: inherit; font-size: 0.85rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.15rem 0.45rem; }
 .reef-app-bar > .reef-app-search-field:focus, .reef-app-bar > .reef-app-search-field:not(:placeholder-shown) { flex-basis: 14rem; min-width: 10rem; }
 .reef-app-bar > .reef-app-plan-name { flex: 0 1 auto; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }

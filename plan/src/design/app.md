@@ -663,6 +663,15 @@ plan names its docs, and reads them as a book beside the graph or in its place
   - A chapter opened in a pane is the pane's, so the route stays the plan's, and a Ctrl-click
     still opens the chapter's own route. A route naming a node opens the graph, so a `node:`
     link on the docs' own page shows it there.
+- **A chapter bar that pops out** ([C179](../milestones/m15.md)). A toggle at the page's top left, in
+  the menu row above it as mdbook's, slides the bar out from the left and back in either pane.
+  The main area's opens beside the page, which gives up its width. The sidebar's does too while
+  the sidebar is at least twice the bar's 300 pixels; narrower, it slides out from the sidebar's
+  left edge over the graph, and resizing the sidebar past that moves an open bar between the two.
+  It stays inside the stage, or the window for a floating sidebar, covering the sidebar's own
+  edge where there is no room, with the toggle kept above it. Each pane keeps its bar open or
+  closed per plan, the main area's open and the sidebar's closed at first, and picking a chapter
+  leaves it as it is. The docs' own route has the main area's.
 - **Followed live.** A page edit, or a fetch of the plan's branch, reads the chapter bar and the
   open chapter again.
 

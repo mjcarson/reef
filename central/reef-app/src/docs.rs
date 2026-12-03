@@ -13,7 +13,10 @@
 //! note opens its page here as a chapter (C173).
 //!
 //! On its own route a chapter opened is the route's, while in a pane of the plan's page it is
-//! the pane's, which keeps it (C124); a sidebar's pane folds its chapter bar away above the page.
+//! the pane's, which keeps it (C124). A toggle at the page's top left slides the chapter bar out
+//! from the left and back, as mdbook's does, and each pane keeps whether it is open (C179). In
+//! the sidebar the bar opens within it while the sidebar is at least twice the bar's width, and
+//! past that to the sidebar's left, over the graph, kept inside the stage or the window.
 
 use dioxus::prelude::*;
 use reef_model::{Book, BookItem, Chapter, ChapterText, Layout, Run};
@@ -109,7 +112,8 @@ fn openable(book: &Book) -> Vec<(Target, &Chapter)> {
 /// A plan's docs, full-window: a bar naming the plan, with a way back to its graph, over the
 /// docs view
 ///
-/// A `node:` link in the docs opens the plan's page with that node shown.
+/// A `node:` link in the docs opens the plan's page with that node shown, and its chapter bar is
+/// the main area's, open or closed as the plan's page keeps it.
 ///
 /// # Arguments
 ///
@@ -145,6 +149,10 @@ pub fn DocsPage(
     // the graph's link opens the plan's page on its graph, whatever its main area showed last
     let on_graph =
         move |_| panes::keep_main(&format!("{}/{}", project.peek(), plan.peek()), Main::Graph);
+    // the chapter bar is the main area's, kept with the plan's panes, as no node is named here
+    let no_node = use_signal(String::new);
+    let kept = panes::use_panes(project, plan, no_node.into());
+    let bar = use_memo(move || kept.main_bar());
     rsx! {
         div { class: "reef-app-plan",
             header { class: "reef-app-bar",
@@ -165,6 +173,8 @@ pub fn DocsPage(
                             anchor,
                             changes,
                             on_node,
+                            bar,
+                            on_bar: move |open: bool| kept.set_main_bar(open),
                         }
                     }
                 }
@@ -176,6 +186,12 @@ pub fn DocsPage(
 /// A plan's docs as a book: the chapter bar, the open chapter and its previous and next, read
 /// again after each change to the plan
 ///
+/// A toggle at the page's top left opens and closes the chapter bar, sliding it out from the
+/// left and back as mdbook's does (C179). Beside the page it takes its own width from the page.
+/// In a sidebar narrower than twice the bar it opens to the sidebar's left instead, over the
+/// graph, as the container query on `.reef-app-side-docs` in the app's styles (`app.rs`) has it,
+/// kept inside the stage by `--reef-stage-w` or the window by a floating panel's `--reef-float-x`.
+///
 /// # Arguments
 ///
 /// * `project` - The project the plan belongs to
@@ -186,7 +202,10 @@ pub fn DocsPage(
 /// * `on_node` - What a link naming a node does, given the node's id
 /// * `on_open` - What opening a chapter does, for a pane that keeps its own, or none to push the
 ///   chapter's route
-/// * `compact` - Whether the chapter bar folds away above the page, as a sidebar's does
+/// * `bar` - Whether the chapter bar is open
+/// * `on_bar` - What the toggle does, given whether the bar is to be open, for whoever keeps it
+/// * `side` - Whether the docs are the sidebar's, where the bar opens over the graph past half
+///   the sidebar's width
 #[component]
 pub fn DocsView(
     project: ReadSignal<String>,
@@ -196,7 +215,9 @@ pub fn DocsView(
     changes: ReadSignal<u64>,
     on_node: EventHandler<String>,
     #[props(default)] on_open: Option<EventHandler<Open>>,
-    #[props(default)] compact: bool,
+    bar: ReadSignal<bool>,
+    on_bar: EventHandler<bool>,
+    #[props(default)] side: bool,
 ) -> Element {
     // the notes it reads, which its book ends with, changing apart from the plan (C173)
     let notes = use_note_changes();
@@ -312,82 +333,117 @@ pub fn DocsView(
         _ => false,
     };
     let open = target();
-    // the chapter bar: beside the page, or folded away above it, closed again for each chapter
-    // opened, as a sidebar draws it
-    let bar = rsx! {
-        nav { class: "reef-app-book-bar", "aria-label": "The plan's chapters",
-            match &*book.read() {
-                // keyed by the open chapter, so the sections folded by hand unfold again for
-                // the next one, as mdbook draws each page's bar afresh
-                Some(Ok(book)) => rsx! {
-                    ChapterBar {
-                        key: "{open:?}",
-                        book: book.clone(),
-                        open: open.clone(),
-                        project: project(),
-                        plan: plan(),
-                        on_open,
-                    }
-                },
-                Some(Err(error)) => rsx! {
-                    CallFailed { error: error.clone(), doing: "Reading the plan's docs" }
-                },
-                None => rsx! {
-                    p { class: "reef-app-muted", "Loading…" }
-                },
-            }
-        }
+    // whether the bar is open, and whether it has been toggled here, which alone slides it, so
+    // the kept state read after hydration, or a sidebar resized past half, never animates
+    let mut slides = use_signal(|| false);
+    let opened = bar();
+    let class = [
+        Some("reef-app-book"),
+        side.then_some("side"),
+        opened.then_some("open"),
+        slides().then_some("slides"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
+    // the toggle names the bar it opens, one for each pane
+    let bar_id = if side {
+        "reef-app-chapters-side"
+    } else {
+        "reef-app-chapters-main"
     };
-    let bar = match compact {
-        true => rsx! {
-            details { key: "{open:?}", class: "reef-app-book-toc",
-                summary { "Chapters" }
-                {bar}
-            }
-        },
-        false => bar,
+    let on_toggle = move |_| {
+        slides.set(true);
+        on_bar.call(!opened);
     };
     rsx! {
-        div { class: if compact { "reef-app-book compact" } else { "reef-app-book" },
-            {bar}
-            div {
-                class: "reef-app-book-page",
-                onmounted: move |event| column.set(dom::mounted(&event.data())),
-                onclick: on_click,
-                main { class: if fills { "reef-app-book-main fills" } else { "reef-app-book-main" },
-                    match &*text.read() {
-                        Some(Some((_, Ok(Some(text))))) => rsx! {
-                            ChapterBody {
-                                project: project(),
-                                plan: plan(),
-                                text: text.clone(),
-                                changes,
-                            }
-                        },
-                        Some(Some((Target::Doc(path), Ok(None)))) => rsx! {
-                            p { class: "reef-app-muted", "This plan's docs have no doc at " code { "{path}" } "." }
-                        },
-                        Some(Some((Target::Node(id), Ok(None)))) => rsx! {
-                            p { class: "reef-app-muted", "This plan has no node " code { "{id}" } "." }
-                        },
-                        Some(Some((_, Err(error)))) => rsx! {
-                            CallFailed { error: error.clone(), doing: "Reading the chapter" }
-                        },
-                        Some(None) if matches!(&*book.read(), Some(Ok(_))) => rsx! {
-                            p { class: "reef-app-muted", "This plan's book has no chapter to open." }
-                        },
-                        _ => rsx! {
-                            p { class: "reef-app-muted", "Loading…" }
-                        },
-                    }
-                    if !fills {
-                        if let Some(Ok(book)) = &*book.read() {
-                            PrevNext {
+        div { class,
+            // the chapter bar, its box sliding in and out, and its chapters scrolling within it
+            nav {
+                id: bar_id,
+                class: "reef-app-book-bar",
+                "aria-label": "The plan's chapters",
+                div { class: "reef-app-book-bar-in",
+                    match &*book.read() {
+                        // keyed by the open chapter, so the sections folded by hand unfold
+                        // again for the next one, as mdbook draws each page's bar afresh
+                        Some(Ok(book)) => rsx! {
+                            ChapterBar {
+                                key: "{open:?}",
                                 book: book.clone(),
-                                open,
+                                open: open.clone(),
                                 project: project(),
                                 plan: plan(),
                                 on_open,
+                            }
+                        },
+                        Some(Err(error)) => rsx! {
+                            CallFailed { error: error.clone(), doing: "Reading the plan's docs" }
+                        },
+                        None => rsx! {
+                            p { class: "reef-app-muted", "Loading…" }
+                        },
+                    }
+                }
+            }
+            div { class: "reef-app-book-pane",
+                // the page's menu bar, its toggle at the top left, as mdbook's has it
+                div { class: "reef-app-book-menu",
+                    button {
+                        class: "reef-app-book-toggle",
+                        "aria-expanded": "{opened}",
+                        "aria-controls": bar_id,
+                        title: if opened { "Hide the chapters" } else { "Show the chapters" },
+                        "aria-label": if opened { "Hide the chapters" } else { "Show the chapters" },
+                        onclick: on_toggle,
+                        svg {
+                            class: "reef-app-book-toggle-icon",
+                            view_box: "0 0 16 16",
+                            "aria-hidden": "true",
+                            path { d: "M2 4h12M2 8h12M2 12h12" }
+                        }
+                    }
+                }
+                div {
+                    class: "reef-app-book-page",
+                    onmounted: move |event| column.set(dom::mounted(&event.data())),
+                    onclick: on_click,
+                    main { class: if fills { "reef-app-book-main fills" } else { "reef-app-book-main" },
+                        match &*text.read() {
+                            Some(Some((_, Ok(Some(text))))) => rsx! {
+                                ChapterBody {
+                                    project: project(),
+                                    plan: plan(),
+                                    text: text.clone(),
+                                    changes,
+                                }
+                            },
+                            Some(Some((Target::Doc(path), Ok(None)))) => rsx! {
+                                p { class: "reef-app-muted", "This plan's docs have no doc at " code { "{path}" } "." }
+                            },
+                            Some(Some((Target::Node(id), Ok(None)))) => rsx! {
+                                p { class: "reef-app-muted", "This plan has no node " code { "{id}" } "." }
+                            },
+                            Some(Some((_, Err(error)))) => rsx! {
+                                CallFailed { error: error.clone(), doing: "Reading the chapter" }
+                            },
+                            Some(None) if matches!(&*book.read(), Some(Ok(_))) => rsx! {
+                                p { class: "reef-app-muted", "This plan's book has no chapter to open." }
+                            },
+                            _ => rsx! {
+                                p { class: "reef-app-muted", "Loading…" }
+                            },
+                        }
+                        if !fills {
+                            if let Some(Ok(book)) = &*book.read() {
+                                PrevNext {
+                                    book: book.clone(),
+                                    open,
+                                    project: project(),
+                                    plan: plan(),
+                                    on_open,
+                                }
                             }
                         }
                     }

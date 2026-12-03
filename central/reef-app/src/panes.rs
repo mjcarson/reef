@@ -2,8 +2,8 @@
 //!
 //! The main area shows the plan's graph, its docs or its timeline (C141), and the sidebar a
 //! node's tabs or the docs, with or without a node selected. The browser keeps each pane's
-//! choice and the chapter it has open per plan, so a reload, or the plan opened again, shows them
-//! as they were. Both docs panes, and the timeline, are drawn inside the plan's canvas, so the
+//! choice, the chapter it has open and whether its chapter bar is open (C179) per plan, so a
+//! reload, or the plan opened again, shows them as they were. Both docs panes, and the timeline, are drawn inside the plan's canvas, so the
 //! sidebar sits beside any main pane, and the graph's camera, open groups and selection stand
 //! while the docs or the timeline show in its place.
 
@@ -48,18 +48,38 @@ pub struct Open {
     pub anchor: String,
 }
 
-/// What the browser keeps of a plan's panes: what each shows, and the chapter each has open
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What the browser keeps of a plan's panes: what each shows, the chapter each has open, and
+/// whether each one's chapter bar is open
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
     /// What the main area shows
     pub main: Main,
     /// The chapter the main area has open
     pub main_at: Open,
+    /// Whether the main area's chapter bar is open (C179)
+    pub main_bar: bool,
     /// What the sidebar shows
     pub side: Side,
     /// The chapter the sidebar has open
     pub side_at: Open,
+    /// Whether the sidebar's chapter bar is open (C179)
+    pub side_bar: bool,
+}
+
+impl Default for Kept {
+    /// The graph and a node's tabs, the main area's chapter bar open and the sidebar's closed, as
+    /// a plan's page first opens
+    fn default() -> Self {
+        Kept {
+            main: Main::default(),
+            main_at: Open::default(),
+            main_bar: true,
+            side: Side::default(),
+            side_at: Open::default(),
+            side_bar: false,
+        }
+    }
 }
 
 impl Kept {
@@ -87,14 +107,19 @@ impl Kept {
     /// let kept = Kept {
     ///     main: Main::Docs,
     ///     main_at: Open { path: "book/views.md".to_string(), anchor: "a-view".to_string() },
+    ///     main_bar: false,
     ///     side: Side::Docs,
     ///     side_at: Open::default(),
+    ///     side_bar: true,
     /// };
     /// assert_eq!(Kept::from_stored(&kept.to_stored()), kept);
     /// assert_eq!(Kept::from_stored("not what was kept"), Kept::default());
     /// assert_eq!(Kept::from_stored(r#"{"main":"elsewhere"}"#).main, Main::Graph);
     /// assert_eq!(Kept::from_stored(r#"{"side":"docs"}"#).side, Side::Docs);
     /// assert_eq!(Kept::from_stored(r#"{"main":"timeline"}"#).main, Main::Timeline);
+    /// // kept before the bars were, the main area's is open and the sidebar's closed
+    /// let before = Kept::from_stored(r#"{"main":"docs","side":"docs"}"#);
+    /// assert!(before.main_bar && !before.side_bar);
     /// ```
     pub fn from_stored(stored: &str) -> Kept {
         serde_json::from_str(stored).unwrap_or_default()
@@ -212,6 +237,34 @@ impl Panes {
     /// * `at` - The chapter, and the heading it opens at
     pub fn open_side(self, at: Open) {
         self.change(|kept| kept.side_at = at);
+    }
+
+    /// Whether the main area's chapter bar is open, read by whoever draws it
+    pub fn main_bar(self) -> bool {
+        self.kept.read().main_bar
+    }
+
+    /// Whether the sidebar's chapter bar is open, read by whoever draws it
+    pub fn side_bar(self) -> bool {
+        self.kept.read().side_bar
+    }
+
+    /// Opens or closes the main area's chapter bar
+    ///
+    /// # Arguments
+    ///
+    /// * `open` - Whether it is open
+    pub fn set_main_bar(self, open: bool) {
+        self.change(|kept| kept.main_bar = open);
+    }
+
+    /// Opens or closes the sidebar's chapter bar
+    ///
+    /// # Arguments
+    ///
+    /// * `open` - Whether it is open
+    pub fn set_side_bar(self, open: bool) {
+        self.change(|kept| kept.side_bar = open);
     }
 }
 
@@ -362,9 +415,10 @@ pub fn SidePanes() -> Element {
 #[component]
 pub fn MainDocs(panes: Panes, project: String, plan: String, changes: ReadSignal<u64>) -> Element {
     let view = use_context::<View>();
-    // the chapter the main area has open
+    // the chapter the main area has open, and whether its chapter bar is
     let path = use_memo(move || panes.kept.read().main_at.path.clone());
     let anchor = use_memo(move || panes.kept.read().main_at.anchor.clone());
+    let bar = use_memo(move || panes.main_bar());
     rsx! {
         div { class: "reef-app-docs-main",
             DocsView {
@@ -375,6 +429,8 @@ pub fn MainDocs(panes: Panes, project: String, plan: String, changes: ReadSignal
                 changes,
                 on_node: move |id: String| view.goto(&id),
                 on_open: move |at: Open| panes.open_main(at),
+                bar,
+                on_bar: move |open: bool| panes.set_main_bar(open),
             }
         }
     }
@@ -383,7 +439,8 @@ pub fn MainDocs(panes: Panes, project: String, plan: String, changes: ReadSignal
 /// The plan's docs in the sidebar, with or without a node selected
 ///
 /// A chapter opened here is kept as the sidebar's, and a link naming a node shows its tabs in
-/// the sidebar, selecting it on the graph where the graph shows.
+/// the sidebar, selecting it on the graph where the graph shows. Its chapter bar opens within it
+/// while the sidebar is at least twice the bar's width, and over the graph to its left past that.
 ///
 /// # Arguments
 ///
@@ -394,9 +451,10 @@ pub fn MainDocs(panes: Panes, project: String, plan: String, changes: ReadSignal
 #[component]
 pub fn DocsSide(panes: Panes, project: String, plan: String, changes: ReadSignal<u64>) -> Element {
     let view = use_context::<View>();
-    // the chapter the sidebar has open
+    // the chapter the sidebar has open, and whether its chapter bar is
     let path = use_memo(move || panes.kept.read().side_at.path.clone());
     let anchor = use_memo(move || panes.kept.read().side_at.anchor.clone());
+    let bar = use_memo(move || panes.side_bar());
     rsx! {
         aside { class: "reef-side reef-app-side-docs",
             div { class: "reef-app-side-head",
@@ -418,7 +476,9 @@ pub fn DocsSide(panes: Panes, project: String, plan: String, changes: ReadSignal
                 changes,
                 on_node: move |id: String| view.goto(&id),
                 on_open: move |at: Open| panes.open_side(at),
-                compact: true,
+                bar,
+                on_bar: move |open: bool| panes.set_side_bar(open),
+                side: true,
             }
         }
     }
