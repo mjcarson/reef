@@ -2268,6 +2268,7 @@ nodes:
   - id: X10
     kind: spike
     title: A Rust code graph's edges, priced
+    status: done
     docs:
     - design/code-ties.md#the-code-graph
     description:
@@ -2282,6 +2283,8 @@ nodes:
         The findings go in the design page's *The code graph*, as *What X10 found*.
     acceptance:
     - feature: The findings are written in the design page's *What X10 found*, and one way is chosen
+      status: met
+      test: spikes/x10-edges/runs/score.md, spikes/x10-edges/tests/edges.rs
   - id: C186
     kind: feature
     title: A commit's Rust code in central reef
@@ -2443,7 +2446,29 @@ nodes:
     - design/code-ties.md#the-code-graph
     description:
       why: The code graph and the tests found by reach need edges between items, and an ingest keeps only the items.
-      what: Each ingest keeps the contains, calls, uses and implements edges between items, found as X10 chose, and the service serves an item's callers and callees.
+      what: Each ingest keeps the contains, calls, uses and implements edges between items, resolved from the parse as X10 chose, with maybe edges where a call leaves several fns, and the service serves an item's callers and callees.
+      details: |
+        X10 chose the parse ([What X10 found](../../../design/code-ties.md#what-x10-found)): its typed
+        way, in `spikes/x10-edges/src/resolve.rs`. A call resolves by its file's `use` lines and
+        module paths, `pub use` lines followed, and a method by its receiver's type, read from
+        `self`, params, fields, `let`s, what a call returns, `?` and `unwrap`. An untyped receiver's
+        method whose name std defines is std's (`x10-edges std-names`). Uses and implements resolve
+        their types' paths as calls do.
+
+        - A site left with one fn is a call edge, and one left with several a maybe edge to each,
+          which the graph draws faint and reach follows.
+        - The CLI resolves a commit's edges as it ingests it, every other blob's parse kept in a
+          cache by blob. It resolves again the changed blobs' sites and each site whose callee's
+          name an item of theirs has, before or after: X10 measured 8-98 ms a commit on this repo
+          and 22-185 ms on shoal.
+        - Fix what X10 found the parse getting wrong: a `let`'s name is in scope only after its
+          statement, a closure's params are locals, a tuple or tuple-struct pattern's names take
+          their types, and a path's last resort reaches only the crates the caller's crate depends
+          on.
+
+        The targets, on X10's judged sample (`spikes/x10-edges/judged.toml`, scored by
+        `x10-edges score`): call edges at least 95% precise on both repos, finding at least 90% of
+        this repo's calls and 80% of shoal's; with the maybe edges, at least 95% of each.
     acceptance:
     - integration: The edges meet X10's targets on its sample checked by hand
     - integration: A commit updates the edges without a whole ingest again
@@ -2487,7 +2512,13 @@ nodes:
     - design/code-ties.md#tests-and-the-code-they-reach
     description:
       why: A change can't run only the tests it needs while nothing says which tests reach which items.
-      what: Each test fn's reach through call edges is kept at every ingest, and an item names the tests that reach it.
+      what: Each test fn's reach through call and maybe edges, and from a trait's own fn to its impls', is kept at every ingest, and an item names the tests that reach it.
+      details: |
+        A generic or `dyn` call's edge goes to the trait's own fn, so reach steps from it to each
+        impl's of it, by the implements edges. X10 found that with the maybe edges
+        ([C192](overview.md)) the parse finds 96-100% of the calls it can see. What no edge sees, an
+        operator's impl, a `Drop`, a `Deref` or the calls a macro writes, is coverage's
+        ([C196](overview.md)).
     acceptance:
     - integration: A test that reaches an item through other items, not only directly, is named
   - id: C196

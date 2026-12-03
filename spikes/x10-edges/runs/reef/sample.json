@@ -1,0 +1,5850 @@
+{
+  "name": "reef",
+  "sizes": {
+    "macro-a": 5840,
+    "macro-b": 3453,
+    "macro-c": 8901,
+    "macro-n": 45,
+    "method-a": 9884,
+    "method-b": 11330,
+    "method-c": 20924,
+    "method-n": 480,
+    "path-a": 10969,
+    "path-b": 53,
+    "path-c": 13177,
+    "path-n": 255
+  },
+  "drawn": [
+    {
+      "n": 1,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/src/store/counts.rs",
+        "line": 532,
+        "col": 28,
+        "kind": "path",
+        "path": [
+          "Window",
+          "new"
+        ],
+        "caller": "central/reef-service/src/store/counts.rs::tests::the_default_windows_end_today_in_the_zone",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/store/counts.rs::Window::new"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/store/counts.rs::Window::new"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/store/counts.rs::Window::new"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/store/counts.rs::Window::new"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/store/counts.rs::Window::new"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/store/counts.rs::Window::new"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/store/counts.rs::Window::new"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 2,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/src/store/revision.rs",
+        "line": 151,
+        "col": 19,
+        "kind": "path",
+        "path": [
+          "sort_key"
+        ],
+        "caller": "central/reef-service/src/store/revision.rs::Store::node_revision",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/store/revision.rs::sort_key"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/store/revision.rs::sort_key"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/store/revision.rs::sort_key"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/store/revision.rs::sort_key"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/store/revision.rs::sort_key"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/store/revision.rs::sort_key"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/store/revision.rs::sort_key"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 3,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/tests/common/test_run_cases.rs",
+        "line": 387,
+        "col": 20,
+        "kind": "path",
+        "path": [
+          "halfway"
+        ],
+        "caller": "central/reef-service/tests/common/test_run_cases.rs::ended_tests_reach_their_nodes_results",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/common/test_run_cases.rs::halfway"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/tests/common/test_run_cases.rs::halfway"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/common/test_run_cases.rs::halfway"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/common/test_run_cases.rs::halfway"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/common/test_run_cases.rs::halfway"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/common/test_run_cases.rs::halfway"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/common/test_run_cases.rs::halfway"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 4,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/tests/hooks.rs",
+        "line": 2277,
+        "col": 17,
+        "kind": "path",
+        "path": [
+          "git",
+          "worktree"
+        ],
+        "caller": "central/reef-service/tests/hooks.rs::a_blocked_member_let_go_of_keeps_its_worktree",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::worktree"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::worktree"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::worktree"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::worktree"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::worktree"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::worktree"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::worktree"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 5,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-app/src/calendar.rs",
+        "line": 301,
+        "col": 36,
+        "kind": "path",
+        "path": [
+          "ymd"
+        ],
+        "caller": "central/reef-app/src/calendar.rs::column_labels",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/calendar.rs::ymd"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-app/src/calendar.rs::ymd"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/calendar.rs::ymd"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-app/src/calendar.rs::ymd"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-app/src/calendar.rs::ymd"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/calendar.rs::ymd"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-app/src/calendar.rs::ymd"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 6,
+      "stratum": "path-a",
+      "site": {
+        "file": "crates/reef-render/src/extract.rs",
+        "line": 524,
+        "col": 44,
+        "kind": "path",
+        "path": [
+          "names"
+        ],
+        "caller": "crates/reef-render/src/extract.rs::tests::an_anchored_entry_skips_its_table",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 7,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/src/index/query.rs",
+        "line": 259,
+        "col": 27,
+        "kind": "path",
+        "path": [
+          "hit"
+        ],
+        "caller": "central/reef-service/src/index/query.rs::fused",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/index/query.rs::hit"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/index/query.rs::hit"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/index/query.rs::hit"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/index/query.rs::hit"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/index/query.rs::hit"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/index/query.rs::hit"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/index/query.rs::hit"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 8,
+      "stratum": "path-a",
+      "site": {
+        "file": "crates/reef/tests/git.rs",
+        "line": 256,
+        "col": 4,
+        "kind": "path",
+        "path": [
+          "git"
+        ],
+        "caller": "crates/reef/tests/git.rs::remote_urls_match_git_remote_get_url",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef/tests/git.rs::git"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef/tests/git.rs::git"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef/tests/git.rs::git"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef/tests/git.rs::git"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef/tests/git.rs::git"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef/tests/git.rs::git"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef/tests/git.rs::git"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 9,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/tests/common/summary_cases.rs",
+        "line": 190,
+        "col": 58,
+        "kind": "path",
+        "path": [
+          "paths",
+          "test_run"
+        ],
+        "caller": "central/reef-service/tests/common/summary_cases.rs::report",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::test_run"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::test_run"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::test_run"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::test_run"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::test_run"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::test_run"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::test_run"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 10,
+      "stratum": "path-a",
+      "site": {
+        "file": "crates/reef-view/src/chartui.rs",
+        "line": 206,
+        "col": 18,
+        "kind": "path",
+        "path": [
+          "perf",
+          "zoomable"
+        ],
+        "caller": "crates/reef-view/src/chartui.rs::State::pressed",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::zoomable"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::zoomable"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::zoomable"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::zoomable"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::zoomable"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::zoomable"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::zoomable"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 11,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/tests/remote.rs",
+        "line": 194,
+        "col": 9,
+        "kind": "path",
+        "path": [
+          "git",
+          "run"
+        ],
+        "caller": "central/reef-service/tests/remote.rs::tree_source_lists_a_directory_as_a_working_tree_would",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 12,
+      "stratum": "path-a",
+      "site": {
+        "file": "crates/reef-render/src/markdown.rs",
+        "line": 691,
+        "col": 73,
+        "kind": "path",
+        "path": [
+          "is_reef"
+        ],
+        "caller": "crates/reef-render/src/markdown.rs::render_runs_with",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-render/src/markdown.rs::is_reef"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-render/src/markdown.rs::is_reef"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-render/src/markdown.rs::is_reef"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-render/src/markdown.rs::is_reef"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-render/src/markdown.rs::is_reef"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-render/src/markdown.rs::is_reef"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-render/src/markdown.rs::is_reef"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 13,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/src/store/project_page.rs",
+        "line": 303,
+        "col": 8,
+        "kind": "path",
+        "path": [
+          "check_project_pages_size"
+        ],
+        "caller": "central/reef-service/src/store/project_page.rs::Store::edit_project_page_from",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/store/project_page.rs::check_project_pages_size"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/store/project_page.rs::check_project_pages_size"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/store/project_page.rs::check_project_pages_size"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/store/project_page.rs::check_project_pages_size"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/store/project_page.rs::check_project_pages_size"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/store/project_page.rs::check_project_pages_size"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/store/project_page.rs::check_project_pages_size"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 14,
+      "stratum": "path-a",
+      "site": {
+        "file": "crates/reefadm/src/release.rs",
+        "line": 384,
+        "col": 8,
+        "kind": "path",
+        "path": [
+          "activate"
+        ],
+        "caller": "crates/reefadm/src/release.rs::tests::a_release_is_staged_then_made_current",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reefadm/src/release.rs::activate"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reefadm/src/release.rs::activate"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reefadm/src/release.rs::activate"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reefadm/src/release.rs::activate"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reefadm/src/release.rs::activate"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reefadm/src/release.rs::activate"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reefadm/src/release.rs::activate"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 15,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/tests/cli.rs",
+        "line": 6280,
+        "col": 9,
+        "kind": "path",
+        "path": [
+          "git",
+          "run"
+        ],
+        "caller": "central/reef-service/tests/cli.rs::a_trailer_resolves_its_comment_and_the_link_survives_a_squash",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/common/git.rs::run"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 16,
+      "stratum": "path-a",
+      "site": {
+        "file": "central/reef-service/src/bin/reef-serve.rs",
+        "line": 149,
+        "col": 30,
+        "kind": "path",
+        "path": [
+          "recover"
+        ],
+        "caller": "central/reef-service/src/bin/reef-serve.rs::main",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/bin/reef-serve.rs::recover"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/bin/reef-serve.rs::recover"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/bin/reef-serve.rs::recover"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/bin/reef-serve.rs::recover"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/bin/reef-serve.rs::recover"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/bin/reef-serve.rs::recover"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/bin/reef-serve.rs::recover"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 17,
+      "stratum": "method-a",
+      "site": {
+        "file": "crates/reefadm/src/sources.rs",
+        "line": 227,
+        "col": 15,
+        "kind": "method",
+        "path": [
+          "run"
+        ],
+        "caller": "crates/reefadm/src/sources.rs::fetch_reef",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/test_runs.rs::Tx::run",
+              "crates/mdbook-reef/src/preprocess.rs::<Reef as Preprocessor>::run",
+              "crates/reefadm/src/exec.rs::Runner::run",
+              "crates/reefadm/src/exec.rs::<Real as Runner>::run",
+              "crates/reefadm/src/exec.rs::<Dry as Runner>::run",
+              "crates/reefadm/src/exec.rs::<Script as Runner>::run"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "crates/reefadm/src/exec.rs::Runner::run"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reefadm/src/exec.rs::Runner::run"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reefadm/src/exec.rs::Runner::run"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reefadm/src/exec.rs::Runner::run"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reefadm/src/exec.rs::Runner::run"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 18,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/tests/cli.rs",
+        "line": 1167,
+        "col": 7,
+        "kind": "method",
+        "path": [
+          "put"
+        ],
+        "caller": "central/reef-service/tests/cli.rs::kinds_are_listed_then_put_from_numbered_titles",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/queue.rs::QueueActions::put",
+              "central/reef-service/src/service.rs::Service::put",
+              "central/reef-service/src/store.rs::Store::put",
+              "central/reef-service/tests/cli.rs::Cx::put",
+              "central/reef-service/tests/common/http.rs::Client::put",
+              "crates/reef/src/mcp.rs::Tools::put",
+              "crates/reef/src/test_run/nextest.rs::Rows::put"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/cli.rs::Cx::put"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/cli.rs::Cx::put"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/cli.rs::Cx::put"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/cli.rs::Cx::put"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/cli.rs::Cx::put"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 19,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/tests/common/history_cases.rs",
+        "line": 1026,
+        "col": 9,
+        "kind": "method",
+        "path": [
+          "plan_done"
+        ],
+        "caller": "central/reef-service/tests/common/history_cases.rs::a_plan_answers_its_last_update_and_its_nodes_done",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::plan_done"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::plan_done"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::plan_done"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::plan_done"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::plan_done"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::plan_done"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::plan_done"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 20,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/tests/common/api_cases.rs",
+        "line": 4582,
+        "col": 9,
+        "kind": "method",
+        "path": [
+          "token"
+        ],
+        "caller": "central/reef-service/tests/common/api_cases.rs::a_token_that_doesnt_reach_its_repo_is_refused",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/backend.rs::Backend::token",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::token",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::token",
+              "central/reef-service/src/store/users.rs::Store::token",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::token",
+              "crates/reef-api/src/project.rs::NewProject::token",
+              "crates/reef/src/client.rs::Client::token"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-api/src/project.rs::NewProject::token"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-api/src/project.rs::NewProject::token"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-api/src/project.rs::NewProject::token"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-api/src/project.rs::NewProject::token"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-api/src/project.rs::NewProject::token"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 21,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/src/service/semantic.rs",
+        "line": 440,
+        "col": 13,
+        "kind": "method",
+        "path": [
+          "swap_in"
+        ],
+        "caller": "central/reef-service/src/service/semantic.rs::Service::embed_keys",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/service/semantic.rs::Service::swap_in"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/service/semantic.rs::Service::swap_in"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/service/semantic.rs::Service::swap_in"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/service/semantic.rs::Service::swap_in"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/service/semantic.rs::Service::swap_in"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/service/semantic.rs::Service::swap_in"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/service/semantic.rs::Service::swap_in"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 22,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/tests/common/comment_cases.rs",
+        "line": 260,
+        "col": 9,
+        "kind": "method",
+        "path": [
+          "node_threads"
+        ],
+        "caller": "central/reef-service/tests/common/comment_cases.rs::a_comment_and_its_reply_survive_a_restart",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/service/comments.rs::Service::node_threads",
+              "central/reef-service/src/store/comment.rs::Store::node_threads",
+              "crates/reef/src/client.rs::Client::node_threads"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/store/comment.rs::Store::node_threads"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/store/comment.rs::Store::node_threads"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/store/comment.rs::Store::node_threads"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/store/comment.rs::Store::node_threads"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/store/comment.rs::Store::node_threads"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 23,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/tests/common/api_cases.rs",
+        "line": 1716,
+        "col": 27,
+        "kind": "method",
+        "path": [
+          "next"
+        ],
+        "caller": "central/reef-service/tests/common/api_cases.rs::comment_routes_answer_with_their_status",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/panes.rs::Main::next",
+              "central/reef-service/src/service.rs::Service::next",
+              "central/reef-service/tests/common/http.rs::Events::next",
+              "crates/reef-layout/src/tests.rs::Lcg::next",
+              "crates/reef/src/client.rs::Client::next",
+              "crates/reef/src/mcp.rs::Tools::next",
+              "crates/reef/src/run/drive.rs::Claude::next",
+              "crates/reef/src/task.rs::Ending::next"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/common/http.rs::Events::next"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/common/http.rs::Events::next"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/common/http.rs::Events::next"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/common/http.rs::Events::next"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/common/http.rs::Events::next"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 24,
+      "stratum": "method-a",
+      "site": {
+        "file": "crates/reef/src/follow.rs",
+        "line": 813,
+        "col": 13,
+        "kind": "method",
+        "path": [
+          "read_transcript"
+        ],
+        "caller": "crates/reef/src/follow.rs::run_until",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef/src/follow.rs::Follower::read_transcript"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef/src/follow.rs::Follower::read_transcript"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef/src/follow.rs::Follower::read_transcript"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef/src/follow.rs::Follower::read_transcript"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef/src/follow.rs::Follower::read_transcript"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef/src/follow.rs::Follower::read_transcript"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef/src/follow.rs::Follower::read_transcript"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 25,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/src/store/activity.rs",
+        "line": 683,
+        "col": 37,
+        "kind": "method",
+        "path": [
+          "join_activity"
+        ],
+        "caller": "central/reef-service/src/store/activity.rs::Store::plan_worked",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::join_activity"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::join_activity"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::join_activity"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::join_activity"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::join_activity"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::join_activity"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/store/activity.rs::Store::join_activity"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 26,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/tests/hooks.rs",
+        "line": 2673,
+        "col": 9,
+        "kind": "method",
+        "path": [
+          "work_of"
+        ],
+        "caller": "central/reef-service/tests/hooks.rs::a_comment_on_a_done_node_comes_back_as_a_round_squashed_into_its_commit",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/service/work.rs::Service::work_of",
+              "central/reef-service/src/store/work.rs::Store::work_of",
+              "crates/reef/src/client.rs::Client::work_of"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::work_of"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::work_of"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::work_of"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::work_of"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::work_of"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 27,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/tests/common/service_cases.rs",
+        "line": 2441,
+        "col": 40,
+        "kind": "method",
+        "path": [
+          "id"
+        ],
+        "caller": "central/reef-service/tests/common/service_cases.rs::a_token_sealed_under_another_key_says_to_set_it_again",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/seal.rs::TokenKey::id",
+              "crates/reef/src/follow.rs::Follow::id"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/seal.rs::TokenKey::id"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/seal.rs::TokenKey::id"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/seal.rs::TokenKey::id"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/seal.rs::TokenKey::id"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/seal.rs::TokenKey::id"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 28,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/tests/hooks.rs",
+        "line": 3877,
+        "col": 13,
+        "kind": "method",
+        "path": [
+          "stopped_in"
+        ],
+        "caller": "central/reef-service/tests/hooks.rs::an_unplanned_node_holds_writes_back",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::stopped_in"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::stopped_in"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::stopped_in"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::stopped_in"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::stopped_in"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::stopped_in"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::stopped_in"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 29,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-app/tests/app.rs",
+        "line": 484,
+        "col": 11,
+        "kind": "method",
+        "path": [
+          "reef"
+        ],
+        "caller": "central/reef-app/tests/app.rs::the_queue_moves_an_entry_with_one_row",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/tests/app.rs::Fx::reef",
+              "central/reef-service/tests/cli.rs::Cx::reef",
+              "central/reef-service/tests/hooks.rs::Hx::reef",
+              "central/reef-service/tests/test_runs.rs::Tx::reef"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/tests/app.rs::Fx::reef"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-app/tests/app.rs::Fx::reef"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-app/tests/app.rs::Fx::reef"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-app/tests/app.rs::Fx::reef"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-app/tests/app.rs::Fx::reef"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 30,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/src/store/users.rs",
+        "line": 324,
+        "col": 49,
+        "kind": "method",
+        "path": [
+          "wide_keys"
+        ],
+        "caller": "central/reef-service/src/store/users.rs::Store::remove_user",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/store/removing.rs::Store::wide_keys"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/store/removing.rs::Store::wide_keys"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/store/removing.rs::Store::wide_keys"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/store/removing.rs::Store::wide_keys"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/store/removing.rs::Store::wide_keys"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/store/removing.rs::Store::wide_keys"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/store/removing.rs::Store::wide_keys"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 31,
+      "stratum": "method-a",
+      "site": {
+        "file": "central/reef-service/src/api.rs",
+        "line": 1656,
+        "col": 25,
+        "kind": "method",
+        "path": [
+          "service"
+        ],
+        "caller": "central/reef-service/src/api.rs::plan_queue",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/api.rs::Serves::service",
+              "central/reef-service/src/api.rs::<Arc as Serves>::service",
+              "central/reef-service/src/api.rs::<Service as Serves>::service"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/api.rs::Serves::service",
+              "central/reef-service/src/api.rs::<Arc as Serves>::service",
+              "central/reef-service/src/api.rs::<Service as Serves>::service"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": {
+            "edges": [
+              "central/reef-service/src/api.rs::Serves::service"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/api.rs::Serves::service",
+              "central/reef-service/src/api.rs::<Arc as Serves>::service",
+              "central/reef-service/src/api.rs::<Service as Serves>::service"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 32,
+      "stratum": "method-a",
+      "site": {
+        "file": "crates/reef/src/loops.rs",
+        "line": 515,
+        "col": 49,
+        "kind": "method",
+        "path": [
+          "edit_queue"
+        ],
+        "caller": "crates/reef/src/loops.rs::take",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/service.rs::Service::edit_queue",
+              "central/reef-service/src/store.rs::Store::edit_queue",
+              "crates/reef/src/client.rs::Client::edit_queue"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::edit_queue"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::edit_queue"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::edit_queue"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::edit_queue"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef/src/client.rs::Client::edit_queue"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 33,
+      "stratum": "macro-a",
+      "site": {
+        "file": "central/reef-service/src/remote.rs",
+        "line": 754,
+        "col": 19,
+        "kind": "macro",
+        "path": [
+          "key"
+        ],
+        "caller": "central/reef-service/src/remote.rs::tests::urls_of_one_repo_share_a_key",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/remote.rs::key"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/remote.rs::key"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/remote.rs::key"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/remote.rs::key"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/remote.rs::key"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/remote.rs::key"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/remote.rs::key"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 34,
+      "stratum": "macro-a",
+      "site": {
+        "file": "crates/reef-api/src/outline.rs",
+        "line": 768,
+        "col": 12,
+        "kind": "macro",
+        "path": [
+          "item"
+        ],
+        "caller": "crates/reef-api/src/outline.rs::tests::scaler",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-api/src/outline.rs::tests::item"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-api/src/outline.rs::tests::item"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-api/src/outline.rs::tests::item"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-api/src/outline.rs::tests::item"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-api/src/outline.rs::tests::item"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-api/src/outline.rs::tests::item"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-api/src/outline.rs::tests::item"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 35,
+      "stratum": "macro-a",
+      "site": {
+        "file": "crates/reef-api/src/paths.rs",
+        "line": 610,
+        "col": 38,
+        "kind": "macro",
+        "path": [
+          "encode"
+        ],
+        "caller": "crates/reef-api/src/paths.rs::branches",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::encode"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::encode"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::encode"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::encode"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::encode"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::encode"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-api/src/paths.rs::encode"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 36,
+      "stratum": "macro-a",
+      "site": {
+        "file": "crates/reef-render/src/extract.rs",
+        "line": 526,
+        "col": 33,
+        "kind": "macro",
+        "path": [
+          "names"
+        ],
+        "caller": "crates/reef-render/src/extract.rs::tests::an_anchored_entry_skips_its_table",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-render/src/extract.rs::tests::names"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 37,
+      "stratum": "macro-a",
+      "site": {
+        "file": "central/reef-service/tests/common/test_run_cases.rs",
+        "line": 170,
+        "col": 45,
+        "kind": "macro",
+        "path": [
+          "left"
+        ],
+        "caller": "central/reef-service/tests/common/test_run_cases.rs::test_run_routes_answer_with_their_status",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-api/src/test_run.rs::Binary::left",
+              "crates/reef-api/src/test_run.rs::TestRun::left"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-api/src/test_run.rs::Binary::left",
+              "crates/reef-api/src/test_run.rs::TestRun::left"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": {
+            "edges": [
+              "crates/reef-api/src/test_run.rs::TestRun::left"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-api/src/test_run.rs::Binary::left",
+              "crates/reef-api/src/test_run.rs::TestRun::left"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 38,
+      "stratum": "macro-a",
+      "site": {
+        "file": "central/reef-service/tests/hooks.rs",
+        "line": 1972,
+        "col": 11,
+        "kind": "macro",
+        "path": [
+          "prompted_in"
+        ],
+        "caller": "central/reef-service/tests/hooks.rs::a_loops_session_is_named_for_the_node_it_holds",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::prompted_in"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::prompted_in"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::prompted_in"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::prompted_in"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::prompted_in"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::prompted_in"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/hooks.rs::Hx::prompted_in"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 39,
+      "stratum": "macro-a",
+      "site": {
+        "file": "crates/reef-render/src/paths.rs",
+        "line": 357,
+        "col": 19,
+        "kind": "macro",
+        "path": [
+          "moved"
+        ],
+        "caller": "crates/reef-render/src/paths.rs::tests::moved_links_lead_where_they_did",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-render/src/paths.rs::moved"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-render/src/paths.rs::moved"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef-render/src/paths.rs::moved"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef-render/src/paths.rs::moved"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef-render/src/paths.rs::moved"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef-render/src/paths.rs::moved"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef-render/src/paths.rs::moved"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 40,
+      "stratum": "macro-a",
+      "site": {
+        "file": "crates/reef/src/cli.rs",
+        "line": 6172,
+        "col": 12,
+        "kind": "macro",
+        "path": [
+          "summed_up"
+        ],
+        "caller": "crates/reef/src/cli.rs::tests::plan_ls_long_sums_up_each_plan",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef/src/cli.rs::summed_up"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef/src/cli.rs::summed_up"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef/src/cli.rs::summed_up"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef/src/cli.rs::summed_up"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "crates/reef/src/cli.rs::summed_up"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "crates/reef/src/cli.rs::summed_up"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef/src/cli.rs::summed_up"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 41,
+      "stratum": "macro-a",
+      "site": {
+        "file": "central/reef-service/src/auth.rs",
+        "line": 760,
+        "col": 19,
+        "kind": "macro",
+        "path": [
+          "safe_next"
+        ],
+        "caller": "central/reef-service/src/auth.rs::tests::next_is_a_path_of_this_origin",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/auth.rs::safe_next"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/auth.rs::safe_next"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/src/auth.rs::safe_next"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/src/auth.rs::safe_next"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/src/auth.rs::safe_next"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/src/auth.rs::safe_next"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/src/auth.rs::safe_next"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 42,
+      "stratum": "macro-a",
+      "site": {
+        "file": "central/reef-service/tests/common/service_cases.rs",
+        "line": 1763,
+        "col": 21,
+        "kind": "macro",
+        "path": [
+          "work"
+        ],
+        "caller": "central/reef-service/tests/common/service_cases.rs::a_plans_book_ends_with_its_notes",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/common/mod.rs::work"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/tests/common/mod.rs::work"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/common/mod.rs::work"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-service/tests/common/mod.rs::work"
+            ]
+          },
+          "scip": {
+            "edges": [
+              "central/reef-service/tests/common/mod.rs::work"
+            ]
+          },
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/common/mod.rs::work"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-service/tests/common/mod.rs::work"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 43,
+      "stratum": "path-n",
+      "site": {
+        "file": "central/reef-app/src/calls.rs",
+        "line": 1076,
+        "col": 15,
+        "kind": "path",
+        "path": [
+          "plan_name"
+        ],
+        "caller": "central/reef-app/src/calls.rs::plan_authors",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "scip": "none",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 44,
+      "stratum": "path-n",
+      "site": {
+        "file": "central/reef-app/src/server.rs",
+        "line": 119,
+        "col": 4,
+        "kind": "path",
+        "path": [
+          "Ok"
+        ],
+        "caller": "central/reef-app/src/server.rs::serve",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "none",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 45,
+      "stratum": "path-n",
+      "site": {
+        "file": "central/reef-app/src/calls.rs",
+        "line": 817,
+        "col": 8,
+        "kind": "path",
+        "path": [
+          "plan_name"
+        ],
+        "caller": "central/reef-app/src/calls.rs::grep",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "scip": "none",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-app/src/calls.rs::plan_name"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 46,
+      "stratum": "path-n",
+      "site": {
+        "file": "central/reef-app/src/calls.rs",
+        "line": 583,
+        "col": 19,
+        "kind": "path",
+        "path": [
+          "crate",
+          "server",
+          "service"
+        ],
+        "caller": "central/reef-app/src/calls.rs::chapter",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/server.rs::service"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-app/src/server.rs::service"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/server.rs::service"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "central/reef-app/src/server.rs::service"
+            ]
+          },
+          "scip": "none",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/server.rs::service"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-app/src/server.rs::service"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 47,
+      "stratum": "method-n",
+      "site": {
+        "file": "central/reef-app/src/server.rs",
+        "line": 64,
+        "col": 9,
+        "kind": "method",
+        "path": [
+          "route"
+        ],
+        "caller": "central/reef-app/src/server.rs::router",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/docs.rs::Target::route",
+              "crates/reef/src/note.rs::Whose::route"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/docs.rs::Target::route",
+              "crates/reef/src/note.rs::Whose::route"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": "none",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/docs.rs::Target::route",
+              "crates/reef/src/note.rs::Whose::route"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 48,
+      "stratum": "method-n",
+      "site": {
+        "file": "central/reef-app/src/canvas/dom.rs",
+        "line": 306,
+        "col": 70,
+        "kind": "method",
+        "path": [
+          "unchecked_ref"
+        ],
+        "caller": "central/reef-app/src/canvas/dom.rs::web::later",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "none",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 49,
+      "stratum": "method-n",
+      "site": {
+        "file": "central/reef-app/src/canvas/dom.rs",
+        "line": 547,
+        "col": 43,
+        "kind": "method",
+        "path": [
+          "add_1"
+        ],
+        "caller": "central/reef-app/src/canvas/dom.rs::web::light",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "none",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 50,
+      "stratum": "method-n",
+      "site": {
+        "file": "central/reef-app/src/canvas/dom.rs",
+        "line": 240,
+        "col": 15,
+        "kind": "method",
+        "path": [
+          "fullscreen_element"
+        ],
+        "caller": "central/reef-app/src/canvas/dom.rs::web::toggle_fullscreen",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "none",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 51,
+      "stratum": "macro-n",
+      "site": {
+        "file": "central/reef-app/src/server.rs",
+        "line": 93,
+        "col": 23,
+        "kind": "macro",
+        "path": [
+          "name"
+        ],
+        "caller": "central/reef-app/src/server.rs::serve",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/api.rs::PlanSegments::name",
+              "central/reef-service/src/api.rs::NodeSegments::name",
+              "central/reef-service/src/api.rs::AttachmentSegments::name",
+              "central/reef-service/src/api.rs::RevisionSegments::name",
+              "central/reef-service/src/api.rs::ThreadSegments::name",
+              "central/reef-service/src/client.rs::Mode::name",
+              "crates/mdbook-reef/src/preprocess.rs::<Reef as Preprocessor>::name",
+              "crates/reef-api/src/note.rs::NoteEdit::name",
+              "crates/reef-model/src/kind.rs::NodeKind::name",
+              "crates/reef/src/outline/mod.rs::Grammar::name",
+              "crates/reef/src/outline/rust.rs::<Rust as Grammar>::name"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "none",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 52,
+      "stratum": "macro-n",
+      "site": {
+        "file": "crates/reef-render/src/markdown.rs",
+        "line": 856,
+        "col": 52,
+        "kind": "macro",
+        "path": [
+          "contains"
+        ],
+        "caller": "crates/reef-render/src/markdown.rs::tests::a_rust_fence_is_highlighted",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-layout/src/lib.rs::Rect::contains"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-layout/src/lib.rs::Rect::contains"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "none",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 53,
+      "stratum": "macro-n",
+      "site": {
+        "file": "central/reef-service/tests/cli.rs",
+        "line": 5990,
+        "col": 17,
+        "kind": "macro",
+        "path": [
+          "oracle",
+          "git_diff"
+        ],
+        "caller": "central/reef-service/tests/cli.rs::a_capture_needs_no_git_binary",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef/tests/support/oracle.rs::git_diff"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef/tests/support/oracle.rs::git_diff"
+            ]
+          },
+          "rustdoc-all": {
+            "edges": [
+              "crates/reef/tests/support/oracle.rs::git_diff"
+            ]
+          },
+          "rustdoc-unique": {
+            "edges": [
+              "crates/reef/tests/support/oracle.rs::git_diff"
+            ]
+          },
+          "scip": "none",
+          "typed-all": {
+            "edges": [
+              "crates/reef/tests/support/oracle.rs::git_diff"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "crates/reef/tests/support/oracle.rs::git_diff"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 54,
+      "stratum": "macro-n",
+      "site": {
+        "file": "crates/reef-render/src/markdown.rs",
+        "line": 856,
+        "col": 21,
+        "kind": "macro",
+        "path": [
+          "contains"
+        ],
+        "caller": "crates/reef-render/src/markdown.rs::tests::a_rust_fence_is_highlighted",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-layout/src/lib.rs::Rect::contains"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-layout/src/lib.rs::Rect::contains"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "none",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 55,
+      "stratum": "path-b",
+      "site": {
+        "file": "central/reef-app/tests/app.rs",
+        "line": 840,
+        "col": 46,
+        "kind": "path",
+        "path": [
+          "plan"
+        ],
+        "caller": "central/reef-app/tests/app.rs::comments_are_kept_through_server_functions",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": "local",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 56,
+      "stratum": "path-b",
+      "site": {
+        "file": "central/reef-app/tests/app.rs",
+        "line": 820,
+        "col": 12,
+        "kind": "path",
+        "path": [
+          "plan"
+        ],
+        "caller": "central/reef-app/tests/app.rs::comments_are_kept_through_server_functions",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": "local",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 57,
+      "stratum": "path-b",
+      "site": {
+        "file": "central/reef-app/src/explorer.rs",
+        "line": 463,
+        "col": 12,
+        "kind": "path",
+        "path": [
+          "spawn"
+        ],
+        "caller": "central/reef-app/src/explorer.rs::PlanRow",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/tests/common/cluster.rs::Member::spawn",
+              "crates/reef/src/clear.rs::spawn",
+              "crates/reef/src/follow.rs::spawn",
+              "crates/reef/src/run/drive.rs::Claude::spawn",
+              "crates/reef/src/test_run/mod.rs::Cargo::spawn",
+              "crates/reef/src/update.rs::spawn"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-service/tests/common/cluster.rs::Member::spawn",
+              "crates/reef/src/clear.rs::spawn",
+              "crates/reef/src/follow.rs::spawn",
+              "crates/reef/src/run/drive.rs::Claude::spawn",
+              "crates/reef/src/test_run/mod.rs::Cargo::spawn",
+              "crates/reef/src/update.rs::spawn"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": "external",
+          "typed-all": {
+            "edges": [
+              "central/reef-service/tests/common/cluster.rs::Member::spawn",
+              "crates/reef/src/clear.rs::spawn",
+              "crates/reef/src/follow.rs::spawn",
+              "crates/reef/src/run/drive.rs::Claude::spawn",
+              "crates/reef/src/test_run/mod.rs::Cargo::spawn",
+              "crates/reef/src/update.rs::spawn"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 58,
+      "stratum": "path-b",
+      "site": {
+        "file": "crates/reefadm/src/commands/adopt.rs",
+        "line": 326,
+        "col": 25,
+        "kind": "path",
+        "path": [
+          "Kept",
+          "default"
+        ],
+        "caller": "crates/reefadm/src/commands/adopt.rs::adopt",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/panes.rs::<Kept as Default>::default"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-app/src/panes.rs::<Kept as Default>::default"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/panes.rs::<Kept as Default>::default"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-app/src/panes.rs::<Kept as Default>::default"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 59,
+      "stratum": "path-b",
+      "site": {
+        "file": "crates/reef-api/src/search.rs",
+        "line": 378,
+        "col": 12,
+        "kind": "path",
+        "path": [
+          "edit"
+        ],
+        "caller": "crates/reef-api/src/search.rs::tests::a_query_is_checked",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/queue.rs::Queue::edit",
+              "central/reef-app/src/queue.rs::Drag::edit",
+              "central/reef-app/tests/timeline.rs::edit"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/queue.rs::Queue::edit",
+              "central/reef-app/src/queue.rs::Drag::edit",
+              "central/reef-app/tests/timeline.rs::edit"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": "local",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/queue.rs::Queue::edit",
+              "central/reef-app/src/queue.rs::Drag::edit",
+              "central/reef-app/tests/timeline.rs::edit"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 60,
+      "stratum": "path-b",
+      "site": {
+        "file": "central/reef-service/src/store/history.rs",
+        "line": 369,
+        "col": 41,
+        "kind": "path",
+        "path": [
+          "pick"
+        ],
+        "caller": "central/reef-service/src/store/history.rs::spec_keys",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/search.rs::Search::pick",
+              "central/reef-app/src/search/tokens.rs::pick",
+              "central/reef-app/src/test_runs.rs::TestRuns::pick",
+              "crates/reef/src/credentials.rs::pick"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/search.rs::Search::pick",
+              "central/reef-app/src/search/tokens.rs::pick",
+              "central/reef-app/src/test_runs.rs::TestRuns::pick",
+              "crates/reef/src/credentials.rs::pick"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": "local",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/search.rs::Search::pick",
+              "central/reef-app/src/search/tokens.rs::pick",
+              "central/reef-app/src/test_runs.rs::TestRuns::pick",
+              "crates/reef/src/credentials.rs::pick"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 61,
+      "stratum": "path-b",
+      "site": {
+        "file": "central/reef-app/tests/app.rs",
+        "line": 875,
+        "col": 40,
+        "kind": "path",
+        "path": [
+          "plan"
+        ],
+        "caller": "central/reef-app/tests/app.rs::comments_are_kept_through_server_functions",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "rustdoc-unique": "none",
+          "scip": "local",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/session.rs::tests::plan",
+              "central/reef-app/tests/diagram.rs::plan",
+              "central/reef-service/src/api.rs::plan",
+              "central/reef-service/src/backend.rs::Backend::plan",
+              "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+              "central/reef-service/src/index/query.rs::tests::plan",
+              "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+              "central/reef-service/tests/common/decision_cases.rs::plan",
+              "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+              "crates/reef-api/src/change.rs::Change::plan",
+              "crates/reef-api/src/paths.rs::plan",
+              "crates/reef-api/src/preference.rs::Scope::plan",
+              "crates/reef-draw/src/accept.rs::tests::plan",
+              "crates/reef-draw/src/kinds.rs::tests::plan",
+              "crates/reef-model/src/queue.rs::tests::plan",
+              "crates/reef/src/history.rs::plan",
+              "crates/reef/src/mcp.rs::Tools::plan",
+              "crates/reef/src/run/transcript.rs::tests::plan",
+              "crates/reef/src/test_run/cargo.rs::plan",
+              "crates/reef/src/test_run/libtest.rs::Tally::plan",
+              "crates/reef/src/test_run/mod.rs::Reader::plan"
+            ]
+          },
+          "typed-unique": "none"
+        }
+      }
+    },
+    {
+      "n": 62,
+      "stratum": "path-b",
+      "site": {
+        "file": "central/reef-service/src/store/everyone.rs",
+        "line": 155,
+        "col": 26,
+        "kind": "path",
+        "path": [
+          "Kept",
+          "default"
+        ],
+        "caller": "central/reef-service/src/store/everyone.rs::Store::set_everyones_preference",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/panes.rs::<Kept as Default>::default"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-app/src/panes.rs::<Kept as Default>::default"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": {
+            "edges": [
+              "central/reef-app/src/panes.rs::<Kept as Default>::default"
+            ]
+          },
+          "typed-unique": {
+            "edges": [
+              "central/reef-app/src/panes.rs::<Kept as Default>::default"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "n": 63,
+      "stratum": "method-b",
+      "site": {
+        "file": "crates/reef-model/src/kind.rs",
+        "line": 338,
+        "col": 15,
+        "kind": "method",
+        "path": [
+          "map"
+        ],
+        "caller": "crates/reef-model/src/kind.rs::name_from_title",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef/src/import.rs::BookLinks::map"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef/src/import.rs::BookLinks::map"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 64,
+      "stratum": "method-b",
+      "site": {
+        "file": "central/reef-app/tests/diagram.rs",
+        "line": 1017,
+        "col": 16,
+        "kind": "method",
+        "path": [
+          "iter"
+        ],
+        "caller": "central/reef-app/tests/diagram.rs::a_box_draws_its_comment_badges",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-render/src/source.rs::MemSource::iter"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-render/src/source.rs::MemSource::iter"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 65,
+      "stratum": "method-b",
+      "site": {
+        "file": "crates/reef/src/run/drive.rs",
+        "line": 180,
+        "col": 54,
+        "kind": "method",
+        "path": [
+          "lines"
+        ],
+        "caller": "crates/reef/src/run/drive.rs::Claude::spawn",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/service/history.rs::Filled::lines",
+              "crates/reef/src/export.rs::Registers::lines",
+              "crates/reef/src/follow.rs::Tail::lines"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 66,
+      "stratum": "method-b",
+      "site": {
+        "file": "crates/reef-draw/src/web/zoom.rs",
+        "line": 259,
+        "col": 15,
+        "kind": "method",
+        "path": [
+          "remove"
+        ],
+        "caller": "crates/reef-draw/src/web/zoom.rs::close",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/index/vectors.rs::Vectors::remove"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "central/reef-service/src/index/vectors.rs::Vectors::remove"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 67,
+      "stratum": "method-b",
+      "site": {
+        "file": "crates/reef-render/src/registers.rs",
+        "line": 936,
+        "col": 60,
+        "kind": "method",
+        "path": [
+          "map"
+        ],
+        "caller": "crates/reef-render/src/registers.rs::tests::with_registers_reads_under_a_page_and_lists_nothing",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef/src/import.rs::BookLinks::map"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef/src/import.rs::BookLinks::map"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 68,
+      "stratum": "method-b",
+      "site": {
+        "file": "central/reef-service/src/served.rs",
+        "line": 53,
+        "col": 10,
+        "kind": "method",
+        "path": [
+          "write_str"
+        ],
+        "caller": "central/reef-service/src/served.rs::<NoClient as std::fmt::Display>::fmt",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::<Parts as std::fmt::Write>::write_str"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-draw/src/perf.rs::<Parts as std::fmt::Write>::write_str"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 69,
+      "stratum": "method-b",
+      "site": {
+        "file": "crates/reef-model/tests/round_trip.rs",
+        "line": 43,
+        "col": 36,
+        "kind": "method",
+        "path": [
+          "len"
+        ],
+        "caller": "crates/reef-model/tests/round_trip.rs::every_book_node_round_trips",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/index/bm25.rs::Bm25::len",
+              "central/reef-service/src/index/vectors.rs::Vectors::len",
+              "crates/reef-model/src/graph.rs::Graph::len"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 70,
+      "stratum": "method-b",
+      "site": {
+        "file": "crates/reefadm/src/commands/adopt.rs",
+        "line": 867,
+        "col": 32,
+        "kind": "method",
+        "path": [
+          "join"
+        ],
+        "caller": "crates/reefadm/src/commands/adopt.rs::own_word",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/store/loops.rs::Store::join",
+              "crates/reef/src/cli.rs::Drive::join"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 71,
+      "stratum": "macro-b",
+      "site": {
+        "file": "central/reef-service/src/store/counts.rs",
+        "line": 512,
+        "col": 27,
+        "kind": "macro",
+        "path": [
+          "as_str"
+        ],
+        "caller": "central/reef-service/src/store/counts.rs::tests::the_default_windows_end_today_in_the_zone",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-app/src/search/tokens.rs::Key::as_str",
+              "crates/reef-api/src/comment.rs::ThreadState::as_str",
+              "crates/reef-api/src/comment.rs::Writer::as_str",
+              "crates/reef-api/src/comment.rs::ReviewState::as_str",
+              "crates/reef-api/src/history.rs::CountBy::as_str",
+              "crates/reef-api/src/loops.rs::LoopState::as_str",
+              "crates/reef-api/src/note.rs::NoteScope::as_str",
+              "crates/reef-api/src/page.rs::PageScope::as_str",
+              "crates/reef-api/src/promotion.rs::PromotionKind::as_str",
+              "crates/reef-api/src/promotion.rs::ListedAs::as_str",
+              "crates/reef-api/src/promotion.rs::PromotionState::as_str",
+              "crates/reef-api/src/search.rs::Within::as_str",
+              "crates/reef-api/src/test_result.rs::TestOutcome::as_str",
+              "crates/reef-model/src/accept.rs::Kind::as_str",
+              "crates/reef-model/src/accept.rs::Met::as_str",
+              "crates/reef-model/src/attachment.rs::AttachmentKind::as_str",
+              "crates/reef-model/src/kind.rs::NodeKind::as_str",
+              "crates/reef-model/src/note.rs::NoteType::as_str",
+              "crates/reef-model/src/note.rs::LinkChange::as_str",
+              "crates/reef-model/src/queue.rs::EntryState::as_str",
+              "crates/reef-model/src/spec.rs::Status::as_str",
+              "crates/reef/src/background.rs::TaskKind::as_str"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 72,
+      "stratum": "macro-b",
+      "site": {
+        "file": "central/reef-service/tests/hooks.rs",
+        "line": 1147,
+        "col": 24,
+        "kind": "macro",
+        "path": [
+          "len"
+        ],
+        "caller": "central/reef-service/tests/hooks.rs::a_rebase_captures_once_at_its_end",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/index/bm25.rs::Bm25::len",
+              "central/reef-service/src/index/vectors.rs::Vectors::len",
+              "crates/reef-model/src/graph.rs::Graph::len"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 73,
+      "stratum": "macro-b",
+      "site": {
+        "file": "central/reef-app/src/queue.rs",
+        "line": 1519,
+        "col": 25,
+        "kind": "macro",
+        "path": [
+          "map"
+        ],
+        "caller": "central/reef-app/src/queue.rs::tests::a_nodes_needs_are_asked_about",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef/src/import.rs::BookLinks::map"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef/src/import.rs::BookLinks::map"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 74,
+      "stratum": "macro-b",
+      "site": {
+        "file": "central/reef-service/tests/common/service_cases.rs",
+        "line": 2500,
+        "col": 13,
+        "kind": "macro",
+        "path": [
+          "contains"
+        ],
+        "caller": "central/reef-service/tests/common/service_cases.rs::a_token_sealed_under_another_key_says_to_set_it_again",
+        "said": {
+          "names-all": {
+            "edges": [
+              "crates/reef-layout/src/lib.rs::Rect::contains"
+            ]
+          },
+          "names-unique": {
+            "edges": [
+              "crates/reef-layout/src/lib.rs::Rect::contains"
+            ]
+          },
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 75,
+      "stratum": "macro-b",
+      "site": {
+        "file": "crates/reefadm/tests/upgrade.rs",
+        "line": 486,
+        "col": 27,
+        "kind": "macro",
+        "path": [
+          "is_empty"
+        ],
+        "caller": "crates/reefadm/tests/upgrade.rs::uninstall_keeps_the_data_and_purge_only_the_backups",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/index/bm25.rs::Bm25::is_empty",
+              "central/reef-service/src/index/vectors.rs::Vectors::is_empty",
+              "central/reef-service/src/store/promotion.rs::ItemSpec::is_empty",
+              "crates/reef-model/src/graph.rs::Graph::is_empty"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 76,
+      "stratum": "macro-b",
+      "site": {
+        "file": "central/reef-service/tests/cli.rs",
+        "line": 397,
+        "col": 21,
+        "kind": "macro",
+        "path": [
+          "len"
+        ],
+        "caller": "central/reef-service/tests/cli.rs::histories_name_their_authors",
+        "said": {
+          "names-all": {
+            "edges": [
+              "central/reef-service/src/index/bm25.rs::Bm25::len",
+              "central/reef-service/src/index/vectors.rs::Vectors::len",
+              "crates/reef-model/src/graph.rs::Graph::len"
+            ]
+          },
+          "names-unique": "none",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 77,
+      "stratum": "path-c",
+      "site": {
+        "file": "central/reef-app/src/session.rs",
+        "line": 244,
+        "col": 26,
+        "kind": "path",
+        "path": [
+          "try_use_context"
+        ],
+        "caller": "central/reef-app/src/session.rs::SessionPanel",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 78,
+      "stratum": "path-c",
+      "site": {
+        "file": "crates/mdbook-reef/src/main.rs",
+        "line": 75,
+        "col": 26,
+        "kind": "path",
+        "path": [
+          "std",
+          "process",
+          "exit"
+        ],
+        "caller": "crates/mdbook-reef/src/main.rs::main",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 79,
+      "stratum": "path-c",
+      "site": {
+        "file": "central/reef-app/src/calendar.rs",
+        "line": 308,
+        "col": 63,
+        "kind": "path",
+        "path": [
+          "Some"
+        ],
+        "caller": "central/reef-app/src/calendar.rs::column_labels",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 80,
+      "stratum": "method-c",
+      "site": {
+        "file": "crates/reef/tests/support/oracle.rs",
+        "line": 357,
+        "col": 33,
+        "kind": "method",
+        "path": [
+          "unwrap_or_default"
+        ],
+        "caller": "crates/reef/tests/support/oracle.rs::parse_header",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 81,
+      "stratum": "method-c",
+      "site": {
+        "file": "crates/reefadm/src/exec.rs",
+        "line": 553,
+        "col": 60,
+        "kind": "method",
+        "path": [
+          "into_owned"
+        ],
+        "caller": "crates/reefadm/src/exec.rs::Real::exec",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 82,
+      "stratum": "method-c",
+      "site": {
+        "file": "crates/reef/src/test_run/nextest.rs",
+        "line": 409,
+        "col": 23,
+        "kind": "method",
+        "path": [
+          "trim"
+        ],
+        "caller": "crates/reef/src/test_run/nextest.rs::header",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 83,
+      "stratum": "macro-c",
+      "site": {
+        "file": "central/reef-service/tests/common/remove_cases.rs",
+        "line": 731,
+        "col": 17,
+        "kind": "macro",
+        "path": [
+          "is_dir"
+        ],
+        "caller": "central/reef-service/tests/common/remove_cases.rs::a_removed_remote_project_is_listed_no_more_and_its_clone_is_gone",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 84,
+      "stratum": "macro-c",
+      "site": {
+        "file": "crates/reefadm/src/backup.rs",
+        "line": 292,
+        "col": 75,
+        "kind": "macro",
+        "path": [
+          "is_err"
+        ],
+        "caller": "crates/reefadm/src/backup.rs::tests::a_backup_is_private_and_holds_every_path",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    },
+    {
+      "n": 85,
+      "stratum": "macro-c",
+      "site": {
+        "file": "central/reef-service/tests/common/history_cases.rs",
+        "line": 978,
+        "col": 41,
+        "kind": "macro",
+        "path": [
+          "Some"
+        ],
+        "caller": "central/reef-service/tests/common/history_cases.rs::a_plan_answers_its_last_update_and_its_nodes_done",
+        "said": {
+          "names-all": "external",
+          "names-unique": "external",
+          "rustdoc-all": "external",
+          "rustdoc-unique": "external",
+          "scip": "external",
+          "typed-all": "external",
+          "typed-unique": "external"
+        }
+      }
+    }
+  ],
+  "items": {
+    "central/reef-app/src/calendar.rs::ymd": {
+      "link": "central/reef-app/src/calendar.rs::ymd",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/calls.rs::edit_queue": {
+      "link": "central/reef-app/src/calls.rs::edit_queue",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/calls.rs::plan_name": {
+      "link": "central/reef-app/src/calls.rs::plan_name",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/calls.rs::test_run": {
+      "link": "central/reef-app/src/calls.rs::test_run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/canvas/dom.rs::server::Measure::new": {
+      "link": "central/reef-app/src/canvas/dom.rs::server::Measure::new",
+      "in_trait": false,
+      "owner": "Measure",
+      "via": null
+    },
+    "central/reef-app/src/canvas/dom.rs::web::Measure::new": {
+      "link": "central/reef-app/src/canvas/dom.rs::web::Measure::new",
+      "in_trait": false,
+      "owner": "Measure",
+      "via": null
+    },
+    "central/reef-app/src/canvas/float.rs::Handle::key": {
+      "link": "central/reef-app/src/canvas/float.rs::Handle::key",
+      "in_trait": false,
+      "owner": "Handle",
+      "via": null
+    },
+    "central/reef-app/src/docs.rs::Target::route": {
+      "link": "central/reef-app/src/docs.rs::Target::route",
+      "in_trait": false,
+      "owner": "Target",
+      "via": null
+    },
+    "central/reef-app/src/panes.rs::<Kept as Default>::default": {
+      "link": "central/reef-app/src/panes.rs::<Kept as Default>::default",
+      "in_trait": false,
+      "owner": "Kept",
+      "via": "Default"
+    },
+    "central/reef-app/src/panes.rs::Kept::key": {
+      "link": "central/reef-app/src/panes.rs::Kept::key",
+      "in_trait": false,
+      "owner": "Kept",
+      "via": null
+    },
+    "central/reef-app/src/panes.rs::Main::next": {
+      "link": "central/reef-app/src/panes.rs::Main::next",
+      "in_trait": false,
+      "owner": "Main",
+      "via": null
+    },
+    "central/reef-app/src/queue.rs::Drag::edit": {
+      "link": "central/reef-app/src/queue.rs::Drag::edit",
+      "in_trait": false,
+      "owner": "Drag",
+      "via": null
+    },
+    "central/reef-app/src/queue.rs::Queue::edit": {
+      "link": "central/reef-app/src/queue.rs::Queue::edit",
+      "in_trait": false,
+      "owner": "Queue",
+      "via": null
+    },
+    "central/reef-app/src/queue.rs::QueueActions::put": {
+      "link": "central/reef-app/src/queue.rs::QueueActions::put",
+      "in_trait": false,
+      "owner": "QueueActions",
+      "via": null
+    },
+    "central/reef-app/src/search.rs::Search::pick": {
+      "link": "central/reef-app/src/search.rs::Search::pick",
+      "in_trait": false,
+      "owner": "Search",
+      "via": null
+    },
+    "central/reef-app/src/search/tokens.rs::Key::as_str": {
+      "link": "central/reef-app/src/search/tokens.rs::Key::as_str",
+      "in_trait": false,
+      "owner": "Key",
+      "via": null
+    },
+    "central/reef-app/src/search/tokens.rs::pick": {
+      "link": "central/reef-app/src/search/tokens.rs::pick",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/search/tokens.rs::put": {
+      "link": "central/reef-app/src/search/tokens.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/server.rs::service": {
+      "link": "central/reef-app/src/server.rs::service",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/session.rs::tests::plan": {
+      "link": "central/reef-app/src/session.rs::tests::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/side/mod.rs::DiffMode::key": {
+      "link": "central/reef-app/src/side/mod.rs::DiffMode::key",
+      "in_trait": false,
+      "owner": "DiffMode",
+      "via": null
+    },
+    "central/reef-app/src/side/mod.rs::Tab::key": {
+      "link": "central/reef-app/src/side/mod.rs::Tab::key",
+      "in_trait": false,
+      "owner": "Tab",
+      "via": null
+    },
+    "central/reef-app/src/side/perf.rs::left": {
+      "link": "central/reef-app/src/side/perf.rs::left",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/src/test_runs.rs::TestRuns::pick": {
+      "link": "central/reef-app/src/test_runs.rs::TestRuns::pick",
+      "in_trait": false,
+      "owner": "TestRuns",
+      "via": null
+    },
+    "central/reef-app/tests/app.rs::Fx::reef": {
+      "link": "central/reef-app/tests/app.rs::Fx::reef",
+      "in_trait": false,
+      "owner": "Fx",
+      "via": null
+    },
+    "central/reef-app/tests/diagram.rs::plan": {
+      "link": "central/reef-app/tests/diagram.rs::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/tests/outline.rs::item": {
+      "link": "central/reef-app/tests/outline.rs::item",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/tests/test_runs.rs::halfway": {
+      "link": "central/reef-app/tests/test_runs.rs::halfway",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/tests/timeline.rs::edit": {
+      "link": "central/reef-app/tests/timeline.rs::edit",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/tests/timeline.rs::run": {
+      "link": "central/reef-app/tests/timeline.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-app/tests/timeline.rs::work": {
+      "link": "central/reef-app/tests/timeline.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/examples/semantic_bench.rs::run": {
+      "link": "central/reef-service/examples/semantic_bench.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/api.rs::<Arc as Serves>::service": {
+      "link": "central/reef-service/src/api.rs::<Arc as Serves>::service",
+      "in_trait": false,
+      "owner": "Arc",
+      "via": "Serves"
+    },
+    "central/reef-service/src/api.rs::<Service as Serves>::service": {
+      "link": "central/reef-service/src/api.rs::<Service as Serves>::service",
+      "in_trait": false,
+      "owner": "Service",
+      "via": "Serves"
+    },
+    "central/reef-service/src/api.rs::AttachmentSegments::name": {
+      "link": "central/reef-service/src/api.rs::AttachmentSegments::name",
+      "in_trait": false,
+      "owner": "AttachmentSegments",
+      "via": null
+    },
+    "central/reef-service/src/api.rs::Failure::new": {
+      "link": "central/reef-service/src/api.rs::Failure::new",
+      "in_trait": false,
+      "owner": "Failure",
+      "via": null
+    },
+    "central/reef-service/src/api.rs::NodeSegments::name": {
+      "link": "central/reef-service/src/api.rs::NodeSegments::name",
+      "in_trait": false,
+      "owner": "NodeSegments",
+      "via": null
+    },
+    "central/reef-service/src/api.rs::PlanSegments::name": {
+      "link": "central/reef-service/src/api.rs::PlanSegments::name",
+      "in_trait": false,
+      "owner": "PlanSegments",
+      "via": null
+    },
+    "central/reef-service/src/api.rs::RevisionSegments::name": {
+      "link": "central/reef-service/src/api.rs::RevisionSegments::name",
+      "in_trait": false,
+      "owner": "RevisionSegments",
+      "via": null
+    },
+    "central/reef-service/src/api.rs::Serves::service": {
+      "link": "central/reef-service/src/api.rs::Serves::service",
+      "in_trait": true,
+      "owner": "Serves",
+      "via": null
+    },
+    "central/reef-service/src/api.rs::ThreadSegments::name": {
+      "link": "central/reef-service/src/api.rs::ThreadSegments::name",
+      "in_trait": false,
+      "owner": "ThreadSegments",
+      "via": null
+    },
+    "central/reef-service/src/api.rs::edit_queue": {
+      "link": "central/reef-service/src/api.rs::edit_queue",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/api.rs::next": {
+      "link": "central/reef-service/src/api.rs::next",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/api.rs::node_threads": {
+      "link": "central/reef-service/src/api.rs::node_threads",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/api.rs::plan": {
+      "link": "central/reef-service/src/api.rs::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/api.rs::put": {
+      "link": "central/reef-service/src/api.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/api.rs::test_run": {
+      "link": "central/reef-service/src/api.rs::test_run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/api.rs::work": {
+      "link": "central/reef-service/src/api.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/api.rs::work_of": {
+      "link": "central/reef-service/src/api.rs::work_of",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/auth.rs::safe_next": {
+      "link": "central/reef-service/src/auth.rs::safe_next",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/backend.rs::Backend::plan": {
+      "link": "central/reef-service/src/backend.rs::Backend::plan",
+      "in_trait": true,
+      "owner": "Backend",
+      "via": null
+    },
+    "central/reef-service/src/backend.rs::Backend::token": {
+      "link": "central/reef-service/src/backend.rs::Backend::token",
+      "in_trait": true,
+      "owner": "Backend",
+      "via": null
+    },
+    "central/reef-service/src/backend.rs::Backend::work": {
+      "link": "central/reef-service/src/backend.rs::Backend::work",
+      "in_trait": true,
+      "owner": "Backend",
+      "via": null
+    },
+    "central/reef-service/src/backend.rs::RevisionKey::new": {
+      "link": "central/reef-service/src/backend.rs::RevisionKey::new",
+      "in_trait": false,
+      "owner": "RevisionKey",
+      "via": null
+    },
+    "central/reef-service/src/bin/reef-serve.rs::recover": {
+      "link": "central/reef-service/src/bin/reef-serve.rs::recover",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/bin/reef-serve.rs::run": {
+      "link": "central/reef-service/src/bin/reef-serve.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/certs.rs::names": {
+      "link": "central/reef-service/src/certs.rs::names",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan": {
+      "link": "central/reef-service/src/client.rs::<ShoalBackend as Backend>::plan",
+      "in_trait": false,
+      "owner": "ShoalBackend",
+      "via": "Backend"
+    },
+    "central/reef-service/src/client.rs::<ShoalBackend as Backend>::token": {
+      "link": "central/reef-service/src/client.rs::<ShoalBackend as Backend>::token",
+      "in_trait": false,
+      "owner": "ShoalBackend",
+      "via": "Backend"
+    },
+    "central/reef-service/src/client.rs::<ShoalBackend as Backend>::work": {
+      "link": "central/reef-service/src/client.rs::<ShoalBackend as Backend>::work",
+      "in_trait": false,
+      "owner": "ShoalBackend",
+      "via": "Backend"
+    },
+    "central/reef-service/src/client.rs::Mode::name": {
+      "link": "central/reef-service/src/client.rs::Mode::name",
+      "in_trait": false,
+      "owner": "Mode",
+      "via": null
+    },
+    "central/reef-service/src/conf.rs::<ApiSettings as Default>::default": {
+      "link": "central/reef-service/src/conf.rs::<ApiSettings as Default>::default",
+      "in_trait": false,
+      "owner": "ApiSettings",
+      "via": "Default"
+    },
+    "central/reef-service/src/conf.rs::<ClientSettings as Default>::default": {
+      "link": "central/reef-service/src/conf.rs::<ClientSettings as Default>::default",
+      "in_trait": false,
+      "owner": "ClientSettings",
+      "via": "Default"
+    },
+    "central/reef-service/src/conf.rs::<RemoteSettings as Default>::default": {
+      "link": "central/reef-service/src/conf.rs::<RemoteSettings as Default>::default",
+      "in_trait": false,
+      "owner": "RemoteSettings",
+      "via": "Default"
+    },
+    "central/reef-service/src/conf.rs::<SearchSettings as Default>::default": {
+      "link": "central/reef-service/src/conf.rs::<SearchSettings as Default>::default",
+      "in_trait": false,
+      "owner": "SearchSettings",
+      "via": "Default"
+    },
+    "central/reef-service/src/conf.rs::<ShoalSettings as Default>::default": {
+      "link": "central/reef-service/src/conf.rs::<ShoalSettings as Default>::default",
+      "in_trait": false,
+      "owner": "ShoalSettings",
+      "via": "Default"
+    },
+    "central/reef-service/src/conf.rs::Conf::key": {
+      "link": "central/reef-service/src/conf.rs::Conf::key",
+      "in_trait": false,
+      "owner": "Conf",
+      "via": null
+    },
+    "central/reef-service/src/index/analyze.rs::<Analyzer as Default>::default": {
+      "link": "central/reef-service/src/index/analyze.rs::<Analyzer as Default>::default",
+      "in_trait": false,
+      "owner": "Analyzer",
+      "via": "Default"
+    },
+    "central/reef-service/src/index/bm25.rs::<Bm25 as Default>::default": {
+      "link": "central/reef-service/src/index/bm25.rs::<Bm25 as Default>::default",
+      "in_trait": false,
+      "owner": "Bm25",
+      "via": "Default"
+    },
+    "central/reef-service/src/index/bm25.rs::Bm25::is_empty": {
+      "link": "central/reef-service/src/index/bm25.rs::Bm25::is_empty",
+      "in_trait": false,
+      "owner": "Bm25",
+      "via": null
+    },
+    "central/reef-service/src/index/bm25.rs::Bm25::len": {
+      "link": "central/reef-service/src/index/bm25.rs::Bm25::len",
+      "in_trait": false,
+      "owner": "Bm25",
+      "via": null
+    },
+    "central/reef-service/src/index/bm25.rs::Bm25::new": {
+      "link": "central/reef-service/src/index/bm25.rs::Bm25::new",
+      "in_trait": false,
+      "owner": "Bm25",
+      "via": null
+    },
+    "central/reef-service/src/index/project.rs::tests::key": {
+      "link": "central/reef-service/src/index/project.rs::tests::key",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/index/query.rs::hit": {
+      "link": "central/reef-service/src/index/query.rs::hit",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/index/query.rs::tests::plan": {
+      "link": "central/reef-service/src/index/query.rs::tests::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/index/vectors.rs::Vectors::is_empty": {
+      "link": "central/reef-service/src/index/vectors.rs::Vectors::is_empty",
+      "in_trait": false,
+      "owner": "Vectors",
+      "via": null
+    },
+    "central/reef-service/src/index/vectors.rs::Vectors::len": {
+      "link": "central/reef-service/src/index/vectors.rs::Vectors::len",
+      "in_trait": false,
+      "owner": "Vectors",
+      "via": null
+    },
+    "central/reef-service/src/index/vectors.rs::Vectors::new": {
+      "link": "central/reef-service/src/index/vectors.rs::Vectors::new",
+      "in_trait": false,
+      "owner": "Vectors",
+      "via": null
+    },
+    "central/reef-service/src/index/vectors.rs::Vectors::remove": {
+      "link": "central/reef-service/src/index/vectors.rs::Vectors::remove",
+      "in_trait": false,
+      "owner": "Vectors",
+      "via": null
+    },
+    "central/reef-service/src/index/vectors.rs::tests::key": {
+      "link": "central/reef-service/src/index/vectors.rs::tests::key",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan": {
+      "link": "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::plan",
+      "in_trait": false,
+      "owner": "MemoryBackend",
+      "via": "Backend"
+    },
+    "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::token": {
+      "link": "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::token",
+      "in_trait": false,
+      "owner": "MemoryBackend",
+      "via": "Backend"
+    },
+    "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::work": {
+      "link": "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::work",
+      "in_trait": false,
+      "owner": "MemoryBackend",
+      "via": "Backend"
+    },
+    "central/reef-service/src/memory.rs::MemoryBackend::new": {
+      "link": "central/reef-service/src/memory.rs::MemoryBackend::new",
+      "in_trait": false,
+      "owner": "MemoryBackend",
+      "via": null
+    },
+    "central/reef-service/src/remote.rs::git": {
+      "link": "central/reef-service/src/remote.rs::git",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/remote.rs::key": {
+      "link": "central/reef-service/src/remote.rs::key",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/seal.rs::TokenKey::id": {
+      "link": "central/reef-service/src/seal.rs::TokenKey::id",
+      "in_trait": false,
+      "owner": "TokenKey",
+      "via": null
+    },
+    "central/reef-service/src/service.rs::PlanNotes::names": {
+      "link": "central/reef-service/src/service.rs::PlanNotes::names",
+      "in_trait": false,
+      "owner": "PlanNotes",
+      "via": null
+    },
+    "central/reef-service/src/service.rs::PlanNotes::new": {
+      "link": "central/reef-service/src/service.rs::PlanNotes::new",
+      "in_trait": false,
+      "owner": "PlanNotes",
+      "via": null
+    },
+    "central/reef-service/src/service.rs::Service::edit_queue": {
+      "link": "central/reef-service/src/service.rs::Service::edit_queue",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/service.rs::Service::new": {
+      "link": "central/reef-service/src/service.rs::Service::new",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/service.rs::Service::next": {
+      "link": "central/reef-service/src/service.rs::Service::next",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/service.rs::Service::put": {
+      "link": "central/reef-service/src/service.rs::Service::put",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/service.rs::tests::work": {
+      "link": "central/reef-service/src/service.rs::tests::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/service/comments.rs::Service::node_threads": {
+      "link": "central/reef-service/src/service/comments.rs::Service::node_threads",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/service/history.rs::Filled::lines": {
+      "link": "central/reef-service/src/service/history.rs::Filled::lines",
+      "in_trait": false,
+      "owner": "Filled",
+      "via": null
+    },
+    "central/reef-service/src/service/remotes.rs::remove": {
+      "link": "central/reef-service/src/service/remotes.rs::remove",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/service/semantic.rs::Service::swap_in": {
+      "link": "central/reef-service/src/service/semantic.rs::Service::swap_in",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/service/test_runs.rs::Service::test_run": {
+      "link": "central/reef-service/src/service/test_runs.rs::Service::test_run",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/service/test_runs.rs::tests::run": {
+      "link": "central/reef-service/src/service/test_runs.rs::tests::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/service/throttle.rs::<Throttle as Default>::default": {
+      "link": "central/reef-service/src/service/throttle.rs::<Throttle as Default>::default",
+      "in_trait": false,
+      "owner": "Throttle",
+      "via": "Default"
+    },
+    "central/reef-service/src/service/throttle.rs::Counts::new": {
+      "link": "central/reef-service/src/service/throttle.rs::Counts::new",
+      "in_trait": false,
+      "owner": "Counts",
+      "via": null
+    },
+    "central/reef-service/src/service/work.rs::Service::work": {
+      "link": "central/reef-service/src/service/work.rs::Service::work",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/service/work.rs::Service::work_of": {
+      "link": "central/reef-service/src/service/work.rs::Service::work_of",
+      "in_trait": false,
+      "owner": "Service",
+      "via": null
+    },
+    "central/reef-service/src/store.rs::Store::edit_queue": {
+      "link": "central/reef-service/src/store.rs::Store::edit_queue",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store.rs::Store::new": {
+      "link": "central/reef-service/src/store.rs::Store::new",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store.rs::Store::put": {
+      "link": "central/reef-service/src/store.rs::Store::put",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store.rs::Store::recover": {
+      "link": "central/reef-service/src/store.rs::Store::recover",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store/activity.rs::Store::join_activity": {
+      "link": "central/reef-service/src/store/activity.rs::Store::join_activity",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store/activity.rs::Store::plan_done": {
+      "link": "central/reef-service/src/store/activity.rs::Store::plan_done",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store/activity.rs::Told::new": {
+      "link": "central/reef-service/src/store/activity.rs::Told::new",
+      "in_trait": false,
+      "owner": "Told",
+      "via": null
+    },
+    "central/reef-service/src/store/comment.rs::Store::node_threads": {
+      "link": "central/reef-service/src/store/comment.rs::Store::node_threads",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store/comment.rs::sort_key": {
+      "link": "central/reef-service/src/store/comment.rs::sort_key",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/store/counts.rs::Window::new": {
+      "link": "central/reef-service/src/store/counts.rs::Window::new",
+      "in_trait": false,
+      "owner": "Window",
+      "via": null
+    },
+    "central/reef-service/src/store/loops.rs::Store::join": {
+      "link": "central/reef-service/src/store/loops.rs::Store::join",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store/project_page.rs::check_project_pages_size": {
+      "link": "central/reef-service/src/store/project_page.rs::check_project_pages_size",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/store/promotion.rs::ItemSpec::is_empty": {
+      "link": "central/reef-service/src/store/promotion.rs::ItemSpec::is_empty",
+      "in_trait": false,
+      "owner": "ItemSpec",
+      "via": null
+    },
+    "central/reef-service/src/store/removing.rs::PlanRemoval::left": {
+      "link": "central/reef-service/src/store/removing.rs::PlanRemoval::left",
+      "in_trait": false,
+      "owner": "PlanRemoval",
+      "via": null
+    },
+    "central/reef-service/src/store/removing.rs::Store::wide_keys": {
+      "link": "central/reef-service/src/store/removing.rs::Store::wide_keys",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store/revision.rs::sort_key": {
+      "link": "central/reef-service/src/store/revision.rs::sort_key",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/src/store/users.rs::Store::token": {
+      "link": "central/reef-service/src/store/users.rs::Store::token",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store/work.rs::Store::work": {
+      "link": "central/reef-service/src/store/work.rs::Store::work",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/store/work.rs::Store::work_of": {
+      "link": "central/reef-service/src/store/work.rs::Store::work_of",
+      "in_trait": false,
+      "owner": "Store",
+      "via": null
+    },
+    "central/reef-service/src/tls.rs::TlsListener::new": {
+      "link": "central/reef-service/src/tls.rs::TlsListener::new",
+      "in_trait": false,
+      "owner": "TlsListener",
+      "via": null
+    },
+    "central/reef-service/src/written.rs::tests::git": {
+      "link": "central/reef-service/src/written.rs::tests::git",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/cli.rs::Cx::new": {
+      "link": "central/reef-service/tests/cli.rs::Cx::new",
+      "in_trait": false,
+      "owner": "Cx",
+      "via": null
+    },
+    "central/reef-service/tests/cli.rs::Cx::put": {
+      "link": "central/reef-service/tests/cli.rs::Cx::put",
+      "in_trait": false,
+      "owner": "Cx",
+      "via": null
+    },
+    "central/reef-service/tests/cli.rs::Cx::reef": {
+      "link": "central/reef-service/tests/cli.rs::Cx::reef",
+      "in_trait": false,
+      "owner": "Cx",
+      "via": null
+    },
+    "central/reef-service/tests/cli.rs::names": {
+      "link": "central/reef-service/tests/cli.rs::names",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/cli.rs::work": {
+      "link": "central/reef-service/tests/cli.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/api_cases.rs::work": {
+      "link": "central/reef-service/tests/common/api_cases.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/author_cases.rs::put": {
+      "link": "central/reef-service/tests/common/author_cases.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/author_cases.rs::work": {
+      "link": "central/reef-service/tests/common/author_cases.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/cluster.rs::Member::spawn": {
+      "link": "central/reef-service/tests/common/cluster.rs::Member::spawn",
+      "in_trait": false,
+      "owner": "Member",
+      "via": null
+    },
+    "central/reef-service/tests/common/cluster.rs::Ports::next": {
+      "link": "central/reef-service/tests/common/cluster.rs::Ports::next",
+      "in_trait": false,
+      "owner": "Ports",
+      "via": null
+    },
+    "central/reef-service/tests/common/decision_cases.rs::plan": {
+      "link": "central/reef-service/tests/common/decision_cases.rs::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan": {
+      "link": "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan",
+      "in_trait": false,
+      "owner": "Faulty",
+      "via": "Backend"
+    },
+    "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::token": {
+      "link": "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::token",
+      "in_trait": false,
+      "owner": "Faulty",
+      "via": "Backend"
+    },
+    "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::work": {
+      "link": "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::work",
+      "in_trait": false,
+      "owner": "Faulty",
+      "via": "Backend"
+    },
+    "central/reef-service/tests/common/faulty.rs::Faulty::new": {
+      "link": "central/reef-service/tests/common/faulty.rs::Faulty::new",
+      "in_trait": false,
+      "owner": "Faulty",
+      "via": null
+    },
+    "central/reef-service/tests/common/git.rs::git": {
+      "link": "central/reef-service/tests/common/git.rs::git",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/git.rs::run": {
+      "link": "central/reef-service/tests/common/git.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/git.rs::worktree": {
+      "link": "central/reef-service/tests/common/git.rs::worktree",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/history_cases.rs::names": {
+      "link": "central/reef-service/tests/common/history_cases.rs::names",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/history_cases.rs::put": {
+      "link": "central/reef-service/tests/common/history_cases.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/http.rs::Client::new": {
+      "link": "central/reef-service/tests/common/http.rs::Client::new",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "central/reef-service/tests/common/http.rs::Client::put": {
+      "link": "central/reef-service/tests/common/http.rs::Client::put",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "central/reef-service/tests/common/http.rs::Events::new": {
+      "link": "central/reef-service/tests/common/http.rs::Events::new",
+      "in_trait": false,
+      "owner": "Events",
+      "via": null
+    },
+    "central/reef-service/tests/common/http.rs::Events::next": {
+      "link": "central/reef-service/tests/common/http.rs::Events::next",
+      "in_trait": false,
+      "owner": "Events",
+      "via": null
+    },
+    "central/reef-service/tests/common/mod.rs::work": {
+      "link": "central/reef-service/tests/common/mod.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/note_cases.rs::put": {
+      "link": "central/reef-service/tests/common/note_cases.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/remove_cases.rs::put": {
+      "link": "central/reef-service/tests/common/remove_cases.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/remove_cases.rs::remove": {
+      "link": "central/reef-service/tests/common/remove_cases.rs::remove",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/service_cases.rs::new": {
+      "link": "central/reef-service/tests/common/service_cases.rs::new",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/sign_in_cases.rs::work": {
+      "link": "central/reef-service/tests/common/sign_in_cases.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/summary_cases.rs::summed_up": {
+      "link": "central/reef-service/tests/common/summary_cases.rs::summed_up",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/test_run_cases.rs::halfway": {
+      "link": "central/reef-service/tests/common/test_run_cases.rs::halfway",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/common/test_run_store_cases.rs::run": {
+      "link": "central/reef-service/tests/common/test_run_store_cases.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/hooks.rs::Hx::new": {
+      "link": "central/reef-service/tests/hooks.rs::Hx::new",
+      "in_trait": false,
+      "owner": "Hx",
+      "via": null
+    },
+    "central/reef-service/tests/hooks.rs::Hx::prompted_in": {
+      "link": "central/reef-service/tests/hooks.rs::Hx::prompted_in",
+      "in_trait": false,
+      "owner": "Hx",
+      "via": null
+    },
+    "central/reef-service/tests/hooks.rs::Hx::reef": {
+      "link": "central/reef-service/tests/hooks.rs::Hx::reef",
+      "in_trait": false,
+      "owner": "Hx",
+      "via": null
+    },
+    "central/reef-service/tests/hooks.rs::Hx::stopped_in": {
+      "link": "central/reef-service/tests/hooks.rs::Hx::stopped_in",
+      "in_trait": false,
+      "owner": "Hx",
+      "via": null
+    },
+    "central/reef-service/tests/hooks.rs::work": {
+      "link": "central/reef-service/tests/hooks.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/sessions.rs::Sx::new": {
+      "link": "central/reef-service/tests/sessions.rs::Sx::new",
+      "in_trait": false,
+      "owner": "Sx",
+      "via": null
+    },
+    "central/reef-service/tests/sessions.rs::Terminal::new": {
+      "link": "central/reef-service/tests/sessions.rs::Terminal::new",
+      "in_trait": false,
+      "owner": "Terminal",
+      "via": null
+    },
+    "central/reef-service/tests/sessions.rs::reef": {
+      "link": "central/reef-service/tests/sessions.rs::reef",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "central/reef-service/tests/test_runs.rs::Tx::new": {
+      "link": "central/reef-service/tests/test_runs.rs::Tx::new",
+      "in_trait": false,
+      "owner": "Tx",
+      "via": null
+    },
+    "central/reef-service/tests/test_runs.rs::Tx::reef": {
+      "link": "central/reef-service/tests/test_runs.rs::Tx::reef",
+      "in_trait": false,
+      "owner": "Tx",
+      "via": null
+    },
+    "central/reef-service/tests/test_runs.rs::Tx::run": {
+      "link": "central/reef-service/tests/test_runs.rs::Tx::run",
+      "in_trait": false,
+      "owner": "Tx",
+      "via": null
+    },
+    "crates/mdbook-reef/src/import.rs::run": {
+      "link": "crates/mdbook-reef/src/import.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/mdbook-reef/src/next.rs::next": {
+      "link": "crates/mdbook-reef/src/next.rs::next",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/mdbook-reef/src/preprocess.rs::<Reef as Preprocessor>::name": {
+      "link": "crates/mdbook-reef/src/preprocess.rs::<Reef as Preprocessor>::name",
+      "in_trait": false,
+      "owner": "Reef",
+      "via": "Preprocessor"
+    },
+    "crates/mdbook-reef/src/preprocess.rs::<Reef as Preprocessor>::run": {
+      "link": "crates/mdbook-reef/src/preprocess.rs::<Reef as Preprocessor>::run",
+      "in_trait": false,
+      "owner": "Reef",
+      "via": "Preprocessor"
+    },
+    "crates/reef-api/src/change.rs::Change::plan": {
+      "link": "crates/reef-api/src/change.rs::Change::plan",
+      "in_trait": false,
+      "owner": "Change",
+      "via": null
+    },
+    "crates/reef-api/src/comment.rs::ReviewState::as_str": {
+      "link": "crates/reef-api/src/comment.rs::ReviewState::as_str",
+      "in_trait": false,
+      "owner": "ReviewState",
+      "via": null
+    },
+    "crates/reef-api/src/comment.rs::ThreadState::as_str": {
+      "link": "crates/reef-api/src/comment.rs::ThreadState::as_str",
+      "in_trait": false,
+      "owner": "ThreadState",
+      "via": null
+    },
+    "crates/reef-api/src/comment.rs::Writer::as_str": {
+      "link": "crates/reef-api/src/comment.rs::Writer::as_str",
+      "in_trait": false,
+      "owner": "Writer",
+      "via": null
+    },
+    "crates/reef-api/src/error.rs::ApiError::new": {
+      "link": "crates/reef-api/src/error.rs::ApiError::new",
+      "in_trait": false,
+      "owner": "ApiError",
+      "via": null
+    },
+    "crates/reef-api/src/grep.rs::GrepQuery::new": {
+      "link": "crates/reef-api/src/grep.rs::GrepQuery::new",
+      "in_trait": false,
+      "owner": "GrepQuery",
+      "via": null
+    },
+    "crates/reef-api/src/history.rs::CountBy::as_str": {
+      "link": "crates/reef-api/src/history.rs::CountBy::as_str",
+      "in_trait": false,
+      "owner": "CountBy",
+      "via": null
+    },
+    "crates/reef-api/src/loops.rs::LoopState::as_str": {
+      "link": "crates/reef-api/src/loops.rs::LoopState::as_str",
+      "in_trait": false,
+      "owner": "LoopState",
+      "via": null
+    },
+    "crates/reef-api/src/node.rs::NodePut::new": {
+      "link": "crates/reef-api/src/node.rs::NodePut::new",
+      "in_trait": false,
+      "owner": "NodePut",
+      "via": null
+    },
+    "crates/reef-api/src/node.rs::NodeRemove::new": {
+      "link": "crates/reef-api/src/node.rs::NodeRemove::new",
+      "in_trait": false,
+      "owner": "NodeRemove",
+      "via": null
+    },
+    "crates/reef-api/src/node.rs::NodeWrite::new": {
+      "link": "crates/reef-api/src/node.rs::NodeWrite::new",
+      "in_trait": false,
+      "owner": "NodeWrite",
+      "via": null
+    },
+    "crates/reef-api/src/node.rs::Puts::new": {
+      "link": "crates/reef-api/src/node.rs::Puts::new",
+      "in_trait": false,
+      "owner": "Puts",
+      "via": null
+    },
+    "crates/reef-api/src/note.rs::NoteEdit::name": {
+      "link": "crates/reef-api/src/note.rs::NoteEdit::name",
+      "in_trait": false,
+      "owner": "NoteEdit",
+      "via": null
+    },
+    "crates/reef-api/src/note.rs::NoteScope::as_str": {
+      "link": "crates/reef-api/src/note.rs::NoteScope::as_str",
+      "in_trait": false,
+      "owner": "NoteScope",
+      "via": null
+    },
+    "crates/reef-api/src/outline.rs::tests::item": {
+      "link": "crates/reef-api/src/outline.rs::tests::item",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-api/src/page.rs::PageScope::as_str": {
+      "link": "crates/reef-api/src/page.rs::PageScope::as_str",
+      "in_trait": false,
+      "owner": "PageScope",
+      "via": null
+    },
+    "crates/reef-api/src/page.rs::PageWrite::new": {
+      "link": "crates/reef-api/src/page.rs::PageWrite::new",
+      "in_trait": false,
+      "owner": "PageWrite",
+      "via": null
+    },
+    "crates/reef-api/src/paths.rs::encode": {
+      "link": "crates/reef-api/src/paths.rs::encode",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-api/src/paths.rs::next": {
+      "link": "crates/reef-api/src/paths.rs::next",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-api/src/paths.rs::plan": {
+      "link": "crates/reef-api/src/paths.rs::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-api/src/paths.rs::test_run": {
+      "link": "crates/reef-api/src/paths.rs::test_run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-api/src/paths.rs::token": {
+      "link": "crates/reef-api/src/paths.rs::token",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-api/src/paths.rs::work": {
+      "link": "crates/reef-api/src/paths.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-api/src/preference.rs::Scope::plan": {
+      "link": "crates/reef-api/src/preference.rs::Scope::plan",
+      "in_trait": false,
+      "owner": "Scope",
+      "via": null
+    },
+    "crates/reef-api/src/preference.rs::key": {
+      "link": "crates/reef-api/src/preference.rs::key",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-api/src/project.rs::NewPlan::new": {
+      "link": "crates/reef-api/src/project.rs::NewPlan::new",
+      "in_trait": false,
+      "owner": "NewPlan",
+      "via": null
+    },
+    "crates/reef-api/src/project.rs::NewProject::token": {
+      "link": "crates/reef-api/src/project.rs::NewProject::token",
+      "in_trait": false,
+      "owner": "NewProject",
+      "via": null
+    },
+    "crates/reef-api/src/project.rs::NewToken::new": {
+      "link": "crates/reef-api/src/project.rs::NewToken::new",
+      "in_trait": false,
+      "owner": "NewToken",
+      "via": null
+    },
+    "crates/reef-api/src/project.rs::PlanSummary::new": {
+      "link": "crates/reef-api/src/project.rs::PlanSummary::new",
+      "in_trait": false,
+      "owner": "PlanSummary",
+      "via": null
+    },
+    "crates/reef-api/src/promotion.rs::ListedAs::as_str": {
+      "link": "crates/reef-api/src/promotion.rs::ListedAs::as_str",
+      "in_trait": false,
+      "owner": "ListedAs",
+      "via": null
+    },
+    "crates/reef-api/src/promotion.rs::PromotionKind::as_str": {
+      "link": "crates/reef-api/src/promotion.rs::PromotionKind::as_str",
+      "in_trait": false,
+      "owner": "PromotionKind",
+      "via": null
+    },
+    "crates/reef-api/src/promotion.rs::PromotionState::as_str": {
+      "link": "crates/reef-api/src/promotion.rs::PromotionState::as_str",
+      "in_trait": false,
+      "owner": "PromotionState",
+      "via": null
+    },
+    "crates/reef-api/src/prompt.rs::Quiet::new": {
+      "link": "crates/reef-api/src/prompt.rs::Quiet::new",
+      "in_trait": false,
+      "owner": "Quiet",
+      "via": null
+    },
+    "crates/reef-api/src/search.rs::SearchQuery::new": {
+      "link": "crates/reef-api/src/search.rs::SearchQuery::new",
+      "in_trait": false,
+      "owner": "SearchQuery",
+      "via": null
+    },
+    "crates/reef-api/src/search.rs::Within::as_str": {
+      "link": "crates/reef-api/src/search.rs::Within::as_str",
+      "in_trait": false,
+      "owner": "Within",
+      "via": null
+    },
+    "crates/reef-api/src/test_result.rs::TestOutcome::as_str": {
+      "link": "crates/reef-api/src/test_result.rs::TestOutcome::as_str",
+      "in_trait": false,
+      "owner": "TestOutcome",
+      "via": null
+    },
+    "crates/reef-api/src/test_result.rs::TestResult::new": {
+      "link": "crates/reef-api/src/test_result.rs::TestResult::new",
+      "in_trait": false,
+      "owner": "TestResult",
+      "via": null
+    },
+    "crates/reef-api/src/test_run.rs::Binary::key": {
+      "link": "crates/reef-api/src/test_run.rs::Binary::key",
+      "in_trait": false,
+      "owner": "Binary",
+      "via": null
+    },
+    "crates/reef-api/src/test_run.rs::Binary::left": {
+      "link": "crates/reef-api/src/test_run.rs::Binary::left",
+      "in_trait": false,
+      "owner": "Binary",
+      "via": null
+    },
+    "crates/reef-api/src/test_run.rs::TestRun::left": {
+      "link": "crates/reef-api/src/test_run.rs::TestRun::left",
+      "in_trait": false,
+      "owner": "TestRun",
+      "via": null
+    },
+    "crates/reef-api/src/test_run.rs::tests::run": {
+      "link": "crates/reef-api/src/test_run.rs::tests::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-draw/src/accept.rs::<Filter as Default>::default": {
+      "link": "crates/reef-draw/src/accept.rs::<Filter as Default>::default",
+      "in_trait": false,
+      "owner": "Filter",
+      "via": "Default"
+    },
+    "crates/reef-draw/src/accept.rs::tests::plan": {
+      "link": "crates/reef-draw/src/accept.rs::tests::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-draw/src/kinds.rs::<KindFilter as Default>::default": {
+      "link": "crates/reef-draw/src/kinds.rs::<KindFilter as Default>::default",
+      "in_trait": false,
+      "owner": "KindFilter",
+      "via": "Default"
+    },
+    "crates/reef-draw/src/kinds.rs::tests::plan": {
+      "link": "crates/reef-draw/src/kinds.rs::tests::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-draw/src/perf.rs::<Parts as std::fmt::Write>::write_str": {
+      "link": "crates/reef-draw/src/perf.rs::<Parts as std::fmt::Write>::write_str",
+      "in_trait": false,
+      "owner": "Parts",
+      "via": "Write"
+    },
+    "crates/reef-draw/src/perf.rs::ChartRef::zoomable": {
+      "link": "crates/reef-draw/src/perf.rs::ChartRef::zoomable",
+      "in_trait": false,
+      "owner": "ChartRef",
+      "via": null
+    },
+    "crates/reef-draw/src/perf.rs::zoomable": {
+      "link": "crates/reef-draw/src/perf.rs::zoomable",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-draw/src/view.rs::<Camera as Default>::default": {
+      "link": "crates/reef-draw/src/view.rs::<Camera as Default>::default",
+      "in_trait": false,
+      "owner": "Camera",
+      "via": "Default"
+    },
+    "crates/reef-draw/src/web/measure.rs::Measure::new": {
+      "link": "crates/reef-draw/src/web/measure.rs::Measure::new",
+      "in_trait": false,
+      "owner": "Measure",
+      "via": null
+    },
+    "crates/reef-layout/src/level.rs::<Spacing as Default>::default": {
+      "link": "crates/reef-layout/src/level.rs::<Spacing as Default>::default",
+      "in_trait": false,
+      "owner": "Spacing",
+      "via": "Default"
+    },
+    "crates/reef-layout/src/lib.rs::Rect::contains": {
+      "link": "crates/reef-layout/src/lib.rs::Rect::contains",
+      "in_trait": false,
+      "owner": "Rect",
+      "via": null
+    },
+    "crates/reef-layout/src/tests.rs::Lcg::next": {
+      "link": "crates/reef-layout/src/tests.rs::Lcg::next",
+      "in_trait": false,
+      "owner": "Lcg",
+      "via": null
+    },
+    "crates/reef-model/src/accept.rs::Evidence::names": {
+      "link": "crates/reef-model/src/accept.rs::Evidence::names",
+      "in_trait": false,
+      "owner": "Evidence",
+      "via": null
+    },
+    "crates/reef-model/src/accept.rs::Kind::as_str": {
+      "link": "crates/reef-model/src/accept.rs::Kind::as_str",
+      "in_trait": false,
+      "owner": "Kind",
+      "via": null
+    },
+    "crates/reef-model/src/accept.rs::Met::as_str": {
+      "link": "crates/reef-model/src/accept.rs::Met::as_str",
+      "in_trait": false,
+      "owner": "Met",
+      "via": null
+    },
+    "crates/reef-model/src/attachment.rs::AttachmentKind::as_str": {
+      "link": "crates/reef-model/src/attachment.rs::AttachmentKind::as_str",
+      "in_trait": false,
+      "owner": "AttachmentKind",
+      "via": null
+    },
+    "crates/reef-model/src/graph.rs::Graph::is_empty": {
+      "link": "crates/reef-model/src/graph.rs::Graph::is_empty",
+      "in_trait": false,
+      "owner": "Graph",
+      "via": null
+    },
+    "crates/reef-model/src/graph.rs::Graph::len": {
+      "link": "crates/reef-model/src/graph.rs::Graph::len",
+      "in_trait": false,
+      "owner": "Graph",
+      "via": null
+    },
+    "crates/reef-model/src/kind.rs::NodeKind::as_str": {
+      "link": "crates/reef-model/src/kind.rs::NodeKind::as_str",
+      "in_trait": false,
+      "owner": "NodeKind",
+      "via": null
+    },
+    "crates/reef-model/src/kind.rs::NodeKind::name": {
+      "link": "crates/reef-model/src/kind.rs::NodeKind::name",
+      "in_trait": false,
+      "owner": "NodeKind",
+      "via": null
+    },
+    "crates/reef-model/src/name.rs::NodeName::new": {
+      "link": "crates/reef-model/src/name.rs::NodeName::new",
+      "in_trait": false,
+      "owner": "NodeName",
+      "via": null
+    },
+    "crates/reef-model/src/name.rs::PlanName::new": {
+      "link": "crates/reef-model/src/name.rs::PlanName::new",
+      "in_trait": false,
+      "owner": "PlanName",
+      "via": null
+    },
+    "crates/reef-model/src/note.rs::LinkChange::as_str": {
+      "link": "crates/reef-model/src/note.rs::LinkChange::as_str",
+      "in_trait": false,
+      "owner": "LinkChange",
+      "via": null
+    },
+    "crates/reef-model/src/note.rs::NoteType::as_str": {
+      "link": "crates/reef-model/src/note.rs::NoteType::as_str",
+      "in_trait": false,
+      "owner": "NoteType",
+      "via": null
+    },
+    "crates/reef-model/src/perf.rs::Metric::key": {
+      "link": "crates/reef-model/src/perf.rs::Metric::key",
+      "in_trait": false,
+      "owner": "Metric",
+      "via": null
+    },
+    "crates/reef-model/src/queue.rs::EntryState::as_str": {
+      "link": "crates/reef-model/src/queue.rs::EntryState::as_str",
+      "in_trait": false,
+      "owner": "EntryState",
+      "via": null
+    },
+    "crates/reef-model/src/queue.rs::tests::names": {
+      "link": "crates/reef-model/src/queue.rs::tests::names",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-model/src/queue.rs::tests::plan": {
+      "link": "crates/reef-model/src/queue.rs::tests::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-model/src/record.rs::<Origin as Default>::default": {
+      "link": "crates/reef-model/src/record.rs::<Origin as Default>::default",
+      "in_trait": false,
+      "owner": "Origin",
+      "via": "Default"
+    },
+    "crates/reef-model/src/register.rs::RegisterEntry::key": {
+      "link": "crates/reef-model/src/register.rs::RegisterEntry::key",
+      "in_trait": false,
+      "owner": "RegisterEntry",
+      "via": null
+    },
+    "crates/reef-model/src/spec.rs::Status::as_str": {
+      "link": "crates/reef-model/src/spec.rs::Status::as_str",
+      "in_trait": false,
+      "owner": "Status",
+      "via": null
+    },
+    "crates/reef-model/src/view.rs::<Expand as Default>::default": {
+      "link": "crates/reef-model/src/view.rs::<Expand as Default>::default",
+      "in_trait": false,
+      "owner": "Expand",
+      "via": "Default"
+    },
+    "crates/reef-render/src/chapters.rs::SummaryReader::new": {
+      "link": "crates/reef-render/src/chapters.rs::SummaryReader::new",
+      "in_trait": false,
+      "owner": "SummaryReader",
+      "via": null
+    },
+    "crates/reef-render/src/docs.rs::<Sections as Default>::default": {
+      "link": "crates/reef-render/src/docs.rs::<Sections as Default>::default",
+      "in_trait": false,
+      "owner": "Sections",
+      "via": "Default"
+    },
+    "crates/reef-render/src/docs.rs::Renderer::new": {
+      "link": "crates/reef-render/src/docs.rs::Renderer::new",
+      "in_trait": false,
+      "owner": "Renderer",
+      "via": null
+    },
+    "crates/reef-render/src/extract.rs::tests::names": {
+      "link": "crates/reef-render/src/extract.rs::tests::names",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-render/src/markdown.rs::Links::new": {
+      "link": "crates/reef-render/src/markdown.rs::Links::new",
+      "in_trait": false,
+      "owner": "Links",
+      "via": null
+    },
+    "crates/reef-render/src/markdown.rs::is_reef": {
+      "link": "crates/reef-render/src/markdown.rs::is_reef",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-render/src/note_pages.rs::BookNote::new": {
+      "link": "crates/reef-render/src/note_pages.rs::BookNote::new",
+      "in_trait": false,
+      "owner": "BookNote",
+      "via": null
+    },
+    "crates/reef-render/src/note_pages.rs::WithNotes::new": {
+      "link": "crates/reef-render/src/note_pages.rs::WithNotes::new",
+      "in_trait": false,
+      "owner": "WithNotes",
+      "via": null
+    },
+    "crates/reef-render/src/paths.rs::join": {
+      "link": "crates/reef-render/src/paths.rs::join",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-render/src/paths.rs::moved": {
+      "link": "crates/reef-render/src/paths.rs::moved",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef-render/src/registers.rs::WithRegisters::new": {
+      "link": "crates/reef-render/src/registers.rs::WithRegisters::new",
+      "in_trait": false,
+      "owner": "WithRegisters",
+      "via": null
+    },
+    "crates/reef-render/src/source.rs::Cached::new": {
+      "link": "crates/reef-render/src/source.rs::Cached::new",
+      "in_trait": false,
+      "owner": "Cached",
+      "via": null
+    },
+    "crates/reef-render/src/source.rs::FsSource::new": {
+      "link": "crates/reef-render/src/source.rs::FsSource::new",
+      "in_trait": false,
+      "owner": "FsSource",
+      "via": null
+    },
+    "crates/reef-render/src/source.rs::Layered::new": {
+      "link": "crates/reef-render/src/source.rs::Layered::new",
+      "in_trait": false,
+      "owner": "Layered",
+      "via": null
+    },
+    "crates/reef-render/src/source.rs::MemSource::iter": {
+      "link": "crates/reef-render/src/source.rs::MemSource::iter",
+      "in_trait": false,
+      "owner": "MemSource",
+      "via": null
+    },
+    "crates/reef-render/src/source.rs::MemSource::new": {
+      "link": "crates/reef-render/src/source.rs::MemSource::new",
+      "in_trait": false,
+      "owner": "MemSource",
+      "via": null
+    },
+    "crates/reef-render/src/source.rs::RepoSource::new": {
+      "link": "crates/reef-render/src/source.rs::RepoSource::new",
+      "in_trait": false,
+      "owner": "RepoSource",
+      "via": null
+    },
+    "crates/reef-view/src/chartui.rs::State::moved": {
+      "link": "crates/reef-view/src/chartui.rs::State::moved",
+      "in_trait": false,
+      "owner": "State",
+      "via": null
+    },
+    "crates/reef/src/attachment.rs::put": {
+      "link": "crates/reef/src/attachment.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/background.rs::TaskKind::as_str": {
+      "link": "crates/reef/src/background.rs::TaskKind::as_str",
+      "in_trait": false,
+      "owner": "TaskKind",
+      "via": null
+    },
+    "crates/reef/src/clear.rs::Watch::moved": {
+      "link": "crates/reef/src/clear.rs::Watch::moved",
+      "in_trait": false,
+      "owner": "Watch",
+      "via": null
+    },
+    "crates/reef/src/clear.rs::Watch::new": {
+      "link": "crates/reef/src/clear.rs::Watch::new",
+      "in_trait": false,
+      "owner": "Watch",
+      "via": null
+    },
+    "crates/reef/src/clear.rs::run": {
+      "link": "crates/reef/src/clear.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/clear.rs::spawn": {
+      "link": "crates/reef/src/clear.rs::spawn",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/cli.rs::Drive::join": {
+      "link": "crates/reef/src/cli.rs::Drive::join",
+      "in_trait": false,
+      "owner": "Drive",
+      "via": null
+    },
+    "crates/reef/src/cli.rs::run": {
+      "link": "crates/reef/src/cli.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/cli.rs::summed_up": {
+      "link": "crates/reef/src/cli.rs::summed_up",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/client.rs::Client::edit_queue": {
+      "link": "crates/reef/src/client.rs::Client::edit_queue",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "crates/reef/src/client.rs::Client::new": {
+      "link": "crates/reef/src/client.rs::Client::new",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "crates/reef/src/client.rs::Client::next": {
+      "link": "crates/reef/src/client.rs::Client::next",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "crates/reef/src/client.rs::Client::node_threads": {
+      "link": "crates/reef/src/client.rs::Client::node_threads",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "crates/reef/src/client.rs::Client::test_run": {
+      "link": "crates/reef/src/client.rs::Client::test_run",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "crates/reef/src/client.rs::Client::token": {
+      "link": "crates/reef/src/client.rs::Client::token",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "crates/reef/src/client.rs::Client::work": {
+      "link": "crates/reef/src/client.rs::Client::work",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "crates/reef/src/client.rs::Client::work_of": {
+      "link": "crates/reef/src/client.rs::Client::work_of",
+      "in_trait": false,
+      "owner": "Client",
+      "via": null
+    },
+    "crates/reef/src/conf.rs::<ApiSettings as Default>::default": {
+      "link": "crates/reef/src/conf.rs::<ApiSettings as Default>::default",
+      "in_trait": false,
+      "owner": "ApiSettings",
+      "via": "Default"
+    },
+    "crates/reef/src/conf.rs::<ClientSettings as Default>::default": {
+      "link": "crates/reef/src/conf.rs::<ClientSettings as Default>::default",
+      "in_trait": false,
+      "owner": "ClientSettings",
+      "via": "Default"
+    },
+    "crates/reef/src/conf.rs::Conf::key": {
+      "link": "crates/reef/src/conf.rs::Conf::key",
+      "in_trait": false,
+      "owner": "Conf",
+      "via": null
+    },
+    "crates/reef/src/credentials.rs::pick": {
+      "link": "crates/reef/src/credentials.rs::pick",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/export.rs::NodeFiles::new": {
+      "link": "crates/reef/src/export.rs::NodeFiles::new",
+      "in_trait": false,
+      "owner": "NodeFiles",
+      "via": null
+    },
+    "crates/reef/src/export.rs::Pages::new": {
+      "link": "crates/reef/src/export.rs::Pages::new",
+      "in_trait": false,
+      "owner": "Pages",
+      "via": null
+    },
+    "crates/reef/src/export.rs::Registers::lines": {
+      "link": "crates/reef/src/export.rs::Registers::lines",
+      "in_trait": false,
+      "owner": "Registers",
+      "via": null
+    },
+    "crates/reef/src/export.rs::Registers::new": {
+      "link": "crates/reef/src/export.rs::Registers::new",
+      "in_trait": false,
+      "owner": "Registers",
+      "via": null
+    },
+    "crates/reef/src/follow.rs::Follow::id": {
+      "link": "crates/reef/src/follow.rs::Follow::id",
+      "in_trait": false,
+      "owner": "Follow",
+      "via": null
+    },
+    "crates/reef/src/follow.rs::Follower::read_transcript": {
+      "link": "crates/reef/src/follow.rs::Follower::read_transcript",
+      "in_trait": false,
+      "owner": "Follower",
+      "via": null
+    },
+    "crates/reef/src/follow.rs::Tail::lines": {
+      "link": "crates/reef/src/follow.rs::Tail::lines",
+      "in_trait": false,
+      "owner": "Tail",
+      "via": null
+    },
+    "crates/reef/src/follow.rs::Tail::new": {
+      "link": "crates/reef/src/follow.rs::Tail::new",
+      "in_trait": false,
+      "owner": "Tail",
+      "via": null
+    },
+    "crates/reef/src/follow.rs::run": {
+      "link": "crates/reef/src/follow.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/follow.rs::spawn": {
+      "link": "crates/reef/src/follow.rs::spawn",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/git.rs::Checkout::git": {
+      "link": "crates/reef/src/git.rs::Checkout::git",
+      "in_trait": false,
+      "owner": "Checkout",
+      "via": null
+    },
+    "crates/reef/src/git.rs::id": {
+      "link": "crates/reef/src/git.rs::id",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/history.rs::plan": {
+      "link": "crates/reef/src/history.rs::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/import.rs::BookLinks::map": {
+      "link": "crates/reef/src/import.rs::BookLinks::map",
+      "in_trait": false,
+      "owner": "BookLinks",
+      "via": null
+    },
+    "crates/reef/src/import.rs::BookLinks::new": {
+      "link": "crates/reef/src/import.rs::BookLinks::new",
+      "in_trait": false,
+      "owner": "BookLinks",
+      "via": null
+    },
+    "crates/reef/src/mcp.rs::Tools::new": {
+      "link": "crates/reef/src/mcp.rs::Tools::new",
+      "in_trait": false,
+      "owner": "Tools",
+      "via": null
+    },
+    "crates/reef/src/mcp.rs::Tools::next": {
+      "link": "crates/reef/src/mcp.rs::Tools::next",
+      "in_trait": false,
+      "owner": "Tools",
+      "via": null
+    },
+    "crates/reef/src/mcp.rs::Tools::plan": {
+      "link": "crates/reef/src/mcp.rs::Tools::plan",
+      "in_trait": false,
+      "owner": "Tools",
+      "via": null
+    },
+    "crates/reef/src/mcp.rs::Tools::put": {
+      "link": "crates/reef/src/mcp.rs::Tools::put",
+      "in_trait": false,
+      "owner": "Tools",
+      "via": null
+    },
+    "crates/reef/src/node.rs::put": {
+      "link": "crates/reef/src/node.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/note.rs::Whose::names": {
+      "link": "crates/reef/src/note.rs::Whose::names",
+      "in_trait": false,
+      "owner": "Whose",
+      "via": null
+    },
+    "crates/reef/src/note.rs::Whose::route": {
+      "link": "crates/reef/src/note.rs::Whose::route",
+      "in_trait": false,
+      "owner": "Whose",
+      "via": null
+    },
+    "crates/reef/src/note.rs::put": {
+      "link": "crates/reef/src/note.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/outline/mod.rs::Grammar::name": {
+      "link": "crates/reef/src/outline/mod.rs::Grammar::name",
+      "in_trait": true,
+      "owner": "Grammar",
+      "via": null
+    },
+    "crates/reef/src/outline/mod.rs::key": {
+      "link": "crates/reef/src/outline/mod.rs::key",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/outline/rust.rs::<Rust as Grammar>::name": {
+      "link": "crates/reef/src/outline/rust.rs::<Rust as Grammar>::name",
+      "in_trait": false,
+      "owner": "Rust",
+      "via": "Grammar"
+    },
+    "crates/reef/src/page.rs::put": {
+      "link": "crates/reef/src/page.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/run/drive.rs::Claude::next": {
+      "link": "crates/reef/src/run/drive.rs::Claude::next",
+      "in_trait": false,
+      "owner": "Claude",
+      "via": null
+    },
+    "crates/reef/src/run/drive.rs::Claude::spawn": {
+      "link": "crates/reef/src/run/drive.rs::Claude::spawn",
+      "in_trait": false,
+      "owner": "Claude",
+      "via": null
+    },
+    "crates/reef/src/run/mod.rs::Relay::new": {
+      "link": "crates/reef/src/run/mod.rs::Relay::new",
+      "in_trait": false,
+      "owner": "Relay",
+      "via": null
+    },
+    "crates/reef/src/run/mod.rs::run": {
+      "link": "crates/reef/src/run/mod.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/run/transcript.rs::tests::plan": {
+      "link": "crates/reef/src/run/transcript.rs::tests::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/start.rs::work": {
+      "link": "crates/reef/src/start.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/task.rs::Ending::next": {
+      "link": "crates/reef/src/task.rs::Ending::next",
+      "in_trait": false,
+      "owner": "Ending",
+      "via": null
+    },
+    "crates/reef/src/test_run/cargo.rs::Quieted::run": {
+      "link": "crates/reef/src/test_run/cargo.rs::Quieted::run",
+      "in_trait": false,
+      "owner": "Quieted",
+      "via": null
+    },
+    "crates/reef/src/test_run/cargo.rs::plan": {
+      "link": "crates/reef/src/test_run/cargo.rs::plan",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/test_run/libtest.rs::Tally::new": {
+      "link": "crates/reef/src/test_run/libtest.rs::Tally::new",
+      "in_trait": false,
+      "owner": "Tally",
+      "via": null
+    },
+    "crates/reef/src/test_run/libtest.rs::Tally::plan": {
+      "link": "crates/reef/src/test_run/libtest.rs::Tally::plan",
+      "in_trait": false,
+      "owner": "Tally",
+      "via": null
+    },
+    "crates/reef/src/test_run/mod.rs::Cargo::spawn": {
+      "link": "crates/reef/src/test_run/mod.rs::Cargo::spawn",
+      "in_trait": false,
+      "owner": "Cargo",
+      "via": null
+    },
+    "crates/reef/src/test_run/mod.rs::Reader::new": {
+      "link": "crates/reef/src/test_run/mod.rs::Reader::new",
+      "in_trait": false,
+      "owner": "Reader",
+      "via": null
+    },
+    "crates/reef/src/test_run/mod.rs::Reader::plan": {
+      "link": "crates/reef/src/test_run/mod.rs::Reader::plan",
+      "in_trait": false,
+      "owner": "Reader",
+      "via": null
+    },
+    "crates/reef/src/test_run/mod.rs::run": {
+      "link": "crates/reef/src/test_run/mod.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/test_run/mod.rs::work": {
+      "link": "crates/reef/src/test_run/mod.rs::work",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/test_run/nextest.rs::<Tally as Default>::default": {
+      "link": "crates/reef/src/test_run/nextest.rs::<Tally as Default>::default",
+      "in_trait": false,
+      "owner": "Tally",
+      "via": "Default"
+    },
+    "crates/reef/src/test_run/nextest.rs::Rows::put": {
+      "link": "crates/reef/src/test_run/nextest.rs::Rows::put",
+      "in_trait": false,
+      "owner": "Rows",
+      "via": null
+    },
+    "crates/reef/src/update.rs::put": {
+      "link": "crates/reef/src/update.rs::put",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/update.rs::spawn": {
+      "link": "crates/reef/src/update.rs::spawn",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/work.rs::next": {
+      "link": "crates/reef/src/work.rs::next",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/src/worktree.rs::join": {
+      "link": "crates/reef/src/worktree.rs::join",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/tests/claude.rs::git": {
+      "link": "crates/reef/tests/claude.rs::git",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/tests/git.rs::git": {
+      "link": "crates/reef/tests/git.rs::git",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/tests/support/oracle.rs::git": {
+      "link": "crates/reef/tests/support/oracle.rs::git",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reef/tests/support/oracle.rs::git_diff": {
+      "link": "crates/reef/tests/support/oracle.rs::git_diff",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/src/commands/recover.rs::recover": {
+      "link": "crates/reefadm/src/commands/recover.rs::recover",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/src/exec.rs::<Dry as Runner>::run": {
+      "link": "crates/reefadm/src/exec.rs::<Dry as Runner>::run",
+      "in_trait": false,
+      "owner": "Dry",
+      "via": "Runner"
+    },
+    "crates/reefadm/src/exec.rs::<Real as Runner>::run": {
+      "link": "crates/reefadm/src/exec.rs::<Real as Runner>::run",
+      "in_trait": false,
+      "owner": "Real",
+      "via": "Runner"
+    },
+    "crates/reefadm/src/exec.rs::<Script as Runner>::run": {
+      "link": "crates/reefadm/src/exec.rs::<Script as Runner>::run",
+      "in_trait": false,
+      "owner": "Script",
+      "via": "Runner"
+    },
+    "crates/reefadm/src/exec.rs::Cmd::new": {
+      "link": "crates/reefadm/src/exec.rs::Cmd::new",
+      "in_trait": false,
+      "owner": "Cmd",
+      "via": null
+    },
+    "crates/reefadm/src/exec.rs::Real::new": {
+      "link": "crates/reefadm/src/exec.rs::Real::new",
+      "in_trait": false,
+      "owner": "Real",
+      "via": null
+    },
+    "crates/reefadm/src/exec.rs::Runner::run": {
+      "link": "crates/reefadm/src/exec.rs::Runner::run",
+      "in_trait": true,
+      "owner": "Runner",
+      "via": null
+    },
+    "crates/reefadm/src/layout.rs::Layout::new": {
+      "link": "crates/reefadm/src/layout.rs::Layout::new",
+      "in_trait": false,
+      "owner": "Layout",
+      "via": null
+    },
+    "crates/reefadm/src/lib.rs::run": {
+      "link": "crates/reefadm/src/lib.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/src/release.rs::activate": {
+      "link": "crates/reefadm/src/release.rs::activate",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/src/release.rs::name": {
+      "link": "crates/reefadm/src/release.rs::name",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/src/remote.rs::run": {
+      "link": "crates/reefadm/src/remote.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/src/sources.rs::git": {
+      "link": "crates/reefadm/src/sources.rs::git",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/tests/common/mod.rs::git": {
+      "link": "crates/reefadm/tests/common/mod.rs::git",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/tests/common/mod.rs::run": {
+      "link": "crates/reefadm/tests/common/mod.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "crates/reefadm/tests/remote.rs::run": {
+      "link": "crates/reefadm/tests/remote.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    },
+    "xtask/src/main.rs::run": {
+      "link": "xtask/src/main.rs::run",
+      "in_trait": false,
+      "owner": null,
+      "via": null
+    }
+  }
+}

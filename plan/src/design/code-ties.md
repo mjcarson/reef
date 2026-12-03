@@ -245,12 +245,17 @@ same edges find the tests a change needs ([C192](../overview.md), [C194](../over
 
 ### Design choices
 
-- **Edges as [X10](../overview.md) chooses:** contains, calls, uses and implements. Contains comes
-  from the parse alone. Calls and uses need names resolved, which tree-sitter can only guess at,
-  and rust-analyzer's SCIP or rustdoc's JSON know at the cost of a build. X10 prices each on
-  this repo and on shoal: precision and recall on a hand-checked sample of call edges, build
-  time, and an update's cost after a commit.
-- **Updated per commit,** for the blobs it changed, without a whole re-ingest.
+- **Edges from the parse, as [X10](../overview.md) chose:** contains, calls, uses and implements,
+  all from tree-sitter. A call resolves by its file's `use` lines and module paths, `pub use`
+  lines followed, and a method by its receiver's type, read from `self`, params, fields,
+  `let`s, what a call returns, `?` and `unwrap`. An untyped receiver's method whose name std
+  defines is std's. Uses and implements resolve their types' paths as calls do. No build and no
+  toolchain: the CLI resolves a commit's edges as it ingests it.
+- **One fn left is a call edge, several are maybe edges.** A site its narrowing leaves with
+  several fns keeps a maybe edge to each. The graph draws call edges, and reach follows both.
+- **Updated per commit,** for the blobs it changed: their sites resolve again, and so does each
+  site elsewhere whose callee's name an item of theirs has, before or after. Every other blob's
+  parse is kept in a cache by blob.
 - **One level at a time.** About 10k items is far past the 366 nodes the canvas has drawn. So
   the view opens crates, then a crate's modules, then a module's items with their edges, their
   outside neighbours faded.
@@ -259,7 +264,77 @@ same edges find the tests a change needs ([C192](../overview.md), [C194](../over
   code graph reuses the layout, camera, groups and search, and the plan draws as before.
 - **Badged by ties and flags.** A click shows the item's source, its sections and its tests in
   the sidebar.
-- **X10's findings go here,** as *What X10 found*.
+
+### What X10 found
+
+X10 (`spikes/x10-edges`) found every call site in the fns of this repo (85,311 in 368 files)
+and of shoal (213,011 in 874 files) with tree-sitter: a call on a path, a method call, and
+`name (` among a macro's tokens. It resolved each site four ways:
+
+- **Names:** the file's `use` lines and module paths, `pub use` lines followed, then any item
+  whose path ends with the one written; a method by its name alone.
+- **Typed:** names, with a method's receiver typed from the parse: `self`, params, fields,
+  `let`s, what a call returns, `?` and `unwrap`. An untyped receiver's method whose name std
+  defines is std's.
+- **rustdoc:** typed, with rustdoc's JSON answering what it resolves: re-exports, a type's impls,
+  and the types in signatures.
+- **SCIP:** rust-analyzer's occurrence at the site's name, mapped to its definition's item.
+
+It then drew 170 sites from strata, 85 a repo, and judged each by reading the code, blind to
+the ways. A site's truth is the repo's fn it calls: an impl's method where the receiver's type
+is known, the trait's own fn where it is generic or `dyn`. Each stratum is weighted by its size.
+
+| Way | This repo: precision | Recall | shoal: precision | Recall |
+|---|---:|---:|---:|---:|
+| Names, an edge where one fn is left | 71% | 75% | 93% | 56% |
+| Typed, an edge where one fn is left | 100% | 95% | 100% | 83% |
+| Typed, an edge to every fn left | 91% | 100% | 78% | 96% |
+| rustdoc, an edge where one fn is left | 100% | 95% | 100% | 86% |
+| SCIP | 100% | 99% | 100% | 96% |
+
+The 95% intervals are about ±10 points (`spikes/x10-edges/runs/score.md`). Over all 298k sites,
+typed's one-fn edges are SCIP's 97% of the time in both repos, and find 92% of SCIP's edges in
+this repo and 83% in shoal.
+
+| Way | From nothing: this repo | shoal | After a commit: this repo | shoal | Peak memory |
+|---|---:|---:|---:|---:|---:|
+| Typed | 0.7 s | 1.8 s | 51-123 ms | 195-281 ms | 149 MiB |
+| rustdoc | 51 s | 34 s | 5-19 s | 4-22 s | 2.8 GiB |
+| SCIP | 180 s | 122 s | 153-171 s | 117 s | 9.1 GiB |
+
+This repo's figures are its two workspaces together, and a commit reruns each it touches. The
+parse's update resolves every site again; resolving only those a commit could change takes it
+to 8-98 ms and 22-185 ms.
+
+- **The parse is right when it is sure.** Typed's one-fn edges were wrong at 3 of the 170 sites,
+  all in a stratum of about 50 sites a repo, where a path's last resort reached another crate.
+  Its misses are receivers it can't type: a tuple or tuple-struct pattern, a `for` loop's
+  binding, a closure's param, a return it can't read; on shoal, about a quarter of its method
+  calls.
+- **Every fn left catches the rest.** Where typed can't pick one, an edge to every fn of the name
+  its narrowing left finds 96% to 100% of the calls, at 78% to 91% precision.
+- **SCIP never gave a wrong edge in the sample, only none:** in code behind a feature
+  rust-analyzer didn't turn on, a module mounted by `#[path]`, and crates outside the workspace.
+  Its symbols name a package, not a target, so same-named fns in two of a package's test files
+  are one symbol ([scip-rustdoc-edges](note:scip-rustdoc-edges)). It costs a toolchain, every
+  build script and proc macro run, minutes and gigabytes per workspace, and it has no
+  incremental mode: a commit reindexes each workspace it touches.
+- **rustdoc adds 1 to 3 points** over typed, since a call's receiver is typed in a body rustdoc
+  never reads. It keeps no private `use` and never sees `cfg(test)` code or `tests/`, where reach
+  starts. It costs a nightly check of every dependency.
+- **Names alone is noise for methods:** a method's name is shared too widely to guess from.
+- **Three of typed's faults are fixable:** a `let`'s name read as in scope in its own value, a
+  closure's param not read as a local, and a path's last resort reaching into a crate the
+  caller's crate doesn't depend on.
+
+So the parse it is, and no hybrid. It alone fits the post-commit hook's 250 ms
+([C186](../overview.md)): on this repo resolving every site again, and on shoal resolving only those
+a commit could change. Its one-fn edges are as precise as SCIP's, and with the maybe edges it
+finds as many calls.
+SCIP's lead over the one-fn edges, 4 and 13 points, is under the 15 that would have made a
+hybrid. [C192](../overview.md)'s targets, on X10's sample: call edges at least 95% precise on both
+repos, finding at least 90% of this repo's calls and 80% of shoal's, and with the maybe edges at
+least 95% of each.
 
 ## Tests and the code they reach
 
@@ -270,8 +345,10 @@ change run only the tests it needs, as long as it never leaves out one that woul
 ### Design choices
 
 - **Two maps, used together.**
-  - **Reach** follows call edges from each test fn, at every ingest. It is cheap and current,
-    but misses what a call edge can't see, such as a trait object's dispatch.
+  - **Reach** follows call and maybe edges from each test fn, at every ingest, and from a
+    trait's own fn to each impl's, since a generic or `dyn` call's edge is to the trait's fn. It
+    is cheap and current, but misses what no edge sees: an operator's impl, a `Drop`, a
+    `Deref`, and the calls a macro writes.
   - **Coverage** is what a test ran. It is precise for its commit, but costly, so it is run now
     and then.
 - **Coverage by `reef test --map`.** It runs the suite under nextest, a process a test, with

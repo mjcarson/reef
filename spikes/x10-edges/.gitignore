@@ -1,0 +1,5 @@
+target/
+# the clones and the tools' output, written again by tools.sh
+work/
+# every site and every way's edges, written again by `x10-edges edges`
+runs/*/edges.json

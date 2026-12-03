@@ -1,0 +1,856 @@
+# X10's sample, judged by hand and blind to the ways: each site's truth, read from the code
+#
+# A truth is the link of the repo's fn the site calls (an impl's method where the receiver's type
+# is known, the trait's own fn where it is generic or `dyn`), `external`, `local` (a closure or
+# fn value), `ctor` (a tuple struct or variant built) or `none` (not a call). Sites 1-85 are
+# reef's (runs/reef/sample.md), 101-185 shoal's (runs/shoal/sample.md).
+
+[[site]]
+n = 81
+truth = "external"
+why = "Cow::into_owned on from_utf8_lossy's result"
+
+[[site]]
+n = 60
+truth = "local"
+why = "pick is the closure's param, a fn value of type Part"
+
+[[site]]
+n = 47
+truth = "external"
+why = "axum's Router::route on dioxus's router"
+
+[[site]]
+n = 32
+truth = "crates/reef/src/client.rs::Client::edit_queue"
+why = "client: &Client"
+
+[[site]]
+n = 31
+truth = "central/reef-service/src/api.rs::Serves::service"
+why = "serves: S with S: Serves, so the trait's own fn"
+
+[[site]]
+n = 18
+truth = "central/reef-service/tests/cli.rs::Cx::put"
+why = "cx = Cx::new(..)"
+
+[[site]]
+n = 82
+truth = "external"
+why = "str::trim"
+
+[[site]]
+n = 64
+truth = "external"
+why = "slice iter on &[&Found]"
+
+[[site]]
+n = 23
+truth = "central/reef-service/tests/common/http.rs::Events::next"
+why = "events = Events::new(response)"
+
+[[site]]
+n = 68
+truth = "external"
+why = "Formatter::write_str"
+
+[[site]]
+n = 62
+truth = "external"
+why = "everyone.rs's Kept derives Default, so no fn of the repo; reef-app's Kept is another crate's"
+
+[[site]]
+n = 11
+truth = "central/reef-service/tests/common/git.rs::run"
+why = "use common::git in tests/remote.rs"
+
+[[site]]
+n = 48
+truth = "external"
+why = "wasm_bindgen's JsCast::unchecked_ref"
+
+[[site]]
+n = 20
+truth = "crates/reef-api/src/project.rs::NewProject::token"
+why = "NewProject::remote returns NewProject"
+
+[[site]]
+n = 12
+truth = "crates/reef-render/src/markdown.rs::is_reef"
+why = "the file's own fn"
+
+[[site]]
+n = 6
+truth = "crates/reef-render/src/extract.rs::tests::names"
+why = "the tests module's own fn"
+
+[[site]]
+n = 43
+truth = "central/reef-app/src/calls.rs::plan_name"
+why = "the file's own fn"
+
+[[site]]
+n = 58
+truth = "external"
+why = "reefadm's Kept derives Default"
+
+[[site]]
+n = 38
+truth = "central/reef-service/tests/hooks.rs::Hx::prompted_in"
+why = "hx = Hx::new(..)"
+
+[[site]]
+n = 80
+truth = "external"
+why = "Option::unwrap_or_default"
+
+[[site]]
+n = 21
+truth = "central/reef-service/src/service/semantic.rs::Service::swap_in"
+why = "self is Service"
+
+[[site]]
+n = 8
+truth = "crates/reef/tests/git.rs::git"
+why = "the test file's own fn"
+
+[[site]]
+n = 77
+truth = "external"
+why = "dioxus's try_use_context"
+
+[[site]]
+n = 37
+truth = "crates/reef-api/src/test_run.rs::TestRun::left"
+why = "run: TestRun, from the let's annotation"
+
+[[site]]
+n = 14
+truth = "crates/reefadm/src/release.rs::activate"
+why = "the file's own fn, from its tests module"
+
+[[site]]
+n = 67
+truth = "external"
+why = "Iterator::map on into_iter()"
+
+[[site]]
+n = 30
+truth = "central/reef-service/src/store/removing.rs::Store::wide_keys"
+why = "self is Store"
+
+[[site]]
+n = 85
+truth = "ctor"
+why = "Option's Some"
+
+[[site]]
+n = 10
+truth = "crates/reef-draw/src/perf.rs::zoomable"
+why = "reef_draw::perf's free fn"
+
+[[site]]
+n = 28
+truth = "central/reef-service/tests/hooks.rs::Hx::stopped_in"
+why = "hx is Hx"
+
+[[site]]
+n = 75
+truth = "external"
+why = "Script::steps returns a Vec, so Vec::is_empty"
+
+[[site]]
+n = 13
+truth = "central/reef-service/src/store/project_page.rs::check_project_pages_size"
+why = "the file's own fn"
+
+[[site]]
+n = 53
+truth = "crates/reef/tests/support/oracle.rs::git_diff"
+why = "cli.rs mounts that file as mod oracle by #[path]"
+
+[[site]]
+n = 72
+truth = "external"
+why = "Vec::len"
+
+[[site]]
+n = 27
+truth = "central/reef-service/src/seal.rs::TokenKey::id"
+why = "token_key returns Arc<TokenKey>"
+
+[[site]]
+n = 56
+truth = "local"
+why = "let (project, plan) = (|| .., || ..): a closure"
+
+[[site]]
+n = 50
+truth = "external"
+why = "web_sys Document::fullscreen_element"
+
+[[site]]
+n = 63
+truth = "external"
+why = "Option::map"
+
+[[site]]
+n = 15
+truth = "central/reef-service/tests/common/git.rs::run"
+why = "cli.rs uses common::git"
+
+[[site]]
+n = 3
+truth = "central/reef-service/tests/common/test_run_cases.rs::halfway"
+why = "the file's own fn"
+
+[[site]]
+n = 76
+truth = "external"
+why = "Vec::len"
+
+[[site]]
+n = 26
+truth = "crates/reef/src/client.rs::Client::work_of"
+why = "Hx::client returns reef::Client"
+
+[[site]]
+n = 25
+truth = "central/reef-service/src/store/activity.rs::Store::join_activity"
+why = "self is Store, inside a closure"
+
+[[site]]
+n = 65
+truth = "external"
+why = "tokio's AsyncBufReadExt::lines"
+
+[[site]]
+n = 55
+truth = "local"
+why = "plan is the test's closure, as at 56"
+
+[[site]]
+n = 51
+truth = "central/reef-service/src/client.rs::Mode::name"
+why = "Service::mode returns client::Mode"
+
+[[site]]
+n = 5
+truth = "central/reef-app/src/calendar.rs::ymd"
+why = "the file's own fn"
+
+[[site]]
+n = 41
+truth = "central/reef-service/src/auth.rs::safe_next"
+why = "the file's own fn, from its tests module"
+
+[[site]]
+n = 70
+truth = "external"
+why = "PathBuf::join"
+
+[[site]]
+n = 49
+truth = "external"
+why = "web_sys DomTokenList::add_1"
+
+[[site]]
+n = 83
+truth = "external"
+why = "Path::is_dir"
+
+[[site]]
+n = 33
+truth = "central/reef-service/src/remote.rs::key"
+why = "the file's own fn, from its tests module"
+
+[[site]]
+n = 52
+truth = "external"
+why = "str::contains"
+
+[[site]]
+n = 19
+truth = "central/reef-service/src/store/activity.rs::Store::plan_done"
+why = "fx.store is Store"
+
+[[site]]
+n = 22
+truth = "central/reef-service/src/store/comment.rs::Store::node_threads"
+why = "fx.store is Store"
+
+[[site]]
+n = 84
+truth = "external"
+why = "Result::is_err"
+
+[[site]]
+n = 17
+truth = "crates/reefadm/src/exec.rs::Runner::run"
+why = "runner: &mut dyn Runner"
+
+[[site]]
+n = 79
+truth = "ctor"
+why = "Option's Some"
+
+[[site]]
+n = 16
+truth = "central/reef-service/src/bin/reef-serve.rs::recover"
+why = "the file's own fn"
+
+[[site]]
+n = 40
+truth = "crates/reef/src/cli.rs::summed_up"
+why = "the file's own fn, from its tests module"
+
+[[site]]
+n = 74
+truth = "external"
+why = "str::contains on a String"
+
+[[site]]
+n = 73
+truth = "external"
+why = "Iterator::map"
+
+[[site]]
+n = 71
+truth = "external"
+why = "ActivityCounts::tz is a String"
+
+[[site]]
+n = 57
+truth = "external"
+why = "dioxus's spawn"
+
+[[site]]
+n = 42
+truth = "central/reef-service/tests/common/mod.rs::work"
+why = "use super::work in tests/common"
+
+[[site]]
+n = 44
+truth = "ctor"
+why = "Result's Ok"
+
+[[site]]
+n = 24
+truth = "crates/reef/src/follow.rs::Follower::read_transcript"
+why = "follower is the Follower"
+
+[[site]]
+n = 35
+truth = "crates/reef-api/src/paths.rs::encode"
+why = "the file's own fn"
+
+[[site]]
+n = 1
+truth = "central/reef-service/src/store/counts.rs::Window::new"
+why = "the file's own Window"
+
+[[site]]
+n = 34
+truth = "crates/reef-api/src/outline.rs::tests::item"
+why = "the tests module's own fn"
+
+[[site]]
+n = 46
+truth = "central/reef-app/src/server.rs::service"
+why = "crate::server::service in reef-app"
+
+[[site]]
+n = 4
+truth = "central/reef-service/tests/common/git.rs::worktree"
+why = "git is tests/common/git.rs"
+
+[[site]]
+n = 39
+truth = "crates/reef-render/src/paths.rs::moved"
+why = "the file's own fn, from its tests module"
+
+[[site]]
+n = 36
+truth = "crates/reef-render/src/extract.rs::tests::names"
+why = "the tests module's own fn"
+
+[[site]]
+n = 9
+truth = "crates/reef-api/src/paths.rs::test_run"
+why = "paths is reef_api::paths"
+
+[[site]]
+n = 69
+truth = "external"
+why = "Vec::len"
+
+[[site]]
+n = 29
+truth = "central/reef-app/tests/app.rs::Fx::reef"
+why = "fx is the test's Fx"
+
+[[site]]
+n = 7
+truth = "central/reef-service/src/index/query.rs::hit"
+why = "the file's own fn"
+
+[[site]]
+n = 54
+truth = "external"
+why = "str::contains"
+
+[[site]]
+n = 59
+truth = "local"
+why = "edit is the closure's fn-pointer param"
+
+[[site]]
+n = 45
+truth = "central/reef-app/src/calls.rs::plan_name"
+why = "the file's own fn"
+
+[[site]]
+n = 66
+truth = "external"
+why = "popup is a web_sys Element"
+
+[[site]]
+n = 61
+truth = "local"
+why = "plan is the test's closure, as at 56"
+
+[[site]]
+n = 2
+truth = "central/reef-service/src/store/revision.rs::sort_key"
+why = "the file's own fn"
+
+[[site]]
+n = 78
+truth = "external"
+why = "std::process::exit"
+
+[[site]]
+n = 181
+truth = "external"
+why = "rustls's UnbufferedServerConnection, self's type"
+
+[[site]]
+n = 160
+truth = "local"
+why = "let Some(fold) = self.folder.get(): a fn value"
+
+[[site]]
+n = 147
+truth = "external"
+why = "ToString on a &str"
+
+[[site]]
+n = 132
+truth = "shoal-client/src/client/objects.rs::Shoal::bucket"
+why = "client: Shoal<GalleryClient>"
+
+[[site]]
+n = 131
+truth = "shoal-core/src/server/shard/objects/moves.rs::Mover::bucket"
+why = "self is Mover"
+
+[[site]]
+n = 118
+truth = "shoal-proto/src/shared/aggregates.rs::Partial::term"
+why = "total: &Partial"
+
+[[site]]
+n = 182
+truth = "external"
+why = "Result::unwrap_or_default"
+
+[[site]]
+n = 164
+truth = "external"
+why = "Iterator::map"
+
+[[site]]
+n = 123
+truth = "shoal-bench/src/render/family.rs::Surface::path"
+why = "self is Surface"
+
+[[site]]
+n = 168
+truth = "external"
+why = "tablets: &[u16], so slice iter"
+
+[[site]]
+n = 162
+truth = "local"
+why = "field is the closure's fn-pointer param"
+
+[[site]]
+n = 111
+truth = "shoal/tests/utils.rs::start"
+why = "mod utils is shoal/tests/utils.rs"
+
+[[site]]
+n = 148
+truth = "shoal-bench/src/workloads/stage_log.rs::StageLog::records"
+why = "Measurement::stages is a StageLog"
+
+[[site]]
+n = 120
+truth = "shoal-model/src/stripe/world.rs::StripeWorld::complete"
+why = "self is StripeWorld, its complete in world.rs"
+
+[[site]]
+n = 112
+truth = "shoal-core/src/server/map.rs::TabletMap::from_state"
+why = "the file's own TabletMap"
+
+[[site]]
+n = 106
+truth = "shoal/tests/cluster_fixture.rs::object_bytes"
+why = "the file's own fn"
+
+[[site]]
+n = 143
+truth = "shoal-spike-erasure/src/buffers.rs::Stripe::new"
+why = "use crate::buffers::Stripe"
+
+[[site]]
+n = 158
+truth = "local"
+why = "build is bound by the for loop's tuple: a fn value"
+
+[[site]]
+n = 138
+truth = "shoal-core/src/server/shard/groups.rs::grants_above_floor"
+why = "the file's own fn, from its tests module"
+
+[[site]]
+n = 180
+truth = "external"
+why = "Iterator::collect"
+
+[[site]]
+n = 121
+truth = "shoal-model/src/stripe/scenarios.rs::StripeBuilder::drive"
+why = "pass and drive return &mut StripeBuilder"
+
+[[site]]
+n = 108
+truth = "shoal/tests/scan_pages.rs::held"
+why = "the test file's own fn"
+
+[[site]]
+n = 177
+truth = "ctor"
+why = "FrameKey's Bulk variant"
+
+[[site]]
+n = 137
+truth = "shoal-spike/src/device/table.rs::Table::render"
+why = "table = Table::new(..), use super::table::Table"
+
+[[site]]
+n = 114
+truth = "shoal/tests/cluster/mod.rs::Cluster::builder"
+why = "use cluster::Cluster in cluster_fixture.rs"
+
+[[site]]
+n = 167
+truth = "external"
+why = "Clone on &WorkloadCapture, derived"
+
+[[site]]
+n = 130
+truth = "shoaladm/src/bench/orchestrate.rs::Cluster::clients"
+why = "cluster = open::<S>(..), the file's Cluster"
+
+[[site]]
+n = 185
+truth = "external"
+why = "ToString on a &str"
+
+[[site]]
+n = 110
+truth = "shoal-bench/src/render/chart/legend.rs::tests::entries"
+why = "the tests module's own fn; the let binds after its value"
+
+[[site]]
+n = 128
+truth = "shoaladm/src/cli.rs::ProjectArgs::hint"
+why = "project: &ProjectArgs"
+
+[[site]]
+n = 175
+truth = "external"
+why = "Option::as_ref"
+
+[[site]]
+n = 113
+truth = "shoal-loadgen/src/progress.rs::Progress::none"
+why = "use shoal_loadgen::progress::Progress"
+
+[[site]]
+n = 153
+truth = "shoal-spike-checksum/src/report.rs::cell"
+why = "the file's own fn"
+
+[[site]]
+n = 172
+truth = "external"
+why = "Vec's iter"
+
+[[site]]
+n = 127
+truth = "shoal-core/src/server/tables/persistent/unsorted.rs::PersistentUnsortedTable::fail_partition"
+why = "self is PersistentUnsortedTable"
+
+[[site]]
+n = 156
+truth = "local"
+why = "build is the for loop's fn value, as at 158"
+
+[[site]]
+n = 150
+truth = "external"
+why = "Vec::clone_from"
+
+[[site]]
+n = 163
+truth = "external"
+why = "Option::map"
+
+[[site]]
+n = 115
+truth = "shoal-core/src/server/tables/storage/fs/index/mod.rs::tests::key"
+why = "the tests module's own fn"
+
+[[site]]
+n = 103
+truth = "shoal-loadgen/src/driver.rs::stage"
+why = "the file's own fn"
+
+[[site]]
+n = 176
+truth = "external"
+why = "TabletUsage::chained is a Vec<u64>"
+
+[[site]]
+n = 126
+truth = "shoal-model/src/stripe/group.rs::StripeGroup::latest"
+why = "StripeWorld::rows is a Vec<StripeGroup>"
+
+[[site]]
+n = 125
+truth = "shoal-model/src/stripe/actors.rs::StripeWorld::reread"
+why = "self is StripeWorld"
+
+[[site]]
+n = 165
+truth = "external"
+why = "Clone on a String name"
+
+[[site]]
+n = 155
+truth = "local"
+why = "pick is the closure's fn-pointer param"
+
+[[site]]
+n = 151
+truth = "none"
+why = "tokens inside quote!, code the derive writes, not a call here"
+
+[[site]]
+n = 105
+truth = "shoal-core/src/server/objects/store/slice/tests.rs::label"
+why = "the test file's own fn"
+
+[[site]]
+n = 141
+truth = "shoal-spike/src/device/stripes.rs::Layout::k"
+why = "layout: Layout, the file's own, from the tests module"
+
+[[site]]
+n = 170
+truth = "external"
+why = "Iterator::map"
+
+[[site]]
+n = 149
+truth = "shoal-spike-checksum/src/sums.rs::CrcMath::combine"
+why = "math is a CrcMath, from CrcMath::crc64nvme()"
+
+[[site]]
+n = 183
+truth = "external"
+why = "Option::is_some_and"
+
+[[site]]
+n = 133
+truth = "shoal/tests/intent_log_failure.rs::released_code"
+why = "the test file's own fn"
+
+[[site]]
+n = 152
+truth = "external"
+why = "ToString on a &str"
+
+[[site]]
+n = 119
+truth = "shoal-proto/src/shared/protocol/scan/frames.rs::TabletSet::iter"
+why = "self is TabletSet"
+
+[[site]]
+n = 122
+truth = "shoal-core/src/server/shard/repair.rs::Shard::apply_quarantine"
+why = "self is Shard"
+
+[[site]]
+n = 184
+truth = "external"
+why = "ToString on an address"
+
+[[site]]
+n = 117
+truth = "shoal-core/src/server/tables/persistent.rs::PendingGet::filled_before"
+why = "pending is the PendingGet the pending gets hand back"
+
+[[site]]
+n = 179
+truth = "external"
+why = "std::mem::replace"
+
+[[site]]
+n = 116
+truth = "shoal-proto/src/shared/protocol/scan/frames.rs::ScanCursor::past"
+why = "the file's own ScanCursor"
+
+[[site]]
+n = 140
+truth = "shoal-client/src/client.rs::tests::next_cancel"
+why = "the tests module's own fn"
+
+[[site]]
+n = 174
+truth = "external"
+why = "LocalKey::with on a thread_local"
+
+[[site]]
+n = 173
+truth = "external"
+why = "Option::is_none"
+
+[[site]]
+n = 171
+truth = "external"
+why = "slice to_vec"
+
+[[site]]
+n = 157
+truth = "local"
+why = "build is the for loop's fn value"
+
+[[site]]
+n = 142
+truth = "shoal-proto/src/shared/ordered.rs::OrderedSpec::encode"
+why = "spec is an OrderedSpec"
+
+[[site]]
+n = 144
+truth = "local"
+why = "let at = |offset| ..: a closure"
+
+[[site]]
+n = 124
+truth = "shoal-model/src/stripe/group.rs::RowState::current_labels"
+why = "row is the &RowState StripeGroup::latest gives"
+
+[[site]]
+n = 135
+truth = "shoal-core/src/server/map.rs::MapCell::install"
+why = "cell is a MapCell"
+
+[[site]]
+n = 101
+truth = "shoal-proto/src/shared/identity.rs::TableId::of"
+why = "use shoal::shared::identity::TableId, shoal_proto's"
+
+[[site]]
+n = 134
+truth = "shoal-core/src/server/objects/faults.rs::StripeCrashPoint::name"
+why = "point is a StripeCrashPoint"
+
+[[site]]
+n = 146
+truth = "shoal-loadgen/src/dataset.rs::Dataset::open_described"
+why = "the path names it"
+
+[[site]]
+n = 104
+truth = "shoal-core/src/server/steps.rs::Steps::yielding"
+why = "the crate's Steps"
+
+[[site]]
+n = 139
+truth = "shoal-core/src/server/budget.rs::Budget::used"
+why = "ShoalPool::scan_budget returns &Arc<budget::Budget>"
+
+[[site]]
+n = 136
+truth = "shoal-spike/src/device/stats.rs::fmt"
+why = "use super::stats::fmt"
+
+[[site]]
+n = 109
+truth = "shoal/tests/utils.rs::build_pressured_config"
+why = "mod utils is shoal/tests/utils.rs"
+
+[[site]]
+n = 169
+truth = "external"
+why = "Iterator::position"
+
+[[site]]
+n = 129
+truth = "shoal-core/src/server/tables/storage/fs/map.rs::ArchiveMap::read_alignment"
+why = "map: &ArchiveMap"
+
+[[site]]
+n = 107
+truth = "shoal-core/src/server/tables/storage/fs/conf.rs::default_fragment_max_chain"
+why = "the file's own fn"
+
+[[site]]
+n = 154
+truth = "external"
+why = "ToString on a &str"
+
+[[site]]
+n = 159
+truth = "local"
+why = "build is the for loop's fn value"
+
+[[site]]
+n = 145
+truth = "ctor"
+why = "Option's Some"
+
+[[site]]
+n = 166
+truth = "external"
+why = "Iterator::map on a range"
+
+[[site]]
+n = 161
+truth = "local"
+why = "reply is bound by the while let's pattern: a fn value"
+
+[[site]]
+n = 102
+truth = "shoal-spike/src/device/rebuild.rs::shape"
+why = "the file's own fn"
+
+[[site]]
+n = 178
+truth = "external"
+why = "std::fs::remove_file"
