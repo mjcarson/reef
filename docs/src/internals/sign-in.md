@@ -22,10 +22,11 @@ in](../central/using/sign-in.md) and [Users](../central/admin/users.md#users).
   login send it too. `--credentials PATH` names another file, `$REEF_TOKEN` gives a token
   outright, and `$REEF_CREDENTIALS` names a file, in that order, before the default.
 - **A browser signs in at `/sign-in`,** which sets an HttpOnly, SameSite=Strict cookie for 30
-  days, `Secure` when it signs in over TLS. The app's bar names whom it is signed in as, beside a
-  Sign out, and the name opens `/account`: your password, your tokens, each revoked from there,
-  and, for an admin, every user, who added each, whose password they set or whom they remove,
-  and the log of acts on users.
+  days, `Secure` when it signs in over TLS. The app's bar names whom it is signed in as, and the
+  name opens a menu of Account, Preferences and Sign out, a plain post to `/sign-out` (C184).
+  `/account` holds your password, your tokens, each revoked from there, and, for an admin, every
+  user, who added each, whose password they set or whom they remove, and the log of acts on
+  users; `/preferences` holds your preferences.
 - **Every act on a user is logged** (C89) in the edits' table, under the empty project no
   project's name can be: adding, removing, a password set and a token revoked, each naming who
   did it through `Asker::author`, and a recovery naming nobody. `GET /api/v1/user-history` reads

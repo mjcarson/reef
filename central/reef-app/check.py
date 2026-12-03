@@ -5244,7 +5244,7 @@ BAR_MEASURE = """() => {
         over: bar.scrollWidth - bar.clientWidth,
         widths: [...bar.children].map(k => [k.className.split(' ').pop(), Math.round(box(k).width)]),
         sessions: Math.round(box(toggle).height),
-        signOut: Math.round(box(document.querySelector('.reef-app-user button[type=submit]')).height),
+        user: Math.round(box(document.querySelector('.reef-app-user-toggle')).height),
         waiting: toggle.querySelector('.reef-app-waiting')?.textContent ?? null,
         oneLine: waiting !== null && Math.abs(middle(label) - middle(count)) < 4
             && Math.abs(middle(label) - middle(waiting)) < 4,
@@ -5365,6 +5365,137 @@ def c174_the_review_panel_promotes_and_leaves(page):
           {"register": seen.get("register", "")[-400:], "error": seen.get("error")})
 
 
+# the menu under the bar's name (C184)
+USER_MENU = ".reef-app-user-menu"
+
+# the menu under the bar's name, while it is open: its head and items, whether it sits under the name, its right edge at
+# the name's, inside the window, and whether the name is its bar's last control, at the bar's right (C184)
+USER_MENU_MEASURE = """() => {
+    const menu = document.querySelector('.reef-app-user-menu');
+    const toggle = document.querySelector('.reef-app-user-toggle');
+    const m = menu.getBoundingClientRect();
+    const t = toggle.getBoundingClientRect();
+    const bar = toggle.closest('header');
+    const rights = [...bar.children].map(c => c.getBoundingClientRect()).filter(r => r.width > 0).map(r => r.right);
+    return {
+        head: menu.querySelector('.reef-app-menu-head').textContent,
+        items: [...menu.querySelectorAll('.reef-app-menu-item')].map(i => i.textContent.trim()),
+        focused: document.activeElement?.textContent.trim() ?? null,
+        under: m.top >= t.bottom - 1 && m.top <= t.bottom + 8 && Math.abs(m.right - t.right) <= 2,
+        inside: m.left >= 0 && m.right <= window.innerWidth && m.bottom <= window.innerHeight,
+        last: t.right >= Math.max(...rights) - 1,
+    };
+}"""
+
+# the middle of a link a press outside the menu could follow, were it to reach it: a bar's ← Plans, or the front page's
+# first plan
+OUTSIDE_LINK = """() => {
+    const a = document.querySelector('header a[href="/"], .reef-app-projects a');
+    const r = a.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2, a.getAttribute('href')];
+}"""
+
+
+def open_user_menu(page):
+    """Opens the menu under the bar's name, pressing the name again until the page's script has run and opened it
+    (C184)."""
+    toggle = ".reef-app-user-toggle"
+    page.wait_for_selector(toggle, timeout=20000)
+    for _ in range(40):
+        if page.get_attribute(toggle, "aria-expanded") == "true":
+            break
+        page.click(toggle)
+        time.sleep(0.25)
+    page.wait_for_selector(USER_MENU, timeout=10000)
+
+
+def sign_out(page):
+    """Signs the page's browser out from the menu under the bar's name (C184)."""
+    open_user_menu(page)
+    page.click(USER_MENU + " [data-act=sign-out]")
+
+
+def c184_a_menu_under_the_users_name(page):
+    """C184: the user's name, the last control of every page's bar, opens a menu under it of Account, Preferences and
+    Sign out, inside the window, its first item focused; Escape closes it, handing the focus back to the name, as does a
+    press outside, which follows no link under it. Preferences opens a page of its own listing each preference, and
+    the account page no longer does."""
+    pages = {
+        "explorer": (URL + "/", ".reef-app-projects"),
+        "plan": (URL + "/plans/check/first", ".reef.reef-mounted .reef-node"),
+        "docs": (URL + "/plans/check/first/docs", ".reef-app-stage"),
+        "account": (URL + "/account", ".reef-app-account table"),
+        "preferences": (URL + "/preferences", ".reef-app-preferences table"),
+    }
+    seen = {}
+    try:
+        for name, (url, ready) in pages.items():
+            page.goto(url)
+            page.wait_for_selector(ready, timeout=20000)
+            # opened, under the name at the bar's right
+            open_user_menu(page)
+            at = page.evaluate(USER_MENU_MEASURE)
+            if name == "plan":
+                page.screenshot(path=str(SHOTS / "reef-app-user-menu.png"))
+            # Escape closes it, handing the focus back to the name
+            page.keyboard.press("Escape")
+            page.wait_for_selector(USER_MENU, state="detached", timeout=5000)
+            at["escape"] = page.evaluate(
+                "() => document.activeElement?.classList.contains('reef-app-user-toggle') ?? false")
+            # and a press on a link outside it closes it, the link not followed
+            open_user_menu(page)
+            x, y, href = page.evaluate(OUTSIDE_LINK)
+            before = page.url
+            page.mouse.click(x, y)
+            page.wait_for_selector(USER_MENU, state="detached", timeout=5000)
+            time.sleep(0.5)
+            at["outside"] = (href, page.url == before)
+            seen[name] = at
+        # Preferences in the menu opens its page, each key reef knows listed, its overrides and those for everyone
+        page.goto(URL + "/plans/check/first")
+        wait_drawn(page)
+        open_user_menu(page)
+        page.click(USER_MENU + " [data-act=preferences]")
+        page.wait_for_selector('.reef-app-preferences tr[data-key="mode"]', timeout=20000)
+        seen["preferences page"] = {
+            "url": page.url.removeprefix(URL),
+            "heading": page.inner_text("h1"),
+            "parts": page.eval_on_selector_all(".reef-app-preferences h2, .reef-app-preferences h3",
+                                               "hs => hs.map(h => h.textContent)"),
+        }
+        page.locator("main").screenshot(path=str(SHOTS / "reef-app-preferences-page.png"))
+        # and Account in it opens the account page, which no longer lists them
+        open_user_menu(page)
+        page.click(USER_MENU + " [data-act=account]")
+        page.wait_for_selector(".reef-app-account table", timeout=20000)
+        seen["account page"] = {
+            "url": page.url.removeprefix(URL),
+            "parts": page.eval_on_selector_all(".reef-app-account-part h2", "hs => hs.map(h => h.textContent)"),
+            "preferences": page.query_selector(".reef-app-preferences") is not None,
+        }
+    except Exception as error:
+        seen["error"] = repr(error)
+
+    def menu_ok(name):
+        """Whether a page's menu listed its three items under the name at its bar's right, and closed as it should."""
+        at = seen.get(name, {})
+        return (at.get("items") == ["Account", "Preferences", "Sign out"] and at.get("head") == f"Signed in as {ADMIN}"
+                and at.get("focused") == "Account" and at.get("under") and at.get("inside") and at.get("last")
+                and at.get("escape") and (at.get("outside") or [None, False])[1])
+
+    check("C184 the user's name opens a menu of Account, Preferences and Sign out in every page's bar, which Escape or "
+          "a press outside closes",
+          "error" not in seen and all(menu_ok(name) for name in pages), seen)
+    prefs = seen.get("preferences page", {})
+    account = seen.get("account page", {})
+    check("C184 Preferences opens a page of its own listing each preference, and the account page no longer does",
+          "error" not in seen and prefs.get("url") == "/preferences" and prefs.get("heading") == "Preferences"
+          and prefs.get("parts") == ["Your preferences", "Overrides", "For everyone"]
+          and account.get("url") == "/account" and not account.get("preferences")
+          and "Your preferences" not in account.get("parts", []),
+          {"preferences page": prefs, "account page": account})
+
+
 def c165_the_bar_stays_one_row_with_many_plans(page):
     """C165: with a dozen plans, the plan page's bar is one row at 1280 and 900 px, as tall as a lone plan's, every
     plan reachable from it with the shown one always in its row, and the Sessions button's label, count and waiting
@@ -5461,10 +5592,10 @@ def c165_the_bar_stays_one_row_with_many_plans(page):
                 and at.get("picked visible"))
 
     def sessions_fit(width):
-        """Whether the Sessions button was on one line at a width, at the height of Sign out."""
+        """Whether the Sessions button was on one line at a width, at the height of the user's name (C184)."""
         many = seen.get(width, {}).get("many", {})
         return (many.get("waiting") == "1 waiting" and many.get("oneLine")
-                and abs(many.get("sessions", 0) - many.get("signOut", 99)) <= 1)
+                and abs(many.get("sessions", 0) - many.get("user", 99)) <= 1)
 
     check("C165 a dozen plans' bar is one row at 1280 and 900 px, as tall as a lone plan's",
           "error" not in seen and len(listed) >= 12 and one_row(1280) and one_row(900), seen)
@@ -7441,9 +7572,9 @@ def c48_a_browser_signs_in_and_reaches_its_plan(browser):
             "() => fetch('/api/v1/me').then(() => 'fetched', () => 'blocked')")
         other.close()
         page.screenshot(path=str(SHOTS / "reef-app-signed-in.png"))
-        # signing out sends it back to sign in, and its old cookie signs nothing in
+        # signing out from the menu under the name sends it back to sign in, and its old cookie signs nothing in
         kept = context.cookies()
-        page.click(".reef-app-user button[type=submit]")
+        sign_out(page)
         page.wait_for_url("**/sign-in**")
         signed_out = page.url.removeprefix(SIGN_IN_URL)
         context.add_cookies(kept)
@@ -7561,7 +7692,7 @@ def c51_a_cross_origin_write_is_refused(browser):
         own = page.evaluate("""(puts) => fetch('/api/v1/projects/check/plans/first/nodes', {method: 'POST',
             headers: {'content-type': 'application/json'}, body: JSON.stringify(puts)}).then(r => r.status)""", puts)
         page.screenshot(path=str(SHOTS / "reef-app-cross-origin.png"))
-        page.click(".reef-app-user button[type=submit]")
+        sign_out(page)
         page.wait_for_url("**/sign-in**")
         signed_out = page.url.removeprefix(ORIGIN_URL)
         context.close()
@@ -7826,7 +7957,7 @@ def prefs_reef(*args, check_ok=True, who="ada"):
 
 
 def said_includes(page, text):
-    """Waits until one of the account page's status lines says a text."""
+    """Waits until one of the account or preferences page's status lines says a text."""
     page.wait_for_function(
         "text => [...document.querySelectorAll('.reef-app-account-said')].some(p => p.textContent.includes(text))",
         arg=text, timeout=10000)
@@ -7863,12 +7994,12 @@ def prefs_server():
 
 
 def prefs_page(browser, who):
-    """Signs one of C136's server's users in in a browser of their own, on their account page, answering the
-    context and its page."""
+    """Signs one of C136's server's users in in a browser of their own, on their preferences page, which C184 moved
+    from the account page, answering the context and its page."""
     context = browser.new_context(viewport={"width": 1200, "height": 1000}, ignore_https_errors=True)
     page = context.new_page()
     page.on("pageerror", lambda e: logs.append(f"pageerror: {e}"))
-    page.goto(PREFS_URL + "/account")
+    page.goto(PREFS_URL + "/preferences")
     page.fill("#name", who)
     page.fill("#password", PASSWORD)
     page.click("button[type=submit]")
@@ -7877,12 +8008,13 @@ def prefs_page(browser, who):
 
 
 def c136_the_account_page_sets_preferences(browser):
-    """C136: the account page shows the signed-in user's preferences and saves a change to them, and shows each
-    override with the project or plan it is for, setting and clearing them, as `reef preference ls` reads them."""
+    """C136: the preferences page (the account page's part until C184) shows the signed-in user's preferences and
+    saves a change to them, and shows each override with the project or plan it is for, setting and clearing them, as
+    `reef preference ls` reads them."""
     server = prefs_server()
     try:
         before = prefs_reef("preference", "ls")
-        # ada signs in in a browser, and comes to her account page, where every key reads its default
+        # ada signs in in a browser, and comes to her preferences page, where every key reads its default
         context, page = prefs_page(browser, "ada")
         own = '.reef-app-preferences tr[data-key="mode"] select[data-act=prefer]'
         shown_default = page.eval_on_selector(own, "s => s.options[s.selectedIndex].textContent")
@@ -7919,7 +8051,7 @@ def c136_the_account_page_sets_preferences(browser):
         cleared_ls = prefs_reef("preference", "ls")
         context.close()
         set_lines = lambda listed: [line.split()[0] for line in listed.split("set:\n", 1)[-1].splitlines()]
-        check("C136 the account page sets your preferences, and overrides them for a project and a plan",
+        check("C136 the preferences page sets your preferences, and overrides them for a project and a plan",
               "you set none" in before and "plan, the default" in shown_default and no_overrides
               and picked == "auto" and "mode  auto  (yours)" in own_ls
               and rows == [["prefs, every plan", "mode", "plan"], ["prefs/docs", "mode", "auto"]]
@@ -7933,15 +8065,16 @@ def c136_the_account_page_sets_preferences(browser):
 
 
 def c151_the_account_page_sets_preferences_for_everyone(browser):
-    """C151: the account page shows each preference set for everyone working a project or a plan with who set it,
-    and an admin sets and clears them there; a user who isn't an admin sees them, with no way to change them."""
+    """C151: the preferences page (the account page's part until C184) shows each preference set for everyone working
+    a project or a plan with who set it, and an admin sets and clears them there; a user who isn't an admin sees them,
+    with no way to change them."""
     server = prefs_server()
     try:
         # bob, who isn't an admin, logged in at a terminal too
         password = PREFS_WORK / "password"
         prefs_reef("user", "add", "bob", "--password-file", password)
         prefs_reef("login", "--user", "bob", "--password-file", password, who="bob")
-        # ada, an admin, on her account page, where none is set for everyone yet
+        # ada, an admin, on her preferences page, where none is set for everyone yet
         adas, page = prefs_page(browser, "ada")
         none_before = page.query_selector(".reef-app-no-everyone") is not None
         # she sets plan mode for everyone working the docs plan: once the page's script runs, picking the plan
@@ -7962,7 +8095,7 @@ def c151_the_account_page_sets_preferences_for_everyone(browser):
         # bob prefers auto mode for everything at his terminal, and reads the one set for everyone with who set it
         prefs_reef("preference", "set", "mode", "auto", who="bob")
         bob_ls = prefs_reef("preference", "ls", who="bob")
-        # and sees it on his own account page, with nothing there to set or clear it
+        # and sees it on his own preferences page, with nothing there to set or clear it
         bobs, bob_page = prefs_page(browser, "bob")
         bob_page.wait_for_selector('tr[data-everyone="prefs/docs"]', timeout=10000)
         bob_rows = bob_page.eval_on_selector_all(
@@ -7979,7 +8112,7 @@ def c151_the_account_page_sets_preferences_for_everyone(browser):
         none_after = page.query_selector(".reef-app-no-everyone") is not None
         adas.close()
         cleared_ls = prefs_reef("preference", "ls", who="bob")
-        check("C151 the account page shows each preference set for everyone with who set it, and an admin sets and "
+        check("C151 the preferences page shows each preference set for everyone with who set it, and an admin sets and "
               "clears them there",
               none_before and rows == [["prefs/docs", "mode", "plan", "ada"]] and admin_clears
               and "set for everyone:" in bob_ls and "by ada" in bob_ls
@@ -8807,6 +8940,7 @@ def main():
                 c173_search_hits_open_and_follow_writes,
                 c182_one_search_field,
                 c174_the_review_panel_promotes_and_leaves,
+                c184_a_menu_under_the_users_name,
                 c165_the_bar_stays_one_row_with_many_plans,
                 c79_an_admin_removes_a_project_from_its_card,
                 c164_an_admin_removes_a_plan_from_its_row,

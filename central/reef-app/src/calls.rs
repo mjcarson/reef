@@ -57,20 +57,14 @@ fn caller() -> reef_service::auth::Caller {
         .unwrap_or_default()
 }
 
-/// What the account page shows: who this browser is signed in as, their tokens and preferences,
-/// and every user to an admin
+/// What the account page shows: who this browser is signed in as, their tokens, and every user
+/// to an admin
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     /// Whom the server takes this browser for, and whether it asks callers to sign in
     pub me: Me,
     /// Their tokens, oldest first, this browser's marked
     pub tokens: Vec<TokenInfo>,
-    /// Every preference they set, their own and each override
-    #[serde(default)]
-    pub preferences: Preferences,
-    /// Every project with its plans, which an override can be set for
-    #[serde(default)]
-    pub places: Vec<Places>,
     /// Every user, if they are an admin, else none
     pub users: Vec<User>,
     /// The newest page of the log of acts on users, if they are an admin, else empty
@@ -87,8 +81,20 @@ pub struct Places {
     pub plans: Vec<String>,
 }
 
-/// Who this browser is signed in as, their tokens and preferences, the projects and plans an
-/// override can be set for, and every user and the log of acts on them if they are an admin
+/// What the preferences page shows: who this browser is signed in as, every preference they set
+/// and every one set for everyone, and the projects and plans an override can be set for (C184)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PreferencesPage {
+    /// Whom the server takes this browser for, and whether it asks callers to sign in
+    pub me: Me,
+    /// Every preference they set, their own and each override, and every one set for everyone
+    pub preferences: Preferences,
+    /// Every project with its plans, which an override can be set for
+    pub places: Vec<Places>,
+}
+
+/// Who this browser is signed in as, their tokens, and every user and the log of acts on them if
+/// they are an admin
 #[get("/app/account")]
 #[cfg_attr(
     feature = "server",
@@ -106,28 +112,11 @@ pub async fn account() -> Result<Account, ServerFnError> {
         return Ok(Account {
             me,
             tokens: Vec::new(),
-            preferences: Preferences::default(),
-            places: Vec::new(),
             users: Vec::new(),
             log: HistoryPage::default(),
         });
     };
     let tokens = service.tokens(caller.asker(), None).await.map_err(failed)?;
-    // their preferences, and every project's plans, which an override names
-    let preferences = service.preferences(caller.asker()).await.map_err(failed)?;
-    let mut places = Vec::new();
-    for project in service.projects().await.map_err(failed)? {
-        // one removed since the listing is left out, rather than failing the page
-        let plans = match service.plans(&project.name).await {
-            Ok(plans) => plans,
-            Err(error) if error.is::<reef_service::NotRegistered>() => continue,
-            Err(error) => return Err(failed(error)),
-        };
-        places.push(Places {
-            project: project.name,
-            plans: plans.into_iter().map(|plan| plan.name.plan).collect(),
-        });
-    }
     // every user, and the log of acts on them, only to an admin
     let (users, log) = match user.admin {
         true => {
@@ -143,10 +132,52 @@ pub async fn account() -> Result<Account, ServerFnError> {
     Ok(Account {
         me,
         tokens,
-        preferences,
-        places,
         users,
         log,
+    })
+}
+
+/// Who this browser is signed in as, every preference they set and every one set for everyone,
+/// and the projects and plans an override can be set for (C184)
+#[get("/app/preferences")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::preferences_page", skip_all, err(Debug))
+)]
+pub async fn preferences_page() -> Result<PreferencesPage, ServerFnError> {
+    let caller = caller();
+    let service = crate::server::service();
+    let me = Me {
+        user: caller.user.clone(),
+        required: true,
+    };
+    // nobody signed in has no preferences to show
+    if caller.user.is_none() {
+        return Ok(PreferencesPage {
+            me,
+            preferences: Preferences::default(),
+            places: Vec::new(),
+        });
+    }
+    // their preferences, and every project's plans, which an override names
+    let preferences = service.preferences(caller.asker()).await.map_err(failed)?;
+    let mut places = Vec::new();
+    for project in service.projects().await.map_err(failed)? {
+        // one removed since the listing is left out, rather than failing the page
+        let plans = match service.plans(&project.name).await {
+            Ok(plans) => plans,
+            Err(error) if error.is::<reef_service::NotRegistered>() => continue,
+            Err(error) => return Err(failed(error)),
+        };
+        places.push(Places {
+            project: project.name,
+            plans: plans.into_iter().map(|plan| plan.name.plan).collect(),
+        });
+    }
+    Ok(PreferencesPage {
+        me,
+        preferences,
+        places,
     })
 }
 

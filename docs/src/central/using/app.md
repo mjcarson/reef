@@ -30,7 +30,10 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   bar doesn't change it: `reef plan branch` moves a plan, and an open page's bar names its new
   branch as it moves. The bar stays one row however many plans there are: the tabs it has no
   room for fold into a **+N** menu beside them, the shown plan's always in the row, and a narrow
-  window drops the bar's "signed in as" and scrolls it sideways rather than wrap it.
+  window scrolls the bar sideways rather than wrap it. Your name ends every page's bar: click it
+  for a menu of **Account**, for your password and tokens, **Preferences**, for how reef works
+  for you ([Your preferences](preferences.md)), and **Sign out**. Escape or a click outside closes
+  it.
   The queue beside it is the plan's own, and a fetch
   reloads it only when the branch it follows moved. Click an entry of the queue, or press Enter
   on one, to show its node: a collapsed group hiding it opens, the graph pans to it, and its

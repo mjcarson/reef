@@ -2,6 +2,7 @@
 //! docs, its docs as a book on a page of their own, and the account page
 
 use crate::account::Account;
+use crate::preferences::PreferencesPage;
 use crate::calls::{self, ProjectPlans};
 use crate::canvas::{Canvas, FIELDS, Keyed, dom};
 use crate::docs::DocsPage;
@@ -42,8 +43,12 @@ code { font-size: 0.92em; }
 .reef-app-picker-head .reef-app-user { margin-left: auto; }
 .reef-app-user { display: flex; gap: 0.6rem; align-items: baseline; font-size: 0.85rem; color: var(--muted); }
 .reef-app-user strong { color: var(--fg); }
-.reef-app-user form { margin: 0; }
 .reef-app-user a { color: inherit; }
+.reef-app-user-toggle[aria-expanded="true"] { border-color: var(--reef-ready); }
+.reef-app-user-caret { color: var(--muted); }
+.reef-app-user-menu { position: fixed; width: max-content; min-width: 12rem; transform: translateX(-100%); }
+.reef-app-user-menu form { margin: 0; }
+.reef-app-user-menu .reef-app-menu-item { text-decoration: none; }
 .reef-app-account-part { margin: 0 0 2rem; }
 .reef-app-account-part h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
 .reef-app-fields { display: grid; grid-template-columns: max-content minmax(0, 18rem); gap: 0.4rem 0.8rem; align-items: center; }
@@ -104,7 +109,6 @@ code { font-size: 0.92em; }
 .reef-app-bar > .reef-app-error { flex: 0 1 auto; min-width: 12rem; white-space: normal; }
 @media (max-width: 1500px) {
   .reef-app-bar { gap: 0.5rem; padding: 0.5rem 0.75rem; }
-  .reef-app-bar .reef-app-user-said { display: none; }
 }
 .reef-app-stage { flex: 1; min-height: 0; display: flex; position: relative; }
 .reef-app-stage > .reef.reef-page { margin: 0; border: 0; border-radius: 0; min-width: 0; }
@@ -305,7 +309,7 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-question-needs li { margin: 0.15rem 0; }
 .reef-app-question-id { margin-right: 0.4rem; overflow-wrap: anywhere; }
 .reef-app-question-answers { justify-content: flex-end; flex-wrap: wrap; }
-.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-review, .reef-app-review-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue, .reef-app-plan-switch, .reef-app-plan-menu, .reef-app-search-pop { --reef-frame: color-mix(in srgb, var(--fg) 5%, var(--bg)); --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
+.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-review, .reef-app-review-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue, .reef-app-plan-switch, .reef-app-plan-menu, .reef-app-user-menu, .reef-app-search-pop { --reef-frame: color-mix(in srgb, var(--fg) 5%, var(--bg)); --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
 .reef-app-sessions-toggle { margin-left: auto; }
 .reef-app-waiting { margin-left: 0.35rem; font-size: 0.75rem; color: var(--links); }
 .reef-app-sessions-toggle.some .reef-app-waiting { font-weight: 600; }
@@ -686,6 +690,9 @@ pub enum Route {
     /// Your password and tokens, and every user to an admin
     #[route("/account")]
     Account {},
+    /// Your preferences, their overrides, and those set for everyone (C184)
+    #[route("/preferences")]
+    PreferencesPage {},
 }
 
 /// The app: its stylesheets, then whichever page the path names

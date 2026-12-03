@@ -163,30 +163,43 @@ sidebar. [C55](../milestones/m4.md) draws all of it with Dioxus.
   JSON API's `/api/v1`. The server serves reef.css at `/reef.css` from mdbook-reef's assets.
 - **Signed in as reef-serve is** ([C48](../milestones/m10.md)). The whole router sits under the service's one
   layer ([Users and sign-in](architecture.md#users-and-sign-in)), so a browser that isn't signed in
-  lands on the service's sign-in page and never loads the app. Once it is, the bar says whom the
-  server takes it for, beside a Sign out, read through `/app/me` as the page renders, and shows
-  nothing while sign-in is off.
+  lands on the service's sign-in page and never loads the app. Once it is, the bar names whom the
+  server takes it for, read through `/app/me` as the page renders, and shows nothing while
+  sign-in is off.
+- **A menu under the user's name** ([C184](../overview.md)). The name, the last control of every
+  page's bar, is a button opening a menu under it, its right edge at the name's: **Account**,
+  **Preferences** and **Sign out**, under a head saying whom the browser is signed in as, which
+  the bar no longer spells out. It is the plan switch's kind of menu, fixed to the window so the
+  bar's sideways scroll never clips it: its first item takes the focus, Escape closes it and
+  hands the focus back to the name, and a backdrop under it takes a press outside, closing it on
+  its click, so a link under the press isn't followed. Sign out stays a plain post to the
+  sign-out path.
 - **A lapsed sign-in offers the way back.** A browser whose token was revoked or expired finds its
   change stream closed and its calls answered 401: the bar says live updates stopped, and a call
   that failed says it needs signing in, each linking the sign-in page, which comes back to the
   same route.
-- **An account page at `/account`** ([C77](../milestones/m10.md)), which the bar's name links to: your
+- **An account page at `/account`** ([C77](../milestones/m10.md)), which the menu's Account opens: your
   password, changed with your current one; your tokens, by id, kind, label and dates, this
-  browser's marked and each other revoked from there; your preferences ([C136](../milestones/m8.md)), each
-  key reef knows picked for everything you work, and each override listed with the project or
-  plan it is for, cleared from there and added from the row beneath
-  ([A user's preferences](architecture.md#a-users-preferences)); and, for an admin, every user,
-  whose password they set or whom they remove, asked to confirm first. Its server functions,
+  browser's marked and each other revoked from there; and, for an admin, every user, whose
+  password they set or whom they remove, asked to confirm first. Its server functions,
   `/app/account` and the posts under it, call the service as the JSON API's routes do
   ([Managing users and tokens](architecture.md#managing-users-and-tokens)). No password field sits
   in a `form`, so nothing typed is sent before the page's script runs.
+- **A preferences page at `/preferences`** ([C184](../overview.md)), which the menu's Preferences
+  opens, and which the account page held before: your preferences ([C136](../milestones/m8.md)), each key
+  reef knows picked for everything you work, and each override listed with the project or plan
+  it is for, cleared from there and added from the row beneath; and those set for everyone
+  working a project or a plan, with who set each, which an admin sets and clears there
+  ([C151](../milestones/m8.md), [A user's preferences](architecture.md#a-users-preferences)). It reads them
+  through `/app/preferences`, so the account page no longer walks every project for the places
+  an override names.
 - **A plan page's bar is one row** ([C165](../overview.md)), however many plans its project has and
   however narrow the window. The plan switch's tabs fill the room the bar's other controls leave
   them, in the project's order, and those past it fold into a **+N** menu that lists each with
   the branch it follows; the shown plan's tab never folds, taking the row's last slot if it
   would. The switch measures its tabs as its room changes, so a server render, which can't
-  measure, shows them all. Below 1500 px the bar drops its "signed in as" and tightens its gaps;
-  past that it scrolls sideways rather than wrap.
+  measure, shows them all. Below 1500 px the bar tightens its gaps; past that it scrolls sideways
+  rather than wrap.
 - **The bar names a plan's branch, and doesn't change it** ([C180](../overview.md)). A plan is made
   for one branch, so the switch's tabs and its **+N** menu name the branch each plan follows,
   read again live as `reef plan branch` moves one, and moving a plan is the CLI's alone.

@@ -178,6 +178,7 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
             ("/", "%2F"),
             ("/plans/reef/central", "%2Fplans%2Freef%2Fcentral"),
             ("/account", "%2Faccount"),
+            ("/preferences", "%2Fpreferences"),
         ] {
             let answer = get(path).header(ACCEPT, "text/html").send().await?;
             assert_eq!(answer.status(), StatusCode::SEE_OTHER, "GET {path}");
@@ -201,6 +202,7 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
             (reqwest::Method::GET, "/app/me"),
             (reqwest::Method::POST, "/app/save"),
             (reqwest::Method::GET, "/app/account"),
+            (reqwest::Method::GET, "/app/preferences"),
             (reqwest::Method::POST, "/app/account/password"),
             (reqwest::Method::POST, "/app/account/revoke"),
             (reqwest::Method::POST, "/app/account/remove"),
@@ -246,7 +248,8 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
             .and_then(|value| value.split(';').next())
             .expect("signing in set a cookie")
             .to_string();
-        // so the front page renders, saying whom it is signed in as, as the server renders it
+        // so the front page renders, naming whom it is signed in as on the button that opens
+        // the menu under the name (C184), as the server renders it
         let answer = get("/")
             .header(ACCEPT, "text/html")
             .header(COOKIE, &cookie)
@@ -254,9 +257,10 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
             .await?;
         assert_eq!(answer.status(), StatusCode::OK);
         let body = answer.text().await?;
+        assert!(body.contains("reef-app-user-toggle"), "{body}");
         assert!(body.contains("reef-app-user-name"), "{body}");
         assert!(body.contains(">ada<"), "{body}");
-        assert!(body.contains("Sign out"), "{body}");
+        assert!(body.contains("Signed in as ada"), "{body}");
         // and the server functions and the JSON API answer it
         let me: Me = get("/app/me")
             .header(COOKIE, &cookie)
@@ -281,6 +285,8 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
             "{body}"
         );
         assert!(body.contains("this browser"), "{body}");
+        // but not her preferences, which have a page of their own (C184)
+        assert!(!body.contains("Your preferences"), "{body}");
         let account: reef_app::calls::Account = get("/app/account")
             .header(COOKIE, &cookie)
             .send()
@@ -292,6 +298,31 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
         assert_eq!(account.users.len(), 1, "an admin sees every user");
         // a comment and a save the signed-in browser makes name her
         authored_by_the_browser(&service, &ada, &dir, &base, &http, &cookie).await?;
+        // her preferences page renders each key reef knows, picked for everything she works
+        let answer = get("/preferences")
+            .header(ACCEPT, "text/html")
+            .header(COOKIE, &cookie)
+            .send()
+            .await?;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let body = answer.text().await?;
+        assert!(body.contains("Your preferences"), "{body}");
+        assert!(body.contains("data-key=\"mode\""), "{body}");
+        // and its call answers them, with the project registered since as a place to override
+        let preferences: reef_app::calls::PreferencesPage = get("/app/preferences")
+            .header(COOKIE, &cookie)
+            .send()
+            .await?
+            .json()
+            .await?;
+        assert_eq!(
+            preferences.me.user.map(|user| user.name).as_deref(),
+            Some("ada")
+        );
+        assert!(preferences.preferences.set.is_empty());
+        assert_eq!(preferences.places.len(), 1);
+        assert_eq!(preferences.places[0].project, "reef");
+        assert_eq!(preferences.places[0].plans, vec!["central".to_string()]);
         // but a page on another port of this host, the same site, posts with the cookie and is
         // refused, whether its browser says so or only names its origin
         let elsewhere = "http://127.0.0.1:1";

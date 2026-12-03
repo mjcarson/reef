@@ -2165,6 +2165,7 @@ nodes:
   - id: C184
     kind: feature
     title: A menu under the user's name
+    status: done
     needs:
     - C136
     docs:
@@ -2183,15 +2184,25 @@ nodes:
         account page keeps the password, the tokens and an admin's users.
     acceptance:
     - feature: Clicking the user's name at the bar's top right opens a menu of Account, Preferences and Sign out, in every page's bar, and Esc or a click outside closes it
+      status: met
+      test: 'central/reef-app/check.py::c184_a_menu_under_the_users_name (the explorer, a plan page, its docs, /account and /preferences: the name, its bar''s last control, opens Account, Preferences, Sign out under it, inside the window, Account focused; Escape closes it and focuses the name; a press on a link outside closes it without following the link)'
+      evidence:
+      - reef-app-user-menu.png
     - feature: Sign out in the menu signs the browser out, as the bar's button did
+      status: met
+      test: central/reef-app/check.py::c48_a_browser_signs_in_and_reaches_its_plan and c51_a_cross_origin_write_is_refused (each signs out from the menu, landing on /sign-in, the old cookie signing nothing in)
     - feature: Preferences opens a page of its own with each preference and override the account page listed, and the account page no longer lists them
+      status: met
+      test: central/reef-app/check.py::c184_a_menu_under_the_users_name (Preferences opens /preferences with Your preferences, Overrides and For everyone; /account lists none) and c136/c151 run on /preferences; central/reef-app/tests/sign_in.rs::one_layer_guards_the_app_and_the_api (/preferences renders the mode row, /account doesn't, /app/preferences answers the places)
+      evidence:
+      - reef-app-preferences-page.png
   - id: C199
     kind: issue
     title: The bar overflows at 900 px with a waiting session
     docs:
     - design/app.md#the-shell
     description:
-      why: At 900 px, the plan bar of a project with a dozen plans and a session waiting scrolls sideways, cutting off Sign out, though a lone plan's bar fits; C165's one-row check fails.
+      why: At 900 px, the plan bar of a project with many plans and a session waiting scrolls sideways in a full run of check.py, cutting off the user's name, though a lone plan's bar fits; C165's one-row check fails.
       what: That bar fits one row at 900 px as a lone plan's does, and C165's check passes again in a full run.
       details: |
         Found on C182 (2026-12-03). `check.py --only=c165` fails the same way at 6b5f04c (C181)
@@ -2200,6 +2211,10 @@ nodes:
         plan switch 243 (the shown plan's tab with its branch, and its +N button), the search 40,
         Sessions with "1 waiting" 170 and the user's 123, with six gaps of 8 px and 24 px of
         padding. C179's full run passed C165, and C180 and C181 changed the bar after it.
+
+        C184 (2026-12-03) put Sign out in a menu under the user's name, which takes 73 px of the
+        bar, not 123. Since then `--only=c165,c184,c48` passes C165 whole, its 900 px bar one row,
+        but C184's first full run, with 49 plans, still had it 11 px over at 900 px.
     acceptance:
     - feature: '`c165_the_bar_stays_one_row_with_many_plans` in central/reef-app/check.py passes in a full run, the bar one row at 900 px with a dozen plans and a session waiting'
   - id: C200

@@ -526,7 +526,7 @@ each node starts.
 - **Nobody else's.** `GET` and `PUT /api/v1/preferences` read and set the caller's own, named by
   their token alone, so one user's preferences never change how reef works for another.
   `reef preference ls`, `set` and `clear` speak them, a bare `--project` or `--plan` picking
-  the checkout's as other commands do, and so does the account page.
+  the checkout's as other commands do, and so does the app's preferences page ([C184](../overview.md)).
 - **Each change names its author** ([C89](../milestones/m10.md)): it keeps who set it and when, and an entry
   in the users' log. Setting the value a preference holds, or clearing one never set, writes and
   logs nothing.
@@ -552,7 +552,7 @@ each node starts.
   every plan and one for each plan, written under the registrations' lock over the version read,
   and dropped with the project or plan. Each change is an entry in the users' log, as a removal
   is. Every caller reads them all beside their own (`Preferences::everyone`), with who set each,
-  so the CLI, the hooks and the account page resolve a plan's mode as a hold does, and the hold
+  so the CLI, the hooks and the preferences page resolve a plan's mode as a hold does, and the hold
   reads them fresh from the project's rows.
 - **The hooks switch to the node's mode.** C134's PreToolUse asks for next_task while it would
   hand out a node the session isn't in the mode for, and PermissionRequest allows it with a

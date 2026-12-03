@@ -336,7 +336,8 @@ the pages and the JSON API alike.
 
 - **It is signed in to as reef-serve is.** Its whole router, pages, server functions and the
   JSON API, sits under `auth::guard`, and `/app/me` reads the `Caller` the guard found, so the bar
-  says whom the server takes the browser for, with a Sign out, once sign-in is required. A
+  says whom the server takes the browser for, the name opening a menu of Account, Preferences and
+  Sign out (C184), once sign-in is required. A
   browser whose sign-in lapses finds its change stream closed and its calls answered 401, and
   is offered the sign-in page again, which brings it back where it was.
 - **It listens where the CLI looks:** `[api] address`, loopback only, over HTTPS, so it takes

@@ -11,7 +11,8 @@ reef preference set mode plan --plan --everyone # an admin: plan this plan's nod
 
 Preferences change how reef works for you alone. Each one is a key and a value, with a
 default, so a key you never set leaves reef working as it does for everyone. Only you read or set
-yours, with your own token, from the CLI or the app's account page. An admin can also set one for
+yours, with your own token, from the CLI or the app's preferences page, which the menu under
+your name in its bar opens. An admin can also set one for
 everyone working a project or a plan.
 
 - **`mode` picks how the loop works each node you take.** `plan`, the default, has Claude plan
@@ -29,7 +30,7 @@ everyone working a project or a plan.
 - **An admin sets one for everyone working a project or a plan,** with `--everyone` beside
   `--project` or `--plan`. It holds for everyone there who hasn't overridden it for that project
   or plan, over their own for everything, so a project that wants every node planned says so
-  once. Everyone reads them, with who set each, in `reef preference ls` and on the account page,
+  once. Everyone reads them, with who set each, in `reef preference ls` and on the preferences page,
   and only an admin sets or clears one. Removing a project or a plan drops the ones set for it.
 - **A change takes effect at the next node.** reef reads your preferences as the loop takes each
   node, and the node keeps that mode until it is done, a plan begun in plan mode finishing in

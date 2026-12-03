@@ -8,8 +8,9 @@
 //! The server
 //! answers the app's server functions, which call `reef-service`, and serves reef's JSON API on
 //! the same port, so the CLI, the MCP server and the app all reach one service. Every caller
-//! signs in, so the bar says whom the server takes the browser for (`sign_in`), and links to
-//! their account page, for their password and tokens, and every user to an admin (`account`).
+//! signs in, so the bar says whom the server takes the browser for, its name opening a menu
+//! (`sign_in`) of their account page, for their password and tokens, and every user to an admin
+//! (`account`), and their preferences page (`preferences`).
 //! Each test run reported to central shows on its node's box and Tests tab, or with the
 //! project's sessions if it is on no node (`test_runs`). The plan bar searches the project's
 //! knowledge, its hits opening beside the plan (`search`), and the plan's notes end its docs, a
@@ -39,6 +40,7 @@ pub mod notes;
 pub mod panel;
 pub mod panes;
 pub mod plan_switch;
+pub mod preferences;
 pub mod queue;
 pub mod review;
 pub mod search;

@@ -18,11 +18,11 @@ reef user log                      # who added or removed each user, set a passw
   makes an existing user an admin ([A lost admin](lost-admin.md)).
 - **Users change their own passwords** with `reef user passwd`, giving their current one, which
   keeps their tokens.
-- **The account page** in the app, opened from your name in the bar, does the same for an
-  admin: every user, who added them, and whose password you set or whom you remove.
+- **The account page** in the app, opened from the menu under your name in the bar, does the
+  same for an admin: every user, who added them, and whose password you set or whom you remove.
 - **An admin sets preferences for everyone working a project or a plan,** with `reef preference
-  set KEY VALUE --project|--plan --everyone` or on the account page, beneath each user's own
-  overrides there ([Your preferences](../using/preferences.md)).
+  set KEY VALUE --project|--plan --everyone` or on the preferences page, which the same menu
+  opens, beneath each user's own overrides there ([Your preferences](../using/preferences.md)).
 - **Every act on a user is logged,** for admins alone: adding and removing users, setting a
   password, revoking a token, a user setting or clearing one of their preferences
   ([Your preferences](../using/preferences.md)), an admin setting or clearing one for everyone
