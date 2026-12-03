@@ -10,8 +10,9 @@ its first user added there (127.0.0.1:12191, its data under the same directory's
 that serves other hosts beside it (127.0.0.1:12192 and 12193, under `origin`), with a page of
 another origin served from 127.0.0.1:12194, then C85's eight tabs, on a third (127.0.0.1:12197 and
 12198, under `tabs`), then C77's account page, on a fourth (127.0.0.1:12196, under `account`),
-then C50's authors (127.0.0.1:12199, under `authors`), C89's (127.0.0.1:12189, under `acts`) and
-C136's preferences (127.0.0.1:12195, under `preferences`).
+then C50's authors (127.0.0.1:12199, under `authors`), C89's (127.0.0.1:12189, under `acts`),
+C136's preferences (127.0.0.1:12195, under `preferences`) and C183's nodes lit by who and when
+(127.0.0.1:12187, under `worked`).
 
 It runs everything itself: it builds the CLI, writes a config of its own (the app on
 127.0.0.1:12190, shoal's data under central/target/tmp/reef-app-check), registers a scratch repo,
@@ -97,6 +98,9 @@ AUTHOR_WORK = WORK / "authors"
 AUTHOR_URL = "https://127.0.0.1:12199"
 # C136's server, where a user sets their preferences and overrides them for a project and a plan
 PREFS_WORK = WORK / "preferences"
+# C183's server, which ada and bob write to, for the nodes each added and took to done
+WORKED_WORK = WORK / "worked"
+WORKED_URL = "https://127.0.0.1:12187"
 PREFS_URL = "https://127.0.0.1:12195"
 
 
@@ -5210,7 +5214,9 @@ def c182_one_search_field(page):
           and seen["pills"] == ["kind:feature"] and seen["feature's nodes"] == ["F1"]
           and seen["feature's hits"] == [["node:F1", "node"]]
           and seen["typed pills"] == ["kind:feature", "status:done"] and seen["typed text"] == "rows "
-          and seen["typed nodes"] == ["F1"] and seen["typed offers"] == ["in:", "type:", "scope:", "plan:"]
+          and seen["typed nodes"] == ["F1"]
+          and seen["typed offers"] == ["in:", "type:", "scope:", "plan:", "CreatedBy:", "CreatedWhen:", "CompletedBy:",
+                                       "CompletedWhen:"]
           and seen["s offers"] == ["scope:"]
           and seen["after ×"] == ["kind:feature"] and seen["after Backspace"] == ([], "kind:feature")
           and seen["in:notes pills"] == ["in:notes"] and seen["in:notes nodes"] == []
@@ -8118,6 +8124,162 @@ def c50_the_app_says_who_did_what(browser):
         stop(server)
 
 
+def worked_reef(who, *args):
+    """Runs the reef CLI against C183's server as one user, each with a credentials file of their own."""
+    line = [REEF / "target/debug/reef", "--conf", WORKED_WORK / "reef.toml",
+            "--credentials", WORKED_WORK / f"{who}.toml", *args]
+    done = subprocess.run(line, cwd=WORKED_WORK / "repo", capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"{' '.join(map(str, line))} failed: {done.stderr}")
+    return done.stdout + done.stderr
+
+
+# the ids of the boxes the plan's canvas keeps bright while the bar's who and when filters fade the rest, read from
+# their titles, or null while nothing fades (C183)
+SIFTED = """() => {
+    const svg = document.querySelector('%s');
+    if (!svg || !svg.classList.contains('reef-sift')) return null;
+    return [...svg.querySelectorAll('.reef-node.sifted')]
+        .map((box) => (box.textContent.match(/\\bW\\d\\b/) || ['?'])[0]).sort();
+}""" % PLAN_SVG
+
+
+def sift(page, typed):
+    """Takes out every pill in the bar's search field, then types filters there, each ended by a space so it becomes a
+    pill."""
+    while page.query_selector(".reef-app-search-box .reef-app-search-untoken"):
+        page.click(".reef-app-search-box .reef-app-search-untoken")
+    page.fill(APP_SEARCH, typed)
+
+
+def sifted_as(page, expected):
+    """Waits for the plan's canvas to light the boxes expected, or to fade nothing for `None`, and says which it
+    lights, or `None`."""
+    try:
+        page.wait_for_function(f"(expected) => JSON.stringify(({SIFTED})()) === JSON.stringify(expected)",
+                               arg=expected, timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    return page.evaluate(SIFTED)
+
+
+def c183_nodes_lit_by_who_and_when(browser):
+    """C183: CreatedBy: and CompletedBy: in the bar's search light the nodes a user added or took to done, and fade
+    the rest; CreatedWhen: and CompletedWhen: light those added or taken to done within a span of days, alone or with
+    a user's; each is offered from the plan's writers or the days around today, and taking the pills out fades
+    nothing."""
+    # a server of its own that asks every caller to sign in, with ada and bob each logged in at a terminal
+    if WORKED_WORK.exists():
+        shutil.rmtree(WORKED_WORK)
+    repo = WORKED_WORK / "repo"
+    repo.mkdir(parents=True)
+    run("git", "-C", repo, "-c", "init.defaultBranch=main", "init", "-q")
+    run("git", "-C", repo, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+        "commit", "-q", "--allow-empty", "-m", "start")
+    (WORKED_WORK / "reef.toml").write_text(
+        f'{api_section(WORKED_URL, WORKED_WORK)}'
+        f'[shoal]\ndata = "{WORKED_WORK / "shoal"}"\ncores = 1\n'
+    )
+    server = start(WORKED_WORK / "reef.toml", WORKED_URL, WORKED_WORK / "server.log")
+    try:
+        password = WORKED_WORK / "password"
+        password.write_text(PASSWORD + "\n")
+        worked_reef("ada", "user", "add", "ada", "--password-file", password)
+        worked_reef("ada", "login", "--user", "ada", "--password-file", password)
+        worked_reef("ada", "user", "add", "bob", "--password-file", password)
+        worked_reef("bob", "login", "--user", "bob", "--password-file", password)
+        worked_reef("ada", "project", "add", "worked")
+        worked_reef("ada", "plan", "new", "central")
+        # ada adds W1 and W2, and bob W3; bob takes W1 to done, and ada W3
+        for who, node_id, title in [("ada", "W1", "W1 Rows in one write"), ("ada", "W2", "W2 Rows lost on restart"),
+                                    ("bob", "W3", "W3 Rows read back")]:
+            node = WORKED_WORK / f"{node_id}.yaml"
+            node.write_text(node_yaml(node_id, title))
+            worked_reef(who, "node", "put", node)
+        worked_reef("bob", "status", "W1", "done")
+        worked_reef("ada", "status", "W3", "done")
+        # ada signs in in a browser and opens the plan
+        context = browser.new_context(viewport={"width": 1400, "height": 900}, ignore_https_errors=True)
+        page = context.new_page()
+        page.on("pageerror", lambda e: logs.append(f"pageerror: {e}"))
+        page.goto(WORKED_URL + "/plans/worked/central")
+        page.fill("#name", "ada")
+        page.fill("#password", PASSWORD)
+        page.click("button[type=submit]")
+        wait_drawn(page)
+        # today and yesterday by the browser's own clock, as the filters name days
+        today, yesterday = page.evaluate("""() => [0, 1].map((back) => {
+            const day = new Date();
+            day.setDate(day.getDate() - back);
+            const two = (n) => String(n).padStart(2, '0');
+            return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+        })""")
+        seen = {"before": page.evaluate(SIFTED)}
+        # a user's name is offered from those who wrote the plan, and a span from the days around today
+        page.click(APP_SEARCH)
+        page.fill(APP_SEARCH, "CreatedBy:")
+        page.wait_for_function("() => document.querySelectorAll('.reef-app-search-offers [data-offer]').length >= 2",
+                               timeout=10000)
+        seen["user offers"] = sorted(search_state(page)["offers"])
+        page.fill(APP_SEARCH, "CompletedWhen:")
+        page.wait_for_timeout(200)
+        seen["span offers"] = search_state(page)["offers"]
+        # each user's filter lights what they added, or took to done
+        sift(page, "CreatedBy:ada ")
+        seen["ada added"] = sifted_as(page, ["W1", "W2"])
+        seen["pills"] = search_state(page)["pills"]
+        page.wait_for_timeout(300)
+        seen["faded"] = page.evaluate(f"""() => getComputedStyle([...document.querySelectorAll('{PLAN_SVG} .reef-node')]
+            .find((box) => box.textContent.includes('W3'))).opacity""")
+        # the plan's canvas with ada's pill, the rest faded, in each theme
+        page.press(APP_SEARCH, "Escape")
+        for theme in ["light", "dark"]:
+            page.emulate_media(color_scheme=theme)
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(SHOTS / f"reef-app-lit-by-who-{theme}.png"))
+        page.emulate_media(color_scheme="light")
+        # the graph's own matches keep to the nodes lit
+        search_for(page, "rows")
+        seen["ada's matches"] = search_state(page)["nodes"]
+        page.press(APP_SEARCH, "Escape")
+        sift(page, "completedby:bob ")
+        seen["bob finished"] = sifted_as(page, ["W1"])
+        sift(page, "CompletedBy:ada ")
+        seen["ada finished"] = sifted_as(page, ["W3"])
+        # a span of days lights what was added, or taken to done, within it, alone or with a user's
+        sift(page, f"CreatedWhen:{today} ")
+        seen["added today"] = sifted_as(page, ["W1", "W2", "W3"])
+        sift(page, f"CreatedWhen:{yesterday} ")
+        seen["added yesterday"] = sifted_as(page, [])
+        sift(page, f"CompletedWhen:{yesterday}.. ")
+        seen["finished since yesterday"] = sifted_as(page, ["W1", "W3"])
+        sift(page, f"CreatedBy:bob CompletedWhen:{today} ")
+        seen["bob's, finished today"] = sifted_as(page, ["W3"])
+        # a node taken to done from the terminal lights without a reload
+        worked_reef("bob", "status", "W2", "done")
+        sift(page, f"CompletedWhen:{today} ")
+        seen["finished today, live"] = sifted_as(page, ["W1", "W2", "W3"])
+        # and taking the pills out fades nothing
+        sift(page, "")
+        seen["after"] = sifted_as(page, None)
+        context.close()
+        check("C183 the bar's CreatedBy:, CompletedBy:, CreatedWhen: and CompletedWhen: light the nodes a user added or "
+              "took to done, within a span of days, alone or together, fading the rest until taken out",
+              seen["before"] is None
+              and seen["user offers"] == ["CreatedBy:ada", "CreatedBy:bob"]
+              and len(seen["span offers"]) == 5 and seen["span offers"][0] == f"CompletedWhen:{today}"
+              and seen["span offers"][1] == f"CompletedWhen:{yesterday}"
+              and seen["ada added"] == ["W1", "W2"] and seen["pills"] == ["CreatedBy:ada"]
+              and float(seen["faded"]) < 0.5 and seen["ada's matches"] == ["W1", "W2"]
+              and seen["bob finished"] == ["W1"] and seen["ada finished"] == ["W3"]
+              and seen["added today"] == ["W1", "W2", "W3"] and seen["added yesterday"] == []
+              and seen["finished since yesterday"] == ["W1", "W3"] and seen["bob's, finished today"] == ["W3"]
+              and seen["finished today, live"] == ["W1", "W2", "W3"] and seen["after"] is None,
+              seen)
+    finally:
+        stop(server)
+
+
 def acts_reef(who, *args):
     """Runs the reef CLI against C89's server as one user, each with a credentials file of their own."""
     line = [REEF / "target/debug/reef", "--conf", ACTS_WORK / "reef.toml",
@@ -8672,6 +8834,8 @@ def main():
                 c136_the_account_page_sets_preferences(browser)
             if not ONLY or any("c151_the_account_page_sets_preferences_for_everyone".startswith(name) for name in ONLY):
                 c151_the_account_page_sets_preferences_for_everyone(browser)
+            if not ONLY or any("c183_nodes_lit_by_who_and_when".startswith(name) for name in ONLY):
+                c183_nodes_lit_by_who_and_when(browser)
             browser.close()
     finally:
         stop(server)

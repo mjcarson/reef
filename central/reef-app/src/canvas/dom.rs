@@ -356,6 +356,37 @@ mod web {
             .unwrap_or_else(|| "UTC".to_string())
     }
 
+    /// Spans of days around today in the browser's own zone, each written as a `CreatedWhen:` or
+    /// `CompletedWhen:` filter takes it and with what it is: today, yesterday, the last 7 and
+    /// 30 days, and the month so far (C183)
+    pub fn day_spans() -> Vec<(String, &'static str)> {
+        // today, by the browser's own clock
+        let today = js_sys::Date::new_0();
+        let (year, month, date) = (
+            today.get_full_year(),
+            today.get_month() as i32,
+            today.get_date() as i32,
+        );
+        // a day some days back, which the browser's dates carry across months and years
+        let back = |days: i32| {
+            let then = js_sys::Date::new_with_year_month_day(year, month, date - days);
+            format!(
+                "{:04}-{:02}-{:02}",
+                then.get_full_year(),
+                then.get_month() + 1,
+                then.get_date()
+            )
+        };
+        let first = format!("{year:04}-{:02}-01", month + 1);
+        vec![
+            (back(0), "today"),
+            (back(1), "yesterday"),
+            (format!("{}..{}", back(6), back(0)), "the last 7 days"),
+            (format!("{}..{}", back(29), back(0)), "the last 30 days"),
+            (format!("{first}..{}", back(0)), "this month"),
+        ]
+    }
+
     /// Warns in the console
     ///
     /// # Arguments
@@ -640,6 +671,11 @@ mod server {
     /// The server draws no calendar, so it counts in UTC
     pub fn time_zone() -> String {
         "UTC".to_string()
+    }
+
+    /// The server offers no filter, so it knows no day around today
+    pub fn day_spans() -> Vec<(String, &'static str)> {
+        Vec::new()
     }
 
     /// The server has no console to warn in

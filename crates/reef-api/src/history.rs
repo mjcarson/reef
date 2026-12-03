@@ -152,6 +152,11 @@ pub struct Activity {
     /// The ids of those it took to done: set done, or added done
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub done: Vec<String>,
+    /// The ids of those it added, kept since C183
+    ///
+    /// `None` for an entry kept before then, whose added nodes are told by its edits alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<Vec<String>>,
     /// The paths of the pages it added, edited or removed
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<String>,
@@ -225,6 +230,40 @@ pub struct CountsQuery {
     /// The window's last day in that zone, as `YYYY-MM-DD`, today if left out
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
+}
+
+/// Which of a plan's nodes to name by who added them, or took them to done, and when: a user's,
+/// within a span of days in a time zone (C183)
+///
+/// Each part left out holds for every write: any user's, from the first write kept to the
+/// newest.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkedQuery {
+    /// The user whose writes count, by name, a write Claude made for them included
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// The time zone the days are in, by its IANA name such as `America/New_York`, UTC if left
+    /// out
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tz: Option<String>,
+    /// The span's first day in that zone, as `YYYY-MM-DD`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The span's last day in that zone, as `YYYY-MM-DD`, in the span
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// The nodes of a plan a [`WorkedQuery`]'s writes added, and those they took to done, each in
+/// the order the plan lists them (C183)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worked {
+    /// The ids of the nodes they added that the plan still has
+    #[serde(default)]
+    pub added: Vec<String>,
+    /// The ids of the nodes they took to done that are done now
+    #[serde(default)]
+    pub done: Vec<String>,
 }
 
 /// A plan's activity counted over a window of days in a time zone: how many node changes its

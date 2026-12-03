@@ -1419,10 +1419,32 @@ fn Board() -> Element {
         let d = view.shown.read().clone()?;
         (d.0.draws == at && item < d.0.scene.vis.items.len()).then(|| d.0.scene.lineage(item))
     });
+    // the items the bar's who and when filters light, on the plan's own canvas alone, a group
+    // drawn lit for any node in it lit, the rest faded while any filter is typed (C183)
+    let search = try_use_context::<Search>().filter(|_| view.panes.is_some());
+    let sifted = use_memo(move || {
+        let lit = search?.lit.read().clone()?;
+        let d = view.shown.read().clone()?;
+        let (g, items) = (&d.0.graph, &d.0.scene.vis.items);
+        let is_lit = |n: usize| lit.contains(&g.node(n).id);
+        let sifted = (0..items.len())
+            .filter(|&i| {
+                let item = &items[i];
+                let group = item.open || item.collapsed;
+                is_lit(item.node) || (group && g.descendants(item.node).into_iter().any(is_lit))
+            })
+            .collect::<HashSet<usize>>();
+        Some(sifted)
+    });
     let class = format!(
-        "reef-svg{}{}{}",
+        "reef-svg{}{}{}{}",
         if lit.read().is_some() {
             " reef-dim"
+        } else {
+            ""
+        },
+        if sifted.read().is_some() {
+            " reef-sift"
         } else {
             ""
         },
@@ -1570,7 +1592,7 @@ fn Board() -> Element {
                 }
             }
             g { class: "reef-viewport", transform: "{transform}",
-                Diagram { shown: view.shown, sel, lit, uid: uid.clone(), hits }
+                Diagram { shown: view.shown, sel, lit, sifted, uid: uid.clone(), hits }
             }
         }
     }

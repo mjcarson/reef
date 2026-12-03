@@ -69,6 +69,7 @@
 //! | `GET …/plans/{plan}/page-history/{*path}?older=&limit=` | `page_history` | a page of the page's edits, newest first: a [`HistoryPage`] |
 //! | `GET …/plans/{plan}/activity?older=&limit=` | `plan_activity` | a page of the plan's writes, newest first, each with what it changed of each node and page: an [`ActivityPage`] |
 //! | `GET …/plans/{plan}/activity/counts?by=&tz=&from=&to=` | `plan_activity_counts` | the plan's node changes by day or by hour over a window of days in a time zone: [`ActivityCounts`], or 400 for a zone, a day or a window that can't be counted |
+//! | `GET …/plans/{plan}/activity/nodes?user=&tz=&from=&to=` | `plan_activity_nodes` | the plan's nodes a user added, and those they took to done that are done now, within a span of days in a time zone: [`Worked`], or 400 for a zone, a day or a span that can't be read (C183) |
 //! | `GET …/plans/{plan}/work/{id}` | `work_of` | the node's [`WorkRecord`], or 404 |
 //! | `POST …/plans/{plan}/work/{id}` | `start_work` | [`Started`]: 200, 409 if stale, 422 if not in its plan |
 //! | `POST …/plans/{plan}/work/{id}/captures` | `add_capture` | [`Captured`]: 200 if kept or unchanged, its trailers' threads resolved, 409 if started again since, 422 if not started |
@@ -172,7 +173,7 @@ use reef_api::{
     ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
     MoveNodes, Moved, NewToken, OpenRun, PasswordChange, PasswordChanged, PlanDocs, PlanRemoved,
     PlanSummary, Preferences, ProjectRemoved, PushSecret, RunReport, SetPreference, TestRun,
-    TokenInfo, TokenSet, UserRemoved,
+    TokenInfo, TokenSet, UserRemoved, Worked, WorkedQuery,
 };
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Change, Checked,
@@ -302,6 +303,7 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(paths::PLAN_QUEUE_HISTORY, get(plan_queue_history::<S>))
         .route(paths::PLAN_ACTIVITY, get(plan_activity::<S>))
         .route(paths::PLAN_ACTIVITY_COUNTS, get(plan_activity_counts::<S>))
+        .route(paths::PLAN_ACTIVITY_NODES, get(plan_activity_nodes::<S>))
         .route(paths::NODES, get(list::<S>).post(put::<S>))
         .route(paths::NODE, get(node::<S>))
         .route(paths::NODE_MOVE, axum::routing::post(move_nodes::<S>))
@@ -3039,6 +3041,26 @@ async fn plan_activity_counts<S: Serves>(
     // a cell for each day or hour of the window, nothing counted in one with no write
     let counts = serves.service().plan_activity_counts(&plan, &query).await?;
     Ok(Json(counts))
+}
+
+/// Names the nodes of a plan a user added, and those they took to done, within a span of days in
+/// a time zone (C183)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name
+/// * `query` - Whose writes, in which zone, over which days
+#[instrument(name = "api::plan_activity_nodes", skip_all, err(Debug))]
+async fn plan_activity_nodes<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<PlanSegments>,
+    Params(query): Params<WorkedQuery>,
+) -> Result<Json<Worked>, Failure> {
+    let plan = segments.name()?;
+    // the nodes the span's writes by the user added or finished, in the plan's order
+    let worked = serves.service().plan_worked(&plan, &query).await?;
+    Ok(Json(worked))
 }
 
 /// Lists the work records of a project's nodes, by node, across its plans

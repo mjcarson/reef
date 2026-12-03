@@ -13,6 +13,12 @@
 //! ([`tokens`]): typing offers each key and then its values, a token picked or ended by a space
 //! shows as a pill, and a pill's `×`, or Backspace in an empty field, takes it out.
 //!
+//! `CreatedBy:`, `CreatedWhen:`, `CompletedBy:` and `CompletedWhen:` light the plan's canvas
+//! rather than narrow the hits (C183): the nodes a user added, or took to done, within a span of
+//! days in the browser's zone, read from the plan's writes and read again on each change to it,
+//! show as they are and the rest fade, until the filters are taken out. Filters given together
+//! all hold, and the graph's own matches keep to the nodes lit.
+//!
 //! A hit opens what it names and closes the pop-over: a node is shown on the plan's canvas, a
 //! session decision at its node's Decisions tab, and a page section, a design choice or a note
 //! opens in the docs, beside whatever else shows (C181's `Panes::open_docs`). Another plan's hit
@@ -25,7 +31,8 @@ use reef_api::{
     GrepLine, GrepMatches, GrepQuery, HitKind, NoteScope, SearchHit, SearchQuery, Snippet, Within,
 };
 use reef_model::{Graph, Node, Status};
-use tokens::{Offer, Pending, Token};
+use std::collections::HashSet;
+use tokens::{Days, Dynamic, Offer, Pending, Token};
 
 use crate::app::Route;
 use crate::calls;
@@ -62,6 +69,22 @@ pub struct Filters {
     pub within: Option<Within>,
     /// Whether it searches every plan of the project, rather than the plan open
     pub all_plans: bool,
+    /// Who added the nodes the graph lights, and when, if `CreatedBy:` or `CreatedWhen:` says
+    /// (C183)
+    pub created: Option<WhoWhen>,
+    /// Who took the nodes the graph lights to done, and when, if `CompletedBy:` or
+    /// `CompletedWhen:` says (C183)
+    pub completed: Option<WhoWhen>,
+}
+
+/// Whose write, and within which days, a node was added or taken to done in for the graph to
+/// light it: a `…By:` filter's user and a `…When:` filter's span, either left open (C183)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct WhoWhen {
+    /// The user whose write it was, or `None` for anyone's
+    pub user: Option<String>,
+    /// The days it was within, open at either end
+    pub days: Days,
 }
 
 /// How a grep matches: as ripgrep's `-i`, `-F` and `-w`, and its `-C`
@@ -95,21 +118,52 @@ impl Filters {
     /// let filters = Filters::of(&tokens);
     /// assert_eq!((filters.kind.as_deref(), filters.all_plans), (Some("issue"), true));
     /// assert_eq!(filters.within.map(|within| within.as_str()), Some("nodes"));
+    /// assert!(!filters.lights());
+    /// // who and when, apart for what was added and what was taken to done
+    /// let typed = ["CreatedBy:ada", "CompletedWhen:2026-11-28.."];
+    /// let tokens: Vec<Token> = typed.into_iter().filter_map(Token::of).collect();
+    /// let filters = Filters::of(&tokens);
+    /// let created = filters.created.clone().unwrap();
+    /// assert_eq!((created.user.as_deref(), created.days.from), (Some("ada"), None));
+    /// let completed = filters.completed.clone().unwrap();
+    /// assert_eq!((completed.user, completed.days.from.as_deref()), (None, Some("2026-11-28")));
+    /// assert!(filters.lights());
     /// ```
     pub fn of(tokens: &[Token]) -> Filters {
         let mut filters = Filters::default();
         // each token sets the filter its key names
         for token in tokens {
+            let value = token.value.as_str();
             match token.key {
-                tokens::Key::In => filters.within = Within::parse(token.value),
-                tokens::Key::Kind => filters.kind = Some(token.value.to_string()),
-                tokens::Key::Status => filters.status = tokens::status_of(token.value),
-                tokens::Key::Type => filters.note_type = Some(token.value.to_string()),
-                tokens::Key::Scope => filters.scope = NoteScope::parse(token.value),
+                tokens::Key::In => filters.within = Within::parse(value),
+                tokens::Key::Kind => filters.kind = Some(value.to_string()),
+                tokens::Key::Status => filters.status = tokens::status_of(value),
+                tokens::Key::Type => filters.note_type = Some(value.to_string()),
+                tokens::Key::Scope => filters.scope = NoteScope::parse(value),
                 tokens::Key::Plan => filters.all_plans = true,
+                tokens::Key::CreatedBy => {
+                    filters.created.get_or_insert_default().user = Some(value.to_string());
+                }
+                tokens::Key::CreatedWhen => {
+                    filters.created.get_or_insert_default().days =
+                        Days::parse(value).unwrap_or_default();
+                }
+                tokens::Key::CompletedBy => {
+                    filters.completed.get_or_insert_default().user = Some(value.to_string());
+                }
+                tokens::Key::CompletedWhen => {
+                    filters.completed.get_or_insert_default().days =
+                        Days::parse(value).unwrap_or_default();
+                }
             }
         }
         filters
+    }
+
+    /// Whether any of its filters light the graph's nodes by who added them or took them to
+    /// done, and when (C183)
+    pub fn lights(&self) -> bool {
+        self.created.is_some() || self.completed.is_some()
     }
 
     /// Whether the plan's own nodes may be found, so the graph's search is listed: not while
@@ -206,19 +260,31 @@ pub struct NodeMatch {
 }
 
 /// The plan's own nodes some words find, best first, as the canvas's search found them, kept to
-/// what the filters keep, or none while the filters keep to other documents
+/// what the filters keep and the nodes they light, or none while the filters keep to other
+/// documents
 ///
 /// # Arguments
 ///
 /// * `g` - The plan's graph
 /// * `words` - The words typed
 /// * `filters` - What the tokens typed keep the search to
-pub fn node_matches(g: &Graph, words: &str, filters: &Filters) -> Vec<NodeMatch> {
+/// * `lit` - The nodes the who and when filters light, by id, if any are typed (C183)
+pub fn node_matches(
+    g: &Graph,
+    words: &str,
+    filters: &Filters,
+    lit: Option<&HashSet<String>>,
+) -> Vec<NodeMatch> {
     // nodes aren't found while the filters keep to other documents
     if !filters.finds_nodes() {
         return Vec::new();
     }
-    reef_draw::search_where(g, None, words, |i| filters.keeps(g.node(i)))
+    // the ones its filters keep, and of those, while any are lit, the ones lit
+    let kept = |i: usize| {
+        let node = g.node(i);
+        filters.keeps(node) && lit.is_none_or(|lit| lit.contains(&node.id))
+    };
+    reef_draw::search_where(g, None, words, kept)
         .into_iter()
         .map(|i| {
             let node = g.node(i);
@@ -256,6 +322,14 @@ pub struct Search {
     pub canvas: Signal<Option<dom::El>>,
     /// The plan's own nodes the words find, best first
     pub nodes: Memo<Vec<NodeMatch>>,
+    /// The plan's nodes the who and when filters light, by id, or `None` while none is typed,
+    /// which fades the rest of the plan's canvas (C183)
+    pub lit: Memo<Option<Rc<HashSet<String>>>>,
+    /// The users who wrote the plan, the newest writer first, read once a user's name is first
+    /// typed for, and offered for it (C183)
+    pub users: Resource<Vec<String>>,
+    /// Whether a user's name has been typed for, which reads who wrote the plan
+    pub asked: Signal<bool>,
 }
 
 impl Search {
@@ -287,6 +361,7 @@ impl Search {
             mut tokens,
             mut open,
             mut chosen,
+            mut asked,
             ..
         } = self;
         // the tokens it ended taken out, each in the place of any of its key's
@@ -298,8 +373,13 @@ impl Search {
             }
         }
         // a key's values are picked from the first, and keys from none, as GitLab's are
-        let first = matches!(tokens::pending(&left), Pending::Value(..)).then_some(0);
+        let pending = tokens::pending(&left);
+        let first = matches!(pending, Pending::Value(..)).then_some(0);
         chosen.set(first);
+        // a user's name typed for reads who wrote the plan, once
+        if matches!(pending, Pending::Value(key, _) if key.names_user()) && !*asked.peek() {
+            asked.set(true);
+        }
         open.set(!tokens::words(&left).is_empty());
         text.set(left);
     }
@@ -321,9 +401,9 @@ impl Search {
     /// # Arguments
     ///
     /// * `token` - The pill's token
-    pub fn untoken(self, token: Token) {
+    pub fn untoken(self, token: &Token) {
         let mut tokens = self.tokens;
-        tokens.write().retain(|held| *held != token);
+        tokens.write().retain(|held| held != token);
     }
 
     /// Takes the last pill back into the empty field to be edited, as GitLab's Backspace does,
@@ -346,10 +426,12 @@ impl Search {
 /// * `payload` - The plan's payload, as it is read and read again, named for its plan
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan open
+/// * `changes` - The plan's changes, which read again the nodes its filters light
 pub fn use_search(
     payload: Resource<Result<Keyed, ServerFnError>>,
     project: ReadSignal<String>,
     plan: ReadSignal<String>,
+    changes: ReadSignal<u64>,
 ) -> Search {
     let text = use_signal(String::new);
     let tokens = use_signal(Vec::<Token>::new);
@@ -362,13 +444,42 @@ pub fn use_search(
         let named = format!("{}/{}", project(), plan());
         (*name == named).then(|| Plan(Rc::new(Graph::build(payload.nodes.clone()).0)))
     });
-    // and the nodes the words find on it, kept to the filters typed
+    // the who and when filters typed, apart from the rest (C183)
+    let sifts = use_memo(move || {
+        let filters = Filters::of(&tokens.read());
+        (filters.created, filters.completed)
+    });
+    // the nodes they light, read again after each change to the plan, the last read standing
+    // meanwhile
+    let worked = use_resource(move || async move {
+        let _ = changes();
+        let (created, completed) = sifts();
+        lit_nodes(project(), plan(), created, completed).await
+    });
+    // none while none is typed, or while the read fails, so nothing fades
+    let lit = use_memo(move || match &*worked.read() {
+        Some(Ok(lit)) => lit.clone(),
+        _ => None,
+    });
+    // who wrote the plan, read once a user's name is first typed for, and after each change
+    let asked = use_signal(|| false);
+    let users = use_resource(move || async move {
+        let _ = changes();
+        match asked() {
+            true => calls::plan_authors(project(), plan())
+                .await
+                .unwrap_or_default(),
+            false => Vec::new(),
+        }
+    });
+    // and the nodes the words find on it, kept to the filters typed and the nodes they light
     let nodes = use_memo(move || {
         let Some(Plan(g)) = graph() else {
             return Vec::new();
         };
         let words = tokens::words(&text.read());
-        node_matches(&g, &words, &Filters::of(&tokens.read()))
+        let lit = lit.read();
+        node_matches(&g, &words, &Filters::of(&tokens.read()), lit.as_deref())
     });
     let search = Search {
         text,
@@ -381,8 +492,57 @@ pub fn use_search(
         field: use_signal(|| None),
         canvas: use_signal(|| None),
         nodes,
+        lit,
+        users,
+        asked,
     };
     use_context_provider(|| search)
+}
+
+/// The plan's nodes the who and when filters light, by id: those added as the `Created` ones
+/// say, those taken to done as the `Completed` ones say, or the nodes both say where both are
+/// typed; `None` where neither is (C183)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan open
+/// * `created` - Who added the nodes, and when, if `CreatedBy:` or `CreatedWhen:` says
+/// * `completed` - Who took the nodes to done, and when, if `CompletedBy:` or `CompletedWhen:`
+///   says
+async fn lit_nodes(
+    project: String,
+    plan: String,
+    created: Option<WhoWhen>,
+    completed: Option<WhoWhen>,
+) -> Result<Option<Rc<HashSet<String>>>, ServerFnError> {
+    // nothing typed lights nothing, and fades nothing
+    if created.is_none() && completed.is_none() {
+        return Ok(None);
+    }
+    // the days are the browser's own
+    let query = |who: WhoWhen| reef_api::WorkedQuery {
+        user: who.user,
+        tz: Some(dom::time_zone()),
+        from: who.days.from,
+        to: who.days.to,
+    };
+    // the nodes added as the created filters say
+    let mut lit: Option<HashSet<String>> = None;
+    if let Some(who) = created {
+        let worked = calls::nodes_worked(project.clone(), plan.clone(), query(who)).await?;
+        lit = Some(worked.added.into_iter().collect());
+    }
+    // and those taken to done as the completed ones say, of those added where both are typed
+    if let Some(who) = completed {
+        let worked = calls::nodes_worked(project, plan, query(who)).await?;
+        let done: HashSet<String> = worked.done.into_iter().collect();
+        lit = Some(match lit {
+            Some(added) => added.intersection(&done).cloned().collect(),
+            None => done,
+        });
+    }
+    Ok(lit.map(Rc::new))
 }
 
 /// A node a hit asks the plan's canvas to show, and the tab to show it at, if it names one
@@ -605,13 +765,21 @@ pub fn SearchField(search: Search) -> Element {
         mut focused,
         mut field,
         nodes,
+        users,
         ..
     } = search;
     // the ask the canvas takes the first node's from
     let ask = use_context::<NodeAsk>();
-    // what the word being typed is offered, while the field has the focus
+    // what the word being typed is offered, while the field has the focus: the users who wrote
+    // the plan for a user's name, and the days around today for a span (C183)
     let offers = use_memo(move || match focused() {
-        true => tokens::offered(&text.read(), &tokens.read()),
+        true => {
+            let dynamic = Dynamic {
+                users: users.read().clone().unwrap_or_default(),
+                spans: dom::day_spans(),
+            };
+            tokens::offered(&text.read(), &tokens.read(), &dynamic)
+        }
         false => Vec::new(),
     });
     let held = tokens();
@@ -645,7 +813,7 @@ pub fn SearchField(search: Search) -> Element {
                     key: "{token}",
                     class: "reef-app-search-token",
                     "data-key": token.key.as_str(),
-                    "data-value": token.value,
+                    "data-value": token.value.clone(),
                     span { class: "reef-app-search-token-key", "{token.key.as_str()}:" }
                     span { class: "reef-app-search-token-value", "{token.value}" }
                     button {
@@ -653,9 +821,12 @@ pub fn SearchField(search: Search) -> Element {
                         r#type: "button",
                         title: "Remove {token}",
                         aria_label: "Remove {token}",
-                        onclick: move |event| {
-                            event.stop_propagation();
-                            search.untoken(token);
+                        onclick: {
+                            let token = token.clone();
+                            move |event: MouseEvent| {
+                                event.stop_propagation();
+                                search.untoken(&token);
+                            }
                         },
                         "×"
                     }
@@ -665,7 +836,7 @@ pub fn SearchField(search: Search) -> Element {
                 class: "reef-app-search-field",
                 r#type: "search",
                 placeholder: "Search or filter ( / )",
-                title: "Search the plan's nodes, docs and notes; filter with kind:, status:, type:, scope:, in: and plan:",
+                title: "Search the plan's nodes, docs and notes; filter with kind:, status:, type:, scope:, in: and plan:, and light the graph's nodes with CreatedBy:, CreatedWhen:, CompletedBy: and CompletedWhen:",
                 aria_label: "Search the plan's nodes, docs and notes",
                 role: "combobox",
                 "aria-autocomplete": "list",
@@ -701,13 +872,13 @@ pub fn SearchField(search: Search) -> Element {
                         // Tab picks the offer picked out, or the first
                         Key::Tab if count > 0 => {
                             event.prevent_default();
-                            search.pick(offered[now.unwrap_or(0).min(count - 1)]);
+                            search.pick(offered[now.unwrap_or(0).min(count - 1)].clone());
                         }
                         // Enter picks the offer picked out, else goes to the first node found
                         Key::Enter => {
                             event.prevent_default();
                             match now.and_then(|at| offered.get(at)) {
-                                Some(offer) => search.pick(*offer),
+                                Some(offer) => search.pick(offer.clone()),
                                 None => {
                                     let first = nodes.peek().first().map(|found| found.id.clone());
                                     if let Some(id) = first {
@@ -752,17 +923,23 @@ pub fn SearchField(search: Search) -> Element {
                             "aria-selected": "{picked == Some(i)}",
                             "data-offer": "{offer.typed()}",
                             // picked as the press goes down, so the field keeps the focus
-                            onmousedown: move |event| {
-                                event.prevent_default();
-                                search.pick(offer);
+                            onmousedown: {
+                                let offer = offer.clone();
+                                move |event: MouseEvent| {
+                                    event.prevent_default();
+                                    search.pick(offer.clone());
+                                }
                             },
-                            match offer {
+                            match &offer {
                                 Offer::Key(key) => rsx! {
                                     code { "{key.as_str()}:" }
                                     span { class: "reef-app-muted", "{key.hint()}" }
                                 },
-                                Offer::Value(_, value) => rsx! {
-                                    code { {value} }
+                                Offer::Value(_, value, said) => rsx! {
+                                    code { {value.clone()} }
+                                    if let Some(said) = said {
+                                        span { class: "reef-app-muted", {*said} }
+                                    }
                                 },
                             }
                         }

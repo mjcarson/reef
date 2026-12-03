@@ -2132,22 +2132,36 @@ nodes:
   - id: C183
     kind: feature
     title: Nodes lit by who and when
+    status: done
     needs:
     - C182
     docs:
-    - design/app.md#a-plans-timeline
+    - design/app.md#nodes-lit-by-who-and-when
     description:
       why: The graph can't show whose work a node is or when it was done; who added a node or took it to done, and when, is read only in its History tab or line by line in the timeline.
-      what: Search filters for a user and a span of dates light the nodes on the graph that user added or took to done, within that span, and fade the rest.
+      what: 'The search field''s CreatedBy:, CreatedWhen:, CompletedBy: and CompletedWhen: filters light the nodes on the graph a user added or took to done, within a span of days, and fade the rest.'
       details: |
         The plan's writes say who wrote each change and when, and which nodes each took to done, as
-        the timeline (C141) and its calendar (C142) read them. Filters in the one search field
-        (C182), such as an author's and a date range's, name a user and a span, and the graph
-        lights the nodes whose adding or finishing falls within them until the filter is taken out.
+        the timeline (C141) and its calendar (C142) read them; since C183 each also names the nodes
+        it added. Four filters in the one search field (C182) name a user (`CreatedBy:`,
+        `CompletedBy:`, offered from the plan's writers) and a span of days in the browser's zone
+        (`CreatedWhen:`, `CompletedWhen:`, a day or a range with either end open, offered around
+        today), and the graph lights the nodes whose adding or finishing they hold until they are
+        taken out. `GET …/activity/nodes` answers them from the plan's writes.
     acceptance:
     - feature: A filter naming a user lights the nodes that user added, or took to done, on the graph, and fades the rest
+      status: met
+      test: central/reef-app/check.py::c183_nodes_lit_by_who_and_when
+      evidence:
+      - reef-app-lit-by-who-light.png
     - feature: A filter naming a span of dates lights the nodes added, or taken to done, within it, alone or with a user's
+      status: met
+      test: central/reef-app/check.py::c183_nodes_lit_by_who_and_when
+      evidence:
+      - reef-app-lit-by-who-dark.png
     - integration: The server answers which of a plan's nodes a user added or took to done, within a span, from the plan's writes
+      status: met
+      test: central/reef-service/tests/common/api_cases.rs::a_plans_worked_nodes_are_served
   - id: C184
     kind: feature
     title: A menu under the user's name
@@ -2188,6 +2202,21 @@ nodes:
         padding. C179's full run passed C165, and C180 and C181 changed the bar after it.
     acceptance:
     - feature: '`c165_the_bar_stays_one_row_with_many_plans` in central/reef-app/check.py passes in a full run, the bar one row at 900 px with a dozen plans and a session waiting'
+  - id: C200
+    kind: issue
+    title: The plan bar overflows at 900 px with a session waiting
+    needs:
+    - C199
+    docs:
+    - design/app.md#the-shell
+    description:
+      why: 'A duplicate of C199, put on C183 before C199 was found: the plan bar scrolls past 900 px with a dozen plans and a session waiting, failing check.py''s C165.'
+      what: Nothing beyond C199; this node is to be removed with `reef node rm C200`.
+      details: |
+        C183 confirmed C199's failure: `--only=c165` fails at 55 px over on a build of 09fe536
+        (C182's commit) and on C183's, and at 61 px in C183's full run. The figures are C199's.
+    acceptance:
+    - feature: C199 is done, or this node is removed as its duplicate
 - id: M20
   kind: milestone
   title: Docs tied to code

@@ -18,7 +18,9 @@
 //!   plan's writes from before C119 as it starts, one plan at a time, a plan whose fill-in fails
 //!   leaving the rest to go on.
 
-use reef_api::{ActivityCounts, ActivityPage, CountsQuery, HistoryPage, HistoryQuery};
+use reef_api::{
+    ActivityCounts, ActivityPage, CountsQuery, HistoryPage, HistoryQuery, Worked, WorkedQuery,
+};
 use reef_model::{NodeName, PlanName};
 use std::ops::Range;
 use tracing::instrument;
@@ -124,6 +126,36 @@ impl<B: Backend> Service<B> {
         // refused if the project isn't registered, or its plan isn't listed
         self.listed(plan).await?;
         self.store.plan_activity_counts(plan, query, now_ms()).await
+    }
+
+    /// The nodes of a plan a user's writes added, and those they took to done, within a span of
+    /// days in a time zone, each in the order the plan lists them (C183)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - Whose writes, in which zone, over which days
+    #[instrument(name = "Service::plan_worked", skip_all, err(Debug))]
+    pub async fn plan_worked(
+        &self,
+        plan: &PlanName,
+        query: &WorkedQuery,
+    ) -> anyhow::Result<Worked> {
+        // refused if the project isn't registered, or its plan isn't listed
+        self.listed(plan).await?;
+        self.store.plan_worked(plan, query).await
+    }
+
+    /// The users whose writes a plan's activity holds, by name, the newest writer first (C183)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    #[instrument(name = "Service::plan_authors", skip_all, err(Debug))]
+    pub async fn plan_authors(&self, plan: &PlanName) -> anyhow::Result<Vec<String>> {
+        // refused if the project isn't registered, or its plan isn't listed
+        self.listed(plan).await?;
+        self.store.plan_authors(plan).await
     }
 
     /// Reads a page of one of a plan's own pages' history, newest first, a page taken out since

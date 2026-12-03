@@ -6,7 +6,8 @@
 //! Both are parsed, so the comparison is of elements, attributes and text, not of how each
 //! escapes or closes its tags. A live test run's bar on a box and a box's scoped badges, its
 //! queue spot and its open threads, are the app's own, and the rest of a diagram that draws them
-//! still draws as reef-view does.
+//! still draws as reef-view does. So are the items the search's who and when filters light
+//! (C183), each classed `sifted`.
 
 use dioxus::prelude::*;
 use reef_api::RunState;
@@ -163,6 +164,8 @@ struct HarnessProps {
     /// Each node's open threads counted by who they wait on, by its id, as a plan's page
     /// provides them
     comments: HashMap<String, ThreadCounts>,
+    /// The items the search's who and when filters light, if any are typed (C183)
+    sifted: Option<HashSet<usize>>,
 }
 
 impl PartialEq for HarnessProps {
@@ -173,6 +176,7 @@ impl PartialEq for HarnessProps {
             && self.runs == other.runs
             && self.queued == other.queued
             && self.comments == other.comments
+            && self.sifted == other.sifted
     }
 }
 
@@ -195,9 +199,11 @@ fn Harness(props: HarnessProps) -> Element {
     let at = props.sel;
     let sel = use_memo(move || at);
     let lit = use_memo(|| None::<HashSet<usize>>);
+    let lights = props.sifted.clone();
+    let sifted = use_memo(move || lights.clone());
     let hits = use_hits();
     rsx! {
-        Diagram { shown, sel, lit, uid: UID.to_string(), hits }
+        Diagram { shown, sel, lit, sifted, uid: UID.to_string(), hits }
     }
 }
 
@@ -225,6 +231,7 @@ fn with_runs(d: Rc<Drawing>, sel: Option<usize>, runs: HashMap<String, BoxRun>) 
         runs,
         queued: HashMap::new(),
         comments: HashMap::new(),
+        sifted: None,
     })
 }
 
@@ -261,6 +268,7 @@ fn with_badges(
         runs: HashMap::new(),
         queued,
         comments,
+        sifted: None,
     })
 }
 
@@ -566,6 +574,74 @@ fn boxes_frames_and_arrows_name_their_kinds() {
             "{ends}: {arrows:?}"
         );
     }
+}
+
+/// The search's who and when filters class each item they light `sifted`, and each arrow between
+/// two of them, leaving every other box, frame and arrow as it was, and nothing is classed so
+/// while none is typed (C183)
+#[test]
+fn the_items_the_search_lights_are_classed_sifted() {
+    let g = Rc::new(plan());
+    let spec = ViewSpec {
+        expand: Expand::Keyword("all".into()),
+        ..ViewSpec::default()
+    };
+    let (d, sel) = drawing(&g, &spec, None);
+    // a and x lit, and g1's frame, which holds a, as the canvas lights a group holding a node lit
+    let item = |id: &str| {
+        let n = d.graph.index_of(id).expect("a node of the plan");
+        d.scene.item_of(n).expect("an item drawn")
+    };
+    let lit: HashSet<usize> = ["a", "x", "g1"].map(item).into_iter().collect();
+    let drawn = render(HarnessProps {
+        d: d.clone(),
+        sel,
+        runs: HashMap::new(),
+        queued: HashMap::new(),
+        comments: HashMap::new(),
+        sifted: Some(lit.clone()),
+    });
+    let wrapped = format!("<svg>{drawn}</svg>");
+    let doc = roxmltree::Document::parse(&wrapped).expect("the drawing parses");
+    // what an element's class leads with, and whether it is classed sifted
+    let class_of = |n: &roxmltree::Node| n.attribute("class").unwrap_or_default().to_string();
+    let leads = |class: &str, with: &str| class.split(' ').next() == Some(with);
+    let sifted = |class: &str| class.split(' ').any(|c| c == "sifted");
+    // each box and frame is sifted exactly when its item is lit
+    let items: Vec<(usize, bool)> = doc
+        .descendants()
+        .filter(|n| leads(&class_of(n), "reef-node") || leads(&class_of(n), "reef-group"))
+        .filter_map(|n| {
+            Some((
+                n.attribute("data-item")?.parse().ok()?,
+                sifted(&class_of(&n)),
+            ))
+        })
+        .collect();
+    assert!(items.len() > lit.len(), "{items:?}");
+    for (i, classed) in &items {
+        assert_eq!(*classed, lit.contains(i), "item {i}");
+    }
+    // and each arrow exactly when both its ends are, a → x among them
+    let arrows: Vec<(usize, usize, bool)> = doc
+        .descendants()
+        .filter(|n| leads(&class_of(n), "reef-edge"))
+        .filter_map(|n| {
+            let from = n.attribute("data-from")?.parse().ok()?;
+            let to = n.attribute("data-to")?.parse().ok()?;
+            Some((from, to, sifted(&class_of(&n))))
+        })
+        .collect();
+    assert!(arrows.contains(&(item("a"), item("x"), true)), "{arrows:?}");
+    for (from, to, classed) in arrows {
+        assert_eq!(
+            classed,
+            lit.contains(&from) && lit.contains(&to),
+            "{from} → {to}"
+        );
+    }
+    // with no filter typed, nothing is
+    assert!(!native(d, sel).contains("sifted"));
 }
 
 /// A live run as a box draws it

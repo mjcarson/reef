@@ -483,6 +483,9 @@ BM25's index times are X7's.
     CLI's `--in` takes too) and `plan:all` for every plan. Typing offers each key, then its
     values. A token picked, or ended by a space, is a pill, which its `×` or a Backspace in an
     empty field takes out. A key holds one value, so the filters stay the CLI's.
+  - `CreatedBy:`, `CreatedWhen:`, `CompletedBy:` and `CompletedWhen:` light the canvas's nodes
+    by who added them or took them to done, and when, rather than narrow the hits
+    ([Nodes lit by who and when](app.md#nodes-lit-by-who-and-when), [C183](../overview.md)).
   - Each hit opens what it names. A node is shown on the canvas, and a decision at its node's
     Decisions tab. A page section, design choice or note opens in the sidebar's docs, and
     another plan's hit opens that plan.

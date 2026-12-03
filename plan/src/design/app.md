@@ -776,6 +776,52 @@ node changes, a cell a day or a cell an hour, counted on the server in the viewe
   the timeline is, 200 at a time; pressing it again, or **All changes**, shows every write.
   Switching Days or Hours lets go of the cell.
 
+## Nodes lit by who and when
+
+The timeline names who made each change, but the graph can't show whose work a node is or when
+it was done: who added a node, or took it to done, is read only in its History tab or line by
+line in the timeline. Four filters in the bar's one search field light the nodes a user added,
+or took to done, within a span of days, and fade the rest until they are taken out
+([C183](../overview.md)).
+
+### Design choices
+
+- **Four keys, added apart from finished.** `CreatedBy:` and `CompletedBy:` name a user, and
+  `CreatedWhen:` and `CompletedWhen:` a span of days. Each is typed as C182's filters are, a
+  pill once picked or ended by a space, its key read in any case. They light the canvas rather
+  than narrow the hits: the ranked and grepped hits stay as they were, and the pop-over's
+  matches on the graph keep to the nodes lit, so Enter goes to one of them.
+- **Filters typed together all hold.** A `Created` user and span hold of the one write that
+  added a node, and a `Completed` user and span of the one that took it to done. Where both
+  kinds are typed a node is lit only if both say so, so `CreatedBy:ada CompletedWhen:…` lights
+  the nodes ada added that anyone finished within the span.
+- **A write is its user's, Claude's for them included.** Who made it is the user its token
+  signed in, so a write Claude made for ada is ada's, as the timeline says "Claude, for ada". A
+  write no signed-in user made is no one's, so a server with sign-in off lights no user's.
+- **Added is added, and finished is done now.** A node a write added counts while the plan
+  still has it, and one moved in from another plan wasn't added in this one. A node taken to
+  done counts while it is done, as a window's done nodes are counted
+  ([A plan's activity](store.md#a-plans-activity)), so one set back since isn't lit.
+- **Days in the browser's zone, offered around today.** A span is one day, `2026-11-28`, or two
+  either side of `..`, either left open: `2026-11-28..`, `..2026-11-30`. The server reads its
+  days in the zone the browser's `Intl` names, as the calendar's counts are. Typing a `…When:`
+  key offers today, yesterday, the last 7 days, the last 30 days and the month so far, each
+  written as its dates, so a pill says the days it holds.
+- **Users offered from the plan's writers.** Typing a `…By:` key offers the users whose writes
+  the plan's activity holds, the newest writer first, read the first time a user is typed for.
+  No list of users is open to one who isn't an admin, and a name typed by hand is taken as it
+  is.
+- **Read on the server from the plan's writes, again on each change.**
+  `GET …/activity/nodes?user=&tz=&from=&to=` names the nodes a user's writes within a span added
+  and took to done, in the plan's order, from the span's entries alone. The app reads it once
+  for the `Created` filters and once for the `Completed` ones, and again on each change to the
+  plan, so a node taken to done from the terminal lights at once.
+- **Faded as a muted kind is.** The nodes lit, the groups holding one and the arrows between two
+  lit keep their look, and the rest fade, nothing laid out again and each still pressed and
+  selected as before. A hover's lineage lights over the filters while the pointer is on a box,
+  and the selected box never fades. A ```` ```reef ```` fence's view in the docs is never
+  faded.
+
 ## The floating sidebar
 
 The sidebar is fixed to the canvas's right edge at its full height: only its width changes, and

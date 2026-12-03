@@ -279,6 +279,15 @@ the pages and the JSON API alike.
     the canvas takes it in an effect, runs `View::goto`, and opens the Decisions tab for a
     decision. A doc's hit sets the sidebar's chapter through `Panes`, and another plan's hit
     pushes that plan's route.
+  - **Who and when filters light the canvas** (C183). `Filters` keeps a `CreatedBy:` or
+    `CreatedWhen:` as `created` and a `Completed` one as `completed`, each a `WhoWhen`.
+    `use_search`'s `lit` resource calls `calls::nodes_worked`, a POST of a `WorkedQuery` in the
+    browser's zone, once for each, takes the `added` and the `done` ids and keeps those both
+    name. It reads `changes`, so each write lights again. `Board` maps the ids to drawn items,
+    a group for any node inside it, on the plan's own canvas alone (`View::panes`), classes the
+    svg `reef-sift` and each item `sifted`, and app.rs's theme fades the rest unless the hover's
+    `reef-dim` is on. A `…By:` key typed sets `asked`, which reads `calls::plan_authors` for its
+    offers, and `dom::day_spans` writes the `…When:` offers with the browser's `Date`.
 - **A merged plan's review is a bar button and a stage panel** (C174, `review.rs`).
   - **`use_review` provides `ReviewList` to both.** It holds a resource of `calls::promotions`,
     which calls `Service::promotions` for the open items, and the panel's open signal.

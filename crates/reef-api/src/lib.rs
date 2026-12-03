@@ -111,7 +111,8 @@ pub use grep::{
 };
 pub use history::{
     Activity, ActivityCell, ActivityCounts, ActivityPage, CountBy, CountsQuery, Edited,
-    HISTORY_MAX, HistoryPage, HistoryQuery, Logged, LoopAct, ReviewAct, Touched, UserAct, Wrote,
+    HISTORY_MAX, HistoryPage, HistoryQuery, Logged, LoopAct, ReviewAct, Touched, UserAct, Worked,
+    WorkedQuery, Wrote,
 };
 pub use loops::{Aside, EditLoop, Loop, LoopEdit, LoopEdited, LoopState, Member, Pane};
 pub use node::{

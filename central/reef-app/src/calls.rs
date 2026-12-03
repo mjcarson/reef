@@ -10,7 +10,8 @@ use reef_api::{
     PlanRemoved, PlanSummary, Preferences, Project, ProjectRemoved, QueueEdit, QueueListing,
     Queued, Review, ReviewState, Reviewed, Revision, SearchHit, SearchQuery, Session, SessionAct,
     SessionActed, SetPreference, SignedOut, StoredNote, Target, TestResult, TestRun, Thread,
-    ThreadState, TokenInfo, TokenSet, TokenShown, Transcript, User, UserRemoved,
+    ThreadState, TokenInfo, TokenSet, TokenShown, Transcript, User, UserRemoved, Worked,
+    WorkedQuery,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -995,6 +996,56 @@ pub async fn activity_counts(
     };
     crate::server::service()
         .plan_activity_counts(&plan, &query)
+        .await
+        .map_err(failed)
+}
+
+/// The nodes of a plan a user added, and those they took to done that are done now, within a
+/// span of days in the browser's time zone, which the bar's who and when filters light (C183)
+///
+/// A zone reef doesn't know, a day that isn't one, or a span that runs backwards is refused
+/// with why.
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `query` - Whose writes, in which zone, over which days
+#[post("/app/activity-nodes")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::nodes_worked", skip_all, err(Debug))
+)]
+pub async fn nodes_worked(
+    project: String,
+    plan: String,
+    query: WorkedQuery,
+) -> Result<Worked, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let plan = plan_name(project, plan)?;
+    crate::server::service()
+        .plan_worked(&plan, &query)
+        .await
+        .map_err(failed)
+}
+
+/// The users who wrote a plan, by name, the newest writer first, which the bar offers for its
+/// `CreatedBy:` and `CompletedBy:` filters (C183)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+#[get("/app/activity-authors?project&plan")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::plan_authors", skip_all, err(Debug))
+)]
+pub async fn plan_authors(project: String, plan: String) -> Result<Vec<String>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let plan = plan_name(project, plan)?;
+    crate::server::service()
+        .plan_authors(&plan)
         .await
         .map_err(failed)
 }

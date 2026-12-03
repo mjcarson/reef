@@ -34,11 +34,16 @@
 //!   are read, so one removed before C119 is left out. Each entry is kept `if_absent` under its
 //!   key, and a key the plan has an entry under already is passed over, so a second fill-in, or
 //!   a write kept since C119, keeps none. reef-serve fills in every plan as it starts.
+//! - **Who added what, and who finished it, read from the entries** (C183). Each entry names the
+//!   nodes its write added beside those it took to done, so the nodes a user added or finished
+//!   within a span are read from the span's entries alone. An entry kept before C183 names no
+//!   added nodes, so it is joined with its edits, which say which it added. An added node is
+//!   named only while the plan still has it, and a finished one only while it is done.
 
 use futures_util::{StreamExt, TryStreamExt, stream};
 use reef_api::{
     Activity, ActivityCounts, ActivityPage, Author, CountsQuery, Edited, HistoryQuery, Logged,
-    Updated, Wrote,
+    Updated, Worked, WorkedQuery, Wrote,
 };
 use reef_model::{PlanName, Status};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -46,7 +51,7 @@ use std::ops::Range;
 use tracing::instrument;
 
 use super::Store;
-use super::counts::Window;
+use super::counts::{Window, days_span};
 use super::history::{self, BadCursor, Pending, is_cursor};
 use crate::backend::{Backend, Written};
 use crate::schema::ActivityRow;
@@ -310,6 +315,7 @@ pub(super) fn activity_rows(
             at,
             author: author.clone(),
             whole_plan,
+            added: Some(Vec::new()),
             ..Activity::default()
         });
         match touched {
@@ -318,6 +324,13 @@ pub(super) fn activity_rows(
                 // and among the ones it took to done, if it did
                 if part.went_done {
                     entry.done.push(id.to_string());
+                }
+                // and among the ones it added, if it did (C183)
+                if part.edits.iter().any(|edit| matches!(edit, Edited::Added)) {
+                    entry
+                        .added
+                        .get_or_insert_with(Vec::new)
+                        .push(id.to_string());
                 }
             }
             Touched::Page(path) => entry.pages.push(path.to_string()),
@@ -578,7 +591,7 @@ impl<B: Backend> Store<B> {
     ) -> anyhow::Result<Vec<String>> {
         // every node an entry in the window took to done
         let mut went: HashSet<String> = HashSet::new();
-        self.each_in_window(plan, window, |entry| went.extend(entry.done))
+        self.each_in_window(plan, window, |_, entry| went.extend(entry.done))
             .await?;
         // nothing taken to done is nothing to read the plan for
         if went.is_empty() {
@@ -616,11 +629,109 @@ impl<B: Backend> Store<B> {
         let mut window = Window::new(query, now)?;
         // each write in it counted in its cell, by the nodes it changed
         let span = window.span();
-        self.each_in_window(plan, span, |entry| {
+        self.each_in_window(plan, span, |_, entry| {
             window.count(entry.at, entry.nodes.len() as u64)
         })
         .await?;
         Ok(window.into_counts(now))
+    }
+
+    /// The nodes of a plan a user's writes added, and those they took to done, within a span of
+    /// days in a time zone, each in the order the plan lists them (C183)
+    ///
+    /// A write Claude made for the user is theirs. An added node is named only while the plan
+    /// still has it, and one taken to done only while it is done, so one set back since isn't.
+    /// An entry kept before C183 names no added nodes, so it is joined with its edits, which say
+    /// which it added. A query naming a zone reef doesn't know, a day that isn't one, or a span
+    /// that runs backwards is refused with [`BadCounts`](super::BadCounts).
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `query` - Whose writes, in which zone, over which days
+    #[instrument(name = "Store::plan_worked", skip_all, err(Debug))]
+    pub async fn plan_worked(
+        &self,
+        plan: &PlanName,
+        query: &WorkedQuery,
+    ) -> anyhow::Result<Worked> {
+        // the real time the span holds
+        let span = days_span(
+            query.tz.as_deref(),
+            query.from.as_deref(),
+            query.to.as_deref(),
+        )?;
+        // each of the user's entries in it, or everyone's when no user is named
+        let user = query.user.as_deref();
+        let mut went: HashSet<String> = HashSet::new();
+        let mut added: HashSet<String> = HashSet::new();
+        let mut untold: Vec<(String, Activity)> = Vec::new();
+        self.each_in_window(plan, span, |key, mut entry| {
+            if user.is_some_and(|user| entry.author.user.as_deref() != Some(user)) {
+                return;
+            }
+            went.extend(std::mem::take(&mut entry.done));
+            match entry.added.take() {
+                Some(ids) => added.extend(ids),
+                // an entry kept before C183 is told by its edits, if it touched a node
+                None if !entry.nodes.is_empty() => untold.push((key, entry)),
+                None => (),
+            }
+        })
+        .await?;
+        // the nodes each entry kept before C183 added, from its edits, a few at a time
+        let joined: Vec<Wrote> = stream::iter(untold)
+            .map(|(key, entry)| self.join_activity(plan, key, entry))
+            .buffered(JOINS_AT_ONCE)
+            .try_collect()
+            .await?;
+        for wrote in joined {
+            let ids = wrote
+                .nodes
+                .into_iter()
+                .filter(|touched| touched.edits.contains(&Edited::Added))
+                .map(|touched| touched.name);
+            added.extend(ids);
+        }
+        // nothing added or taken to done is nothing to read the plan for
+        if added.is_empty() && went.is_empty() {
+            return Ok(Worked::default());
+        }
+        // of those, the ones the plan has, in its order, and of those finished, the ones done now
+        let listing = self.list(plan).await?;
+        let mut worked = Worked::default();
+        for node in listing.nodes {
+            if node.spec.status == Some(Status::Done) && went.contains(&node.spec.id) {
+                worked.done.push(node.spec.id.clone());
+            }
+            if added.contains(&node.spec.id) {
+                worked.added.push(node.spec.id);
+            }
+        }
+        Ok(worked)
+    }
+
+    /// The users whose writes a plan's activity holds, by name, the newest writer first (C183)
+    ///
+    /// A write Claude made for a user is that user's, and one no signed-in user made is no one's.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    #[instrument(name = "Store::plan_authors", skip_all, err(Debug))]
+    pub async fn plan_authors(&self, plan: &PlanName) -> anyhow::Result<Vec<String>> {
+        // each name once, in the order of its newest write
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut authors: Vec<String> = Vec::new();
+        self.each_in_window(plan, 0..u64::MAX, |_, entry| {
+            if let Some(user) = entry.author.user
+                && seen.insert(user.clone())
+            {
+                authors.push(user);
+            }
+        })
+        .await?;
+        Ok(authors)
     }
 
     /// Fills in a plan's activity from its nodes' and pages' histories: an entry for each write
@@ -716,13 +827,13 @@ impl<B: Backend> Store<B> {
     ///
     /// * `plan` - The plan's full name
     /// * `window` - The window, in milliseconds since the epoch, its start in it and its end not
-    /// * `each` - What to do with each entry
+    /// * `each` - What to do with each entry, given its key
     #[instrument(name = "Store::each_in_window", skip_all, err(Debug))]
     async fn each_in_window(
         &self,
         plan: &PlanName,
         window: Range<u64>,
-        mut each: impl FnMut(Activity),
+        mut each: impl FnMut(String, Activity),
     ) -> anyhow::Result<()> {
         // an empty window holds nothing
         if window.is_empty() {
@@ -736,12 +847,12 @@ impl<B: Backend> Store<B> {
                 .await?;
             let ended = page.len() < ACTIVITY_PAGE;
             older = page.last().map(|(key, _)| key.clone());
-            for (_, entry) in page {
+            for (key, entry) in page {
                 // the first older than its start ends it, since every one after is older still
                 if entry.at < window.start {
                     return Ok(());
                 }
-                each(entry);
+                each(key, entry);
             }
             // a page short of full was the last
             if ended || older.is_none() {
@@ -762,7 +873,7 @@ mod tests {
     use crate::store::{Proposal, Store};
     use reef_api::{
         Activity, Author, Checked, CountBy, CountsQuery, Edited, HistoryQuery, NodePut, NodeWrite,
-        Writer,
+        Worked, WorkedQuery, Writer,
     };
     use reef_model::{Diagnostic, PlanName, Status};
     use std::path::Path;
@@ -869,12 +980,15 @@ mod tests {
                 whole_plan: false,
                 nodes: vec!["C1".to_string(), "C2".to_string()],
                 done: vec!["C1".to_string()],
+                added: Some(vec!["C1".to_string()]),
                 pages: vec!["design/a.md".to_string()],
                 notes: vec!["a-trap".to_string()],
             }
         );
         let side: Activity = serde_json::from_str(&rows[1].record).expect("it reads back");
         assert_eq!(side.nodes, ["C9"]);
+        // a removal adds nothing, though its entry says so (C183)
+        assert_eq!(side.added, Some(Vec::new()));
         // and a write of none of a plan's keeps none
         let queued = activity_rows("reef", "k", 7, &ada, false, &pending[6..]);
         assert!(queued.is_empty());
@@ -1063,6 +1177,7 @@ mod tests {
                 whole_plan: false,
                 nodes: vec!["C1".to_string(), "C2".to_string()],
                 done: Vec::new(),
+                added: Some(vec!["C1".to_string(), "C2".to_string()]),
                 pages: vec!["design/a.md".to_string()],
                 notes: Vec::new(),
             }
@@ -1329,6 +1444,244 @@ mod tests {
         assert_eq!(counts.cells[0].start, first);
         assert_eq!(counts.cells[1].start, second);
         assert_eq!(counts.now, second);
+        Ok(())
+    }
+
+    /// The milliseconds since the epoch of a time with its offset, such as
+    /// `2026-06-01T12:00:00Z`
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - The time, in RFC 3339
+    fn ms(time: &str) -> u64 {
+        let at: jiff::Timestamp = time.parse().expect("a time with its offset");
+        u64::try_from(at.as_millisecond()).expect("a time after the epoch")
+    }
+
+    /// Plants an entry in a plan's activity under a key of its own stamp
+    ///
+    /// # Arguments
+    ///
+    /// * `store` - The store to plant it in
+    /// * `plan` - The plan whose activity holds it
+    /// * `entry` - The entry
+    fn plant_entry(
+        store: &Store<crate::memory::MemoryBackend>,
+        plan: &PlanName,
+        entry: &Activity,
+    ) -> anyhow::Result<()> {
+        let row = ActivityRow {
+            project: plan.project.clone(),
+            plan: plan.plan.clone(),
+            key: edit_key(entry.at, 0),
+            record: serde_json::to_string(entry)?,
+        };
+        store.backend().plant_activity(plan, row);
+        Ok(())
+    }
+
+    /// A store holding project `reef` with its plan `central`
+    async fn central() -> anyhow::Result<(Store<crate::memory::MemoryBackend>, PlanName)> {
+        let store = Store::memory();
+        store
+            .add_project(
+                "reef",
+                Path::new(env!("CARGO_MANIFEST_DIR")),
+                &reef_api::NOBODY,
+            )
+            .await?;
+        let plan = PlanName::new("reef", "central")?;
+        store.add_plan(&plan, &reef_api::NOBODY).await?;
+        Ok((store, plan))
+    }
+
+    /// A query for a user's writes, if one is named, within a span of days in UTC
+    ///
+    /// # Arguments
+    ///
+    /// * `user` - The user whose writes count, if only one's do
+    /// * `from` - The span's first day, if it has one
+    /// * `to` - The span's last day, if it has one
+    fn worked_by(user: Option<&str>, from: Option<&str>, to: Option<&str>) -> WorkedQuery {
+        WorkedQuery {
+            user: user.map(str::to_string),
+            tz: None,
+            from: from.map(str::to_string),
+            to: to.map(str::to_string),
+        }
+    }
+
+    /// A [`Worked`] of the ids given
+    ///
+    /// # Arguments
+    ///
+    /// * `added` - The ids of the nodes added
+    /// * `done` - The ids of the nodes taken to done
+    fn worked(added: &[&str], done: &[&str]) -> Worked {
+        Worked {
+            added: added.iter().map(|id| id.to_string()).collect(),
+            done: done.iter().map(|id| id.to_string()).collect(),
+        }
+    }
+
+    /// The nodes a user added or took to done within a span are named in the plan's order, a
+    /// write Claude made for them is theirs, and one taken to done counts only while it is done
+    #[tokio::test]
+    async fn the_nodes_a_user_added_or_finished_within_a_span() -> anyhow::Result<()> {
+        // ada adds C1 and C2, and Claude adds C3 for her
+        let (store, plan) = central().await?;
+        let ada = user("ada");
+        let claude_for_ada = Author {
+            by: Writer::Claude,
+            ..ada.clone()
+        };
+        let bob = user("bob");
+        let added = vec![
+            NodePut::new(NodeWrite::new("C1", 0), None),
+            NodePut::new(NodeWrite::new("C2", 1), None),
+        ];
+        store.put_checked(&plan, added, &ada, no_problems).await?;
+        let third = vec![NodePut::new(NodeWrite::new("C3", 2), None)];
+        store
+            .put_checked(&plan, third, &claude_for_ada, no_problems)
+            .await?;
+        // bob takes C1 and C2 to done, then sets C2 back
+        let status = |id: &str, order: u64, status: Option<Status>, read: u64| {
+            let mut node = NodeWrite::new(id, order);
+            node.spec.status = status;
+            NodePut::new(node, Some(read))
+        };
+        let done = vec![
+            status("C1", 0, Some(Status::Done), 1),
+            status("C2", 1, Some(Status::Done), 1),
+        ];
+        store.put_checked(&plan, done, &bob, no_problems).await?;
+        let back = vec![status("C2", 1, None, 2)];
+        store.put_checked(&plan, back, &bob, no_problems).await?;
+        // two older writes in June: ada adding C2 again, and bob taking C1 and C3 to done
+        plant_entry(
+            &store,
+            &plan,
+            &Activity {
+                at: ms("2026-06-01T12:00:00Z"),
+                author: ada.clone(),
+                nodes: vec!["C2".to_string()],
+                added: Some(vec!["C2".to_string()]),
+                ..Activity::default()
+            },
+        )?;
+        plant_entry(
+            &store,
+            &plan,
+            &Activity {
+                at: ms("2026-06-02T12:00:00Z"),
+                author: bob.clone(),
+                nodes: vec!["C1".to_string(), "C3".to_string()],
+                done: vec!["C1".to_string(), "C3".to_string()],
+                added: Some(Vec::new()),
+                ..Activity::default()
+            },
+        )?;
+        // ada added all three, Claude's for her among them, and took none to done
+        let ada_all = store
+            .plan_worked(&plan, &worked_by(Some("ada"), None, None))
+            .await?;
+        assert_eq!(ada_all, worked(&["C1", "C2", "C3"], &[]));
+        // bob added none, and took C1 to done, C2 being set back since and C3 not done now
+        let bob_all = store
+            .plan_worked(&plan, &worked_by(Some("bob"), None, None))
+            .await?;
+        assert_eq!(bob_all, worked(&[], &["C1"]));
+        // June's first day holds ada's adding C2 alone, and its second bob's finishing C1, C3
+        // not being done now
+        let first = store
+            .plan_worked(
+                &plan,
+                &worked_by(None, Some("2026-06-01"), Some("2026-06-01")),
+            )
+            .await?;
+        assert_eq!(first, worked(&["C2"], &[]));
+        let second = store
+            .plan_worked(
+                &plan,
+                &worked_by(None, Some("2026-06-02"), Some("2026-06-02")),
+            )
+            .await?;
+        assert_eq!(second, worked(&[], &["C1"]));
+        // a span with no last day runs to the newest write, and one by a user only theirs
+        let since = store
+            .plan_worked(&plan, &worked_by(Some("bob"), Some("2026-06-03"), None))
+            .await?;
+        assert_eq!(since, worked(&[], &["C1"]));
+        // a user who wrote nothing worked nothing, and a span backwards is refused
+        let nobody = store
+            .plan_worked(&plan, &worked_by(Some("cy"), None, None))
+            .await?;
+        assert_eq!(nobody, Worked::default());
+        let backwards = store
+            .plan_worked(
+                &plan,
+                &worked_by(None, Some("2026-06-02"), Some("2026-06-01")),
+            )
+            .await;
+        assert!(backwards.is_err());
+        Ok(())
+    }
+
+    /// An entry kept before C183, which names no added nodes, is told what it added by its
+    /// edits
+    #[tokio::test]
+    async fn an_entry_kept_before_c183_tells_its_added_nodes_from_its_edits() -> anyhow::Result<()>
+    {
+        // ada adds C1 and C2, which her write's entry names as added
+        let (store, plan) = central().await?;
+        let ada = user("ada");
+        let added = vec![
+            NodePut::new(NodeWrite::new("C1", 0), None),
+            NodePut::new(NodeWrite::new("C2", 1), None),
+        ];
+        store.put_checked(&plan, added, &ada, no_problems).await?;
+        let rows = store.backend().activity(&plan, None, 10).await?;
+        let mut entry: Activity = serde_json::from_str(&rows[0].record)?;
+        assert_eq!(entry.added, Some(vec!["C1".to_string(), "C2".to_string()]));
+        // kept again as an entry from before C183 would have been, under the same key
+        entry.added = None;
+        let old = ActivityRow {
+            record: serde_json::to_string(&entry)?,
+            ..rows[0].clone()
+        };
+        assert!(!old.record.contains("added"));
+        store.backend().plant_activity(&plan, old);
+        // its edits still say she added both
+        let told = store
+            .plan_worked(&plan, &worked_by(Some("ada"), None, None))
+            .await?;
+        assert_eq!(told, worked(&["C1", "C2"], &[]));
+        Ok(())
+    }
+
+    /// A plan's authors are named once each, the newest writer first, and a write no signed-in
+    /// user made names no one
+    #[tokio::test]
+    async fn a_plans_authors_are_named_newest_first() -> anyhow::Result<()> {
+        // ada, then ada again, then bob, then no one
+        let store = Store::memory();
+        let plan = PlanName::new("reef", "central")?;
+        for (at, author) in [
+            (1_000, user("ada")),
+            (2_000, user("ada")),
+            (3_000, user("bob")),
+            (4_000, Author::default()),
+        ] {
+            let entry = Activity {
+                at,
+                author,
+                nodes: vec!["C1".to_string()],
+                ..Activity::default()
+            };
+            plant_entry(&store, &plan, &entry)?;
+        }
+        assert_eq!(store.plan_authors(&plan).await?, ["bob", "ada"]);
         Ok(())
     }
 }

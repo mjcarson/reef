@@ -178,6 +178,7 @@ pub fn use_hits() -> Hits {
 /// * `shown` - What is drawn, laid out
 /// * `sel` - The selected node's item, if it is drawn
 /// * `lit` - The items lit by the pointer's hover, if it is over a box
+/// * `sifted` - The items the search's who and when filters light, if any are typed (C183)
 /// * `uid` - The view's id, which names its arrowhead marker
 /// * `hits` - Where its handlers say what the pointer is on
 #[component]
@@ -185,6 +186,7 @@ pub fn Diagram(
     shown: Memo<Option<Shown>>,
     sel: Memo<Option<usize>>,
     lit: Memo<Option<HashSet<usize>>>,
+    sifted: Memo<Option<HashSet<usize>>>,
     uid: String,
     hits: Hits,
 ) -> Element {
@@ -226,6 +228,7 @@ pub fn Diagram(
     };
     let sel = *sel.read();
     let lit = lit.read().clone().unwrap_or_default();
+    let sifted = sifted.read().clone().unwrap_or_default();
     let (vis, out) = (&d.scene.vis, &d.scene.out);
     // outer frames first, so inner ones draw over them
     let depth = |mut i: usize| {
@@ -256,13 +259,20 @@ pub fn Diagram(
             (i, run, badges(i))
         })
         .collect();
-    // each arrow drawn, highlighted with the selection and lit with the hover
-    let edges: Vec<(usize, bool, bool)> = (0..vis.edges.len())
+    // each arrow drawn, highlighted with the selection, lit with the hover, and kept bright by
+    // the search's filters where they light both its ends
+    let edges: Vec<(usize, bool, bool, bool)> = (0..vis.edges.len())
         .filter(|&k| out.edges[k].len() >= 2)
         .map(|k| {
             let e = &vis.edges[k];
             let hl = sel.is_some_and(|s| e.from == s || e.to == s);
-            (k, hl, lit.contains(&e.from) && lit.contains(&e.to))
+            let lit = lit.contains(&e.from) && lit.contains(&e.to);
+            (
+                k,
+                hl,
+                lit,
+                sifted.contains(&e.from) && sifted.contains(&e.to),
+            )
         })
         .collect();
     rsx! {
@@ -271,12 +281,13 @@ pub fn Diagram(
                 d: Shown(d.clone()),
                 i,
                 lit: lit.contains(&i),
+                sifted: sifted.contains(&i),
                 hits,
                 badges,
             }
         }
-        for (k, hl, lit) in edges {
-            Arrow { d: Shown(d.clone()), k, hl, lit, uid: uid.clone() }
+        for (k, hl, lit, sifted) in edges {
+            Arrow { d: Shown(d.clone()), k, hl, lit, sifted, uid: uid.clone() }
         }
         for (i, run, badges) in boxes {
             NodeBox {
@@ -284,6 +295,7 @@ pub fn Diagram(
                 i,
                 sel: sel == Some(i),
                 lit: lit.contains(&i),
+                sifted: sifted.contains(&i),
                 hits,
                 run,
                 badges,
@@ -300,19 +312,21 @@ pub fn Diagram(
 /// * `d` - The drawing
 /// * `i` - The group's item
 /// * `lit` - Whether the pointer's hover lights it
+/// * `sifted` - Whether the search's who and when filters light a node in it (C183)
 /// * `hits` - Where it says it was pressed
 /// * `badges` - Its badges, right to left along its head's top edge
 #[component]
-fn Frame(d: Shown, i: usize, lit: bool, hits: Hits, badges: Vec<Badge>) -> Element {
+fn Frame(d: Shown, i: usize, lit: bool, sifted: bool, hits: Hits, badges: Vec<Badge>) -> Element {
     let (g, it, r) = (&d.0.graph, &d.0.scene.vis.items[i], d.0.scene.out.rects[i]);
     let n = g.node(it.node);
     let (done, total) = g.progress(it.node);
     let class = format!(
-        "reef-group {} kind-{}{}{}",
+        "reef-group {} kind-{}{}{}{}",
         status_class(g, it.node),
         n.kind.as_str(),
         if n.optional { " optional" } else { "" },
-        if lit { " lit" } else { "" }
+        if lit { " lit" } else { "" },
+        if sifted { " sifted" } else { "" }
     );
     let (x, y, w, h) = (r.x, r.y, r.w, r.h);
     let (tx, ty, cx) = (r.x + PAD_X, r.y + 20.0, r.right() - PAD_X);
@@ -658,15 +672,16 @@ fn KindMark(x: f64, y: f64, badge: KindBadge) -> Element {
 /// * `k` - The arrow's index among the visible ones
 /// * `hl` - Whether it leads to or from the selected box
 /// * `lit` - Whether the pointer's hover lights both its ends
+/// * `sifted` - Whether the search's who and when filters light both its ends (C183)
 /// * `uid` - The view's id, which names its arrowhead marker
 #[component]
-fn Arrow(d: Shown, k: usize, hl: bool, lit: bool, uid: String) -> Element {
+fn Arrow(d: Shown, k: usize, hl: bool, lit: bool, sifted: bool, uid: String) -> Element {
     let e = &d.0.scene.vis.edges[k];
     let path = svg_path(&d.0.scene.out.edges[k], d.0.dir);
     // the kinds of its two ends, which a muted kind fades it by (C147)
     let kind_of = |item: usize| d.0.graph.node(d.0.scene.vis.items[item].node).kind.as_str();
     let class = format!(
-        "reef-edge {} kind-from-{} kind-to-{}{}{}",
+        "reef-edge {} kind-from-{} kind-to-{}{}{}{}",
         if e.kind == EdgeKind::Helps {
             "helps"
         } else {
@@ -676,6 +691,7 @@ fn Arrow(d: Shown, k: usize, hl: bool, lit: bool, uid: String) -> Element {
         kind_of(e.to),
         if hl { " hl" } else { "" },
         if lit { " lit" } else { "" },
+        if sifted { " sifted" } else { "" },
     );
     // several arrows drawn as one are thicker, and say how many
     let width = (e.count > 1).then(|| {
@@ -725,6 +741,7 @@ struct Pill {
 /// * `i` - The box's item
 /// * `sel` - Whether it is selected
 /// * `lit` - Whether the pointer's hover lights it
+/// * `sifted` - Whether the search's who and when filters light it, or a node in it (C183)
 /// * `hits` - Where it says it was pressed or moved over
 /// * `run` - The live test run on its node, drawn as a thin bar along its foot, if there is one
 /// * `badges` - Its badges, its spot in the plan's queue and its open threads, drawn right to
@@ -735,6 +752,7 @@ fn NodeBox(
     i: usize,
     sel: bool,
     lit: bool,
+    sifted: bool,
     hits: Hits,
     run: Option<BoxRun>,
     badges: Vec<Badge>,
@@ -757,6 +775,7 @@ fn NodeBox(
         (it.ghost, " ghost"),
         (sel, " sel"),
         (lit, " lit"),
+        (sifted, " sifted"),
     ] {
         if on {
             class.push_str(name);

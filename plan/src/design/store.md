@@ -476,6 +476,13 @@ every node's history, since a history is a partition a subject and a plan's row 
 - **Done in a window is done now.** A window is read from its end back, a page at a time, and
   stops at the first entry older than its start. Of the nodes its entries took to done, only
   those done now count, so one set back or removed since isn't counted.
+- **An entry names the nodes its write added, since C183,** beside those it took to done, so the
+  nodes a user added within a span are read from the span's entries alone
+  ([Nodes lit by who and when](app.md#nodes-lit-by-who-and-when)). An entry kept before names
+  none, its record leaving the list out rather than writing it empty, so the read joins it with
+  its edits, which say what it added, as a page of writes is joined. A fill-in tells its entries
+  as a write's own are told, so they name theirs. A row is never written again, so no entry is
+  rewritten to add them.
 - **Paged as a history is, joined with its edits by key** ([C140](../overview.md)). A plan's writes
   are read 200 at a time, newest first, with the same `older` cursor a history names. Each entry
   is joined with the edit rows its write kept under the same key: one get over its nodes' and

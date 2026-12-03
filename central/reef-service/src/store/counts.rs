@@ -311,9 +311,59 @@ fn start(day: Date, hour: u8, zone: &TimeZone) -> Result<u64, BadCounts> {
     Ok(u64::try_from(zoned.timestamp().as_millisecond()).unwrap_or(0))
 }
 
+/// The real time a span of days in a zone holds: from its first day's start to where the day
+/// after its last starts, in milliseconds since the epoch (C183)
+///
+/// A span with no first day starts at the first write, and one with no last day holds every
+/// write since. One that ends before it starts is refused.
+///
+/// # Arguments
+///
+/// * `tz` - The time zone by its IANA name, UTC if none is named
+/// * `from` - The span's first day, as `YYYY-MM-DD`, if it has one
+/// * `to` - The span's last day, as `YYYY-MM-DD`, in it, if it has one
+pub(super) fn days_span(
+    tz: Option<&str>,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<Range<u64>, BadCounts> {
+    // the zone, UTC unless one is named
+    let zone = match tz {
+        Some(name) => zone(name)?,
+        None => TimeZone::UTC,
+    };
+    // its days, each checked to be one
+    let from = from.map(date).transpose()?;
+    let to = to.map(date).transpose()?;
+    // a span that ends before it starts holds no day
+    if let (Some(from), Some(to)) = (from, to)
+        && to < from
+    {
+        return Err(BadCounts(format!(
+            "the span's last day, {to}, is before its first, {from}"
+        )));
+    }
+    // from its first day's start, or the first write
+    let start = match from {
+        Some(from) => self::start(from, 0, &zone)?,
+        None => 0,
+    };
+    // to where the day after its last starts, or past every write
+    let end = match to {
+        Some(to) => {
+            let after = to
+                .tomorrow()
+                .map_err(|_| BadCounts(format!("{to} is too late to count up to")))?;
+            self::start(after, 0, &zone)?
+        }
+        None => u64::MAX,
+    };
+    Ok(start..end)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{BadCounts, DAYS_BY_DAY_MAX, DAYS_BY_HOUR_MAX, Window};
+    use super::{BadCounts, DAYS_BY_DAY_MAX, DAYS_BY_HOUR_MAX, Window, days_span};
     use jiff::Timestamp;
     use reef_api::{ActivityCell, CountBy, CountsQuery};
 
@@ -531,5 +581,35 @@ mod tests {
         let most = Window::new(&query(CountBy::Hour, "UTC", "2026-01-01", "2026-04-10"), 0)
             .expect("the cap's own window is counted");
         assert_eq!(most.cells.len(), DAYS_BY_HOUR_MAX * 24);
+    }
+
+    /// A span of days in a zone runs from its first day's start to where the day after its last
+    /// starts, an end left out runs to the first or past the last write, and one that ends before
+    /// it starts is refused
+    #[test]
+    fn a_span_of_days_runs_from_its_first_days_start_to_past_its_last() -> Result<(), BadCounts> {
+        // one day in Tokyo starts and ends at its own midnights
+        let tokyo = days_span(Some("Asia/Tokyo"), Some("2026-06-02"), Some("2026-06-02"))?;
+        assert_eq!(
+            tokyo,
+            ms("2026-06-02T00:00:00+09:00")..ms("2026-06-03T00:00:00+09:00")
+        );
+        // two days in UTC, its zone when none is named
+        let utc = days_span(None, Some("2026-06-01"), Some("2026-06-02"))?;
+        assert_eq!(utc, ms("2026-06-01T00:00:00Z")..ms("2026-06-03T00:00:00Z"));
+        // an end left out runs to the first write, or past the newest
+        let since = days_span(None, Some("2026-06-01"), None)?;
+        assert_eq!(since, ms("2026-06-01T00:00:00Z")..u64::MAX);
+        let until = days_span(None, None, Some("2026-06-01"))?;
+        assert_eq!(until, 0..ms("2026-06-02T00:00:00Z"));
+        assert_eq!(days_span(None, None, None)?, 0..u64::MAX);
+        // a span backwards, a day that isn't one and a zone reef doesn't know are refused
+        let refused = |result: Result<_, BadCounts>| result.expect_err("refused").0;
+        assert!(
+            refused(days_span(None, Some("2026-06-02"), Some("2026-06-01"))).contains("before")
+        );
+        assert!(refused(days_span(None, Some("2026-13-01"), None)).contains("isn't a day"));
+        assert!(refused(days_span(Some("Mars/Olympus"), None, None)).contains("no time zone"));
+        Ok(())
     }
 }

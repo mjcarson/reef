@@ -219,6 +219,24 @@ performance charts, M27's steps' trend, then the plan's timeline.*
     field. Each key holds one value, so a new pill of a key takes the old one's place. A pill's
     **×** takes it out, and Backspace in an empty field takes the last pill back into the field
     to edit.
+  - **Who and when light the graph.** Four more filters light the nodes on the graph a user
+    added or took to done, and when, and fade the rest until their pills are taken out. They
+    don't narrow the hits, but the pop-over's nodes on the graph keep to those lit.
+
+    | Filter | Lights the nodes |
+    |---|---|
+    | `CreatedBy:` | a user added, such as `CreatedBy:ada` |
+    | `CreatedWhen:` | added within a span of days |
+    | `CompletedBy:` | a user took to done, and done now |
+    | `CompletedWhen:` | taken to done within a span of days, and done now |
+
+    A span is one day, `2026-11-28`, or two either side of `..`, either left open:
+    `2026-11-28..2026-12-03`, `2026-11-28..` or `..2026-11-30`, in your browser's time zone.
+    Typing a `…When:` key offers today, yesterday, the last 7 and 30 days and the month so far,
+    and a `…By:` key the users who wrote the plan. A write Claude made for you is yours. Filters
+    typed together all hold: `CreatedBy:ada CompletedWhen:2026-12-03` lights what ada added that
+    went done today. The nodes lit follow the plan's writes, so one taken to done from the
+    terminal lights at once.
   - **A hit opens what it names.** A node is shown on the graph with its panel open, and a
     session's decision opens at its node's Decisions tab. A page's section or design choice, and
     a note, open in the docs beside whatever else shows. Another plan's hit

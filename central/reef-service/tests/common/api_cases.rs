@@ -5,7 +5,7 @@
 //! the reef-model types they are built on, as the CLI will. Its plan is `reef/central`, of a
 //! project registered for a fresh git repo.
 
-use reef_api::{ActivityCounts, ActivityPage, CountBy, Edited};
+use reef_api::{ActivityCounts, ActivityPage, CountBy, Edited, UserAdded, Worked};
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, Anchor, ApiError, CaptureShas, Captured, Change, Checked,
     Commented, EditLoop, ErrorCode, Fetched, FileDiff, FollowedThread, HistoryPage, Listing, Loop,
@@ -26,6 +26,7 @@ use reef_service::Backend;
 use reqwest::StatusCode;
 
 use super::http::{Ax, Events, TESTER};
+use super::sign_in_cases::{new_user, signed_in};
 use super::work_cases::{added_file, start_in};
 use super::{doc, git};
 
@@ -3070,6 +3071,125 @@ pub async fn a_plans_activity_counts_are_served<B: Backend + 'static>(
     // and so is a plan that isn't listed
     let unlisted = PlanName::new("reef", "missing")?;
     let path = paths::plan_activity_counts(&unlisted);
+    let (status, error): (_, ApiError) = ax.client.get(&path).await?;
+    assert_eq!(
+        (status, error.code),
+        (StatusCode::NOT_FOUND, ErrorCode::NotListed)
+    );
+    Ok(())
+}
+
+/// The ids of a [`Worked`]'s added and done nodes, each as the plan lists them
+///
+/// # Arguments
+///
+/// * `worked` - What the route answered
+fn worked_ids(worked: &Worked) -> (Vec<&str>, Vec<&str>) {
+    let added = worked.added.iter().map(String::as_str).collect();
+    let done = worked.done.iter().map(String::as_str).collect();
+    (added, done)
+}
+
+/// A plan's nodes a user added, and those they took to done, within a span of days are served
+/// from its writes: a write Claude made for the user is theirs, a node set back since isn't
+/// done, and a span is read in the zone it is named in (C183)
+///
+/// # Arguments
+///
+/// * `ax` - The served service, signed in as its tester
+pub async fn a_plans_worked_nodes_are_served<B: Backend + 'static>(
+    ax: Ax<B>,
+) -> anyhow::Result<()> {
+    // ada, a user beside the tester, writing through Claude
+    let (status, added): (_, UserAdded) = ax
+        .client
+        .post(paths::USERS, &new_user("ada", false))
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{added:?}");
+    let ada = signed_in(&ax, "ada").await?.as_claude();
+    // the tester adds C1 and C2
+    let nodes = paths::nodes(&ax.plan);
+    let both = Puts::new(vec![
+        NodePut::new(work("C1", &[], 0), None),
+        NodePut::new(work("C2", &[], 1), None),
+    ]);
+    let (status, _): (_, Checked) = ax.client.post(&nodes, &both).await?;
+    assert_eq!(status, StatusCode::OK);
+    // Claude, for ada, adds C3 and takes C1 to done
+    let (status, _): (_, Checked) = ada.post(&nodes, &one(work("C3", &[], 2), None)).await?;
+    assert_eq!(status, StatusCode::OK);
+    let with = |id: &str, order: u64, status: Option<Status>| {
+        let mut node = work(id, &[], order);
+        node.spec.status = status;
+        node
+    };
+    let c1_done = one(with("C1", 0, Some(Status::Done)), Some(1));
+    let (status, _): (_, Checked) = ada.post(&nodes, &c1_done).await?;
+    assert_eq!(status, StatusCode::OK);
+    // the tester takes C2 to done, then sets it back
+    for (status, read) in [(Some(Status::Done), 1), (None, 2)] {
+        let c2 = one(with("C2", 1, status), Some(read));
+        let (answer, _): (_, Checked) = ax.client.post(&nodes, &c2).await?;
+        assert_eq!(answer, StatusCode::OK);
+    }
+    // today and yesterday in UTC, as the server's counts name them
+    let (_, counts): (_, ActivityCounts) = ax
+        .client
+        .get(&paths::plan_activity_counts(&ax.plan))
+        .await?;
+    let today = counts.to.clone();
+    let yesterday = counts.cells[counts.cells.len() - 2].day.clone();
+    // and today fourteen hours ahead, which is tomorrow in UTC for ten hours of each day
+    let ahead = format!(
+        "{}?tz=Pacific/Kiritimati",
+        paths::plan_activity_counts(&ax.plan)
+    );
+    let (_, counts): (_, ActivityCounts) = ax.client.get(&ahead).await?;
+    let kiritimati = counts.to;
+    // each user's, everyone's, and a day's, alone or with a user's
+    let worked = paths::plan_activity_nodes(&ax.plan);
+    for (query, added, done) in [
+        ("user=ada".to_string(), vec!["C3"], vec!["C1"]),
+        (format!("user={TESTER}"), vec!["C1", "C2"], vec![]),
+        ("user=cy".to_string(), vec![], vec![]),
+        (String::new(), vec!["C1", "C2", "C3"], vec!["C1"]),
+        (
+            format!("from={today}&to={today}"),
+            vec!["C1", "C2", "C3"],
+            vec!["C1"],
+        ),
+        (format!("from={yesterday}&to={yesterday}"), vec![], vec![]),
+        (format!("user=ada&from={today}"), vec!["C3"], vec!["C1"]),
+        (format!("user=ada&to={yesterday}"), vec![], vec![]),
+        (
+            format!("user=ada&tz=Pacific/Kiritimati&from={kiritimati}&to={kiritimati}"),
+            vec!["C3"],
+            vec!["C1"],
+        ),
+    ] {
+        let path = format!("{worked}?{query}");
+        let (status, answer): (_, Worked) = ax.client.get(&path).await?;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(worked_ids(&answer), (added, done), "{path}");
+    }
+    // a zone reef doesn't know, a day that isn't one and a span backwards are refused
+    for (query, says) in [
+        ("tz=Mars/Olympus", "no time zone"),
+        ("from=2026-13-01", "isn't a day"),
+        ("from=2026-02-01&to=2026-01-01", "before its first"),
+    ] {
+        let path = format!("{worked}?{query}");
+        let (status, error): (_, ApiError) = ax.client.get(&path).await?;
+        assert_eq!(
+            (status, error.code),
+            (StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            "{path}"
+        );
+        assert!(error.message.contains(says), "{}", error.message);
+    }
+    // and so is a plan that isn't listed
+    let unlisted = PlanName::new("reef", "missing")?;
+    let path = paths::plan_activity_nodes(&unlisted);
     let (status, error): (_, ApiError) = ax.client.get(&path).await?;
     assert_eq!(
         (status, error.code),

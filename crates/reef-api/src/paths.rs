@@ -52,6 +52,7 @@
 //! | `GET ?pattern=&ignore_case=&fixed_strings=&word_regexp=&context=&scope=&kind=&type=&status=&limit=` | [`PROJECT_GREP`] |
 //! | `GET ?older=&limit=` | [`PLAN_ACTIVITY`] |
 //! | `GET ?by=&tz=&from=&to=` | [`PLAN_ACTIVITY_COUNTS`] |
+//! | `GET ?user=&tz=&from=&to=` | [`PLAN_ACTIVITY_NODES`] |
 //! | `GET` | [`PLAN_ATTACHMENTS`] |
 //! | `GET` | [`NODE_ATTACHMENTS`] |
 //! | `GET`, `PUT`, `DELETE` | [`ATTACHMENT`] |
@@ -167,6 +168,9 @@ pub const PLAN_ACTIVITY: &str = "/api/v1/projects/{project}/plans/{plan}/activit
 
 /// A plan's activity counted by day or by hour over a window in a time zone (C142)
 pub const PLAN_ACTIVITY_COUNTS: &str = "/api/v1/projects/{project}/plans/{plan}/activity/counts";
+
+/// The nodes of a plan a user added, or took to done, within a span of days in a time zone (C183)
+pub const PLAN_ACTIVITY_NODES: &str = "/api/v1/projects/{project}/plans/{plan}/activity/nodes";
 
 /// A plan's nodes: listed by `GET`, put and removed in batches by `POST`
 pub const NODES: &str = "/api/v1/projects/{project}/plans/{plan}/nodes";
@@ -727,6 +731,28 @@ pub fn plan_activity(plan: &PlanName) -> String {
 /// ```
 pub fn plan_activity_counts(plan: &PlanName) -> String {
     format!("{}/counts", plan_activity(plan))
+}
+
+/// The path of the nodes of a plan a user added, or took to done, within a span of days (C183)
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(
+///     paths::plan_activity_nodes(&plan),
+///     "/api/v1/projects/reef/plans/central/activity/nodes"
+/// );
+/// ```
+pub fn plan_activity_nodes(plan: &PlanName) -> String {
+    format!("{}/nodes", plan_activity(plan))
 }
 
 /// The path of a plan's nodes

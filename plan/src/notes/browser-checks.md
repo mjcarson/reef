@@ -39,6 +39,10 @@ Run the checks with a Python that has Playwright (1.65.2 works) and its Chromium
 
 - **check.py defines `wait_heading` twice (found C173, 2026-12-02):** the docs one (~line 2309, `.reef-app-book-main h1`) is shadowed by the timeline's (~line 3066, `.reef-app-changes-title`), so a docs check calling `wait_heading` just times out its 10 s silently. C173 added `wait_docs_heading` for the docs; use that.
 
+- **A check with a server of its own needs a port nothing else in check.py uses (C183, 2026-12-03):** 12187–12199 are all taken (12188 is C54's book server, 12189 C89's, 12187 C183's), so grep check.py for `1218` and `1219` before picking one. C183's `c183_nodes_lit_by_who_and_when(browser)` copies C50's pattern (its own work dir, `api_section`, ada and bob each logged in through `worked_reef`), and is called after `stop(server)` beside C50's.
+
+- **C165's "one row at 1280 and 900 px" fails since C180/C181 (found C182, confirmed C183, 2026-12-03):** at 900 px with "1 waiting" on the Sessions button the bar scrolls ~55–61 px over, alone (`--only=c165`) as in a full run. It is [C199](node:C199), not a regression of the change at hand: judge a full run by every other check until C199 is done, and check the plan for a node before filing a failure found in a full run.
+
 **Why:** most of M4's criteria are browser features, and finding a working driver cost a round trip with the user.
 **How to apply:** when a reef-view or reef-app criterion needs a browser, use these directly. Related: [live-claude-check](note:live-claude-check), [rustfmt-scope](note:rustfmt-scope).
 

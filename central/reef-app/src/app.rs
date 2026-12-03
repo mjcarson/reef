@@ -629,6 +629,9 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-search-offer { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.2rem 0.6rem; cursor: pointer; }
 .reef-app-search-offer:hover, .reef-app-search-offer.chosen { background: var(--panel); }
 .reef-app-search-offer.chosen { box-shadow: inset 2px 0 0 var(--links); }
+.reef-svg.reef-sift:not(.reef-dim) .reef-node:not(.sifted):not(.sel) { opacity: 0.2; }
+.reef-svg.reef-sift:not(.reef-dim) .reef-edge:not(.sifted) { opacity: 0.12; }
+.reef-svg.reef-sift:not(.reef-dim) .reef-group:not(.sifted) .reef-frame { opacity: 0.4; }
 .reef-app-bar > .reef-app-plan-name { flex: 0 1 auto; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
 .reef-app-search-backdrop { position: absolute; inset: 0; z-index: 24; }
 .reef-app-search-pop { position: absolute; z-index: 25; top: 0.5rem; right: 1rem; width: min(44rem, calc(100% - 2rem)); max-height: calc(100% - 1rem); overflow: auto; box-sizing: border-box; padding: 0.6rem 0.8rem; font-size: 0.9rem; color: var(--fg); background: var(--theme-popup-bg, var(--bg)); border: 1px solid var(--theme-popup-border, var(--line)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.3); }
@@ -799,7 +802,7 @@ pub fn PlanPage(
     let panes = use_panes(project, plan, node);
     // the bar's one search, of the plan's graph and the project's knowledge, and the ask its
     // node hits leave the canvas (C173, C182)
-    let search = use_search(payload, project, plan);
+    let search = use_search(payload, project, plan, changes);
     use_node_ask();
     // what the plan's merge left to promote or leave, which the bar's button opens (C174)
     use_review(project, plan);
