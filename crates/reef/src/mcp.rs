@@ -34,7 +34,7 @@
 //! - **Nothing else writes to standard output** while it serves, since the protocol runs there.
 
 use reef_api::loops::member_of;
-use reef_api::{GrepQuery, Loop, NoteScope, Pane, SearchQuery};
+use reef_api::{GrepQuery, Loop, NoteScope, Pane, SearchQuery, Within};
 use reef_model::{Met, PlanName, Status};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
@@ -339,6 +339,10 @@ pub struct SearchArgs {
     pub note_type: Option<String>,
     /// The one status a node hit may have written; an unwritten one is `todo`
     pub status: Option<WorkStatus>,
+    /// The one kind of document a hit may be: `nodes`, `docs` (page sections and design
+    /// choices), `notes` or `decisions`
+    #[serde(rename = "in")]
+    pub within: Option<String>,
     /// How many hits to return at most, from 1 to 100; 10 if none
     pub limit: Option<usize>,
     /// The plan's name within the project, such as `central`, if the project has several and
@@ -377,6 +381,10 @@ pub struct GrepArgs {
     pub note_type: Option<String>,
     /// The one status a matched node may have written; an unwritten one is `todo`
     pub status: Option<WorkStatus>,
+    /// The one kind of document a matched one may be: `nodes`, `docs` (page sections and design
+    /// choices), `notes` or `decisions`
+    #[serde(rename = "in")]
+    pub within: Option<String>,
     /// How many matching lines to return at most, from 1 to 1000; 100 if none
     pub limit: Option<usize>,
     /// The plan's name within the project, such as `central`, if the project has several and
@@ -531,6 +539,23 @@ fn scope_of(scope: Option<&str>) -> anyhow::Result<Option<NoteScope>> {
         .map(|scope| {
             NoteScope::parse(scope).ok_or_else(|| {
                 anyhow::anyhow!("`scope` takes `plan`, `project` or `mine`, not `{scope}`")
+            })
+        })
+        .transpose()
+}
+
+/// The kind of document a search's or a grep's `in` names, or what is wrong with it
+///
+/// # Arguments
+///
+/// * `within` - The kind's name, as `in` takes it, if one was given
+fn within_of(within: Option<&str>) -> anyhow::Result<Option<Within>> {
+    within
+        .map(|within| {
+            Within::parse(within).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "`in` takes `nodes`, `docs`, `notes` or `decisions`, not `{within}`"
+                )
             })
         })
         .transpose()
@@ -969,8 +994,9 @@ impl Tools {
                        of each name; with `all_plans`, every plan's. Words are matched \
                        lowercased and stemmed, so \"decisions\" finds \"decision\", and a word in a \
                        title outranks one in a body. `scope` (`plan`, `project` or `mine`), \
-                       `kind` (a node's, such as `feature`), `status` (a node's) and `type` (a \
-                       note's, such as `gotcha`) leave hits out, and `limit` (1 to 100, else 10) \
+                       `kind` (a node's, such as `feature`), `status` (a node's), `type` (a \
+                       note's, such as `gotcha`) and `in` (`nodes`, `docs`, `notes` or \
+                       `decisions`) leave hits out, and `limit` (1 to 100, else 10) \
                        caps them. Each hit leads with its link, `node:<ID>`, `path.md#anchor` or \
                        `note:<name>`, then its title and what it is, with a snippet of its text \
                        under it, its matched words in bold, as `reef search` prints it.",
@@ -986,6 +1012,7 @@ impl Tools {
                 kind: args.kind,
                 note_type: args.note_type,
                 status: args.status.map(Status::from),
+                within: within_of(args.within.as_deref())?,
                 limit: args.limit,
             };
             // every plan's, or the plan's own, its project's and the user's own notes
@@ -1007,7 +1034,7 @@ impl Tools {
                        text with `fixed_strings`; `ignore_case`, `word_regexp` and `context` (up \
                        to 20 lines either side) are ripgrep's `-i`, `-w` and `-C`. It is scoped \
                        and filtered as `search` is (`all_plans`, `scope`, `kind`, `status`, \
-                       `type`), and `limit` (1 to 1000, else 100) caps the matching lines. Each \
+                       `type`, `in`), and `limit` (1 to 1000, else 100) caps the matching lines. Each \
                        line prints as ripgrep prints it, led by its document's link: \
                        `note:schema-pins:3:text` for a match, `note:schema-pins-4-text` for \
                        context, `--` between groups, as `reef grep` prints it.",
@@ -1027,6 +1054,7 @@ impl Tools {
                 kind: args.kind,
                 note_type: args.note_type,
                 status: args.status.map(Status::from),
+                within: within_of(args.within.as_deref())?,
                 limit: args.limit,
             };
             // every plan's, or the plan's own, its project's and the user's own notes

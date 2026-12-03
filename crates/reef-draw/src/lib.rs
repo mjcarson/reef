@@ -24,5 +24,6 @@ pub use accept::Filter;
 pub use kinds::KindFilter;
 pub use markup::BoxSize;
 pub use view::{
-    Camera, MAX_K, MIN_K, Scene, groups_from_stored, groups_to_stored, plan_key, search, side_w_key,
+    Camera, MAX_K, MIN_K, Scene, groups_from_stored, groups_to_stored, plan_key, search,
+    search_where, side_w_key,
 };

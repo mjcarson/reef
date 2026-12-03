@@ -85,8 +85,8 @@ impl Filter<'_> {
             .is_some_and(|plan| index.has_source(&Scope::Plan(plan.to_string()), &doc.source))
     }
 
-    /// Whether a document is what the filters ask for: a node of the kind and status named, or a
-    /// note of the type named
+    /// Whether a document is what the filters ask for: the kind of document named, a node of the
+    /// kind and status named, or a note of the type named
     ///
     /// # Arguments
     ///
@@ -94,6 +94,12 @@ impl Filter<'_> {
     fn asked_for(&self, doc: &Document) -> bool {
         let wanted = self.wanted;
         let facets = &doc.facets;
+        // the kind of document
+        if let Some(within) = wanted.within
+            && !within.admits(hit_kind(doc.kind))
+        {
+            return false;
+        }
         // a node's kind, an unwritten one generic
         if let Some(kind) = &wanted.node_kind {
             let written = facets
@@ -262,7 +268,7 @@ mod tests {
     use crate::index::bm25::Bm25;
     use crate::index::documents::{Document, Facets, Kind, Scope, Source};
     use crate::index::vectors::Vectors;
-    use reef_api::{HitKind, NoteScope, SearchQuery, Wanted};
+    use reef_api::{HitKind, NoteScope, SearchQuery, Wanted, Within};
     use reef_model::{NodeKind, NoteType, Status};
 
     /// A document of a scope, made from a source
@@ -513,6 +519,40 @@ mod tests {
             },
         );
         assert!(seen.is_empty(), "{seen:?}");
+        // one kind of document's alone: the docs' sections, or the notes (C182)
+        let docs = Wanted {
+            within: Within::parse("docs"),
+            ..wanted.clone()
+        };
+        let seen = found(
+            &index,
+            "reef",
+            Filter {
+                wanted: &docs,
+                ..central
+            },
+        );
+        assert_eq!(seen, vec![plan_link("design/store.md#rows")]);
+        let notes = Wanted {
+            within: Within::parse("notes"),
+            ..wanted.clone()
+        };
+        let mut seen = found(
+            &index,
+            "reef",
+            Filter {
+                wanted: &notes,
+                ..central
+            },
+        );
+        seen.sort();
+        assert_eq!(
+            seen,
+            vec![
+                (NoteScope::Project, "note:shared".to_string()),
+                (NoteScope::Mine, "note:hers".to_string()),
+            ]
+        );
     }
 
     /// A fused search finds by meaning what its words miss, keeps a hit both rankings hold

@@ -3,7 +3,7 @@
 
 use crate::account::Account;
 use crate::calls::{self, ProjectPlans};
-use crate::canvas::{Canvas, Keyed};
+use crate::canvas::{Canvas, FIELDS, Keyed, dom};
 use crate::docs::DocsPage;
 use crate::explorer::Explorer;
 use crate::live::{use_changes, use_project_changes};
@@ -305,7 +305,7 @@ button.reef-app-timeline-open:hover { text-decoration: underline; }
 .reef-app-question-needs li { margin: 0.15rem 0; }
 .reef-app-question-id { margin-right: 0.4rem; overflow-wrap: anywhere; }
 .reef-app-question-answers { justify-content: flex-end; flex-wrap: wrap; }
-.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-review, .reef-app-review-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue, .reef-app-plan-switch, .reef-app-plan-menu { --reef-frame: color-mix(in srgb, var(--fg) 5%, var(--bg)); --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
+.reef-app-sessions, .reef-app-sessions-toggle, .reef-app-review, .reef-app-review-toggle, .reef-app-user, .reef-app-account, .reef-app-picker, .reef-app-question, .reef-app-queue, .reef-app-plan-switch, .reef-app-plan-menu, .reef-app-search-pop { --reef-frame: color-mix(in srgb, var(--fg) 5%, var(--bg)); --reef-done: #2e7d32; --reef-progress: #e0a100; --reef-blocked: #d32f2f; --reef-ready: var(--links); --reef-border: color-mix(in srgb, var(--fg) 40%, var(--bg)); }
 .reef-app-sessions-toggle { margin-left: auto; }
 .reef-app-waiting { margin-left: 0.35rem; font-size: 0.75rem; color: var(--links); }
 .reef-app-sessions-toggle.some .reef-app-waiting { font-weight: 600; }
@@ -616,15 +616,33 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-book-next { margin-left: auto; text-align: right; }
 .reef-app-book-arrow { font-size: 2.2em; line-height: 1; }
 .reef-app-book-near { font-size: 0.9rem; overflow-wrap: anywhere; }
-.reef-app-bar > .reef-app-search-field { flex: 0 1 8rem; min-width: 2.5rem; box-sizing: border-box; font: inherit; font-size: 0.85rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.15rem 0.45rem; }
-.reef-app-bar > .reef-app-search-field:focus, .reef-app-bar > .reef-app-search-field:not(:placeholder-shown) { flex-basis: 14rem; min-width: 10rem; }
+.reef-app-bar > .reef-app-search-box { flex: 0 1 8rem; min-width: 2.5rem; box-sizing: border-box; display: flex; align-items: center; gap: 0.25rem; font-size: 0.85rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.05rem 0.3rem; overflow: hidden; cursor: text; }
+.reef-app-bar > .reef-app-search-box:focus-within, .reef-app-bar > .reef-app-search-box:not([data-tokens="0"]), .reef-app-bar > .reef-app-search-box:has(.reef-app-search-field:not(:placeholder-shown)) { flex-basis: 20rem; min-width: 10rem; }
+.reef-app-search-box:focus-within { border-color: var(--links); }
+.reef-app-search-field { flex: 1 1 4rem; min-width: 2rem; box-sizing: border-box; font: inherit; color: inherit; background: none; border: 0; padding: 0.1rem 0.15rem; outline: none; }
+.reef-app-search-token { flex: none; display: inline-flex; align-items: baseline; gap: 0.1rem; padding: 0 0.1rem 0 0.35rem; font-size: 0.8rem; line-height: 1.4; white-space: nowrap; border: 1px solid color-mix(in srgb, var(--links) 45%, var(--bg)); border-radius: 4px; background: color-mix(in srgb, var(--links) 14%, var(--bg)); }
+.reef-app-search-token-key { color: var(--muted); }
+.reef-app-search-token-value { font-weight: 600; }
+.reef-app-search-untoken { font: inherit; line-height: 1; color: var(--muted); background: none; border: 0; padding: 0 0.2rem; cursor: pointer; }
+.reef-app-search-untoken:hover, .reef-app-search-untoken:focus-visible { color: var(--fg); }
+.reef-app-search-offers { position: fixed; z-index: 26; box-sizing: border-box; min-width: 14rem; max-height: 50vh; overflow-y: auto; margin: 0; padding: 0.25rem 0; list-style: none; font-size: 0.85rem; white-space: nowrap; color: var(--fg); background: var(--theme-popup-bg, var(--bg)); border: 1px solid var(--theme-popup-border, var(--line)); border-radius: 6px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); cursor: default; }
+.reef-app-search-offer { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.2rem 0.6rem; cursor: pointer; }
+.reef-app-search-offer:hover, .reef-app-search-offer.chosen { background: var(--panel); }
+.reef-app-search-offer.chosen { box-shadow: inset 2px 0 0 var(--links); }
 .reef-app-bar > .reef-app-plan-name { flex: 0 1 auto; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
 .reef-app-search-backdrop { position: absolute; inset: 0; z-index: 24; }
 .reef-app-search-pop { position: absolute; z-index: 25; top: 0.5rem; right: 1rem; width: min(44rem, calc(100% - 2rem)); max-height: calc(100% - 1rem); overflow: auto; box-sizing: border-box; padding: 0.6rem 0.8rem; font-size: 0.9rem; color: var(--fg); background: var(--theme-popup-bg, var(--bg)); border: 1px solid var(--theme-popup-border, var(--line)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.3); }
 .reef-app-search-head { display: flex; gap: 0.8rem; align-items: center; }
 .reef-app-search-head .reef-close { position: static; float: none; margin-left: auto; }
-.reef-app-search-filters { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.5rem 0; font-size: 0.85rem; }
-.reef-app-search-filters select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.1rem 0.3rem; }
+.reef-app-search-flags { display: inline-flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; font-size: 0.85rem; }
+.reef-app-search-flags select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.1rem 0.3rem; }
+.reef-app-search-part { margin: 0.5rem 0 0.4rem; }
+.reef-app-search-part-head { margin: 0 0 0.2rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.reef-app-search-nodes { list-style: none; margin: 0; padding: 0; }
+.reef-app-search-node { display: block; padding: 0.25rem 0.3rem; border-radius: 4px; color: var(--fg) !important; text-decoration: none !important; }
+.reef-app-search-node:hover, .reef-app-search-node:focus-visible { background: var(--panel); outline: none; }
+.reef-app-search-node.first { box-shadow: inset 2px 0 0 var(--links); }
+.reef-app-search-node code { font-size: 0.8em; opacity: 0.7; }
 .reef-app-search-check { display: inline-flex; gap: 0.25rem; align-items: center; font-size: 0.85rem; white-space: nowrap; }
 .reef-app-search-hits, .reef-app-search-docs { list-style: none; margin: 0; padding: 0; }
 .reef-app-search-hit, .reef-app-search-doc { border-top: 1px solid var(--line); }
@@ -779,9 +797,9 @@ pub fn PlanPage(
     use_test_runs(project, plan, followed.runs);
     // what its panes show, as the browser kept them for the plan
     let panes = use_panes(project, plan, node);
-    // the bar's search of the project's knowledge, and the ask its node hits leave the canvas
-    // (C173)
-    let search = use_search();
+    // the bar's one search, of the plan's graph and the project's knowledge, and the ask its
+    // node hits leave the canvas (C173, C182)
+    let search = use_search(payload, project, plan);
     use_node_ask();
     // what the plan's merge left to promote or leave, which the bar's button opens (C174)
     use_review(project, plan);
@@ -789,7 +807,24 @@ pub fn PlanPage(
     // the node a link asked to show, if one did
     let select = Some(node()).filter(|id| !id.is_empty());
     rsx! {
-        div { class: "reef-app-plan",
+        div {
+            class: "reef-app-plan",
+            // `/` anywhere on the page but in a field, or a view of the docs that has its own,
+            // goes to the bar's search (C182)
+            onkeydown: move |event| {
+                let mods = event.modifiers();
+                if event.key() != Key::Character("/".to_string()) || mods.ctrl() || mods.meta() || mods.alt() {
+                    return;
+                }
+                let target = dom::target(&*event.data());
+                if target.as_ref().is_some_and(|el| dom::closest(el, FIELDS).is_some()) {
+                    return;
+                }
+                if let Some(el) = search.field.peek().as_ref() {
+                    event.prevent_default();
+                    dom::focus(el);
+                }
+            },
             header { class: "reef-app-bar",
                 Link { to: Route::Explorer {}, "← Plans" }
                 // the name gives way to the search field in a crowded bar, the switch's tab

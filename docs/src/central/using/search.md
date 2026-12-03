@@ -14,6 +14,7 @@ reef search rustfmt --type gotcha             # only notes of one type
 reef search scan --kind issue --status todo   # only nodes of one kind, at one status
 reef search index --all-plans                 # every plan's, each hit naming its plan
 reef search rows --scope project --limit 5    # one scope's alone, the best five
+reef search flush --in docs                   # only page sections and their design choices
 ```
 
 ```text
@@ -83,10 +84,11 @@ Filters leave hits out and never change a hit's score, so what is left keeps its
 | `--kind KIND` | nodes of a kind: feature, issue, optimization, spike, question, milestone, refactor, docs, chore or generic |
 | `--status STATUS` | nodes whose written status is todo, in-progress, done or blocked; an unwritten status is todo |
 | `--type TYPE` | notes of a type: gotcha, recipe, finding, decision, reference or feedback |
+| `--in WHAT` | one kind of document: `nodes`, `docs` (page sections and their design choices), `notes` or `decisions` (the plans and questions sessions asked approval for) |
 | `--limit N` | the best N, from 1 to 100; 10 by default |
 
 `--kind` and `--status` keep only nodes and `--type` only notes, so together they find nothing
-and are refused. A group's status is its members', which a search doesn't work out: a group is
+and are refused, as either is with an `--in` that keeps to other documents. A group's status is its members', which a search doesn't work out: a group is
 found by the status it writes, else as todo.
 
 ## Grep
@@ -147,7 +149,7 @@ note:schema-pins:4:reef-serve.rs and reefadm's schema.rs.
 ## With Claude Code
 
 The MCP tool `mcp__reef__search` takes the same: `query`, `all_plans`, `scope`, `kind`,
-`status`, `type`, `limit` and `plan`, and prints what `reef search` prints. It only reads, so a
+`status`, `type`, `in`, `limit` and `plan`, and prints what `reef search` prints. It only reads, so a
 session in plan mode searches without asking ([With Claude Code](claude-code.md)).
 
 `mcp__reef__grep` takes `pattern`, `ignore_case`, `fixed_strings`, `word_regexp` and `context`

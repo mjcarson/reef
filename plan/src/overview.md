@@ -2094,6 +2094,7 @@ nodes:
   - id: C182
     kind: feature
     title: One search field
+    status: done
     needs:
     - C173
     docs:
@@ -2116,8 +2117,18 @@ nodes:
         the docs, which has no plan bar, keeps its own toolbar search.
     acceptance:
     - feature: The plan page has one search field, in its bar, and `/` focuses it; the plan page's canvas toolbar has none
+      status: met
+      test: central/reef-app/check.py::c182_one_search_field
+      evidence:
+      - app-search.png
     - feature: One search finds the plan's nodes, its docs' sections and its notes, and Enter goes to its first node match on the graph
+      status: met
+      test: central/reef-app/check.py::c182_one_search_field
     - feature: Filters typed in the field, such as `kind:feature` or `status:done`, narrow the hits; typing offers each key and its values, and a filter is taken out as GitLab's are
+      status: met
+      test: central/reef-app/check.py::c182_one_search_field
+      evidence:
+      - reef-app-search-one-dark.png
   - id: C183
     kind: feature
     title: Nodes lit by who and when
@@ -2160,6 +2171,23 @@ nodes:
     - feature: Clicking the user's name at the bar's top right opens a menu of Account, Preferences and Sign out, in every page's bar, and Esc or a click outside closes it
     - feature: Sign out in the menu signs the browser out, as the bar's button did
     - feature: Preferences opens a page of its own with each preference and override the account page listed, and the account page no longer lists them
+  - id: C199
+    kind: issue
+    title: The bar overflows at 900 px with a waiting session
+    docs:
+    - design/app.md#the-shell
+    description:
+      why: At 900 px, the plan bar of a project with a dozen plans and a session waiting scrolls sideways, cutting off Sign out, though a lone plan's bar fits; C165's one-row check fails.
+      what: That bar fits one row at 900 px as a lone plan's does, and C165's check passes again in a full run.
+      details: |
+        Found on C182 (2026-12-03). `check.py --only=c165` fails the same way at 6b5f04c (C181)
+        and with C182, at 55 px over (61 in a full run, with 49 plans). Every control in the bar
+        sits at its least width then: ← Plans 61, the plan's name 48, the panes' switch 204, the
+        plan switch 243 (the shown plan's tab with its branch, and its +N button), the search 40,
+        Sessions with "1 waiting" 170 and the user's 123, with six gaps of 8 px and 24 px of
+        padding. C179's full run passed C165, and C180 and C181 changed the bar after it.
+    acceptance:
+    - feature: '`c165_the_bar_stays_one_row_with_many_plans` in central/reef-app/check.py passes in a full run, the bar one row at 900 px with a dozen plans and a session waiting'
 - id: M20
   kind: milestone
   title: Docs tied to code

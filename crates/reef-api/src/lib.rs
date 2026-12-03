@@ -144,7 +144,7 @@ pub use revision::{
 };
 pub use search::{
     HitKind, SEARCH_LIMIT, SEARCH_MAX, SearchHit, SearchHits, SearchOf, SearchQuery, Snippet,
-    Wanted,
+    Wanted, Within,
 };
 pub use session::{
     Answer, Attach, Choice, Entry, EntryKind, Order, Ordered, Prompt, PromptKind, Question, Report,

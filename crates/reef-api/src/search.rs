@@ -3,10 +3,10 @@
 //! A search is scoped as a read is: a plan's sees its own nodes, pages, decisions and notes, its
 //! project's pages and notes, and the asker's own notes, the nearest scope winning a name, while a
 //! project's sees every plan's beside the project's and the asker's. Nobody's search finds another
-//! user's own notes. Filters narrow which documents may be hits, by scope, node kind, node status
-//! and note type, and never change a hit's score. Each hit leads with its link, such as
-//! `node:C12`, `design/store.md#plans-branches` or `note:<name>`, and carries a snippet of its text
-//! around the words it matched.
+//! user's own notes. Filters narrow which documents may be hits, by scope, node kind, node status,
+//! note type and kind of document, and never change a hit's score. Each hit leads with its link,
+//! such as `node:C12`, `design/store.md#plans-branches` or `note:<name>`, and carries a snippet of
+//! its text around the words it matched.
 
 use crate::note::NoteScope;
 use reef_model::kind::KINDS;
@@ -46,6 +46,10 @@ pub struct SearchQuery {
     /// The one status a hit may have written, which only a node has; an unwritten one is to do
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Status>,
+    /// The one kind of document a hit may be: a node, a doc's section or design choice, a note,
+    /// or a session's decision
+    #[serde(default, rename = "in", skip_serializing_if = "Option::is_none")]
+    pub within: Option<Within>,
     /// How many hits to return at most, from 1 to [`SEARCH_MAX`], else [`SEARCH_LIMIT`]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
@@ -62,6 +66,8 @@ pub struct Wanted {
     pub note_type: Option<NoteType>,
     /// The one status a node hit may have
     pub status: Option<Status>,
+    /// The one kind of document a hit may be
+    pub within: Option<Within>,
     /// How many hits to return at most
     pub limit: usize,
 }
@@ -93,17 +99,21 @@ impl SearchQuery {
     ///
     /// A search needs a word to look for, each filter a value it knows, and a limit from 1 to
     /// [`SEARCH_MAX`]. A node's kind or status with a note's type is refused, since only a node
-    /// has the one and only a note the other, so together they find nothing.
+    /// has the one and only a note the other, so together they find nothing, and so is either
+    /// with an `in` that keeps to other documents.
     ///
     /// # Examples
     ///
     /// ```
-    /// use reef_api::SearchQuery;
+    /// use reef_api::{SearchQuery, Within};
     ///
     /// let mut query = SearchQuery::new("rows");
     /// query.kind = Some("bug".to_string());
     /// assert_eq!(query.checked().unwrap().node_kind.unwrap().as_str(), "issue");
     /// query.note_type = Some("gotcha".to_string());
+    /// assert!(query.checked().is_err());
+    /// query.note_type = None;
+    /// query.within = Within::parse("notes");
     /// assert!(query.checked().is_err());
     /// assert!(SearchQuery::new(" -- ").checked().is_err());
     /// ```
@@ -112,9 +122,14 @@ impl SearchQuery {
         if !self.q.chars().any(char::is_alphanumeric) {
             return Err("a search needs a word to look for".to_string());
         }
-        // a kind and a type each one that is known, and not a node's with a note's
-        let (node_kind, note_type) =
-            filters(self.kind.as_deref(), self.note_type.as_deref(), self.status)?;
+        // a kind and a type each one that is known, and not a node's with a note's or another
+        // kind of document's
+        let (node_kind, note_type) = filters(
+            self.kind.as_deref(),
+            self.note_type.as_deref(),
+            self.status,
+            self.within,
+        )?;
         // and a limit a search may ask for
         let limit = self.limit.unwrap_or(SEARCH_LIMIT);
         if !(1..=SEARCH_MAX).contains(&limit) {
@@ -127,24 +142,27 @@ impl SearchQuery {
             node_kind,
             note_type,
             status: self.status,
+            within: self.within,
             limit,
         })
     }
 }
 
 /// A search's or a grep's filters of a node's kind and a note's type, each read, or what is wrong
-/// with them: a kind or type that names nothing known, or a node's filter with a note's, which
-/// together find nothing (C172)
+/// with them: a kind or type that names nothing known, or a node's filter with a note's, or with
+/// an `in` that keeps to other documents, which together find nothing (C172, C182)
 ///
 /// # Arguments
 ///
 /// * `kind` - The one kind of node a hit may be, as asked
 /// * `note_type` - The one type of note a hit may be, as asked
 /// * `status` - The one status a node hit may have
+/// * `within` - The one kind of document a hit may be
 pub(crate) fn filters(
     kind: Option<&str>,
     note_type: Option<&str>,
     status: Option<Status>,
+    within: Option<Within>,
 ) -> Result<(Option<NodeKind>, Option<NoteType>), String> {
     // a kind and a type each one that is known
     let node_kind = kind
@@ -164,13 +182,111 @@ pub(crate) fn filters(
         })
         .transpose()?;
     // a node's filters and a note's together find nothing
-    if note_type.is_some() && (node_kind.is_some() || status.is_some()) {
+    let node_filter = node_kind.is_some() || status.is_some();
+    if note_type.is_some() && node_filter {
         return Err(
             "`kind` and `status` find nodes and `type` finds notes, so together they find nothing"
                 .to_string(),
         );
     }
+    // and nor do they with an `in` that keeps to other documents
+    if let Some(within) = within {
+        if node_filter && within != Within::Nodes {
+            return Err(format!(
+                "`kind` and `status` find nodes and `in {within}` finds none, so together they find nothing"
+            ));
+        }
+        if note_type.is_some() && within != Within::Notes {
+            return Err(format!(
+                "`type` finds notes and `in {within}` finds none, so together they find nothing"
+            ));
+        }
+    }
     Ok((node_kind, note_type))
+}
+
+/// The one kind of document a search or a grep keeps to: nodes, docs, notes or decisions (C182)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Within {
+    /// A plan's nodes
+    Nodes,
+    /// The docs' page sections and their design choices
+    Docs,
+    /// The notes
+    Notes,
+    /// The plans and questions sessions asked approval for on nodes
+    Decisions,
+}
+
+impl Within {
+    /// Every kind of document, in the order they are offered
+    pub const ALL: [Within; 4] = [
+        Within::Nodes,
+        Within::Docs,
+        Within::Notes,
+        Within::Decisions,
+    ];
+
+    /// Its name, as `in` writes it
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Within::Nodes => "nodes",
+            Within::Docs => "docs",
+            Within::Notes => "notes",
+            Within::Decisions => "decisions",
+        }
+    }
+
+    /// The kind of document a name names, or `None` for a name that is none
+    ///
+    /// # Arguments
+    ///
+    /// * `name` - The name, as `in` writes it
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::Within;
+    ///
+    /// assert_eq!(Within::parse("docs"), Some(Within::Docs));
+    /// assert_eq!(Within::parse("pages"), None);
+    /// ```
+    pub fn parse(name: &str) -> Option<Within> {
+        Within::ALL
+            .into_iter()
+            .find(|within| within.as_str() == name)
+    }
+
+    /// Whether a hit of a kind is one of these documents
+    ///
+    /// # Arguments
+    ///
+    /// * `kind` - What the hit is
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::{HitKind, Within};
+    ///
+    /// assert!(Within::Docs.admits(HitKind::Choice));
+    /// assert!(!Within::Nodes.admits(HitKind::Decision));
+    /// ```
+    pub fn admits(self, kind: HitKind) -> bool {
+        match self {
+            Within::Nodes => kind == HitKind::Node,
+            Within::Docs => matches!(kind, HitKind::Section | HitKind::Choice),
+            Within::Notes => kind == HitKind::Note,
+            Within::Decisions => kind == HitKind::Decision,
+        }
+    }
+}
+
+impl std::fmt::Display for Within {
+    /// Writes its name, as `in` writes it
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// What a hit opens

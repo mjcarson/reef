@@ -25,7 +25,7 @@ pub use toolbar::Chip;
 use crate::activity::{MainTimeline, SideTimeline};
 use crate::panes::{DocsSide, Main, MainDocs, Panes, Side, ToSide};
 use crate::queue::{Queue, QueuePlaces, QueueSpots, spots_for};
-use crate::search::NodeAsk;
+use crate::search::{NodeAsk, Search};
 use crate::side::{DiffMode, Sidebar, Tab};
 use dioxus::prelude::*;
 use dom::{El, Measure};
@@ -788,6 +788,17 @@ pub fn Canvas(
             view.goto(&node.id);
         }
     });
+    // the plan page's own canvas is where its bar's search hands the focus back to on Escape
+    // (C182)
+    let search = try_use_context::<Search>();
+    use_effect(move || {
+        let Some(search) = search.filter(|_| view.panes.is_some()) else {
+            return;
+        };
+        let root = view.root.read().clone();
+        let mut canvas = search.canvas;
+        canvas.set(root);
+    });
     // a search hit picked shows its node, at the tab it names, on the plan page's own canvas
     // alone, as a queue entry's click does (C173)
     let asked = try_use_context::<NodeAsk>();
@@ -1123,7 +1134,8 @@ fn mounted(mut view: View, data: &MountedData) {
 }
 
 /// What keeps the keys typed in it: a text box, a text area, a select or an editable element
-const FIELDS: &str = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+pub(crate) const FIELDS: &str =
+    "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 
 /// The view's keys, while it has the focus: zoom, fit, full screen, search, and letting go
 ///
@@ -1179,12 +1191,15 @@ fn keyed(view: View, event: KeyboardEvent) {
                 view.fullscreen();
                 true
             }
-            "/" => {
-                if let Some(el) = view.search_box.peek().as_ref() {
+            // a view of its own searches in its toolbar, and the plan page's canvas, which has
+            // none, leaves `/` to the page, whose bar searches (C182)
+            "/" => match view.search_box.peek().as_ref() {
+                Some(el) => {
                     dom::focus(el);
+                    true
                 }
-                true
-            }
+                None => false,
+            },
             _ => false,
         },
         Key::Escape => {

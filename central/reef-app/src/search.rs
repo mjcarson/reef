@@ -1,29 +1,40 @@
-//! The plan bar's search of a project's knowledge (C173)
+//! The plan page's one search field (C173, C182)
 //!
-//! A field in the plan bar searches what the project knows, as `reef search` and `reef grep` do:
-//! its plans' nodes, page sections, design choices, session decisions and notes, from the plan
-//! open, which sees its own, its project's and the reader's, or from every plan of the project.
-//! Typing opens a pop-over over the stage, under the bar, which ranks the hits, or with Grep
-//! matches them line by line, and searches again after each write the index reads, in any plan,
-//! so it follows the plan live.
+//! A field in the plan bar searches the plan's graph and what the project knows, as `reef search`
+//! and `reef grep` do: its plans' nodes, page sections, design choices, session decisions and
+//! notes, from the plan open, which sees its own, its project's and the reader's, or from every
+//! plan of the project. `/` focuses it. Typing opens a pop-over over the stage, under the bar,
+//! which lists the graph's own nodes the words find first, as the canvas's search found them, then
+//! ranks the hits, or with Grep matches them line by line, and searches again after each write
+//! the index reads, in any plan, so it follows the plan live. Enter goes to the first node the
+//! graph's search found.
+//!
+//! Filters are typed in the field as GitLab's filtered search takes them, as `key:value` tokens
+//! ([`tokens`]): typing offers each key and then its values, a token picked or ended by a space
+//! shows as a pill, and a pill's `×`, or Backspace in an empty field, takes it out.
 //!
 //! A hit opens what it names and closes the pop-over: a node is shown on the plan's canvas, a
 //! session decision at its node's Decisions tab, and a page section, a design choice or a note
 //! opens in the docs, beside whatever else shows (C181's `Panes::open_docs`). Another plan's hit
 //! opens that plan's page, or its docs.
 
+pub mod tokens;
+
 use dioxus::prelude::*;
 use reef_api::{
-    GrepLine, GrepMatches, GrepQuery, HitKind, NoteScope, SearchHit, SearchQuery, Snippet,
+    GrepLine, GrepMatches, GrepQuery, HitKind, NoteScope, SearchHit, SearchQuery, Snippet, Within,
 };
-use reef_model::{NOTE_TYPES, Status};
+use reef_model::{Graph, Node, Status};
+use tokens::{Offer, Pending, Token};
 
 use crate::app::Route;
 use crate::calls;
+use crate::canvas::{Keyed, Plan, dom};
 use crate::notes::note_path;
 use crate::panes::{Open, Panes};
 use crate::side::Tab;
 use crate::sign_in::CallFailed;
+use std::rc::Rc;
 
 /// How the pop-over searches
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -35,8 +46,8 @@ pub enum Mode {
     Grep,
 }
 
-/// What a search keeps to: one scope, one kind of node, one status and one type of note, each
-/// none for any
+/// What a search keeps to: one scope, one kind of node, one status, one type of note and one
+/// kind of document, each none for any, and whether it searches every plan
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Filters {
     /// The one scope a hit may be kept in
@@ -47,6 +58,10 @@ pub struct Filters {
     pub status: Option<Status>,
     /// The one type of note a hit may be
     pub note_type: Option<String>,
+    /// The one kind of document a hit may be
+    pub within: Option<Within>,
+    /// Whether it searches every plan of the project, rather than the plan open
+    pub all_plans: bool,
 }
 
 /// How a grep matches: as ripgrep's `-i`, `-F` and `-w`, and its `-C`
@@ -63,6 +78,72 @@ pub struct GrepFlags {
 }
 
 impl Filters {
+    /// What the tokens typed keep a search to
+    ///
+    /// # Arguments
+    ///
+    /// * `tokens` - The tokens typed in the field
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_app::search::Filters;
+    /// use reef_app::search::tokens::Token;
+    ///
+    /// let typed = ["kind:bug", "in:nodes", "plan:all"];
+    /// let tokens: Vec<Token> = typed.into_iter().filter_map(Token::of).collect();
+    /// let filters = Filters::of(&tokens);
+    /// assert_eq!((filters.kind.as_deref(), filters.all_plans), (Some("issue"), true));
+    /// assert_eq!(filters.within.map(|within| within.as_str()), Some("nodes"));
+    /// ```
+    pub fn of(tokens: &[Token]) -> Filters {
+        let mut filters = Filters::default();
+        // each token sets the filter its key names
+        for token in tokens {
+            match token.key {
+                tokens::Key::In => filters.within = Within::parse(token.value),
+                tokens::Key::Kind => filters.kind = Some(token.value.to_string()),
+                tokens::Key::Status => filters.status = tokens::status_of(token.value),
+                tokens::Key::Type => filters.note_type = Some(token.value.to_string()),
+                tokens::Key::Scope => filters.scope = NoteScope::parse(token.value),
+                tokens::Key::Plan => filters.all_plans = true,
+            }
+        }
+        filters
+    }
+
+    /// Whether the plan's own nodes may be found, so the graph's search is listed: not while
+    /// they keep to other documents, to notes' types, or to a scope other than the plan's
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_app::search::Filters;
+    ///
+    /// assert!(Filters::default().finds_nodes());
+    /// assert!(!Filters { note_type: Some("gotcha".into()), ..Filters::default() }.finds_nodes());
+    /// ```
+    pub fn finds_nodes(&self) -> bool {
+        self.within.is_none_or(|within| within == Within::Nodes)
+            && self.note_type.is_none()
+            && self.scope.is_none_or(|scope| scope == NoteScope::Plan)
+    }
+
+    /// Whether a node of the plan's graph is one its kind and status keep, as the service keeps a
+    /// node's hit: an unwritten kind is generic, and an unwritten status to do
+    ///
+    /// # Arguments
+    ///
+    /// * `node` - The node
+    pub fn keeps(&self, node: &Node) -> bool {
+        self.kind
+            .as_deref()
+            .is_none_or(|kind| node.kind.as_str() == kind)
+            && self
+                .status
+                .is_none_or(|status| node.status.unwrap_or_default() == status)
+    }
+
     /// A ranked search for some words, kept to these filters
     ///
     /// # Arguments
@@ -85,6 +166,7 @@ impl Filters {
             kind: self.kind.clone(),
             note_type: self.note_type.clone(),
             status: self.status,
+            within: self.within,
             limit: None,
         }
     }
@@ -106,27 +188,74 @@ impl Filters {
             kind: self.kind.clone(),
             note_type: self.note_type.clone(),
             status: self.status,
+            within: self.within,
             limit: None,
         }
     }
 }
 
-/// The plan page's search: what is typed, whether the pop-over is open, and how it searches,
-/// which the bar's field and the pop-over share
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// One of the plan's nodes the graph's search found, as its list shows it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeMatch {
+    /// The node's id
+    pub id: String,
+    /// Its title as a text list names it, its kind's tag first
+    pub title: String,
+    /// Its status's class, which colours its dot as the canvas colours its box
+    pub status: &'static str,
+}
+
+/// The plan's own nodes some words find, best first, as the canvas's search found them, kept to
+/// what the filters keep, or none while the filters keep to other documents
+///
+/// # Arguments
+///
+/// * `g` - The plan's graph
+/// * `words` - The words typed
+/// * `filters` - What the tokens typed keep the search to
+pub fn node_matches(g: &Graph, words: &str, filters: &Filters) -> Vec<NodeMatch> {
+    // nodes aren't found while the filters keep to other documents
+    if !filters.finds_nodes() {
+        return Vec::new();
+    }
+    reef_draw::search_where(g, None, words, |i| filters.keeps(g.node(i)))
+        .into_iter()
+        .map(|i| {
+            let node = g.node(i);
+            NodeMatch {
+                id: node.id.clone(),
+                title: node.kind.listed(&node.title),
+                status: reef_draw::markup::status_class(g, i),
+            }
+        })
+        .collect()
+}
+
+/// The plan page's search: what is typed, the tokens it keeps to, whether the pop-over is open,
+/// how it searches, and what the graph's search finds, which the bar's field, the pop-over and
+/// the plan's canvas share
+#[derive(Clone, Copy, PartialEq)]
 pub struct Search {
-    /// What is typed
+    /// What is typed, but the tokens taken out of it
     pub text: Signal<String>,
+    /// The filters typed, each a pill in the field
+    pub tokens: Signal<Vec<Token>>,
     /// Whether the pop-over is open
     pub open: Signal<bool>,
     /// How it searches
     pub mode: Signal<Mode>,
-    /// Whether it searches every plan of the project, rather than the plan open
-    pub all_plans: Signal<bool>,
-    /// What it keeps to
-    pub filters: Signal<Filters>,
     /// How a grep matches
     pub flags: Signal<GrepFlags>,
+    /// The offer the arrow keys picked out, by its place among those offered, if they did
+    pub chosen: Signal<Option<usize>>,
+    /// Whether the field has the focus, which shows what it offers
+    pub focused: Signal<bool>,
+    /// The field, which `/` focuses
+    pub field: Signal<Option<dom::El>>,
+    /// The plan's canvas, which Escape hands the focus back to
+    pub canvas: Signal<Option<dom::El>>,
+    /// The plan's own nodes the words find, best first
+    pub nodes: Memo<Vec<NodeMatch>>,
 }
 
 impl Search {
@@ -135,18 +264,125 @@ impl Search {
         let mut open = self.open;
         open.set(false);
     }
+
+    /// The words it searches for: what is typed, but a token still being typed
+    pub fn words(self) -> String {
+        tokens::words(&self.text.read())
+    }
+
+    /// What the tokens typed keep it to
+    pub fn filters(self) -> Filters {
+        Filters::of(&self.tokens.read())
+    }
+
+    /// Takes what is typed in: each token a space ended becomes a pill, a key's values are
+    /// offered from the first, and the pop-over opens for any words
+    ///
+    /// # Arguments
+    ///
+    /// * `typed` - The field's text
+    pub fn typed(self, typed: &str) {
+        let Search {
+            mut text,
+            mut tokens,
+            mut open,
+            mut chosen,
+            ..
+        } = self;
+        // the tokens it ended taken out, each in the place of any of its key's
+        let (taken, left) = tokens::take(typed);
+        if !taken.is_empty() {
+            let mut held = tokens.write();
+            for token in taken {
+                tokens::put(&mut held, token);
+            }
+        }
+        // a key's values are picked from the first, and keys from none, as GitLab's are
+        let first = matches!(tokens::pending(&left), Pending::Value(..)).then_some(0);
+        chosen.set(first);
+        open.set(!tokens::words(&left).is_empty());
+        text.set(left);
+    }
+
+    /// Picks an offer: a key is typed in to pick its value next, and a value becomes a pill
+    ///
+    /// # Arguments
+    ///
+    /// * `offer` - The offer picked
+    pub fn pick(self, offer: Offer) {
+        let mut tokens = self.tokens;
+        let now = self.text.peek().clone();
+        let left = tokens::pick(&now, offer, &mut tokens.write());
+        self.typed(&left);
+    }
+
+    /// Takes a pill out
+    ///
+    /// # Arguments
+    ///
+    /// * `token` - The pill's token
+    pub fn untoken(self, token: Token) {
+        let mut tokens = self.tokens;
+        tokens.write().retain(|held| *held != token);
+    }
+
+    /// Takes the last pill back into the empty field to be edited, as GitLab's Backspace does,
+    /// saying whether there was one
+    pub fn back(self) -> bool {
+        let mut tokens = self.tokens;
+        let Some(left) = tokens::back(&mut tokens.write()) else {
+            return false;
+        };
+        self.typed(&left);
+        true
+    }
 }
 
-/// The plan page's search, empty and closed as the page opens
-pub fn use_search() -> Search {
-    Search {
-        text: use_signal(String::new),
+/// The plan page's search, empty and closed as the page opens, provided to everything inside
+/// the page, its graph's search reading the plan's payload
+///
+/// # Arguments
+///
+/// * `payload` - The plan's payload, as it is read and read again, named for its plan
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan open
+pub fn use_search(
+    payload: Resource<Result<Keyed, ServerFnError>>,
+    project: ReadSignal<String>,
+    plan: ReadSignal<String>,
+) -> Search {
+    let text = use_signal(String::new);
+    let tokens = use_signal(Vec::<Token>::new);
+    // the plan's graph, built from each payload of the plan open, as its canvas builds it
+    let graph = use_memo(move || {
+        let read = payload.read();
+        let Some(Ok((name, payload))) = &*read else {
+            return None;
+        };
+        let named = format!("{}/{}", project(), plan());
+        (*name == named).then(|| Plan(Rc::new(Graph::build(payload.nodes.clone()).0)))
+    });
+    // and the nodes the words find on it, kept to the filters typed
+    let nodes = use_memo(move || {
+        let Some(Plan(g)) = graph() else {
+            return Vec::new();
+        };
+        let words = tokens::words(&text.read());
+        node_matches(&g, &words, &Filters::of(&tokens.read()))
+    });
+    let search = Search {
+        text,
+        tokens,
         open: use_signal(|| false),
         mode: use_signal(Mode::default),
-        all_plans: use_signal(|| false),
-        filters: use_signal(Filters::default),
         flags: use_signal(GrepFlags::default),
-    }
+        chosen: use_signal(|| None),
+        focused: use_signal(|| false),
+        field: use_signal(|| None),
+        canvas: use_signal(|| None),
+        nodes,
+    };
+    use_context_provider(|| search)
 }
 
 /// A node a hit asks the plan's canvas to show, and the tab to show it at, if it names one
@@ -349,42 +585,190 @@ enum Found {
     Lines(GrepMatches),
 }
 
-/// The plan bar's search field: what is typed opens the pop-over, and Escape closes it
+/// The plan bar's one search field: its pills, then what is typed, which opens the pop-over,
+/// and under it what the word being typed is offered while it has the focus
+///
+/// Arrows pick out an offer, and Enter or Tab picks it; Enter with none picked out goes to the
+/// first node the graph's search found. Backspace in an empty field takes the last pill back to
+/// edit, and Escape closes the pop-over, handing the focus back to the plan's canvas.
 ///
 /// # Arguments
 ///
 /// * `search` - The plan page's search
 #[component]
 pub fn SearchField(search: Search) -> Element {
-    let Search { text, open, .. } = search;
+    let Search {
+        text,
+        tokens,
+        mut open,
+        mut chosen,
+        mut focused,
+        mut field,
+        nodes,
+        ..
+    } = search;
+    // the ask the canvas takes the first node's from
+    let ask = use_context::<NodeAsk>();
+    // what the word being typed is offered, while the field has the focus
+    let offers = use_memo(move || match focused() {
+        true => tokens::offered(&text.read(), &tokens.read()),
+        false => Vec::new(),
+    });
+    let held = tokens();
+    let pills = held.len();
+    let shown = offers();
+    let offering = !shown.is_empty();
+    let picked = chosen();
+    // the offers sit under the field, fixed to the window, since the bar scrolls and would
+    // clip them
+    let under = match offering {
+        true => field.peek().as_ref().map(dom::bounds).unwrap_or_default(),
+        false => dom::Bounds::default(),
+    };
+    let place = format!(
+        "left: {}px; top: {}px",
+        under.left,
+        under.top + under.height + 4.0
+    );
     rsx! {
-        input {
-            class: "reef-app-search-field",
-            r#type: "search",
-            placeholder: "Search docs, notes",
-            title: "Search the plan's docs, nodes and notes",
-            aria_label: "Search the plan's docs, nodes and notes",
-            autocomplete: "off",
-            value: "{text}",
-            oninput: move |event| {
-                let mut text = text;
-                let mut open = open;
-                text.set(event.value());
-                open.set(!event.value().trim().is_empty());
-            },
-            onfocus: move |_| {
-                let mut open = open;
-                if !text.peek().trim().is_empty() {
-                    open.set(true);
+        div {
+            class: "reef-app-search-box",
+            "data-tokens": "{pills}",
+            // a click beside the pills types in the field
+            onclick: move |_| {
+                if let Some(el) = field.peek().as_ref() {
+                    dom::focus(el);
                 }
             },
-            onkeydown: move |event| {
-                // the view's own keys don't hear what is typed here
-                event.stop_propagation();
-                if event.key() == Key::Escape {
-                    search.close();
+            for token in held {
+                span {
+                    key: "{token}",
+                    class: "reef-app-search-token",
+                    "data-key": token.key.as_str(),
+                    "data-value": token.value,
+                    span { class: "reef-app-search-token-key", "{token.key.as_str()}:" }
+                    span { class: "reef-app-search-token-value", "{token.value}" }
+                    button {
+                        class: "reef-app-search-untoken",
+                        r#type: "button",
+                        title: "Remove {token}",
+                        aria_label: "Remove {token}",
+                        onclick: move |event| {
+                            event.stop_propagation();
+                            search.untoken(token);
+                        },
+                        "×"
+                    }
                 }
-            },
+            }
+            input {
+                class: "reef-app-search-field",
+                r#type: "search",
+                placeholder: "Search or filter ( / )",
+                title: "Search the plan's nodes, docs and notes; filter with kind:, status:, type:, scope:, in: and plan:",
+                aria_label: "Search the plan's nodes, docs and notes",
+                role: "combobox",
+                "aria-autocomplete": "list",
+                "aria-expanded": "{offering}",
+                "aria-controls": "reef-app-search-offers",
+                autocomplete: "off",
+                value: "{text}",
+                onmounted: move |event| field.set(dom::mounted(&event.data())),
+                oninput: move |event| search.typed(&event.value()),
+                onfocus: move |_| {
+                    focused.set(true);
+                    if !search.words().is_empty() {
+                        open.set(true);
+                    }
+                },
+                onblur: move |_| focused.set(false),
+                onkeydown: move |event| {
+                    // the view's own keys don't hear what is typed here
+                    event.stop_propagation();
+                    let offered = offers.peek().clone();
+                    let count = offered.len();
+                    let now = *chosen.peek();
+                    match event.key() {
+                        // the arrows pick out an offer, round from either end
+                        Key::ArrowDown if count > 0 => {
+                            event.prevent_default();
+                            chosen.set(Some(now.map_or(0, |at| (at + 1) % count)));
+                        }
+                        Key::ArrowUp if count > 0 => {
+                            event.prevent_default();
+                            chosen.set(Some(now.map_or(count - 1, |at| (at + count - 1) % count)));
+                        }
+                        // Tab picks the offer picked out, or the first
+                        Key::Tab if count > 0 => {
+                            event.prevent_default();
+                            search.pick(offered[now.unwrap_or(0).min(count - 1)]);
+                        }
+                        // Enter picks the offer picked out, else goes to the first node found
+                        Key::Enter => {
+                            event.prevent_default();
+                            match now.and_then(|at| offered.get(at)) {
+                                Some(offer) => search.pick(*offer),
+                                None => {
+                                    let first = nodes.peek().first().map(|found| found.id.clone());
+                                    if let Some(id) = first {
+                                        ask.show(id, None);
+                                        search.close();
+                                    }
+                                }
+                            }
+                        }
+                        // Backspace in an empty field takes the last pill back to edit
+                        Key::Backspace if text.peek().is_empty() => {
+                            if search.back() {
+                                event.prevent_default();
+                            }
+                        }
+                        // Escape closes the pop-over and hands the focus back to the canvas,
+                        // keeping what was typed, which a search box would clear by default
+                        Key::Escape => {
+                            event.prevent_default();
+                            search.close();
+                            chosen.set(None);
+                            if let Some(el) = search.canvas.peek().as_ref() {
+                                dom::focus(el);
+                            }
+                        }
+                        _ => {}
+                    }
+                },
+            }
+            if offering {
+                ul {
+                    class: "reef-app-search-offers",
+                    id: "reef-app-search-offers",
+                    style: place,
+                    role: "listbox",
+                    aria_label: "Filters offered",
+                    for (i, offer) in shown.into_iter().enumerate() {
+                        li {
+                            key: "{offer.typed()}",
+                            class: if picked == Some(i) { "reef-app-search-offer chosen" } else { "reef-app-search-offer" },
+                            role: "option",
+                            "aria-selected": "{picked == Some(i)}",
+                            "data-offer": "{offer.typed()}",
+                            // picked as the press goes down, so the field keeps the focus
+                            onmousedown: move |event| {
+                                event.prevent_default();
+                                search.pick(offer);
+                            },
+                            match offer {
+                                Offer::Key(key) => rsx! {
+                                    code { "{key.as_str()}:" }
+                                    span { class: "reef-app-muted", "{key.hint()}" }
+                                },
+                                Offer::Value(_, value) => rsx! {
+                                    code { {value} }
+                                },
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -407,8 +791,8 @@ pub fn SearchPanel(
     panes: Panes,
     index: ReadSignal<u64>,
 ) -> Element {
-    // shown only while open with something typed
-    if !(search.open)() || search.text.read().trim().is_empty() {
+    // shown only while open with words typed
+    if !(search.open)() || search.words().is_empty() {
         return rsx! {};
     }
     rsx! {
@@ -421,13 +805,57 @@ pub fn SearchPanel(
             role: "dialog",
             aria_label: "Search results",
             SearchHead { search }
+            NodeList { search }
             Results { search, project, plan, panes, index }
         }
     }
 }
 
-/// The pop-over's head: Ranked or Grep, whether every plan is searched, what it keeps to, and a
-/// grep's flags
+/// The plan's own nodes the graph's search found, best first, each going to its node when
+/// picked, the first marked as where Enter goes
+///
+/// # Arguments
+///
+/// * `search` - The plan page's search
+#[component]
+fn NodeList(search: Search) -> Element {
+    // the ask the canvas takes a node's from
+    let ask = use_context::<NodeAsk>();
+    let found = (search.nodes)();
+    if found.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "reef-app-search-part",
+            h3 { class: "reef-app-search-part-head", "On the graph" }
+            ul { class: "reef-app-search-nodes", aria_label: "Nodes on the graph",
+                for (i, found) in found.into_iter().enumerate() {
+                    li { key: "{found.id}",
+                        a {
+                            href: "javascript:void 0",
+                            class: if i == 0 { "reef-app-search-node first" } else { "reef-app-search-node" },
+                            "data-goto": "{found.id}",
+                            title: if i == 0 { "Go to {found.id} on the graph (Enter)" } else { "Go to {found.id} on the graph" },
+                            onclick: {
+                                let id = found.id.clone();
+                                move |event: MouseEvent| {
+                                    event.prevent_default();
+                                    ask.show(id.clone(), None);
+                                    search.close();
+                                }
+                            },
+                            span { class: "reef-dot {found.status}" }
+                            "{found.title} "
+                            code { "{found.id}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The pop-over's head: Ranked or Grep, and a grep's flags
 ///
 /// # Arguments
 ///
@@ -436,16 +864,11 @@ pub fn SearchPanel(
 fn SearchHead(search: Search) -> Element {
     let Search {
         mut mode,
-        mut all_plans,
-        mut filters,
         mut flags,
         ..
     } = search;
     let now = mode();
-    let kept = filters();
     let grep = flags();
-    // a select's value as the filter it sets, none for its first, empty, choice
-    let picked = |value: String| (!value.is_empty()).then_some(value);
     rsx! {
         div { class: "reef-app-search-head",
             div {
@@ -469,14 +892,50 @@ fn SearchHead(search: Search) -> Element {
                     "Grep"
                 }
             }
-            label { class: "reef-app-search-check",
-                input {
-                    r#type: "checkbox",
-                    "data-flag": "all-plans",
-                    checked: all_plans(),
-                    onchange: move |event| all_plans.set(event.checked()),
+            if now == Mode::Grep {
+                div { class: "reef-app-search-flags",
+                    label { class: "reef-app-search-check", title: "Ignore case, as -i",
+                        input {
+                            r#type: "checkbox",
+                            "data-flag": "ignore-case",
+                            checked: grep.ignore_case,
+                            onchange: move |event| flags.write().ignore_case = event.checked(),
+                        }
+                        "-i"
+                    }
+                    label { class: "reef-app-search-check", title: "Literal text, as -F",
+                        input {
+                            r#type: "checkbox",
+                            "data-flag": "fixed-strings",
+                            checked: grep.fixed_strings,
+                            onchange: move |event| flags.write().fixed_strings = event.checked(),
+                        }
+                        "-F"
+                    }
+                    label { class: "reef-app-search-check", title: "Whole words, as -w",
+                        input {
+                            r#type: "checkbox",
+                            "data-flag": "word-regexp",
+                            checked: grep.word_regexp,
+                            onchange: move |event| flags.write().word_regexp = event.checked(),
+                        }
+                        "-w"
+                    }
+                    select {
+                        aria_label: "Lines of context",
+                        "data-filter": "context",
+                        onchange: move |event| {
+                            flags.write().context = event.value().parse().unwrap_or(0);
+                        },
+                        for lines in 0..=3usize {
+                            option {
+                                value: "{lines}",
+                                selected: grep.context == lines,
+                                "-C {lines}"
+                            }
+                        }
+                    }
                 }
-                "All plans"
             }
             button {
                 class: "reef-close",
@@ -485,123 +944,7 @@ fn SearchHead(search: Search) -> Element {
                 "×"
             }
         }
-        div { class: "reef-app-search-filters",
-            select {
-                aria_label: "Scope",
-                "data-filter": "scope",
-                onchange: move |event| {
-                    let scope = picked(event.value()).and_then(|scope| NoteScope::parse(&scope));
-                    filters.write().scope = scope;
-                },
-                option { value: "", "Any scope" }
-                for scope in [NoteScope::Plan, NoteScope::Project, NoteScope::Mine] {
-                    option {
-                        value: "{scope}",
-                        selected: kept.scope == Some(scope),
-                        "{scope}"
-                    }
-                }
-            }
-            select {
-                aria_label: "Kind of node",
-                "data-filter": "kind",
-                onchange: move |event| filters.write().kind = picked(event.value()),
-                option { value: "", "Any kind" }
-                for kind in reef_model::kind::KINDS {
-                    option {
-                        value: kind,
-                        selected: kept.kind.as_deref() == Some(kind),
-                        {kind}
-                    }
-                }
-            }
-            select {
-                aria_label: "Status",
-                "data-filter": "status",
-                onchange: move |event| filters.write().status = status_of(&event.value()),
-                option { value: "", "Any status" }
-                for status in [Status::Todo, Status::InProgress, Status::Done, Status::Blocked] {
-                    option {
-                        value: "{status.as_str()}",
-                        selected: kept.status == Some(status),
-                        "{status.as_str()}"
-                    }
-                }
-            }
-            select {
-                aria_label: "Type of note",
-                "data-filter": "type",
-                onchange: move |event| filters.write().note_type = picked(event.value()),
-                option { value: "", "Any type" }
-                for note_type in NOTE_TYPES {
-                    option {
-                        value: note_type,
-                        selected: kept.note_type.as_deref() == Some(note_type),
-                        {note_type}
-                    }
-                }
-            }
-            if now == Mode::Grep {
-                label { class: "reef-app-search-check", title: "Ignore case, as -i",
-                    input {
-                        r#type: "checkbox",
-                        "data-flag": "ignore-case",
-                        checked: grep.ignore_case,
-                        onchange: move |event| flags.write().ignore_case = event.checked(),
-                    }
-                    "-i"
-                }
-                label { class: "reef-app-search-check", title: "Literal text, as -F",
-                    input {
-                        r#type: "checkbox",
-                        "data-flag": "fixed-strings",
-                        checked: grep.fixed_strings,
-                        onchange: move |event| flags.write().fixed_strings = event.checked(),
-                    }
-                    "-F"
-                }
-                label { class: "reef-app-search-check", title: "Whole words, as -w",
-                    input {
-                        r#type: "checkbox",
-                        "data-flag": "word-regexp",
-                        checked: grep.word_regexp,
-                        onchange: move |event| flags.write().word_regexp = event.checked(),
-                    }
-                    "-w"
-                }
-                select {
-                    aria_label: "Lines of context",
-                    "data-filter": "context",
-                    onchange: move |event| {
-                        flags.write().context = event.value().parse().unwrap_or(0);
-                    },
-                    for lines in 0..=3usize {
-                        option {
-                            value: "{lines}",
-                            selected: grep.context == lines,
-                            "-C {lines}"
-                        }
-                    }
-                }
-            }
-        }
     }
-}
-
-/// The status a filter's value names, or `None` for any
-///
-/// # Arguments
-///
-/// * `value` - The value, as a status writes it
-fn status_of(value: &str) -> Option<Status> {
-    [
-        Status::Todo,
-        Status::InProgress,
-        Status::Done,
-        Status::Blocked,
-    ]
-    .into_iter()
-    .find(|status| status.as_str() == value)
 }
 
 /// The text a search's failure says: the service's own words for a query it refused
@@ -639,12 +982,12 @@ fn Results(
     // searched again as what is typed, how and with what changes, and after each write
     let found = use_resource(move || async move {
         let _ = index();
-        let text = search.text.read().trim().to_string();
-        let from = match (search.all_plans)() {
+        let text = search.words();
+        let filters = search.filters();
+        let from = match filters.all_plans {
             true => None,
             false => Some(plan()),
         };
-        let filters = (search.filters)();
         match (search.mode)() {
             Mode::Ranked => calls::search(project(), from, filters.search(text))
                 .await
@@ -680,7 +1023,7 @@ fn Results(
         }
         search.close();
     };
-    let all = (search.all_plans)();
+    let all = search.filters().all_plans;
     let read = found.read();
     let body = match &*read {
         None => rsx! {

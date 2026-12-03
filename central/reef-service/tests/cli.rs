@@ -1796,6 +1796,22 @@ async fn search_prints_ranked_hits() -> anyhow::Result<()> {
         )
         .await?;
     assert!(error.contains("together they find nothing"), "{error}");
+    // one kind of document's alone, and a node's filter with another kind's refused (C182)
+    let found = cx
+        .reef(&repo, &["search", "gecko", "--in", "nodes"])
+        .await?;
+    assert!(found.starts_with("node:C1  "), "{found}");
+    let found = cx
+        .reef(&repo, &["search", "gecko", "--in", "notes"])
+        .await?;
+    assert_eq!(found, "nothing matches `gecko`\n");
+    let (_, error) = cx
+        .failing(
+            &repo,
+            &["search", "gecko", "--in", "docs", "--kind", "feature"],
+        )
+        .await?;
+    assert!(error.contains("`in docs` finds none"), "{error}");
     Ok(())
 }
 
@@ -1871,6 +1887,15 @@ async fn grep_prints_lines_as_ripgrep() -> anyhow::Result<()> {
         .reef(&repo, &["grep", "-F", "schema.rs", "--type", "gotcha"])
         .await?;
     assert_eq!(leads(&found), vec!["note:schema-pins", "note:schema-pins"]);
+    // one kind of document's alone (C182)
+    let found = cx
+        .reef(&repo, &["grep", "-F", "schema.rs", "--in", "notes"])
+        .await?;
+    assert_eq!(leads(&found), vec!["note:schema-pins", "note:schema-pins"]);
+    let found = cx
+        .reef(&repo, &["grep", "-F", "schema.rs", "--in", "nodes"])
+        .await?;
+    assert_eq!(leads(&found), vec!["node:C1", "node:C2"]);
     // every plan's leads each plan's own line with its plan
     let found = cx
         .reef(&repo, &["grep", "-F", "schema.rs", "--all-plans"])

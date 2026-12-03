@@ -331,6 +331,7 @@ reef search rustfmt --type gotcha    # only notes of one type
 reef search scan --kind issue --status todo   # only nodes of one kind, at one status
 reef search index --all-plans        # every plan's, each hit naming its plan
 reef search rows --scope project --limit 5   # one scope's alone, the best five
+reef search flush --in docs          # only page sections and their design choices (nodes, docs, notes, decisions)
 reef grep -F 'schema.rs'             # every line naming it exactly, as `note:schema-pins:3:…`
 reef grep -i -w etxtbsy -C 2         # whole words, any case, two lines either side
 reef grep 'C1[0-9]{2}' --type gotcha # a regex, over notes of one type

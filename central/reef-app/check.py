@@ -394,17 +394,19 @@ def c54_one_viewer_listens(page):
            "no reload": drew[3]})
 
 
-def seen(page):
-    """What C55 compares in a view: search, sidebar, chart hover and a group collapsed from its head."""
+def seen(page, field=".reef-search", results=".reef-results a"):
+    """What C55 compares in a view: search, sidebar, chart hover and a group collapsed from its head. A book's view
+    searches in its toolbar, and the app's plan page in its bar's one field, whose pop-over lists the graph's nodes
+    (C182)."""
     wait_drawn(page)
     page.click("button[data-act=expand]")
     page.wait_for_timeout(300)
     out = {}
     # a search for W2, taken with Enter, selects it and opens its sidebar
-    page.fill(".reef-search", "W2")
+    page.fill(field, "W2")
     page.wait_for_timeout(200)
-    out["results"] = page.eval_on_selector_all(".reef-results a", "as => as.map(a => a.textContent)")
-    page.press(".reef-search", "Enter")
+    out["results"] = page.eval_on_selector_all(results, "as => as.map(a => a.textContent)")
+    page.press(field, "Enter")
     page.wait_for_selector(".reef-side .reef-id", timeout=5000)
     page.wait_for_timeout(300)
     out["searched"] = (page.inner_text(".reef-side .reef-id"), page.get_attribute(".reef", "data-boxes"), boxes(page))
@@ -436,7 +438,7 @@ def c55_matches_the_viewer(page):
     page.goto(f"file://{BOOK['work']}")
     in_book = seen(page)
     page.goto(URL + "/plans/check/draws")
-    in_app = seen(page)
+    in_app = seen(page, APP_SEARCH, ".reef-app-search-nodes a")
     page.screenshot(path=str(SHOTS / "reef-app-collapsed.png"))
     for what in ["results", "searched", "sections", "criteria", "charts", "tip", "collapsed"]:
         same = in_book[what] == in_app[what] and in_app[what] not in (None, [], "")
@@ -550,7 +552,7 @@ def c129_hotkeys_stay_out_of_text_boxes(page):
     seen["0 fits"] = transform() != zoomed
     page.keyboard.press("/")
     page.wait_for_timeout(150)
-    seen["/ searches"] = focused()[1] == "reef-search"
+    seen["/ searches"] = focused()[1] == "reef-app-search-field"
     # Escape in the search box hands the focus back to the canvas
     page.keyboard.press("Escape")
     page.wait_for_timeout(150)
@@ -2535,6 +2537,8 @@ def c123_a_chapter_has_its_route_and_follows_edits(page):
 
 # the plan page's own canvas and its diagram, past any view a chapter of its docs draws
 PLAN_VIEW = ".reef-app-stage > .reef.reef-page"
+# the plan page's one search field, in its bar (C182)
+APP_SEARCH = ".reef-app-bar .reef-app-search-field"
 PLAN_SVG = PLAN_VIEW + " > .reef-stage > .reef-svg"
 # each pane of the plan's page that can show its docs
 PANE_DOCS = {"main": ".reef-app-docs-main", "side": ".reef-app-side-docs"}
@@ -5045,9 +5049,173 @@ def c173_search_hits_open_and_follow_writes(page):
     page.click(".reef-app-search-pop [data-mode='ranked']")
     page.press(".reef-app-search-field", "Escape")
     check("C173 the search follows a note put from the terminal, and Grep shows its matching line",
-          before == [] and ["note:n-zebra", "note"] in after and kept == "same page"
+          # a search by meaning is never empty (C178), so the note is only missing before it is put
+          ["note:n-zebra", "note"] not in before and ["note:n-zebra", "note"] in after and kept == "same page"
           and ["note:n-zebra", None] in grepped and any(mark == "Zebrafish swim" for _, mark in lines),
           {"before": before, "after": after, "no reload": kept, "grep": grepped, "lines": lines})
+
+
+# C182's plan, `found`: a done feature and an issue to do about rows, a page section and a gotcha about them, and a
+# node that isn't
+FOUND_PAGE = "# Found design\n\n## Rows\n\nRows are written in one batch.\n"
+FOUND_NOTE = "---\nname: f-rows\ntype: gotcha\ndescription: Rows need a flush\n---\nFlush the rows before reading them.\n"
+
+
+def found_plan():
+    """C182's plan, `found`: its nodes of two kinds and statuses, its page and its note."""
+    reef("plan", "new", "found")
+    put("found", node_yaml("F1", "Rows in one write", "kind: feature\nstatus: done\n"))
+    put("found", node_yaml("F2", "Rows lost on restart", "kind: issue\n"))
+    put("found", node_yaml("F3", "F3 Other work"))
+    page = WORK / "found-page.md"
+    page.write_text(FOUND_PAGE)
+    reef("page", "put", "design/found.md", str(page), "--plan", "found")
+    note_put(FOUND_NOTE, plan="found")
+
+
+def search_state(page):
+    """What the plan bar's search shows: its pills, its text, what it offers, the graph's nodes the pop-over lists and
+    its hits, each its link and kind."""
+    return page.evaluate("""() => ({
+        pills: [...document.querySelectorAll('.reef-app-search-box .reef-app-search-token')]
+            .map((t) => t.getAttribute('data-key') + ':' + t.getAttribute('data-value')),
+        text: document.querySelector('.reef-app-search-field')?.value ?? null,
+        offers: [...document.querySelectorAll('.reef-app-search-offers [data-offer]')].map((o) => o.getAttribute('data-offer')),
+        nodes: [...document.querySelectorAll('.reef-app-search-nodes a[data-goto]')].map((a) => a.getAttribute('data-goto')),
+        hits: [...document.querySelectorAll('.reef-app-search-pop [data-link]')]
+            .map((li) => [li.getAttribute('data-link'), li.getAttribute('data-kind')]),
+    })""")
+
+
+def c182_one_search_field(page):
+    """C182: the plan page has one search field, in its bar, which `/` focuses from the graph and from the docs, and
+    its canvas's toolbar has none; one search lists the graph's nodes first, then the plan's nodes, docs' sections and
+    notes, and Enter goes to its first node on the graph; filters typed in the field as tokens narrow the hits, each
+    key offered as it is typed and then its values, and a pill is taken out by its × or by Backspace in an empty
+    field, as GitLab's are, in the light theme and the dark."""
+    found_plan()
+    page.goto(URL + "/plans/check/found")
+    wait_drawn(page)
+    focused = lambda: page.evaluate("() => document.activeElement.className")
+    # one field, in the bar, and none in the canvas's toolbar
+    fields = (page.locator(".reef-app-bar .reef-app-search-field").count(),
+              page.locator(PLAN_VIEW + " .reef-toolbar .reef-search").count())
+    # `/` from the graph focuses it, and Escape hands the focus back
+    page.focus(PLAN_VIEW)
+    page.keyboard.press("/")
+    page.wait_for_timeout(150)
+    from_graph = focused()
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(150)
+    back = focused()
+    # and from the docs' text in the main area, the graph shown again after
+    page.click(".reef-app-bar [data-pane=docs]")
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-main", timeout=10000)
+    page.click(PANE_DOCS["main"] + " .reef-app-book-main")
+    page.keyboard.press("/")
+    page.wait_for_timeout(150)
+    from_docs = focused()
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_drawn(page)
+    check("C182 the plan page has one search field, in its bar, which / focuses; its canvas's toolbar has none",
+          fields == (1, 0) and "reef-app-search-field" in from_graph and "reef-app-graph" in back
+          and "reef-app-search-field" in from_docs,
+          {"fields in the bar, in the toolbar": fields, "/ from the graph": from_graph, "Escape": back,
+           "/ from the docs": from_docs})
+    # one search finds the graph's nodes first, then nodes, sections and notes; the index may still be catching up
+    search_for(page, "rows")
+    for _ in range(20):
+        state = search_state(page)
+        links = [link for link, _ in state["hits"]]
+        if "note:f-rows" in links and any(link.startswith("design/found.md") for link in links):
+            break
+        search_for(page, "rows ")
+        search_for(page, "rows")
+    searched = search_state(page)
+    links = [link for link, _ in searched["hits"]]
+    # Enter goes to the first node on the graph, and closes the pop-over
+    page.press(APP_SEARCH, "Escape")
+    page.click(APP_SEARCH)
+    page.press(APP_SEARCH, "Enter")
+    try:
+        page.wait_for_function("() => document.querySelector('.reef-side .reef-id')?.textContent.trim() === 'F1'",
+                               timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    entered = page.evaluate("() => document.querySelector('.reef-side .reef-id')?.textContent.trim() ?? null")
+    closed = page.query_selector(".reef-app-search-pop") is None
+    check("C182 one search finds the graph's nodes, then the plan's nodes, docs' sections and notes, and Enter goes "
+          "to its first node",
+          searched["nodes"] == ["F1", "F2"] and "node:F1" in links and "node:F2" in links and "note:f-rows" in links
+          and any(link.startswith("design/found.md") for link in links) and entered == "F1" and closed,
+          {"graph's nodes": searched["nodes"], "hits": searched["hits"], "Enter selected": entered, "closed": closed})
+    close_side(page)
+    page.wait_for_timeout(300)
+    # a key is offered as it is typed, and then its values; a value picked is a pill
+    seen = {}
+    page.fill(APP_SEARCH, "")
+    page.click(APP_SEARCH)
+    page.wait_for_timeout(200)
+    seen["empty offers"] = search_state(page)["offers"]
+    page.type(APP_SEARCH, "k")
+    seen["k offers"] = search_state(page)["offers"]
+    page.click(".reef-app-search-offers [data-offer='kind:']")
+    page.wait_for_timeout(100)
+    picked_key = search_state(page)
+    seen["kind: text"], seen["kind: offers"] = picked_key["text"], picked_key["offers"]
+    page.click(".reef-app-search-offers [data-offer='kind:feature']")
+    page.wait_for_timeout(100)
+    seen["pills"] = search_state(page)["pills"]
+    # the pill narrows the hits to features, the graph's too
+    search_for(page, "rows")
+    kept = search_state(page)
+    seen["feature's nodes"], seen["feature's hits"] = kept["nodes"], kept["hits"]
+    # a token typed and ended by a space is a pill too
+    page.type(APP_SEARCH, " status:done ")
+    page.wait_for_timeout(300)
+    typed = search_state(page)
+    seen["typed pills"], seen["typed text"] = typed["pills"], typed["text"]
+    seen["typed nodes"], seen["typed offers"] = typed["nodes"], typed["offers"]
+    # the field with its pills, the keys still offered, and the pop-over, in each theme
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.screenshot(path=str(SHOTS / f"reef-app-search-one-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # a word begun is offered the keys it starts that aren't used yet
+    page.type(APP_SEARCH, "s")
+    page.wait_for_timeout(300)
+    seen["s offers"] = search_state(page)["offers"]
+    page.press(APP_SEARCH, "Backspace")
+    # a pill's × takes it out
+    page.click(".reef-app-search-token[data-key=status] .reef-app-search-untoken")
+    page.wait_for_timeout(200)
+    seen["after ×"] = search_state(page)["pills"]
+    # Backspace in an empty field takes the last pill back as text to edit
+    page.fill(APP_SEARCH, "")
+    page.press(APP_SEARCH, "Backspace")
+    page.wait_for_timeout(200)
+    taken = search_state(page)
+    seen["after Backspace"] = (taken["pills"], taken["text"])
+    # in:notes keeps the notes alone, and lists no node of the graph
+    page.fill(APP_SEARCH, "rows in:notes ")
+    search_for(page, "rows ")
+    notes = search_state(page)
+    seen["in:notes pills"], seen["in:notes nodes"], seen["in:notes hits"] = notes["pills"], notes["nodes"], notes["hits"]
+    page.press(APP_SEARCH, "Escape")
+    check("C182 filters typed in the field narrow the hits; typing offers each key and its values, and a pill is taken "
+          "out by its × or Backspace",
+          "kind:" in seen["empty offers"] and seen["k offers"] == ["kind:"] and seen["kind: text"] == "kind:"
+          and "kind:feature" in seen["kind: offers"] and "kind:issue" in seen["kind: offers"]
+          and seen["pills"] == ["kind:feature"] and seen["feature's nodes"] == ["F1"]
+          and seen["feature's hits"] == [["node:F1", "node"]]
+          and seen["typed pills"] == ["kind:feature", "status:done"] and seen["typed text"] == "rows "
+          and seen["typed nodes"] == ["F1"] and seen["typed offers"] == ["in:", "type:", "scope:", "plan:"]
+          and seen["s offers"] == ["scope:"]
+          and seen["after ×"] == ["kind:feature"] and seen["after Backspace"] == ([], "kind:feature")
+          and seen["in:notes pills"] == ["in:notes"] and seen["in:notes nodes"] == []
+          and seen["in:notes hits"] and all(kind == "note" for _, kind in seen["in:notes hits"]),
+          seen)
 
 
 # what the plan page's bar measures: whether its controls sit in one row, its height, its Sessions button's and Sign
@@ -6758,10 +6926,12 @@ def placed(badges):
 
 def search_select(page, view, text):
     """Selects a node by a search for it in a view, taken with Enter, which opens its sidebar wherever its box is
-    drawn, even under the toolbar."""
-    page.fill(view + " .reef-search", text)
+    drawn, even under the toolbar. The plan page's view searches in its bar's one field (C182), and a book's in its
+    toolbar."""
+    field = APP_SEARCH if view == PLAN_VIEW else view + " .reef-search"
+    page.fill(field, text)
     page.wait_for_timeout(200)
-    page.press(view + " .reef-search", "Enter")
+    page.press(field, "Enter")
 
 
 def c146_a_kinds_badge(page):
@@ -8473,6 +8643,7 @@ def main():
                 c173_a_note_link_opens_its_note,
                 c173_an_exported_book_opens_note_links,
                 c173_search_hits_open_and_follow_writes,
+                c182_one_search_field,
                 c174_the_review_panel_promotes_and_leaves,
                 c165_the_bar_stays_one_row_with_many_plans,
                 c79_an_admin_removes_a_project_from_its_card,

@@ -115,7 +115,7 @@ use reef_api::{
     PlanRemoved, PlanSummary, Project, ProjectRemoved, PushSecret, SessionState, TokenSet,
     TokenShown, WorkRecord, Writer,
 };
-use reef_api::{GREP_LIMIT, GrepQuery, SEARCH_LIMIT, SearchQuery};
+use reef_api::{GREP_LIMIT, GrepQuery, SEARCH_LIMIT, SearchQuery, Within};
 use reef_api::{NOTE_SCOPES, NoteScope, PAGE_SCOPES, PageScope};
 use reef_model::{Book, BookFrom, BookItem, Met, NodeName, PlanName, Status};
 use reef_render::chapters::shown_docs;
@@ -365,6 +365,10 @@ pub enum Command {
         /// The one status a node hit may have written: todo, in-progress, done or blocked
         #[arg(long, value_name = "STATUS", value_parser = work::parse_status)]
         status: Option<Status>,
+        /// The one kind of document a hit may be: nodes, docs (page sections and design
+        /// choices), notes or decisions
+        #[arg(long = "in", value_name = "WHAT", value_parser = within_parser())]
+        within: Option<Within>,
         /// How many hits to print at most, from 1 to 100
         #[arg(long, value_name = "N", default_value_t = SEARCH_LIMIT)]
         limit: usize,
@@ -414,6 +418,10 @@ pub enum Command {
         /// The one status a matched node may have written: todo, in-progress, done or blocked
         #[arg(long, value_name = "STATUS", value_parser = work::parse_status)]
         status: Option<Status>,
+        /// The one kind of document a matched one may be: nodes, docs (page sections and design
+        /// choices), notes or decisions
+        #[arg(long = "in", value_name = "WHAT", value_parser = within_parser())]
+        within: Option<Within>,
         /// How many matching lines to print at most, from 1 to 1000
         #[arg(long, value_name = "N", default_value_t = GREP_LIMIT)]
         limit: usize,
@@ -1692,6 +1700,15 @@ fn note_scope_parser() -> impl clap::builder::TypedValueParser<Value = NoteScope
         .map(|scope: String| NoteScope::parse(&scope).expect("clap took only a scope's name"))
 }
 
+/// Takes a kind of document a search or a grep keeps to, by its name
+fn within_parser() -> impl clap::builder::TypedValueParser<Value = Within> {
+    use clap::builder::TypedValueParser;
+    // only a kind's own name, so each one clap takes reads
+    let names = Within::ALL.map(Within::as_str);
+    clap::builder::PossibleValuesParser::new(names)
+        .map(|within: String| Within::parse(&within).expect("clap took only a kind's name"))
+}
+
 /// What can be done with a node's attachments
 #[derive(Debug, Subcommand)]
 pub enum AttachmentCommand {
@@ -2238,6 +2255,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             kind,
             note_type,
             status,
+            within,
             limit,
             pick,
         } => {
@@ -2248,6 +2266,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                 kind,
                 note_type,
                 status,
+                within,
                 limit: Some(limit),
             };
             query.checked().map_err(anyhow::Error::msg)?;
@@ -2266,6 +2285,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             kind,
             note_type,
             status,
+            within,
             limit,
             pick,
         } => {
@@ -2281,6 +2301,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                 kind,
                 note_type,
                 status,
+                within,
                 limit: Some(limit),
             };
             query.checked().map_err(anyhow::Error::msg)?;

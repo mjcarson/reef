@@ -656,12 +656,25 @@ async fn the_search_tool_prints_what_search_prints() -> anyhow::Result<()> {
         .await?;
     assert!(!failed, "{todo}");
     assert!(todo.starts_with("node:C1  Ibis rows\n"), "{todo}");
+    // one kind of document's alone (C182)
+    let (within, failed) = session
+        .call("search", json!({"query": "ibis", "in": "notes"}))
+        .await?;
+    assert!(!failed, "{within}");
+    assert!(within.contains("note:ibis-trap (gotcha)\n"), "{within}");
+    assert!(within.contains("note:my-ibis (feedback, mine)\n"), "{within}");
+    assert!(!within.contains("node:"), "{within}");
     // and a filter that names nothing, or a plan beside every plan, is a tool error
     let (wrong, failed) = session
         .call("search", json!({"query": "ibis", "kind": "epic"}))
         .await?;
     assert!(failed, "{wrong}");
     assert!(wrong.contains("`epic` is no node's kind"), "{wrong}");
+    let (wrong, failed) = session
+        .call("search", json!({"query": "ibis", "in": "pages"}))
+        .await?;
+    assert!(failed, "{wrong}");
+    assert!(wrong.contains("`in` takes"), "{wrong}");
     let (wrong, failed) = session
         .call(
             "search",

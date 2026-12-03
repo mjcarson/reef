@@ -339,6 +339,57 @@ pub fn groups_from_stored(stored: &str) -> Option<Vec<String>> {
     serde_json::from_str(stored).ok()
 }
 
+/// The nodes a search finds that are kept, best first, ranked as [`search`] ranks them, so a
+/// filter, such as the plan bar's `kind:` and `status:` (C182), passes over the rest before the
+/// best few are taken
+///
+/// It ranks on its own rather than [`search`] calling it, since moving that code would shift the
+/// panic locations baked into reef-view's bundle, which only reef-app's search uses this for.
+///
+/// # Arguments
+///
+/// * `g` - The plan
+/// * `root` - The group the view is of, if any
+/// * `text` - What was typed
+/// * `keep` - Whether a node, by its index, may be found
+pub fn search_where(
+    g: &Graph,
+    root: Option<usize>,
+    text: &str,
+    keep: impl Fn(usize) -> bool,
+) -> Vec<usize> {
+    // nothing typed finds nothing
+    let t = text.trim().to_lowercase();
+    if t.is_empty() {
+        return Vec::new();
+    }
+    let in_scope = |i: usize| root.is_none_or(|r| g.is_ancestor(r, i));
+    // rank every node kept that matches at all
+    let mut hits: Vec<(u8, usize)> = (0..g.len())
+        .filter(|i| keep(*i))
+        .filter_map(|i| {
+            let n = g.node(i);
+            let id = n.id.to_lowercase();
+            let title = n.title.to_lowercase();
+            // the node as a text list names it, its kind's tag first
+            let listed = n.kind.listed(&n.title).to_lowercase();
+            let rank = if id == t {
+                0
+            } else if id.starts_with(&t) || title.starts_with(&t) || listed.starts_with(&t) {
+                1
+            } else if title.contains(&t) || id.contains(&t) || listed.contains(&t) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank + if in_scope(i) { 0 } else { 3 }, i))
+        })
+        .collect();
+    // the best few, in plan order within a rank
+    hits.sort();
+    hits.into_iter().take(RESULTS).map(|h| h.1).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,6 +499,19 @@ mod tests {
         };
         cam.initial(&big, 400.0, 400.0);
         assert_eq!((cam.k, cam.ty), (READABLE, 0.0));
+    }
+
+    /// A kept search ranks as search does, passing over the nodes it doesn't keep (C182)
+    #[test]
+    fn search_where_keeps() {
+        let (g, _) = Graph::build(vec![
+            mk("a1", None, &[]),
+            mk("a2", None, &[]),
+            mk("b1", None, &[]),
+        ]);
+        assert_eq!(search_where(&g, None, "a", |_| true), search(&g, None, "a"));
+        let second = g.index_of("a2").unwrap();
+        assert_eq!(search_where(&g, None, "a", |i| i == second), vec![second]);
     }
 
     /// Saved groups read back as they were written

@@ -1040,7 +1040,7 @@ pub fn note_history_of(of: NotesOf<'_>, name: &str) -> String {
 /// # Examples
 ///
 /// ```
-/// use reef_api::{NoteScope, SearchOf, SearchQuery, paths};
+/// use reef_api::{NoteScope, SearchOf, SearchQuery, Within, paths};
 /// use reef_model::{PlanName, Status};
 ///
 /// let plan = PlanName::new("reef", "central").unwrap();
@@ -1051,10 +1051,12 @@ pub fn note_history_of(of: NotesOf<'_>, name: &str) -> String {
 /// );
 /// query.scope = Some(NoteScope::Project);
 /// query.status = Some(Status::InProgress);
+/// query.within = Some(Within::Nodes);
 /// query.limit = Some(5);
 /// assert_eq!(
 ///     paths::search_of(SearchOf::Project("reef"), &query),
-///     "/api/v1/projects/reef/search?q=design%20choices&scope=project&status=in-progress&limit=5"
+///     "/api/v1/projects/reef/search?q=design%20choices&scope=project&status=in-progress&in=nodes\
+///      &limit=5"
 /// );
 /// ```
 pub fn search_of(of: SearchOf<'_>, query: &SearchQuery) -> String {
@@ -1073,6 +1075,7 @@ pub fn search_of(of: SearchOf<'_>, query: &SearchQuery) -> String {
             "status",
             query.status.map(|status| status.as_str().to_string()),
         ),
+        ("in", query.within.map(|within| within.as_str().to_string())),
         ("limit", query.limit.map(|limit| limit.to_string())),
     ];
     for (key, value) in filters {
@@ -1135,6 +1138,7 @@ pub fn grep_of(of: SearchOf<'_>, query: &GrepQuery) -> String {
             "status",
             query.status.map(|status| status.as_str().to_string()),
         ),
+        ("in", query.within.map(|within| within.as_str().to_string())),
         ("limit", query.limit.map(|limit| limit.to_string())),
     ];
     for (key, value) in filters {

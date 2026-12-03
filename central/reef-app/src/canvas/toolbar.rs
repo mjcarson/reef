@@ -11,13 +11,18 @@ use reef_draw::{accept, kinds};
 use reef_model::Kind;
 
 /// The toolbar: the search, a chip for each kind of node the plan has, and the buttons
+///
+/// The plan page's own canvas has no search of its own, since its bar's one search finds its
+/// nodes (C182); a view in the docs' text keeps its own.
 #[component]
 pub fn Toolbar() -> Element {
     let view = use_context::<View>();
     let page = view.spec.read().page.clone();
     rsx! {
         div { class: "reef-toolbar",
-            Search {}
+            if view.panes.is_none() {
+                Search {}
+            }
             span { class: "reef-spacer" }
             KindChips {}
             OpenComments {}

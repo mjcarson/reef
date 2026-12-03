@@ -189,15 +189,36 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   branch, shows with no reload. **Graph** there goes back to the plan's graph.
 
   ![shoal/demo's docs in the graph's place: its chapters on the left, the scans plan's page open](../../media/shots/app-docs.png)
-- **The bar's search** looks through what the project knows, as
+- **The bar's search** is the plan page's one search. `/` focuses it from anywhere on the page
+  but a text box. It looks through the plan's graph and through what the project knows, as
   [`reef search` and `reef grep`](search.md) do: its nodes, its pages' sections, their design
   choices, the plans and questions sessions asked approval for, and its notes.
-  - Typing in it opens the hits over the page, under the bar. Each hit shows its link, its title
-    and a few words of its text, the words it matched marked.
+
+  ![The bar's search with a kind:feature pill, the keys offered for a word begun, and its hits](../../media/shots/app-search.png)
+
+  - Typing in it opens the hits over the page, under the bar. **On the graph** comes first: the
+    plan's own nodes whose id or title holds the words, as a book's view finds them. **Enter**
+    goes to the first of them on the graph. Below it, each hit shows its link, its title and a
+    few words of its text, the words it matched marked.
   - **Grep** matches each line against the pattern instead, with `-i`, `-F`, `-w` and the lines
     of context either side, and marks each match.
-  - **All plans** searches every plan of the project, each plan's hit led by its plan. The
-    selects keep the hits to one scope, kind of node, status or type of note.
+  - **Filters are typed in the field**, as GitLab's are, each as `key:value`:
+
+    | Filter | Keeps |
+    |---|---|
+    | `kind:` | nodes of a kind, such as `kind:feature` |
+    | `status:` | nodes whose written status is `todo`, `in-progress`, `done` or `blocked` |
+    | `type:` | notes of a type, such as `type:gotcha` |
+    | `scope:` | the plan's own, the project's, or your own: `plan`, `project` or `mine` |
+    | `in:` | one kind of document: `nodes`, `docs`, `notes` or `decisions` |
+    | `plan:all` | every plan of the project, each plan's hit led by its plan |
+
+    With nothing typed, the field offers each key. Typing offers the keys the word starts, and
+    once it names one with a `:`, that key's values. The arrows pick one out, and Enter, Tab or a
+    click picks it. A value picked, or a filter typed and ended by a space, becomes a pill in the
+    field. Each key holds one value, so a new pill of a key takes the old one's place. A pill's
+    **×** takes it out, and Backspace in an empty field takes the last pill back into the field
+    to edit.
   - **A hit opens what it names.** A node is shown on the graph with its panel open, and a
     session's decision opens at its node's Decisions tab. A page's section or design choice, and
     a note, open in the docs beside whatever else shows. Another plan's hit

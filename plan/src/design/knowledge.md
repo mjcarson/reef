@@ -311,11 +311,12 @@ and ten rounds:
   path or name, and the project's note hides the user's. `--all-plans` searches every plan of
   the project, where no one plan is nearest, so only the project's notes hide the user's, and
   each plan's hit names its plan. Another user's personal notes never appear.
-- **Filtered, never rescored,** by scope, node kind, node status and note type, within the plan
-  searched. Every document counts toward the scores, so a filter only leaves hits out. A node's
-  kind or status with a note's type finds nothing, so together they are refused. A node's
-  status is the one it writes, an unwritten one todo, since the index doesn't work out a group's
-  from its members.
+- **Filtered, never rescored,** by scope, node kind, node status, note type and kind of
+  document (`in`: nodes, docs, notes or decisions, [C182](../overview.md)), within the plan searched.
+  Every document counts toward the scores, so a filter only leaves hits out. A node's kind or
+  status with a note's type finds nothing, and so does either with an `in` that keeps to other
+  documents, so together they are refused. A node's status is the one it writes, an unwritten
+  one todo, since the index doesn't work out a group's from its members.
 - **Each hit leads with its link,** such as `node:C12`, `design/store.md#plans-branches` or
   `note:<name>`, then its title and a snippet with the matched terms. A node is titled as text
   lists name it (`Feature 171 Ranked search`), and a title the link says already is left out.
@@ -471,9 +472,17 @@ BM25's index times are X7's.
 - **A node's sidebar lists the notes whose links name it,** by type, name and description. A
   name, like a `note:` link in a node's text, opens the note's page in the sidebar's docs,
   beside whatever the main area shows.
-- **A search field in the plan bar,** its hits in a pop-over over the stage. It ranks the
-  project's knowledge as `reef search` does, with a grep mode beside it, and **All plans** and
-  the CLI's filters.
+- **One search field in the plan bar** ([C182](../overview.md)), its hits in a pop-over over the
+  stage. It ranks the project's knowledge as `reef search` does, with a grep mode beside it, and
+  `/` focuses it. The canvas's toolbar on the plan page has no search of its own, while a
+  ```` ```reef ```` fence's view in the docs keeps its own.
+  - The pop-over lists the plan's own nodes the words find first, as a book's view finds them,
+    and Enter goes to the first of them on the graph. The ranked or grepped hits follow.
+  - The CLI's filters are typed in the field as tokens, as GitLab's filtered search takes them:
+    `kind:`, `status:`, `type:`, `scope:`, `in:` (nodes, docs, notes or decisions, which the
+    CLI's `--in` takes too) and `plan:all` for every plan. Typing offers each key, then its
+    values. A token picked, or ended by a space, is a pill, which its `×` or a Backspace in an
+    empty field takes out. A key holds one value, so the filters stay the CLI's.
   - Each hit opens what it names. A node is shown on the canvas, and a decision at its node's
     Decisions tab. A page section, design choice or note opens in the sidebar's docs, and
     another plan's hit opens that plan.

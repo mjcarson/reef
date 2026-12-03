@@ -8,7 +8,7 @@
 //! `note:schema-pins:3:Move all three.` as ripgrep prints a file's.
 
 use crate::note::NoteScope;
-use crate::search::{HitKind, Wanted, filters};
+use crate::search::{HitKind, Wanted, Within, filters};
 use reef_model::Status;
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +53,10 @@ pub struct GrepQuery {
     /// The one status a matched node may have written; an unwritten one is to do
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Status>,
+    /// The one kind of document a matched one may be: a node, a doc's section or design choice,
+    /// a note, or a session's decision
+    #[serde(default, rename = "in", skip_serializing_if = "Option::is_none")]
+    pub within: Option<Within>,
     /// How many matching lines to return at most, from 1 to [`GREP_MAX`], else [`GREP_LIMIT`]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
@@ -117,9 +121,14 @@ impl GrepQuery {
                 "a grep shows at most {GREP_CONTEXT_MAX} lines of context, not {context}"
             ));
         }
-        // a kind and a type each one that is known, and not a node's with a note's
-        let (node_kind, note_type) =
-            filters(self.kind.as_deref(), self.note_type.as_deref(), self.status)?;
+        // a kind and a type each one that is known, and not a node's with a note's or another
+        // kind of document's
+        let (node_kind, note_type) = filters(
+            self.kind.as_deref(),
+            self.note_type.as_deref(),
+            self.status,
+            self.within,
+        )?;
         // and a limit a grep may ask for
         let limit = self.limit.unwrap_or(GREP_LIMIT);
         if !(1..=GREP_MAX).contains(&limit) {
@@ -132,6 +141,7 @@ impl GrepQuery {
             node_kind,
             note_type,
             status: self.status,
+            within: self.within,
             limit,
         })
     }
