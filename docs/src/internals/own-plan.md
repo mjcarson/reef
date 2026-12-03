@@ -57,7 +57,7 @@ reef claude install                        # the MCP entry, the hooks and the sk
   names a loop's session for its node. Both are committed, so
   every worktree checks them out. `.claude/settings.local.json` enables the server, allows its tools
   and offers a clear at a plan's approval. It stays out of git, and WorktreeCreate copies it into
-  each worktree it makes. git's post-commit and post-rewrite go where git runs hooks,
+  each worktree it makes. git's post-commit, post-rewrite and post-merge go where git runs hooks,
   `core.hooksPath`'s dir if set, a shell hook already there keeping its own lines. Then trusting the
   folder is the only prompt. Running it again changes nothing, so run it after a reinstall too.
 - **The skill comes from the binary.** `reef skill`, and `reef claude install`, write

@@ -216,12 +216,8 @@ impl NamedTest {
                     ["bin", _, rest @ ..] => rest,
                     rest => rest,
                 };
-                let module: Vec<&str> = match rest {
-                    ["lib" | "main"] => Vec::new(),
-                    [dirs @ .., "mod"] => dirs.to_vec(),
-                    rest => rest.to_vec(),
-                };
-                Some(Place::Source(module.join("::")))
+                // named by the rules a commit's code names its files' modules by (C186)
+                Some(Place::Source(crate::code::source_module(rest).join("::")))
             }
         }
     }

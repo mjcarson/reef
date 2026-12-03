@@ -15,6 +15,9 @@
 //! - **Items are matched by what they are**: their owner, kind, name and the trait an impl
 //!   implements, the nth of each on its side to the nth on the other. One on one side alone is
 //!   new or removed, if it holds a changed line, and one on both with a changed line is changed.
+//! - **A commit's code too** (C186). Each grammar also finds every item of a file for the code an
+//!   ingest sends central reef ([`Grammar::code`]), named and fingerprinted, and the module path
+//!   each file names at the commit ([`Grammar::modules`]).
 //! - **Counted as the app draws them.** Which items changed is decided over every item found,
 //!   then the kept ones' lines are counted again with [`attribute`] over the kept ones alone, the
 //!   function the app draws them by, so the capture and the app agree.
@@ -22,9 +25,10 @@
 mod rust;
 
 use crate::git::Checkout;
+use reef_api::code::CodeItem;
 use reef_api::outline::{Item, ItemChange, ItemKind, Outline, Owner, Span, attribute};
 use reef_api::revision::{FileDiff, Hunk, LineKind};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The largest side of a file that is outlined, in bytes, since git's post-commit hook captures
 /// while the commit waits
@@ -76,6 +80,41 @@ pub trait Grammar {
     ///
     /// * `text` - The side's text
     fn items(&self, text: &str) -> Option<Vec<Found>>;
+
+    /// Every item of a file for a commit's code (C186), each named as a link names it in its
+    /// file and fingerprinted, or `None` if it doesn't parse cleanly
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The file's text
+    fn code(&self, text: &str) -> Option<Vec<CodeItem>>;
+
+    /// The module path of each file the grammar reads among a commit's paths, as its language
+    /// names modules, reading what it needs to, such as Rust's manifests, at the commit
+    ///
+    /// # Arguments
+    ///
+    /// * `paths` - Every file's path at the commit, from the repo's root
+    /// * `read` - Reads a file at the commit
+    fn modules(
+        &self,
+        paths: &[String],
+        read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+    ) -> BTreeMap<String, String>;
+}
+
+/// The grammar that reads a path, if any does
+///
+/// # Arguments
+///
+/// * `path` - The file's path
+pub fn grammar_for(path: &str) -> Option<&'static (dyn Grammar + Sync)> {
+    GRAMMARS.iter().copied().find(|grammar| grammar.reads(path))
+}
+
+/// Every grammar files are read with
+pub fn grammars() -> &'static [&'static (dyn Grammar + Sync)] {
+    GRAMMARS
 }
 
 /// One side of a file, as it is read to be outlined

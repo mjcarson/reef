@@ -18,7 +18,9 @@ use reef_api::{FileDiff, Revision};
 use reef_model::PlanName;
 use reef_service::MemoryBackend;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use common::faulty::Faults;
 use common::git;
 use common::http::{Ax, TESTER};
 
@@ -83,6 +85,8 @@ fn reef_shim() {
 struct Hx {
     /// The served service, and the case's own directory
     ax: Ax<MemoryBackend>,
+    /// The faults its backend can be armed with
+    faults: Arc<Faults>,
     /// The config file naming the server's address
     conf: PathBuf,
     /// The repo of project `cli`, whose plan `docs` holds the case's nodes
@@ -100,17 +104,18 @@ impl Hx {
     /// * `case` - The case's name, which names its directory
     /// * `ids` - The ids of the plan's nodes, each a piece of work
     async fn new(case: &str, ids: &[&str]) -> anyhow::Result<Hx> {
-        // a twin served on a port of its own, and the config the CLI reads its address from
-        let ax = common::Fx::memory(&format!("hooks-{case}"))
-            .await?
-            .api()
-            .await?;
+        // a twin served on a port of its own, its faults kept, and the config the CLI reads
+        // its address from
+        let fx = common::Fx::memory(&format!("hooks-{case}")).await?;
+        let faults = fx.faults.clone();
+        let ax = fx.api().await?;
         let conf = ax.dir.join("reef.toml");
         std::fs::write(&conf, ax.cli_config())?;
         let repo = git::repo(&ax.dir.join("cli"))?;
         let log = ax.dir.join("hooks.log");
         let hx = Hx {
             ax,
+            faults,
             conf,
             repo,
             log,
@@ -133,8 +138,8 @@ impl Hx {
         Ok(hx)
     }
 
-    /// Installs post-commit and post-rewrite in the repo's common hooks dir, each exec'ing this
-    /// binary as `reef hook …`
+    /// Installs post-commit, post-rewrite and post-merge in the repo's common hooks dir, each
+    /// exec'ing this binary as `reef hook …`
     fn install(&self) -> anyhow::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         // the common dir, which every linked worktree runs its hooks from
@@ -148,6 +153,7 @@ impl Hx {
         for (hook, args) in [
             ("post-commit", "hook post-commit"),
             ("post-rewrite", "hook post-rewrite $1"),
+            ("post-merge", "hook post-merge $1"),
         ] {
             // the case's config and its user's login, which no token of the developer's beats
             let script = format!(
@@ -1172,6 +1178,105 @@ async fn a_rebase_captures_once_at_its_end() -> anyhow::Result<()> {
     );
     assert_eq!(runs[1].1, "");
     assert_eq!(hx.captures("A").await?.len(), 4);
+    Ok(())
+}
+
+/// git's hooks ingest each commit's code, a node started or not and saying nothing: a commit
+/// on the branch a plan follows becomes its newest, a rebase's picks are left to its end, which
+/// is ingested once, and a fast-forward, which makes no commit, is ingested by post-merge (C186)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_hooks_ingest_every_commits_code() -> anyhow::Result<()> {
+    let hx = Hx::new("ingest", &[]).await?;
+    let client = hx.client()?;
+    let plan = PlanName::new("cli", "docs")?;
+    // the plan follows main, whichever branch the repo has checked out
+    hx.reef(&hx.repo, &["plan", "branch", "docs", "main"])
+        .await?;
+    // a crate's commits on main, with no node started, each ingested
+    std::fs::create_dir_all(hx.repo.join("src"))?;
+    committed(
+        &hx.repo,
+        "Cargo.toml",
+        "[package]\nname = \"cli\"\n",
+        "manifest",
+    )
+    .await?;
+    let one = committed(&hx.repo, "src/lib.rs", "pub fn one() {}\n", "one").await?;
+    let head = client
+        .plan_code(&plan)
+        .await?
+        .expect("main's commit is ingested");
+    assert_eq!(head.branch, "main");
+    assert_eq!(head.commit.commit.sha, one);
+    let modules: Vec<(&str, &str)> = head
+        .commit
+        .commit
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.module.as_str()))
+        .collect();
+    assert_eq!(modules, [("src/lib.rs", "cli")]);
+    // and nothing said of it
+    assert!(
+        hx.logged()?.iter().all(|(_, said)| said.is_empty()),
+        "{:?}",
+        hx.logged()?
+    );
+    // a topic's two commits, rebased onto main once it moves on
+    hooked(&hx.repo, &["switch", "-q", "-c", "topic"]).await?;
+    committed(&hx.repo, "src/a.rs", "pub fn a() {}\n", "a").await?;
+    committed(&hx.repo, "src/b.rs", "pub fn b() {}\n", "b").await?;
+    hooked(&hx.repo, &["switch", "-q", "main"]).await?;
+    let moved = committed(&hx.repo, "src/c.rs", "pub fn c() {}\n", "c").await?;
+    hooked(&hx.repo, &["switch", "-q", "topic"]).await?;
+    hooked(&hx.repo, &["rebase", "-q", "main"]).await?;
+    let picked = hooked(&hx.repo, &["rev-parse", "HEAD~1"]).await?;
+    let rebased = hooked(&hx.repo, &["rev-parse", "HEAD"]).await?;
+    // the end of the rebase is ingested, and its first pick, half built, isn't
+    assert!(client.code_commit("cli", &rebased).await?.is_some());
+    assert!(client.code_commit("cli", &picked).await?.is_none());
+    let stored = client.code_commit("cli", &rebased).await?.unwrap();
+    assert_eq!(stored.commit.parents, vec![picked]);
+    assert_eq!(stored.commit.files.len(), 4);
+    // main's newest is still its own
+    let head = client.plan_code(&plan).await?.unwrap();
+    assert_eq!(head.commit.commit.sha, moved);
+    // until it fast-forwards to the topic, which post-merge ingests
+    hooked(&hx.repo, &["switch", "-q", "main"]).await?;
+    hooked(&hx.repo, &["merge", "-q", "--ff-only", "topic"]).await?;
+    let head = client.plan_code(&plan).await?.unwrap();
+    assert_eq!(head.commit.commit.sha, rebased);
+    let merges: Vec<(String, String)> = hx
+        .logged()?
+        .into_iter()
+        .filter(|(args, _)| args.starts_with("hook post-merge"))
+        .collect();
+    assert_eq!(merges, [("hook post-merge 0".to_string(), String::new())]);
+    Ok(())
+}
+
+/// An ingest that fails is said, and the node's draft is still taken (C186)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_ingest_leaves_the_draft_to_go_on() -> anyhow::Result<()> {
+    let hx = Hx::new("ingest-fails", &["A"]).await?;
+    // A started, and its commit's code refused once its blobs are kept
+    hx.reef(&hx.repo, &["start", "A"]).await?;
+    hx.faults.fail_next_code_commit();
+    committed(&hx.repo, "lib.rs", "pub fn a() {}\n", "A one").await?;
+    let (_, said) = hx.logged()?.pop().expect("A's commit ran post-commit");
+    // the ingest's failure is said, then the draft is taken as ever
+    assert!(said.starts_with("reef: code ingest: "), "{said}");
+    assert!(said.contains("killed before writing code commit"), "{said}");
+    assert!(said.contains("reef: drafted `A` as revision 1"), "{said}");
+    // and the next commit ingests, its blob kept already
+    let two = committed(
+        &hx.repo,
+        "lib.rs",
+        "pub fn a() {}\npub fn b() {}\n",
+        "A two",
+    )
+    .await?;
+    assert!(hx.client()?.code_commit("cli", &two).await?.is_some());
     Ok(())
 }
 

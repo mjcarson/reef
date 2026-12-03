@@ -5,7 +5,8 @@
 //! each plan follows, each plan's activity and docs, each node's attachments, whose bytes sit in
 //! a bucket of their own, and each node's ended test runs and tests' last results, with each
 //! project's last finished run of a command, each document's vectors, and the model that embeds
-//! them, in a bucket of its own
+//! them, in a bucket of its own, and each project's code: its files' blobs, its commits and its
+//! branches' newest commits (C186)
 //!
 //! Shoal on its `ScanSupport` branch has no client table scans, so everything reef lists sits in
 //! a partition whose key it already knows. All projects share one constant partition, a project's
@@ -906,6 +907,115 @@ pub struct VectorRow {
     pub vectors: Vec<f32>,
 }
 
+/// The partitions each project's code blobs and commits are spread over, by their ids' first
+/// byte, so a project's rows are listed a partition at a time and none outgrows a frame (C186)
+pub const CODE_SHARDS: u64 = 256;
+
+/// One file's blob in a project's code: its text and its items, as one walker's version found
+/// them (C186)
+///
+/// A project's blobs are spread over [`CODE_SHARDS`] partitions by their id's first byte, sorted
+/// by `<blob>/<version>`, the walker's version padded to four digits, so a walker that changes
+/// keeps its own rows beside an older one's. A blob's content never changes, so a row is written
+/// over whatever is stored under its key and has no version. Its record is one JSON field: the
+/// text, the items and why it has none.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct CodeBlobRow {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// Which of the project's partitions it is in, by its id's first byte
+    #[shoal(partition)]
+    pub shard: u64,
+    /// `<blob>/<version>`
+    #[shoal(sort)]
+    pub key: String,
+    /// The blob as JSON
+    pub record: String,
+}
+
+/// A code blob row's keys alone, for asking which blobs a project lacks without reading their
+/// text (C186)
+#[derive(Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalProjection)]
+#[rkyv(derive(Debug))]
+#[shoal_projection(table = "CodeBlobRow")]
+pub struct CodeBlobKey {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// Which of the project's partitions it is in
+    #[shoal(partition)]
+    pub shard: u64,
+    /// `<blob>/<version>`
+    pub key: String,
+}
+
+/// One commit of a project's code: its parents, and each of its files' paths, blobs and module
+/// paths (C186)
+///
+/// A project's commits are spread over [`CODE_SHARDS`] partitions by their id's first byte,
+/// sorted by id. A commit ingested again, by a newer walker, is written over the one stored. Its
+/// record is one JSON field: the commit, when it was ingested and by whom.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct CodeCommitRow {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// Which of the project's partitions it is in, by its id's first byte
+    #[shoal(partition)]
+    pub shard: u64,
+    /// The commit's id
+    #[shoal(sort)]
+    pub sha: String,
+    /// The commit as JSON
+    pub record: String,
+}
+
+/// A code commit row's keys alone, for listing a project's commits without reading their files
+/// (C186)
+#[derive(Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalProjection)]
+#[rkyv(derive(Debug))]
+#[shoal_projection(table = "CodeCommitRow")]
+pub struct CodeCommitKey {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// Which of the project's partitions it is in
+    #[shoal(partition)]
+    pub shard: u64,
+    /// The commit's id
+    pub sha: String,
+}
+
+/// The newest commit ingested on one of a project's branches (C186)
+///
+/// A project's branches share its partition, sorted by name, as its plans' branches do. The
+/// latest ingest on a branch wins, so a row is written over whatever is stored under its key and
+/// has no version. Its record is one JSON field: the commit, when and by whom.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct CodeBranchRow {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// The branch, without `refs/heads/`
+    #[shoal(sort)]
+    pub branch: String,
+    /// The branch's newest commit as JSON
+    pub record: String,
+}
+
 /// reef's database
 ///
 /// With `embedded` this is the full schema, which also generates the client. Without it only the
@@ -971,6 +1081,14 @@ pub struct Reef {
     pub vectors: PersistentSortedTable<VectorRow, FileSystem>,
     /// The model a search by meaning embeds with, its files' chunks an object each
     pub model_bytes: Bucket<Models>,
+    /// Each project's code blobs, by id and walker version, spread over its shards (C186)
+    #[shoal(projections(CodeBlobKey))]
+    pub code_blobs: PersistentSortedTable<CodeBlobRow, FileSystem>,
+    /// Each project's code commits, by id, spread over its shards
+    #[shoal(projections(CodeCommitKey))]
+    pub code_commits: PersistentSortedTable<CodeCommitRow, FileSystem>,
+    /// Each project's branches' newest ingested commits, by branch
+    pub code_branches: PersistentSortedTable<CodeBranchRow, FileSystem>,
 }
 
 #[cfg(test)]
@@ -979,7 +1097,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 1039826547620395849;
+    const SCHEMA_ID: u64 = 837106498146899807;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -1013,6 +1131,9 @@ mod tests {
         ("VectorRow", 12141642720004639779),
         ("ModelsObjectMeta", 1000765985267623547),
         ("ModelsStripeMeta", 14119576686835241584),
+        ("CodeBlobRow", 13506515406486828351),
+        ("CodeCommitRow", 8146536155264794391),
+        ("CodeBranchRow", 10922462576129420938),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

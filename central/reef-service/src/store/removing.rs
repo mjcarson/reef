@@ -12,7 +12,9 @@
 //!   from their own partition under the empty plan's name, so a plan's removal leaves them and
 //!   the project's takes them (C168), and so are its own pages (C169) and its register entries
 //!   (C174). A plan's promotion rows are its own partition's, so they go with it, as are its
-//!   documents' vectors, and a project's own vectors are under the empty plan's name (C178).
+//!   documents' vectors, and a project's own vectors are under the empty plan's name (C178). A
+//!   project's code is its shards' and its branches' partitions, which a plan's removal leaves
+//!   (C186).
 //! - **What names a row goes after the rows it names.** A node's and a page's own rows go first,
 //!   then the rows their names were found in, then the plans' rows, and for a project the clone,
 //!   the remote's row and the project's row last of all. So a removal killed partway leaves the
@@ -253,6 +255,8 @@ impl<B: Backend> Store<B> {
             naming.extend(self.vector_keys(name, &row.name).await?);
         }
         naming.extend(self.vector_keys(name, "").await?);
+        // and its code: each shard's blobs and commits, and its branches' newest (C186)
+        naming.extend(self.code_keys(name).await?);
         self.delete_all(naming).await?;
         // and its own pages, which no row key names (C169)
         self.drop_project_pages(name).await?;

@@ -9,8 +9,9 @@ use reef_model::PlanName;
 use std::future::Future;
 
 use crate::schema::{
-    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
-    NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
+    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitKey,
+    CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
+    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
     TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
@@ -180,6 +181,31 @@ pub enum RowKey {
         shard: u64,
         /// The document's link
         link: String,
+    },
+    /// One blob of a project's code, at one walker's version (C186)
+    CodeBlob {
+        /// The project
+        project: String,
+        /// Which of the project's partitions it is in
+        shard: u64,
+        /// `<blob>/<version>`
+        key: String,
+    },
+    /// One commit of a project's code (C186)
+    CodeCommit {
+        /// The project
+        project: String,
+        /// Which of the project's partitions it is in
+        shard: u64,
+        /// The commit's id
+        sha: String,
+    },
+    /// The newest commit ingested on one of a project's branches (C186)
+    CodeBranch {
+        /// The project
+        project: String,
+        /// The branch
+        branch: String,
     },
     /// The docs a plan names
     PlanDocs {
@@ -1096,6 +1122,108 @@ pub trait Backend: Send + Sync {
     fn write_vectors(
         &self,
         rows: Vec<VectorRow>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the keys of a project's code blobs stored in some of its shards, those among the
+    /// keys named if any are, with none of their text (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shards` - The shards to read
+    /// * `keys` - The keys to read, `<blob>/<version>`, or `None` for every one
+    fn code_blob_keys(
+        &self,
+        project: &str,
+        shards: Vec<u64>,
+        keys: Option<Vec<String>>,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeBlobKey>>> + Send;
+
+    /// Reads the code blob rows of keys in one of a project's shards, those stored (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard the keys are in
+    /// * `keys` - The keys, `<blob>/<version>`
+    fn code_blobs(
+        &self,
+        project: &str,
+        shard: u64,
+        keys: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeBlobRow>>> + Send;
+
+    /// Writes code blob rows over whatever is stored under their keys, in one bundle, every
+    /// answer checked (C186)
+    ///
+    /// The writes are not atomic: one that fails partway leaves the rows before it written.
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    fn write_code_blobs(
+        &self,
+        rows: Vec<CodeBlobRow>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the keys of every commit stored in one of a project's shards, with none of their
+    /// files (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard to read
+    fn code_commit_keys(
+        &self,
+        project: &str,
+        shard: u64,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeCommitKey>>> + Send;
+
+    /// Reads one commit of a project's code, if it is stored (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard it is in
+    /// * `sha` - The commit's id
+    fn code_commit(
+        &self,
+        project: &str,
+        shard: u64,
+        sha: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<CodeCommitRow>>> + Send;
+
+    /// Writes one commit of a project's code over whatever is stored under its key (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    fn write_code_commit(
+        &self,
+        row: CodeCommitRow,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the rows of a project's branches' newest ingested commits, in branch order, or the
+    /// one of a branch (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `branch` - The one branch to read, or `None` for every one
+    fn code_branches(
+        &self,
+        project: &str,
+        branch: Option<&str>,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeBranchRow>>> + Send;
+
+    /// Writes one branch's newest ingested commit over whatever is stored under its key (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    fn write_code_branch(
+        &self,
+        row: CodeBranchRow,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
     /// Writes an object's bytes whole at a path in the models' bucket, over any kept there (C178)
     ///

@@ -71,8 +71,8 @@ git commit -m "Set the repo up for reef"
 
 It writes reef's MCP server into `.mcp.json`, its hooks into `.claude/settings.json`, the skill
 that says how to keep the plan in step with the work into `.claude/skills/reef`, and git's
-post-commit and post-rewrite hooks, which capture each commit as the work of the node it is
-for. Commit the first three, so every clone and worktree has them
+post-commit, post-rewrite and post-merge hooks, which capture each commit as the work of the node
+it is for and send its code to central reef. Commit the first three, so every clone and worktree has them
 ([Setting a repo up for Claude Code](../central/projects/claude.md)). Then, in Claude Code,
 `! reef start` feeds the session the queue's nodes one at a time
 ([With Claude Code](../central/using/claude-code.md)).

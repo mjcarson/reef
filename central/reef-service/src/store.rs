@@ -65,6 +65,7 @@
 mod activity;
 mod attachment;
 mod branches;
+mod code;
 mod comment;
 mod counts;
 mod decision;
@@ -87,6 +88,7 @@ mod work;
 
 pub use attachment::{NoAttachment, NoNode};
 pub use branches::{BranchProposal, BranchSet, KeptBranch, StoredBranch};
+pub use code::{NoCode, code_shard};
 pub use comment::{Followed, Pending};
 pub use counts::BadCounts;
 pub use docs::{DocsProposal, DocsSet, KeptDocs, StoredDocs};

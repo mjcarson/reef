@@ -1992,6 +1992,25 @@ nodes:
         The first step is to confirm the gap on a URL project.
     acceptance:
     - integration: On a URL project, a note whose linked path changes in a later fetched commit is flagged
+  - id: C201
+    kind: issue
+    title: A node's note link draws apart in its book and its plan
+    optional: true
+    needs:
+    - C167
+    description:
+      why: The CLI suite's `imported_pages_outlive_the_book` and `export_replace_writes_this_plan_back_as_it_was` fail at 7a66983, since this plan's book draws C186's `note:schema-pins` link under `docs/plan/src/notes/` and the plan as served under `docs/notes/`.
+      what: A node's `note:` link draws the same from its book as from the plan it was imported into, and both tests pass again.
+      details: |
+        Found on C186 (2026-12-03): both fail the same with C186's change stashed, on node `C186`,
+        whose details are the only node text in `plan/` that links a note, since X9's export. The
+        book's href is `/api/v1/projects/reef/plans/central/docs/plan/src/notes/schema-pins.html`,
+        the plan's `/api/v1/projects/reef/plans/central/docs/notes/schema-pins.html`. Either
+        mdbook-reef draws a book's note link under its `src`, or the test's `serve_all`
+        (`central/reef-service/tests/cli.rs`) doesn't serve a book's note links as the service
+        serves them.
+    acceptance:
+    - integration: The CLI suite's two book tests pass, with a node that links a note in the book
 - id: M19
   kind: milestone
   title: A tidier plan bar
@@ -2288,6 +2307,7 @@ nodes:
   - id: C186
     kind: feature
     title: A commit's Rust code in central reef
+    status: done
     needs:
     - X9
     - C101
@@ -2297,8 +2317,8 @@ nodes:
       why: Showing, judging and graphing code needs its items at a commit, and the service has at best a depth-1 clone, which it never parses.
       what: Every commit's Rust items, with their crate paths, kinds, spans, source and fingerprints, are held in central reef, and a plan reads the newest commit ingested on its branch.
       details: |
-        `reef code ingest`, which the post-commit hook runs on every commit, sends each Rust item
-        to central reef with:
+        `reef code ingest`, which git's post-commit, post-rewrite and post-merge hooks run on every
+        commit, a fast-forward's included, sends each Rust item to central reef with:
         - its path within its crate
         - its kind and span
         - its source text
@@ -2320,13 +2340,59 @@ nodes:
         tree-sitter. The post-commit hook drafts only the node a worktree is on
         (`crates/reef/src/hook.rs`), so the ingest is a path of its own there. A new store table
         moves the schema id pinned in three places ([schema-pins](note:schema-pins)).
+
+        As built: `Grammar::code` and `Grammar::modules` beside `items`
+        (`crates/reef/src/outline/rust/`), the ingest and `reef code ls`/`show` in
+        `crates/reef/src/code.rs`, and three tables, `CodeBlobRow`, `CodeCommitRow` and
+        `CodeBranchRow`, appended last, so the data directory carries over. A blob's text is kept
+        once and each item's source is its lines of it; a commit keeps each file's module path, since
+        where a file sits names it. Blobs are keyed by the walker's version too, and a fingerprint is
+        the first 8 bytes of a SHA-256, so it is the same on every build.
+    performance:
+      metrics:
+      - name: A whole ingest of this repo, ms
+        key: code-ingest-whole-ms
+        unit: ms
+        after:
+        - 1055.2
+        - 1054.4
+        - 1061.9
+      - name: One commit's ingest, ms
+        key: code-ingest-ms
+        unit: ms
+        after:
+        - 51.1
+        - 18.1
+        - 63.8
+      note: |
+        One sitting on an AMD Ryzen 9 9950X, against a release `reef-serve` built with `embedded` on
+        scratch data, shoal in-process on one core, and a release `reef`, each timed from the
+        process's start to its answer, `find-project` and sign-in included. The whole ingest is of
+        this repo at 7a66983 (452 Rust files, all sent), three rounds, each into a fresh project of
+        its own clone. A commit's ingest is ten commits that each add a fn to one file of a clone
+        already ingested, `cli.rs` and `api.rs` among them, one blob sent each.
     acceptance:
     - unit: Every item is found with its module path and its source
+      status: met
+      test: crates/reef/src/outline/rust/code.rs::tests::every_item_is_found_with_its_module_path_and_its_source, crates/reef/src/outline/rust/modules.rs::tests::each_file_is_named_by_its_nearest_package
     - unit: Fingerprints ignore whitespace, comments and attributes, and a signature's also ignores a fn's body, a private field and a constant's value
+      status: met
+      test: crates/reef/src/outline/rust/code.rs::tests::fingerprints_ignore_whitespace_comments_and_attributes, crates/reef/src/outline/rust/code.rs::tests::a_signature_ignores_a_body_a_private_field_and_a_value
     - unit: Each enum variant and named struct field is an item with a fingerprint of its own
+      status: met
+      test: crates/reef/src/outline/rust/code.rs::tests::each_variant_and_named_field_is_an_item_of_its_own
     - integration: A second ingest sends only the changed blobs, and reads the same as a whole one
+      status: met
+      test: central/reef-service/tests/cli.rs::a_second_ingest_sends_only_changed_blobs_and_reads_as_a_whole_one, central/reef-service/tests/hooks.rs::git_hooks_ingest_every_commits_code
     - integration: Items and their source are served with no repo on the service's machine
-    - perf: A whole ingest of this repo takes at most 10 s, and one commit's at most 250 ms (code-ingest-ms)
+      status: met
+      test: central/reef-service/tests/cli.rs::code_is_served_with_no_repo
+    - perf: A whole ingest of this repo takes at most 10 s
+      metric: code-ingest-whole-ms
+      at-most: 10000.0
+    - perf: One commit's ingest takes at most 250 ms
+      metric: code-ingest-ms
+      at-most: 250.0
   - id: C187
     kind: feature
     title: Sections tied to code

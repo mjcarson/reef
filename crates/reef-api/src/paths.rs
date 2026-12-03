@@ -76,6 +76,13 @@
 //! | `POST` | [`TEST_RUNS`] |
 //! | `GET`, `POST` | [`TEST_RUN`] |
 //! | `GET` | [`PROJECT_TEST_RUNS`] |
+//! | `POST` | [`CODE_LACKS`] |
+//! | `POST` | [`CODE_BLOBS`] |
+//! | `POST` | [`CODE_COMMITS`] |
+//! | `GET` | [`CODE_COMMIT`] |
+//! | `GET ?path=` | [`CODE_ITEMS`] |
+//! | `GET ?path=&name=` | [`CODE_SOURCE`] |
+//! | `GET` | [`PLAN_CODE`] |
 //! | `GET ?project=&plan=` | [`CHANGES`] |
 //! | `POST` | [`TOKENS`] |
 //! | `DELETE` | [`CURRENT_TOKEN`] |
@@ -383,6 +390,28 @@ pub const TEST_RUN: &str = "/api/v1/test-runs/{run}";
 
 /// One project's test runs, newest first, each failure's output left out
 pub const PROJECT_TEST_RUNS: &str = "/api/v1/projects/{project}/test-runs";
+
+/// Which of the blobs an ingest names a project's code lacks items for, asked by `POST` (C186)
+pub const CODE_LACKS: &str = "/api/v1/projects/{project}/code/lacks";
+
+/// Blobs of a project's code, each with its text and items, sent by `POST`
+pub const CODE_BLOBS: &str = "/api/v1/projects/{project}/code/blobs";
+
+/// A commit of a project's code, sent by `POST` once every blob it names is kept
+pub const CODE_COMMITS: &str = "/api/v1/projects/{project}/code/commits";
+
+/// One ingested commit of a project's code: its parents and its files
+pub const CODE_COMMIT: &str = "/api/v1/projects/{project}/code/commits/{commit}";
+
+/// One file's items at an ingested commit, the file named by the `path` query
+pub const CODE_ITEMS: &str = "/api/v1/projects/{project}/code/commits/{commit}/items";
+
+/// One item's source at an ingested commit, or its whole file's, by the `path` and `name`
+/// queries
+pub const CODE_SOURCE: &str = "/api/v1/projects/{project}/code/commits/{commit}/source";
+
+/// The newest commit ingested on the branch a plan follows, with its files
+pub const PLAN_CODE: &str = "/api/v1/projects/{project}/plans/{plan}/code";
 
 /// The change stream, as server-sent events, narrowed by the `project` and `plan` queries
 pub const CHANGES: &str = "/api/v1/changes";
@@ -1577,6 +1606,111 @@ pub fn project_test_runs(project: &str) -> String {
     format!("{PROJECTS}/{}/test-runs", encode(project))
 }
 
+/// The path a project's code is asked what it lacks at
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn code_lacks(project: &str) -> String {
+    format!("{PROJECTS}/{}/code/lacks", encode(project))
+}
+
+/// The path blobs of a project's code are sent to
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn code_blobs(project: &str) -> String {
+    format!("{PROJECTS}/{}/code/blobs", encode(project))
+}
+
+/// The path commits of a project's code are sent to
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn code_commits(project: &str) -> String {
+    format!("{PROJECTS}/{}/code/commits", encode(project))
+}
+
+/// The path of one ingested commit of a project's code
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+/// * `commit` - The commit's id
+pub fn code_commit(project: &str, commit: &str) -> String {
+    format!("{}/{}", code_commits(project), encode(commit))
+}
+
+/// The path of one file's items at an ingested commit
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+/// * `commit` - The commit's id
+/// * `path` - The file's path from the repo's root
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+///
+/// assert_eq!(
+///     paths::code_items("reef", "7a66", "src/lib.rs"),
+///     "/api/v1/projects/reef/code/commits/7a66/items?path=src%2Flib.rs"
+/// );
+/// ```
+pub fn code_items(project: &str, commit: &str, path: &str) -> String {
+    format!(
+        "{}/items?path={}",
+        code_commit(project, commit),
+        encode(path)
+    )
+}
+
+/// The path of one item's source at an ingested commit, or its whole file's
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+/// * `commit` - The commit's id
+/// * `path` - The file's path from the repo's root
+/// * `name` - The item's name in the file, or `None` for the whole file
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+///
+/// assert_eq!(
+///     paths::code_source("reef", "7a66", "src/lib.rs", Some("<A as B>::c")),
+///     "/api/v1/projects/reef/code/commits/7a66/source?path=src%2Flib.rs&name=%3CA%20as%20B%3E%3A%3Ac"
+/// );
+/// ```
+pub fn code_source(project: &str, commit: &str, path: &str, name: Option<&str>) -> String {
+    // the file, then the item's name if one is asked for
+    let mut built = format!(
+        "{}/source?path={}",
+        code_commit(project, commit),
+        encode(path)
+    );
+    if let Some(name) = name {
+        built.push_str("&name=");
+        built.push_str(&encode(name));
+    }
+    built
+}
+
+/// The path of the newest commit ingested on the branch a plan follows
+///
+/// # Arguments
+///
+/// * `plan` - The plan's full name
+pub fn plan_code(plan: &PlanName) -> String {
+    format!("{}/code", self::plan(plan))
+}
+
 /// The path of one user's tokens, as an admin lists them
 ///
 /// # Arguments
@@ -1893,6 +2027,27 @@ mod tests {
             super::project_test_runs("reef"),
             fill(super::PROJECT_TEST_RUNS)
         );
+        // and a project's code, its commits and a plan's newest (C186)
+        assert_eq!(super::code_lacks("reef"), filled_note(super::CODE_LACKS));
+        assert_eq!(super::code_blobs("reef"), filled_note(super::CODE_BLOBS));
+        assert_eq!(
+            super::code_commits("reef"),
+            filled_note(super::CODE_COMMITS)
+        );
+        let commit = |template: &str| filled_note(template).replace("{commit}", "7a66");
+        assert_eq!(
+            super::code_commit("reef", "7a66"),
+            commit(super::CODE_COMMIT)
+        );
+        assert_eq!(
+            super::code_items("reef", "7a66", "a.rs"),
+            format!("{}?path=a.rs", commit(super::CODE_ITEMS))
+        );
+        assert_eq!(
+            super::code_source("reef", "7a66", "a.rs", None),
+            format!("{}?path=a.rs", commit(super::CODE_SOURCE))
+        );
+        assert_eq!(super::plan_code(&plan), filled_note(super::PLAN_CODE));
         // and a token, a user, their password and an admin's listing of their tokens
         let user = |template: &str| template.replace("{id}", "0a1b").replace("{name}", "ada");
         assert_eq!(super::token("0a1b"), user(super::TOKEN));

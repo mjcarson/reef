@@ -9,6 +9,8 @@
   ([Set the repo up for Claude Code](../projects/claude.md)),
   or by hand with `reef node capture`. Each capture is a revision of the node, which the app's
   Changes tab shows.
+- **Each commit's code is sent too,** by the same hooks, whatever node it is for
+  ([Code](code.md)).
 - **Run a node's tests with `reef test`,** which runs `cargo test` with the same arguments,
   `--` and libtest's after it included, and tells central reef how far they have got:
 

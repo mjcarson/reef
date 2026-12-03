@@ -23,9 +23,11 @@ use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Wr
 use crate::conf::Conf;
 use crate::schema::{
     ActivityRow, ActivityRowDelete, ActivityRowGet, AttachmentRow, AttachmentRowDelete,
-    AttachmentRowFilter, AttachmentRowGet, Attachments, CommentRow, CommentRowDelete,
-    CommentRowFilter, CommentRowGet, DecisionRow, DecisionRowDelete, DecisionRowFilter,
-    DecisionRowGet, EditRow, EditRowDelete, EditRowGet, EveryonePreferencesRow,
+    AttachmentRowFilter, AttachmentRowGet, Attachments, CodeBlobKey, CodeBlobRow,
+    CodeBlobRowDelete, CodeBlobRowGet, CodeBranchRow, CodeBranchRowDelete, CodeBranchRowGet,
+    CodeCommitKey, CodeCommitRow, CodeCommitRowDelete, CodeCommitRowGet, CommentRow,
+    CommentRowDelete, CommentRowFilter, CommentRowGet, DecisionRow, DecisionRowDelete,
+    DecisionRowFilter, DecisionRowGet, EditRow, EditRowDelete, EditRowGet, EveryonePreferencesRow,
     EveryonePreferencesRowDelete, EveryonePreferencesRowFilter, EveryonePreferencesRowGet, LOOPS,
     LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, Models, NodeKey, NodeRow, NodeRowDelete,
     NodeRowFilter, NodeRowGet, NoteRow, NoteRowDelete, NoteRowFilter, NoteRowGet, PROJECTS,
@@ -1145,6 +1147,23 @@ impl Backend for ShoalBackend {
                 } => {
                     bundle.add_mut(VectorRowDelete::new(project, scope, shard, link));
                 }
+                RowKey::CodeBlob {
+                    project,
+                    shard,
+                    key,
+                } => {
+                    bundle.add_mut(CodeBlobRowDelete::new(project, shard, key));
+                }
+                RowKey::CodeCommit {
+                    project,
+                    shard,
+                    sha,
+                } => {
+                    bundle.add_mut(CodeCommitRowDelete::new(project, shard, sha));
+                }
+                RowKey::CodeBranch { project, branch } => {
+                    bundle.add_mut(CodeBranchRowDelete::new(project, branch));
+                }
                 RowKey::Plan { project, name } => {
                     bundle.add_mut(PlanRowDelete::new(project, name));
                 }
@@ -1809,6 +1828,175 @@ impl Backend for ShoalBackend {
             .exec(bundle)
             .await
             .map_err(|error| anyhow::anyhow!("writing vectors failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads the keys of a project's code blobs stored in some of its shards, those among the
+    /// keys named if any are
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shards` - The shards to read
+    /// * `keys` - The keys to read, or `None` for every one
+    #[instrument(name = "ShoalBackend::code_blob_keys", skip_all, err(Debug))]
+    async fn code_blob_keys(
+        &self,
+        project: &str,
+        shards: Vec<u64>,
+        keys: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<CodeBlobKey>> {
+        // no shard is nothing to ask for
+        if shards.is_empty() {
+            return Ok(Vec::new());
+        }
+        // one get over every shard's partition, naming the keys in each, projected to the keys
+        let partitions = shards
+            .into_iter()
+            .map(|shard| (project.to_string(), shard))
+            .collect();
+        let mut get = CodeBlobRowGet::new(partitions);
+        if let Some(keys) = keys {
+            get = get.sort_keys(keys);
+        }
+        self.read::<_, CodeBlobKey>(get.projection::<CodeBlobKey>())
+            .await
+    }
+
+    /// Reads the code blob rows of keys in one of a project's shards, those stored
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard the keys are in
+    /// * `keys` - The keys
+    #[instrument(name = "ShoalBackend::code_blobs", skip_all, err(Debug))]
+    async fn code_blobs(
+        &self,
+        project: &str,
+        shard: u64,
+        keys: Vec<String>,
+    ) -> anyhow::Result<Vec<CodeBlobRow>> {
+        // no key is nothing to ask for
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let get = CodeBlobRowGet::new(vec![(project.to_string(), shard)]).sort_keys(keys);
+        self.read::<_, CodeBlobRow>(get).await
+    }
+
+    /// Writes code blob rows over whatever is stored under their keys, in one bundle, every
+    /// answer checked
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    #[instrument(name = "ShoalBackend::write_code_blobs", skip_all, err(Debug))]
+    async fn write_code_blobs(&self, rows: Vec<CodeBlobRow>) -> anyhow::Result<()> {
+        // nothing to send is nothing to check
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // one bundle of them all, whose every answer `exec` checks
+        let mut bundle = self.client.query();
+        for row in rows {
+            bundle.add_mut(row);
+        }
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing code blobs failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads the keys of every commit stored in one of a project's shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard to read
+    #[instrument(name = "ShoalBackend::code_commit_keys", skip_all, err(Debug))]
+    async fn code_commit_keys(
+        &self,
+        project: &str,
+        shard: u64,
+    ) -> anyhow::Result<Vec<CodeCommitKey>> {
+        // the whole partition, projected to its keys
+        let get =
+            CodeCommitRowGet::new(vec![(project.to_string(), shard)]).projection::<CodeCommitKey>();
+        self.read::<_, CodeCommitKey>(get).await
+    }
+
+    /// Reads one commit of a project's code, if it is stored
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard it is in
+    /// * `sha` - The commit's id
+    #[instrument(name = "ShoalBackend::code_commit", skip_all, err(Debug))]
+    async fn code_commit(
+        &self,
+        project: &str,
+        shard: u64,
+        sha: &str,
+    ) -> anyhow::Result<Option<CodeCommitRow>> {
+        let get = CodeCommitRowGet::new(vec![(project.to_string(), shard)])
+            .sort_keys(vec![sha.to_string()]);
+        Ok(self.read::<_, CodeCommitRow>(get).await?.into_iter().next())
+    }
+
+    /// Writes one commit of a project's code over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    #[instrument(name = "ShoalBackend::write_code_commit", skip_all, err(Debug))]
+    async fn write_code_commit(&self, row: CodeCommitRow) -> anyhow::Result<()> {
+        // sent alone, its answer checked
+        let mut bundle = self.client.query();
+        bundle.add_mut(row);
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing a code commit failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads the rows of a project's branches' newest ingested commits, or the one of a branch
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `branch` - The one branch to read, or `None` for every one
+    #[instrument(name = "ShoalBackend::code_branches", skip_all, err(Debug))]
+    async fn code_branches(
+        &self,
+        project: &str,
+        branch: Option<&str>,
+    ) -> anyhow::Result<Vec<CodeBranchRow>> {
+        // the project's partition, whole or the one row of it
+        let mut get = CodeBranchRowGet::new(vec![project.to_string()]);
+        if let Some(branch) = branch {
+            get = get.sort_keys(vec![branch.to_string()]);
+        }
+        self.read::<_, CodeBranchRow>(get).await
+    }
+
+    /// Writes one branch's newest ingested commit over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    #[instrument(name = "ShoalBackend::write_code_branch", skip_all, err(Debug))]
+    async fn write_code_branch(&self, row: CodeBranchRow) -> anyhow::Result<()> {
+        // sent alone, its answer checked
+        let mut bundle = self.client.query();
+        bundle.add_mut(row);
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing a code branch failed: {error:?}"))?;
         Ok(())
     }
 

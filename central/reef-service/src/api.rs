@@ -94,6 +94,13 @@
 //! | `GET /api/v1/test-runs/{run}` | `test_run` | the [`TestRun`], each failure with its output, or 404 |
 //! | `POST /api/v1/test-runs/{run}` | `report_test_run` | the [`TestRun`] as reported, or 404 if this service doesn't hold it, so its client opens it again |
 //! | `GET /api/v1/projects/{project}/test-runs` | `project_test_runs` | every [`TestRun`] it keeps, newest first, each failure's output left out |
+//! | `POST /api/v1/projects/{project}/code/lacks` | `code_lacks` | [`CodeLacking`]: which of a [`CodeLacks`]'s blobs the project keeps no items for, and whether it keeps the commit; 400 for an id that is no git object's, 404 if the project isn't registered (C186) |
+//! | `POST /api/v1/projects/{project}/code/blobs` | `add_code_blobs` | [`CodeBlobsAdded`] once an [`AddCodeBlobs`]'s blobs are kept; 400 for an id that is no git object's or a text past what a blob keeps |
+//! | `POST /api/v1/projects/{project}/code/commits` | `add_code_commit` | [`CodeCommitAdded`] once an [`AddCodeCommit`] is kept and made its branch's newest; 400 while it names a blob not kept |
+//! | `GET /api/v1/projects/{project}/code/commits/{commit}` | `code_commit` | the [`StoredCommit`], or `null` if it isn't ingested |
+//! | `GET /api/v1/projects/{project}/code/commits/{commit}/items?path=` | `code_items` | [`CodeFileItems`]: one file's items; 404 if the commit or the file isn't kept |
+//! | `GET /api/v1/projects/{project}/code/commits/{commit}/source?path=&name=` | `code_source` | [`CodeSource`]: an item's source, or its whole file's; 404 if the commit, the file or the item isn't kept, 400 for a name that finds several |
+//! | `GET /api/v1/projects/{project}/plans/{plan}/code` | `plan_code` | the [`CodeHead`] of the branch the plan follows, or `null` if nothing is ingested on it |
 //! | `GET /api/v1/changes?project=&plan=` | `changes` | server-sent [`Change`]s |
 //! | `POST /api/v1/tokens` | `sign_in` | [`IssuedToken`]: 201, 401 if no user has that name and password, or 429 if too many failed lately |
 //! | `GET /api/v1/tokens?user=` | `tokens` | every [`TokenInfo`] of the caller's, or of the user an admin names; 401 or 403 otherwise |
@@ -168,6 +175,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use reef_api::code::{CodeItemsQuery, CodeSourceQuery};
 use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
     ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
@@ -184,6 +192,10 @@ use reef_api::{
     ResolveThread, Resolved, Review, Reviewed, Revision, Rewrite, Session, SessionAct,
     SessionActed, SignIn, SignedOut, StartWork, Started, StoredNode, StoredPage, Thread, TokenKind,
     Transcript, User, UserAdded, WRITE_BODY_MAX, WorkRecord, paths,
+};
+use reef_api::{
+    AddCodeBlobs, AddCodeCommit, CodeBlobsAdded, CodeCommitAdded, CodeFileItems, CodeHead,
+    CodeLacking, CodeLacks, CodeSource, StoredCommit,
 };
 use reef_api::{GrepMatches, GrepQuery};
 use reef_api::{
@@ -217,8 +229,8 @@ use crate::service::{
     Unsigned, WideOf,
 };
 use crate::store::{
-    BadCounts, BadCursor, NoAttachment, NoNode, NotListed, NotRegistered, PROJECT_PAGES_REVISION,
-    Pending, Unkeepable,
+    BadCounts, BadCursor, NoAttachment, NoCode, NoNode, NotListed, NotRegistered,
+    PROJECT_PAGES_REVISION, Pending, Unkeepable,
 };
 use crate::tls::{self, TlsListener};
 use crate::tree::NotFetched;
@@ -435,6 +447,19 @@ pub fn router<S: Serves>(serves: S) -> Router {
                 .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
         )
         .route(paths::PROJECT_TEST_RUNS, get(project_test_runs::<S>))
+        .route(paths::CODE_LACKS, axum::routing::post(code_lacks::<S>))
+        .route(
+            paths::CODE_BLOBS,
+            axum::routing::post(add_code_blobs::<S>).layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(
+            paths::CODE_COMMITS,
+            axum::routing::post(add_code_commit::<S>).layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(paths::CODE_COMMIT, get(code_commit::<S>))
+        .route(paths::CODE_ITEMS, get(code_items::<S>))
+        .route(paths::CODE_SOURCE, get(code_source::<S>))
+        .route(paths::PLAN_CODE, get(plan_code::<S>))
         .route(paths::CHANGES, get(changes::<S>))
         .route(paths::TOKENS, get(tokens::<S>).post(issue_token::<S>))
         .route(
@@ -737,6 +762,7 @@ impl From<anyhow::Error> for Failure {
             || error.downcast_ref::<NotFetched>().is_some()
             || error.downcast_ref::<NoNode>().is_some()
             || error.downcast_ref::<NoAttachment>().is_some()
+            || error.downcast_ref::<NoCode>().is_some()
         {
             ErrorCode::NotFound
         } else if let Some(refused) = error.downcast_ref::<AttachmentError>() {
@@ -3836,6 +3862,158 @@ async fn project_test_runs<S: Serves>(
         .project_test_runs(&segments.project)
         .await?;
     Ok(Json(runs))
+}
+
+/// The segments of a route under one commit of a project's code
+#[derive(Deserialize)]
+struct CommitSegments {
+    /// The project whose code it is
+    project: String,
+    /// The commit's full id
+    commit: String,
+}
+
+/// Which of a commit's blobs a project's code lacks items for, and whether it keeps the commit
+/// (C186)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+/// * `lacks` - The walker's version, the commit and its blobs
+#[instrument(name = "api::code_lacks", skip_all, err(Debug))]
+async fn code_lacks<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(lacks): Body<CodeLacks>,
+) -> Result<Json<CodeLacking>, Failure> {
+    let lacking = serves
+        .service()
+        .code_lacks(&segments.project, &lacks)
+        .await?;
+    Ok(Json(lacking))
+}
+
+/// Keeps blobs of a project's code, each with its text and items
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+/// * `add` - The walker's version and the blobs
+#[instrument(name = "api::add_code_blobs", skip_all, err(Debug))]
+async fn add_code_blobs<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(add): Body<AddCodeBlobs>,
+) -> Result<Json<CodeBlobsAdded>, Failure> {
+    let added = serves
+        .service()
+        .add_code_blobs(&segments.project, &add)
+        .await?;
+    Ok(Json(added))
+}
+
+/// Keeps a commit of a project's code once every blob it names is kept, and makes it its
+/// branch's newest
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the commit names as who ingested it
+/// * `segments` - The project's name
+/// * `add` - The commit's code and its branch
+#[instrument(name = "api::add_code_commit", skip_all, err(Debug))]
+async fn add_code_commit<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(add): Body<AddCodeCommit>,
+) -> Result<Json<CodeCommitAdded>, Failure> {
+    let added = serves
+        .service()
+        .add_code_commit(&segments.project, add, &caller.author())
+        .await?;
+    Ok(Json(added))
+}
+
+/// One ingested commit of a project's code, or `null` if it isn't ingested
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name and the commit's id
+#[instrument(name = "api::code_commit", skip_all, err(Debug))]
+async fn code_commit<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<CommitSegments>,
+) -> Result<Json<Option<StoredCommit>>, Failure> {
+    let commit = serves
+        .service()
+        .code_commit(&segments.project, &segments.commit)
+        .await?;
+    Ok(Json(commit))
+}
+
+/// One file's items at an ingested commit
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name and the commit's id
+/// * `query` - The file's path
+#[instrument(name = "api::code_items", skip_all, err(Debug))]
+async fn code_items<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<CommitSegments>,
+    Params(query): Params<CodeItemsQuery>,
+) -> Result<Json<CodeFileItems>, Failure> {
+    let items = serves
+        .service()
+        .code_items(&segments.project, &segments.commit, &query.path)
+        .await?;
+    Ok(Json(items))
+}
+
+/// One item's source at an ingested commit, or its whole file's
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name and the commit's id
+/// * `query` - The file's path, and the item's name if one is asked for
+#[instrument(name = "api::code_source", skip_all, err(Debug))]
+async fn code_source<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<CommitSegments>,
+    Params(query): Params<CodeSourceQuery>,
+) -> Result<Json<CodeSource>, Failure> {
+    let source = serves
+        .service()
+        .code_source(
+            &segments.project,
+            &segments.commit,
+            &query.path,
+            query.name.as_deref(),
+        )
+        .await?;
+    Ok(Json(source))
+}
+
+/// The newest commit ingested on the branch a plan follows, or `null` if none is
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name
+#[instrument(name = "api::plan_code", skip_all, err(Debug))]
+async fn plan_code<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<PlanSegments>,
+) -> Result<Json<Option<CodeHead>>, Failure> {
+    let plan = segments.name()?;
+    let head = serves.service().plan_code(&plan).await?;
+    Ok(Json(head))
 }
 
 /// Follows the change stream: one server-sent event a change, from now on

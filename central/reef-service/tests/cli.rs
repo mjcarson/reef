@@ -7404,3 +7404,191 @@ async fn the_cli_sets_preferences_for_everyone() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Writes a file in a repo and commits it, its directories made first, returning the commit
+///
+/// # Arguments
+///
+/// * `repo` - The repo
+/// * `path` - The file's path in it
+/// * `text` - What it holds
+fn commit_file(repo: &Path, path: &str, text: &str) -> anyhow::Result<String> {
+    // its directory, then the file, staged and committed
+    if let Some(dir) = Path::new(path).parent() {
+        std::fs::create_dir_all(repo.join(dir))?;
+    }
+    git::commit(repo, path, text, path)
+}
+
+/// A second ingest sends only the blobs its commit changed, and the project reads it as a whole
+/// ingest of the same commit into another reads it (C186)
+#[tokio::test]
+async fn a_second_ingest_sends_only_changed_blobs_and_reads_as_a_whole_one() -> anyhow::Result<()> {
+    let cx = Cx::new("code-ingest").await?;
+    // a crate of two files, in a project with one plan
+    let repo = cx.repo("code")?;
+    commit_file(&repo, "Cargo.toml", "[package]\nname = \"code-crate\"\n")?;
+    commit_file(
+        &repo,
+        "src/lib.rs",
+        "pub mod a;\n\n/// The answer\npub fn answer() -> u32 {\n    42\n}\n",
+    )?;
+    commit_file(&repo, "src/a.rs", "pub enum E {\n    A,\n    B,\n}\n")?;
+    cx.reef(&repo, &["project", "add", "code"]).await?;
+    cx.reef(&repo, &["plan", "new", "central"]).await?;
+    // the first ingest sends both, and one again sends nothing
+    let first = cx.reef(&repo, &["code", "ingest"]).await?;
+    assert!(first.ends_with(" on main: 2 files, 2 sent\n"), "{first}");
+    let again = cx.reef(&repo, &["code", "ingest"]).await?;
+    assert!(again.ends_with(": 2 files, 0 sent\n"), "{again}");
+    // a commit that changes one file sends it alone
+    let head = commit_file(
+        &repo,
+        "src/a.rs",
+        "pub enum E {\n    A,\n    B,\n    C,\n}\n",
+    )?;
+    let second = cx.reef(&repo, &["code", "ingest"]).await?;
+    assert!(second.ends_with(": 2 files, 1 sent\n"), "{second}");
+    // the plan reads it as its branch's newest, each file with its module
+    let listed = cx.reef(&repo, &["code", "ls"]).await?;
+    assert_eq!(
+        listed,
+        format!(
+            "commit {} on main\nsrc/a.rs  code_crate::a\nsrc/lib.rs  code_crate\n",
+            &head[..12]
+        )
+    );
+    // each item with its crate path, lines and fingerprints, a variant among them
+    let items = cx.reef(&repo.join("src"), &["code", "ls", "a.rs"]).await?;
+    let shapes: Vec<String> = items
+        .lines()
+        .map(|line| line.split("  sig ").next().unwrap_or(line).to_string())
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            "mod      code_crate::a  1-5",
+            "enum     code_crate::a::E  1-5",
+            "variant  code_crate::a::E::A  2-2",
+            "variant  code_crate::a::E::B  3-3",
+            "variant  code_crate::a::E::C  4-4",
+        ]
+    );
+    // a whole ingest of the same commit into another project, from a clone, sends both
+    let clone = cx.ax.dir.join("code-clone");
+    if clone.exists() {
+        std::fs::remove_dir_all(&clone)?;
+    }
+    git::run(
+        &cx.ax.dir,
+        &[
+            "clone",
+            "-q",
+            repo.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    )?;
+    let clone = clone.canonicalize()?;
+    cx.reef(&clone, &["project", "add", "code-whole", "--repo", "."])
+        .await?;
+    let whole = cx
+        .reef(&clone, &["code", "ingest", "--project", "code-whole"])
+        .await?;
+    assert!(whole.ends_with(": 2 files, 2 sent\n"), "{whole}");
+    // and both projects read the same commit, file by file, item by item
+    let client = cx.client()?;
+    let sent = client.code_commit("code", &head).await?.unwrap();
+    let read = client.code_commit("code-whole", &head).await?.unwrap();
+    assert_eq!(sent.commit, read.commit);
+    for file in &sent.commit.files {
+        let incremental = client.code_items("code", &head, &file.path).await?;
+        let from_whole = client.code_items("code-whole", &head, &file.path).await?;
+        assert_eq!(incremental, from_whole, "{}", file.path);
+        let source = client.code_source("code", &head, &file.path, None).await?;
+        let whole_source = client
+            .code_source("code-whole", &head, &file.path, None)
+            .await?;
+        assert_eq!(source, whole_source, "{}", file.path);
+    }
+    Ok(())
+}
+
+/// Items and their source are read from the service alone, with no repo left on its host
+/// (C186)
+#[tokio::test]
+async fn code_is_served_with_no_repo() -> anyhow::Result<()> {
+    let cx = Cx::new("code-no-repo").await?;
+    // a crate whose type has a trait's method, in a project whose plan follows main
+    let repo = cx.repo("gone")?;
+    commit_file(&repo, "Cargo.toml", "[package]\nname = \"gone\"\n")?;
+    let lib = "\
+/// A grammar
+pub struct Rust;
+
+impl Grammar for Rust {
+    /// Its items
+    fn items(&self) -> u8 {
+        1
+    }
+}
+
+pub trait Grammar {
+    fn items(&self) -> u8;
+}
+";
+    commit_file(&repo, "src/lib.rs", lib)?;
+    cx.reef(&repo, &["project", "add", "gone"]).await?;
+    cx.reef(&repo, &["plan", "new", "central", "--branch", "main"])
+        .await?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    // the repo goes, and every checkout of it
+    std::fs::remove_dir_all(&repo)?;
+    let outside = cx.ax.dir.join("outside");
+    std::fs::create_dir_all(&outside)?;
+    // its items are listed from what the service keeps
+    let items = cx
+        .reef(&outside, &["code", "ls", "src/lib.rs", "--project", "gone"])
+        .await?;
+    assert!(
+        items.contains("fn       gone::Rust::items  5-8  sig "),
+        "{items}"
+    );
+    assert!(
+        items.contains("trait    gone::Grammar  11-13  sig "),
+        "{items}"
+    );
+    // and an item's source, by its plain name, its doc comment and all
+    let shown = cx
+        .reef(
+            &outside,
+            &[
+                "code",
+                "show",
+                "src/lib.rs::Rust::items",
+                "--project",
+                "gone",
+            ],
+        )
+        .await?;
+    assert_eq!(
+        shown,
+        "    /// Its items\n    fn items(&self) -> u8 {\n        1\n    }\n"
+    );
+    // or the whole file's
+    let whole = cx
+        .reef(
+            &outside,
+            &["code", "show", "src/lib.rs", "--project", "gone"],
+        )
+        .await?;
+    assert_eq!(whole, lib);
+    // while a name of no item says so
+    let (_, error) = cx
+        .failing(
+            &outside,
+            &["code", "show", "src/lib.rs::Nope", "--project", "gone"],
+        )
+        .await?;
+    assert!(error.contains("no item named `Nope`"), "{error}");
+    Ok(())
+}

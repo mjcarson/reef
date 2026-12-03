@@ -47,12 +47,17 @@ the code is sent to it, as a node's changes are ([C186](../overview.md)).
   and reef-service never clones or parses a repo, as
   [Capturing a node's changes](code-and-comments.md#capturing-a-nodes-changes) has it.
 - **On every commit, by the post-commit hook.** The hook drafts only the node a worktree is on,
-  so ingest is a path of its own there, run on every commit, a node started or not. It skips a
-  rebase's picks, as drafting does, and post-rewrite ingests once the rebase ends. An ingest
-  that fails is said, and never fails the commit.
-- **Stored by file blob.** A file's items are kept by its git blob, so two commits that share a
-  file share its rows, and an ingest sends only the blobs the service lacks. A commit's own row
-  is its parents and its tree's Rust paths and blobs.
+  so ingest is a path of its own there, run on every commit, a node started or not, a merge's
+  included. It skips a rebase's picks, as drafting does, and post-rewrite ingests once the
+  rebase ends. A fast-forward or a pull makes no commit, so post-merge ingests what it left. An
+  ingest that fails is said, and never fails the commit or stops the draft.
+- **Stored by file blob.** A file's text and items are kept once for its git blob, so two
+  commits that share a file share its row, and an ingest sends only the blobs the service lacks,
+  asked by their keys alone. A commit's own row is its parents and its tree's Rust paths, blobs
+  and module paths, since where a file sits names its module, not what it holds. It is kept
+  only once every blob it names is.
+- **Keyed by the walker's version** too, so a walker that finds or fingerprints differently sends
+  its blobs again, beside what an older one kept, rather than reading it.
 - **Each item keeps:**
   - its path within its crate, such as `reef::outline::rust::Rust::items`, from the file's
     module path and its inline modules

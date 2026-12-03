@@ -30,6 +30,8 @@
 //!   and the anchor a comment names a line by.
 //! - **Outlines** ([`outline`]): the items of a file's code a revision changed, which item each
 //!   line is, and the groups the app draws them in.
+//! - **Code** ([`code`]): a commit's code as an ingest sends it (C186): each file's items by its
+//!   blob, their fingerprints, each commit's files, and the newest commit ingested on a branch.
 //! - **Comments** ([`comment`]): threads on a line of a node's revision or on the node as a
 //!   whole, each open or resolved, where a line's thread followed it to in later revisions, the
 //!   changes that resolved it, and what came of a comment, a mark or a resolve.
@@ -65,6 +67,7 @@
 pub mod attachment;
 pub mod build;
 pub mod change;
+pub mod code;
 pub mod comment;
 pub mod config;
 pub mod decision;
@@ -96,6 +99,11 @@ pub use attachment::{
 };
 pub use build::Build;
 pub use change::{Change, FollowedThread, PutNode, PutPage};
+pub use code::{
+    AddCodeBlobs, AddCodeCommit, CODE_VERSION, CodeBlob, CodeBlobsAdded, CodeCommit,
+    CodeCommitAdded, CodeFile, CodeFileItems, CodeHead, CodeItem, CodeLacking, CodeLacks,
+    CodeSource, Fingerprint, StoredCommit, Unread,
+};
 pub use comment::{
     COMMENT_BODY_MAX, Comment, Commented, MarkReview, MarkThread, Marked, NewReply, NewThread,
     RESOLVES_TRAILER, Resolution, ResolveThread, Resolved, Resolves, ResolvingCommit, Review,

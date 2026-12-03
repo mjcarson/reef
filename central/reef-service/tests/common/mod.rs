@@ -14,6 +14,7 @@ pub mod attachment_cases;
 pub mod author_cases;
 pub mod cases;
 pub mod cluster;
+pub mod code_cases;
 pub mod comment_cases;
 pub mod decision_cases;
 pub mod faulty;

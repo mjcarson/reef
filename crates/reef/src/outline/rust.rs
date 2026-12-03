@@ -13,9 +13,18 @@
 //!   and a macro call's arguments are their item's lines.
 //! - **An item starts at what is written for it above it**: its attributes and doc comments,
 //!   and the plain comments directly above it, but not a comment that trails the item before.
+//!
+//! A commit's code (C186) walks the same tree its own way ([`code`]), naming each item as a link
+//! names it and fingerprinting it, and names each file's module from the commit's manifests
+//! ([`modules`]).
+
+mod code;
+mod modules;
 
 use super::{Found, Grammar};
+use reef_api::code::CodeItem;
 use reef_api::outline::{ItemKind, Span};
+use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser};
 
 /// Rust, through tree-sitter-rust
@@ -63,6 +72,31 @@ impl Grammar for Rust {
         };
         walk(root, text.as_bytes(), &top, &mut found);
         Some(found)
+    }
+
+    /// Every item of a Rust file for a commit's code, each variant and named field among them,
+    /// named and fingerprinted, or `None` if it holds a syntax error
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The file's text
+    fn code(&self, text: &str) -> Option<Vec<CodeItem>> {
+        code::code(text)
+    }
+
+    /// The module path of each Rust file among a commit's paths, its crate's name first, from
+    /// the commit's manifests
+    ///
+    /// # Arguments
+    ///
+    /// * `paths` - Every file's path at the commit
+    /// * `read` - Reads a file at the commit
+    fn modules(
+        &self,
+        paths: &[String],
+        read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+    ) -> BTreeMap<String, String> {
+        modules::modules(paths, read)
     }
 }
 
@@ -651,7 +685,8 @@ fn f(x: Option<u8>) -> impl Sized + use<> {
                 continue;
             };
             read += 1;
-            if Rust.items(&text).is_none() {
+            // its outline's items and its code's (C186) both
+            if Rust.items(&text).is_none() || Rust.code(&text).is_none() {
                 failed.push(path);
             }
         }

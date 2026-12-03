@@ -88,6 +88,13 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `GET /api/v1/test-runs/{run}` | the `TestRun`, each failure with its output, or 404 |
 | `POST /api/v1/test-runs/{run}` `RunReport` | the `TestRun` as reported, or 404 if the service doesn't hold it, so its client opens it again |
 | `GET /api/v1/projects/{project}/test-runs` | every `TestRun` it keeps, newest first, each failure's output left out |
+| `POST /api/v1/projects/{project}/code/lacks` `CodeLacks` | `CodeLacking`: the blobs named it keeps no items for at the walker's version, and whether it keeps the commit; 400 for an id that is no git object's (C186) |
+| `POST /api/v1/projects/{project}/code/blobs` `AddCodeBlobs` | `CodeBlobsAdded` once the blobs are kept; 400 for an id that is no git object's or a text over 1 MiB |
+| `POST /api/v1/projects/{project}/code/commits` `AddCodeCommit` | `CodeCommitAdded` once the commit is kept and made its branch's newest; 400 while it names a blob not kept |
+| `GET /api/v1/projects/{project}/code/commits/{commit}` | the `StoredCommit`, or `null` if it isn't ingested |
+| `GET /api/v1/projects/{project}/code/commits/{commit}/items?path=` | `CodeFileItems`: one file's items; 404 if the commit or the file isn't kept |
+| `GET /api/v1/projects/{project}/code/commits/{commit}/source?path=&name=` | `CodeSource`: an item's source, found by its name or its plain name, or its whole file's; 404 if none is kept, 400 for a name that finds several |
+| `GET /api/v1/projects/{project}/plans/{plan}/code` | the `CodeHead` of the branch the plan follows, or `null` if nothing is ingested on it |
 | `GET /api/v1/changes?project=&plan=` | server-sent events, one a `Change` |
 | `POST /api/v1/tokens` `SignIn` | `IssuedToken`: 201, 401 if no user has that name and password, the same words for either, or 429 with `Retry-After` if too many failed lately |
 | `GET /api/v1/tokens?user=` | every `TokenInfo` of the caller's, the one it sent marked `current`, or of the user an admin names; 401 or 403 otherwise |

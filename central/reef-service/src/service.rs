@@ -116,6 +116,7 @@ use knowledge::Touched;
 
 mod attachments;
 mod branches;
+mod code;
 mod comments;
 mod decisions;
 mod docs;

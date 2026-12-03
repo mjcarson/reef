@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::schema::{
-    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
-    NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
+    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitKey,
+    CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
+    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
     TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
@@ -89,7 +90,16 @@ struct Tables {
     promotions: BTreeMap<PlanPartition, BTreeMap<String, PromotionRow>>,
     /// Each document's vectors, by link, in its scope's shard (C178)
     vectors: BTreeMap<VectorPartition, BTreeMap<String, VectorRow>>,
+    /// Each project's code blobs, by key, in its shard (C186)
+    code_blobs: BTreeMap<CodePartition, BTreeMap<String, CodeBlobRow>>,
+    /// Each project's code commits, by id, in its shard (C186)
+    code_commits: BTreeMap<CodePartition, BTreeMap<String, CodeCommitRow>>,
+    /// Each project's branches' newest ingested commits, by branch (C186)
+    code_branches: BTreeMap<String, BTreeMap<String, CodeBranchRow>>,
 }
+
+/// A code row's partition: its project and its shard
+type CodePartition = (String, u64);
 
 /// A vector row's partition: its project, its scope and its shard
 type VectorPartition = (String, String, u64);
@@ -1250,6 +1260,23 @@ impl Backend for MemoryBackend {
                 } => {
                     remove_from(&mut tables.vectors, &(project, scope, shard), &link);
                 }
+                RowKey::CodeBlob {
+                    project,
+                    shard,
+                    key,
+                } => {
+                    remove_from(&mut tables.code_blobs, &(project, shard), &key);
+                }
+                RowKey::CodeCommit {
+                    project,
+                    shard,
+                    sha,
+                } => {
+                    remove_from(&mut tables.code_commits, &(project, shard), &sha);
+                }
+                RowKey::CodeBranch { project, branch } => {
+                    remove_from(&mut tables.code_branches, &project, &branch);
+                }
                 RowKey::Plan { project, name } => {
                     remove_from(&mut tables.plans, &project, &name);
                 }
@@ -1965,6 +1992,187 @@ impl Backend for MemoryBackend {
                 .or_default()
                 .insert(row.link.clone(), row);
         }
+        Ok(())
+    }
+
+    /// Reads the keys of a project's code blobs stored in some of its shards, those among the
+    /// keys named if any are
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shards` - The shards to read
+    /// * `keys` - The keys to read, or `None` for every one
+    async fn code_blob_keys(
+        &self,
+        project: &str,
+        shards: Vec<u64>,
+        keys: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<CodeBlobKey>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let mut found = Vec::new();
+        // each shard's rows, those named if any are, as their keys alone
+        for shard in shards {
+            let Some(partition) = tables.code_blobs.get(&(project.to_string(), shard)) else {
+                continue;
+            };
+            let named = |key: &String| keys.as_ref().is_none_or(|keys| keys.contains(key));
+            found.extend(
+                partition
+                    .values()
+                    .filter(|row| named(&row.key))
+                    .map(|row| CodeBlobKey {
+                        project: row.project.clone(),
+                        shard: row.shard,
+                        key: row.key.clone(),
+                    }),
+            );
+        }
+        Ok(found)
+    }
+
+    /// Reads the code blob rows of keys in one of a project's shards, those stored
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard the keys are in
+    /// * `keys` - The keys
+    async fn code_blobs(
+        &self,
+        project: &str,
+        shard: u64,
+        keys: Vec<String>,
+    ) -> anyhow::Result<Vec<CodeBlobRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_blobs.get(&(project.to_string(), shard)) else {
+            return Ok(Vec::new());
+        };
+        Ok(keys
+            .iter()
+            .filter_map(|key| partition.get(key).cloned())
+            .collect())
+    }
+
+    /// Writes code blob rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_code_blobs(&self, rows: Vec<CodeBlobRow>) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // each into its own shard's partition
+        for row in rows {
+            let partition = (row.project.clone(), row.shard);
+            tables
+                .code_blobs
+                .entry(partition)
+                .or_default()
+                .insert(row.key.clone(), row);
+        }
+        Ok(())
+    }
+
+    /// Reads the keys of every commit stored in one of a project's shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard to read
+    async fn code_commit_keys(
+        &self,
+        project: &str,
+        shard: u64,
+    ) -> anyhow::Result<Vec<CodeCommitKey>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_commits.get(&(project.to_string(), shard)) else {
+            return Ok(Vec::new());
+        };
+        Ok(partition
+            .values()
+            .map(|row| CodeCommitKey {
+                project: row.project.clone(),
+                shard: row.shard,
+                sha: row.sha.clone(),
+            })
+            .collect())
+    }
+
+    /// Reads one commit of a project's code, if it is stored
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard it is in
+    /// * `sha` - The commit's id
+    async fn code_commit(
+        &self,
+        project: &str,
+        shard: u64,
+        sha: &str,
+    ) -> anyhow::Result<Option<CodeCommitRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        Ok(tables
+            .code_commits
+            .get(&(project.to_string(), shard))
+            .and_then(|partition| partition.get(sha))
+            .cloned())
+    }
+
+    /// Writes one commit of a project's code over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_code_commit(&self, row: CodeCommitRow) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        let partition = (row.project.clone(), row.shard);
+        tables
+            .code_commits
+            .entry(partition)
+            .or_default()
+            .insert(row.sha.clone(), row);
+        Ok(())
+    }
+
+    /// Reads the rows of a project's branches' newest ingested commits, or the one of a branch
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `branch` - The one branch to read, or `None` for every one
+    async fn code_branches(
+        &self,
+        project: &str,
+        branch: Option<&str>,
+    ) -> anyhow::Result<Vec<CodeBranchRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_branches.get(project) else {
+            return Ok(Vec::new());
+        };
+        Ok(match branch {
+            Some(branch) => partition.get(branch).cloned().into_iter().collect(),
+            None => partition.values().cloned().collect(),
+        })
+    }
+
+    /// Writes one branch's newest ingested commit over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_code_branch(&self, row: CodeBranchRow) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        tables
+            .code_branches
+            .entry(row.project.clone())
+            .or_default()
+            .insert(row.branch.clone(), row);
         Ok(())
     }
     /// Writes an object's bytes whole at a path in the models' bucket, over any kept there

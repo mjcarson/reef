@@ -28,6 +28,9 @@
 | `NoteRow` | (project, plan), the plan empty for the project's own notes, and the project empty and the plan the user's name for a user's own | the note's name | a `version`, and the note as JSON: its name, type, description, links, whether it is promoted, and its body (C167, C168) |
 | `PromotionRow` | (project, plan), the plan empty for the project's register entries | an item's link, `note:<name>`, `node:<ID>` or a page's path, or an entry's `<plan>/<ID>` | a `version`, and as JSON an item's flag to promote a page, the project's version it was forked from or last promoted to, and its review once a merge listed it, or a register entry's kind, number, name, whether it was done, its what or why, and the plan, node and commit it came from (C174) |
 | `VectorRow` | (project, scope, shard): a plan's under (project, plan), the project's under (project, `""`), a user's own under (`""`, user), each scope spread over 16 shards by its link's SHA-256 | the document's link | the model's name and revision, the hash of the text its windows were cut from, and each window's vector, 384 `f32` each (C178) |
+| `CodeBlobRow` | (project, shard): the blob id's first byte, of 256 | `<blob>/<version>`, the walker's version padded to four digits | a file's blob as JSON: its text, unless too large or not UTF-8, its items, each with its name in the file, kind, owner, trait, lines and fingerprints, and why it has none if it has none; its keys alone are read through the `CodeBlobKey` projection (C186) |
+| `CodeCommitRow` | (project, shard): the commit id's first byte, of 256 | the commit's id | the commit's code as JSON: its parents, the walker's version, each Rust file's path, blob and module path, and when it was ingested and by whom; its keys alone are read through the `CodeCommitKey` projection (C186) |
+| `CodeBranchRow` | project | the branch | the branch's newest ingested commit as JSON, and when and by whom (C186) |
 
 Beside the tables, two buckets, each bound to a pool the in-process pool binds itself and an
 external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)):
@@ -41,9 +44,9 @@ external node's `shoal.yml` must bind ([An external shoal node](../central/deplo
   cluster reads one copy (C178).
 
 The three test-run tables come after the attachments' bucket, the preferences for everyone
-after them, then the notes, the promotions, the vectors and the models' bucket last, so the
-fingerprints before them didn't move and a data directory written before C108, C151, C167, C174
-or C178 still opens.
+after them, then the notes, the promotions, the vectors, the models' bucket and the code's
+three tables last, so the fingerprints before them didn't move and a data directory written
+before C108, C151, C167, C174, C178 or C186 still opens.
 
 `schema::tests::fingerprint_is_pinned` pins it. Shoal can't migrate a table yet, so a change to a
 row needs a fresh data directory, and then a new pin. A table added after every other leaves the

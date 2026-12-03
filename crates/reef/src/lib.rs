@@ -118,6 +118,7 @@ pub mod claude;
 pub mod clear;
 pub mod cli;
 pub mod client;
+pub mod code;
 pub mod comment;
 pub mod conf;
 pub mod credentials;

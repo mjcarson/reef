@@ -58,6 +58,7 @@
   - [Promotion](central/using/promotion.md)
   - [Searching](central/using/search.md)
   - [Recording work](central/using/recording.md)
+  - [Code](central/using/code.md)
   - [The app](central/using/app.md)
   - [With Claude Code](central/using/claude-code.md)
   - [Keeping reef up to date](central/using/updates.md)

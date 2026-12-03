@@ -735,6 +735,36 @@ impl Checkout {
         Ok(commit.tree_id()?.detach().to_string())
     }
 
+    /// Every file a commit holds, by its path from the repo's root, with its blob's id: regular
+    /// and executable files alone, so no symlink, directory or submodule (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `commit` - The commit's full id
+    pub fn files_at(&self, commit: &str) -> anyhow::Result<Vec<(String, String)>> {
+        // every entry of its tree, recursively, then the blobs among them
+        let tree = self.repo.find_commit(id(commit)?)?.tree()?;
+        let entries = tree.traverse().breadthfirst.files()?;
+        Ok(entries
+            .into_iter()
+            .filter(|entry| entry.mode.is_blob())
+            .map(|entry| (entry.filepath.to_string(), entry.oid.to_string()))
+            .collect())
+    }
+
+    /// The parents of a commit, by their full ids, in git's order (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `commit` - The commit's full id
+    pub fn parents(&self, commit: &str) -> anyhow::Result<Vec<String>> {
+        let found = self.repo.find_commit(id(commit)?)?;
+        Ok(found
+            .parent_ids()
+            .map(|parent| parent.detach().to_string())
+            .collect())
+    }
+
     /// Writes the worktree as it is now, committed or not, as one tree: a start's snapshot
     ///
     /// It holds everything `git add -A` would add, untracked files too and ignored ones not, as

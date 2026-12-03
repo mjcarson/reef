@@ -13,7 +13,8 @@ It writes:
 - Claude Code's hooks in `.claude/settings.json`;
 - the skill that teaches Claude to keep the plan in step with the work, in
   `.claude/skills/reef`;
-- git's post-commit and post-rewrite hooks;
+- git's post-commit, post-rewrite and post-merge hooks, which capture each commit as its node's
+  work and send its code to central reef ([Code](../using/code.md));
 - `.claude/settings.local.json`, which enables the server and allows its tools and `reef test`,
   so Claude runs the tests through it without asking.
 

@@ -49,6 +49,10 @@ pub enum ItemKind {
     Macro,
     /// An inline module's own lines
     Mod,
+    /// One variant of an enum, which a commit's code keeps as an item of its own (C186)
+    Variant,
+    /// One named field of a struct or a union, which a commit's code keeps as an item of its own
+    Field,
     /// A kind a newer grammar names, which this build doesn't know
     #[serde(other)]
     Other,
@@ -78,6 +82,8 @@ impl ItemKind {
             ItemKind::Type => "type",
             ItemKind::Macro => "macro",
             ItemKind::Mod => "mod",
+            ItemKind::Variant => "variant",
+            ItemKind::Field => "field",
             ItemKind::Other => "item",
         }
     }

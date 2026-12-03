@@ -2,8 +2,9 @@
 //! sealed once it is done
 //!
 //! ```text
-//! reef hook post-commit          # git: draft the node this worktree is on, unless mid-rebase
-//! reef hook post-rewrite <KIND>  # git: draft it once a rebase ends; an amend is post-commit's
+//! reef hook post-commit          # git: ingest the commit, draft the node this worktree is on, unless mid-rebase
+//! reef hook post-rewrite <KIND>  # git: the same once a rebase ends; an amend is post-commit's
+//! reef hook post-merge [SQUASH]  # git: ingest the commit a merge or a pull left
 //! reef hook post-tool-use        # Claude Code, after reef's status tool: draft a node marked done
 //! reef hook pre-tool-use         # Claude Code, before a tool: hold a node's writes until it is planned
 //! reef hook permission-request   # Claude Code, asked for next_task: allow it, in the node's mode
@@ -17,6 +18,10 @@
 //!   after each commit, an amend's included, in whichever worktree it runs, since git runs the
 //!   repo's common hooks in every one. A rebase runs post-commit for each pick with HEAD half
 //!   built, so it skips mid-rebase, and post-rewrite drafts once the rebase ends.
+//! - **git's hooks ingest every commit's code** (C186), whatever node the worktree is on, a
+//!   merge's too, and a fast-forward's or a pull's by post-merge, which makes no commit, so the
+//!   service keeps each branch's newest code ([`crate::code`]). A rebase's picks are skipped, and
+//!   post-rewrite ingests its end. An ingest that fails is said, and never stops the draft.
 //! - **A merge commit is no node's work.** It brings in someone else's: what the base branch
 //!   brought in is carried at the next capture, and a group's member merged back after its group
 //!   is that member's. So post-commit drafts nothing for one, which would otherwise show a done
@@ -84,6 +89,7 @@ use crate::background;
 use crate::capture::{Keep, Report, capture_record, seal_if_done};
 use crate::clear::{self, Clear};
 use crate::client::Client;
+use crate::code;
 use crate::decisions;
 use crate::git::Checkout;
 use crate::work::parse_status;
@@ -579,8 +585,8 @@ struct Ended {
     transcript_path: Option<PathBuf>,
 }
 
-/// Drafts the node the worktree is on after a commit, unless a rebase is under way or the commit
-/// is a merge
+/// Ingests a commit's code, then drafts the node the worktree is on, unless a rebase is under
+/// way, and drafts nothing for a merge
 ///
 /// # Arguments
 ///
@@ -592,18 +598,53 @@ pub async fn post_commit<W: Write>(client: &Client, cwd: &Path, out: &mut W) -> 
     let Some(checkout) = open(cwd) else {
         return Ok(());
     };
-    // a rebase's picks are half built, so only its end is drafted, by post-rewrite
+    // a rebase's picks are half built, so only its end is ingested and drafted, by post-rewrite
     if checkout.rebasing() {
         return Ok(());
     }
-    // and a merge brings in work that isn't the node's
+    // every commit's code is kept, a merge's too
+    ingest(client, &checkout, out).await?;
+    // but a merge brings in work that isn't the node's
     if checkout.head_merges()? {
         return Ok(());
     }
     draft(client, &checkout, out).await
 }
 
-/// Drafts the node the worktree is on once a rebase has rewritten its commits
+/// Ingests the commit a merge or a pull left, a fast-forward's included, which makes no commit
+/// for post-commit to see
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, which git runs its hooks at the worktree's root in
+/// * `out` - Where to print what came of it
+pub async fn post_merge<W: Write>(client: &Client, cwd: &Path, out: &mut W) -> anyhow::Result<()> {
+    // a directory outside git has no code to keep
+    let Some(checkout) = open(cwd) else {
+        return Ok(());
+    };
+    ingest(client, &checkout, out).await
+}
+
+/// Ingests a checkout's HEAD into its project's code, saying so if it fails, which leaves the
+/// hook's other work to go on
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `checkout` - The checkout the hook runs in
+/// * `out` - Where to say it failed
+async fn ingest<W: Write>(client: &Client, checkout: &Checkout, out: &mut W) -> anyhow::Result<()> {
+    // an ingest says nothing when it works, since it runs on every commit
+    if let Err(error) = code::ingest_checkout(client, checkout).await {
+        writeln!(out, "reef: code ingest: {error:#}")?;
+    }
+    Ok(())
+}
+
+/// Ingests the commit and drafts the node the worktree is on once a rebase has rewritten its
+/// commits
 ///
 /// An amend runs post-commit too, which drafted it already, so only a rebase drafts here.
 ///
@@ -626,6 +667,8 @@ pub async fn post_rewrite<W: Write>(
     let Some(checkout) = open(cwd) else {
         return Ok(());
     };
+    // the rebased commit's code, then the node's draft
+    ingest(client, &checkout, out).await?;
     draft(client, &checkout, out).await
 }
 

@@ -45,12 +45,16 @@
 //! reef [--conf PATH] hook session-start [--pane KEY]
 //! reef [--conf PATH] hook post-commit
 //! reef [--conf PATH] hook post-rewrite <KIND>
+//! reef [--conf PATH] hook post-merge [SQUASH]
 //! reef [--conf PATH] hook post-tool-use
 //! reef [--conf PATH] hook stop [--pane KEY]
 //! reef [--conf PATH] hook clear --pane KEY --session ID --pid PID [--holds NODE] [--acted NODE] [--clear] [--paused] [--wait]
 //! reef [--conf PATH] hook follow --session ID --pid PID --claude ID --pane KEY --project NAME --cwd DIR --inbox PATH [--plan NAME] [--transcript PATH]
 //! reef [--conf PATH] hook worktree-create
 //! reef [--conf PATH] hook worktree-remove
+//! reef [--conf PATH] code ingest [--project NAME]
+//! reef [--conf PATH] code ls [FILE] [--commit REV] [--project NAME] [--plan NAME]
+//! reef [--conf PATH] code show <FILE[::NAME]> [--commit REV] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] mcp [--project NAME] [--plan NAME]
 //! reef [--conf PATH] import [BOOK] [--replace] [--project NAME] [--plan NAME]
 //! reef [--conf PATH] export <DIR> [--replace] [--project NAME] [--plan NAME]
@@ -128,6 +132,7 @@ use crate::capture;
 use crate::claude;
 use crate::clear;
 use crate::client::Client;
+use crate::code;
 use crate::comment;
 use crate::conf::Conf;
 use crate::export;
@@ -593,6 +598,13 @@ pub enum Command {
     /// standard input
     #[command(subcommand)]
     Hook(HookCommand),
+    /// Send a commit's code to central reef, and read what it keeps: each file's items, their
+    /// crate paths, spans, sources and fingerprints
+    ///
+    /// git's post-commit, post-rewrite and post-merge hooks ingest every commit, sending only the
+    /// files the service lacks, so a plan reads the newest commit ingested on its branch.
+    #[command(subcommand)]
+    Code(CodeCommand),
     /// Serve get, check, next, next_task, put, status, accept, comments, reply and resolve as
     /// MCP tools over standard input and output, for Claude Code
     ///
@@ -1226,6 +1238,51 @@ pub enum LoopCommand {
     },
 }
 
+/// A commit's code in central reef: the ingest git's hooks run, and reads of what it keeps
+#[derive(Debug, Subcommand)]
+pub enum CodeCommand {
+    /// Send this checkout's HEAD: each Rust file's items, with their crate paths, spans,
+    /// sources and fingerprints, sending only the files the service lacks
+    ///
+    /// The commit becomes the newest of the branch it is on, which a plan that follows the
+    /// branch reads. git's hooks run this on every commit; run it by hand where they aren't
+    /// installed.
+    Ingest {
+        /// The project to ingest into, instead of the one the checkout belongs to
+        #[command(flatten)]
+        pick: Pick,
+    },
+    /// List the files of the newest commit ingested on the plan's branch, each with its module
+    /// path, or one file's items, each with its kind, crate path, lines and fingerprints
+    Ls {
+        /// The file whose items to list, by its path from the repo's root or from here
+        #[arg(value_name = "FILE")]
+        file: Option<String>,
+        /// Read this commit instead of the plan's newest, any revision this checkout resolves or
+        /// a full commit id
+        #[arg(long, value_name = "REV")]
+        commit: Option<String>,
+        /// The plan whose branch to read, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+    /// Print an item's source as the service keeps it, or a whole file's, from the newest
+    /// commit ingested on the plan's branch
+    Show {
+        /// The item, as its file and its name in the file, such as
+        /// `crates/reef/src/outline/rust.rs::Rust::items`, or a file alone
+        #[arg(value_name = "FILE[::NAME]")]
+        item: String,
+        /// Read this commit instead of the plan's newest, any revision this checkout resolves or
+        /// a full commit id
+        #[arg(long, value_name = "REV")]
+        commit: Option<String>,
+        /// The plan whose branch to read, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
+}
+
 /// Claude Code's and git's hooks
 #[derive(Debug, Subcommand)]
 pub enum HookCommand {
@@ -1237,12 +1294,19 @@ pub enum HookCommand {
     },
     /// git's post-commit: draft the node this worktree is on, unless a rebase is under way
     PostCommit,
-    /// git's post-rewrite: draft the node this worktree is on once a rebase ends
+    /// git's post-rewrite: ingest the commit and draft the node this worktree is on once a
+    /// rebase ends
     PostRewrite {
         /// What rewrote the commits, as git passes it: `rebase`, or `amend`, which post-commit
         /// drafted already
         #[arg(value_name = "KIND")]
         kind: String,
+    },
+    /// git's post-merge: ingest the commit a merge or a pull left, a fast-forward's included
+    PostMerge {
+        /// Whether the merge was a squash, as git passes it, which changes nothing here
+        #[arg(value_name = "SQUASH")]
+        squash: Option<String>,
     },
     /// PostToolUse, after reef's status tool: draft the node it marked done, if this worktree
     /// is on it
@@ -2558,6 +2622,18 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             // git writes the commits it rewrote to the hook, which are drained unread
             stdin()?;
             hook::post_rewrite(&client, cwd, &kind, out).await
+        }
+        Command::Hook(HookCommand::PostMerge { .. }) => hook::post_merge(&client, cwd, out).await,
+        Command::Code(CodeCommand::Ingest { pick }) => {
+            code::ingest_here(&client, cwd, &pick, out).await
+        }
+        Command::Code(CodeCommand::Ls { file, commit, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            code::ls(&client, cwd, &plan, file.as_deref(), commit.as_deref(), out).await
+        }
+        Command::Code(CodeCommand::Show { item, commit, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            code::show(&client, cwd, &plan, &item, commit.as_deref(), out).await
         }
         Command::Hook(HookCommand::PostToolUse) => {
             let input = stdin()?;
@@ -4758,11 +4834,11 @@ pub(crate) fn columns<W: Write>(
 #[cfg(test)]
 mod tests {
     use super::{
-        AttachmentCommand, ClaudeCommand, Cli, Command, CommentCommand, Here, HookCommand,
-        JoinArgs, LoopCommand, NodeCommand, PageCommand, PlanCommand, PreferenceCommand,
-        ProjectCommand, PromoteArgs, PromoteCommand, QueueCommand, StartArgs, TakeArgs,
-        UserCommand, branch_plan, clear, columns, listed, named_plan, pick_merged, summed_up,
-        unpicked,
+        AttachmentCommand, ClaudeCommand, Cli, CodeCommand, Command, CommentCommand, Here,
+        HookCommand, JoinArgs, LoopCommand, NodeCommand, PageCommand, PlanCommand,
+        PreferenceCommand, ProjectCommand, PromoteArgs, PromoteCommand, QueueCommand, StartArgs,
+        TakeArgs, UserCommand, branch_plan, clear, columns, listed, named_plan, pick_merged,
+        summed_up, unpicked,
     };
     use clap::{CommandFactory, Parser};
     use reef_api::{
@@ -5882,6 +5958,29 @@ mod tests {
         ));
         assert!(Cli::try_parse_from(["reef", "hook", "post-rewrite"]).is_err());
         assert!(Cli::try_parse_from(["reef", "hook", "post-commit", "x"]).is_err());
+        // post-merge takes whether it squashed, or nothing (C186)
+        let merge = Cli::try_parse_from(["reef", "hook", "post-merge", "0"]).unwrap();
+        assert!(matches!(
+            merge.command,
+            Command::Hook(HookCommand::PostMerge { squash: Some(squash) }) if squash == "0"
+        ));
+        assert!(Cli::try_parse_from(["reef", "hook", "post-merge"]).is_ok());
+        // and the code's commands take a file, an item, a commit and a plan
+        let ls = Cli::try_parse_from(["reef", "code", "ls", "src/lib.rs", "--commit", "HEAD~1"])
+            .unwrap();
+        assert!(matches!(
+            ls.command,
+            Command::Code(CodeCommand::Ls { file: Some(file), commit: Some(commit), .. })
+                if file == "src/lib.rs" && commit == "HEAD~1"
+        ));
+        let show =
+            Cli::try_parse_from(["reef", "code", "show", "a.rs::A::b", "--plan", "p"]).unwrap();
+        assert!(matches!(
+            show.command,
+            Command::Code(CodeCommand::Show { item, .. }) if item == "a.rs::A::b"
+        ));
+        assert!(Cli::try_parse_from(["reef", "code", "show"]).is_err());
+        assert!(Cli::try_parse_from(["reef", "code", "ingest", "x"]).is_err());
         // PostToolUse and Stop take nothing on the command line
         let used = Cli::try_parse_from(["reef", "hook", "post-tool-use"]).unwrap();
         assert!(matches!(

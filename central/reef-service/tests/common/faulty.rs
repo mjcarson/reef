@@ -6,8 +6,9 @@
 
 use reef_model::PlanName;
 use reef_service::schema::{
-    ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
-    NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
+    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitKey,
+    CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
+    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
     TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
@@ -71,6 +72,8 @@ pub struct Faults {
     fail_attachment_write: AtomicBool,
     /// Let this many writes of a note row through, then fail the next before writing it (C167)
     note_writes_left: Mutex<Option<usize>>,
+    /// Fail the next write of a code commit, before writing it, its blobs already kept (C186)
+    fail_code_commit_write: AtomicBool,
 }
 
 impl Faults {
@@ -155,6 +158,12 @@ impl Faults {
     /// killed after its object was written would be
     pub fn fail_next_attachment_write(&self) {
         self.fail_attachment_write.store(true, Ordering::SeqCst);
+    }
+
+    /// Fails the next write of a code commit, before it is written, as an ingest killed once
+    /// its blobs were kept would be (C186)
+    pub fn fail_next_code_commit(&self) {
+        self.fail_code_commit_write.store(true, Ordering::SeqCst);
     }
 
     /// Lets `writes` writes of a note row through, then fails the next before it is written, as
@@ -1185,6 +1194,117 @@ impl<B: Backend> Backend for Faulty<B> {
     /// * `rows` - The rows to write
     async fn write_vectors(&self, rows: Vec<VectorRow>) -> anyhow::Result<()> {
         self.inner.write_vectors(rows).await
+    }
+
+    /// Reads the keys of a project's code blobs in some of its shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shards` - The shards to read
+    /// * `keys` - The keys to read, or `None` for every one
+    async fn code_blob_keys(
+        &self,
+        project: &str,
+        shards: Vec<u64>,
+        keys: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<CodeBlobKey>> {
+        self.inner.code_blob_keys(project, shards, keys).await
+    }
+
+    /// Reads the code blob rows of keys in one of a project's shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard the keys are in
+    /// * `keys` - The keys
+    async fn code_blobs(
+        &self,
+        project: &str,
+        shard: u64,
+        keys: Vec<String>,
+    ) -> anyhow::Result<Vec<CodeBlobRow>> {
+        self.inner.code_blobs(project, shard, keys).await
+    }
+
+    /// Writes code blob rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_code_blobs(&self, rows: Vec<CodeBlobRow>) -> anyhow::Result<()> {
+        self.inner.write_code_blobs(rows).await
+    }
+
+    /// Reads the keys of every commit in one of a project's shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard to read
+    async fn code_commit_keys(
+        &self,
+        project: &str,
+        shard: u64,
+    ) -> anyhow::Result<Vec<CodeCommitKey>> {
+        self.inner.code_commit_keys(project, shard).await
+    }
+
+    /// Reads one commit of a project's code
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard it is in
+    /// * `sha` - The commit's id
+    async fn code_commit(
+        &self,
+        project: &str,
+        shard: u64,
+        sha: &str,
+    ) -> anyhow::Result<Option<CodeCommitRow>> {
+        self.inner.code_commit(project, shard, sha).await
+    }
+
+    /// Writes one commit of a project's code
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_code_commit(&self, row: CodeCommitRow) -> anyhow::Result<()> {
+        // a fault armed for this write stops it before it is written
+        if self
+            .faults
+            .fail_code_commit_write
+            .swap(false, Ordering::SeqCst)
+        {
+            anyhow::bail!("killed before writing code commit {}", row.sha);
+        }
+        self.inner.write_code_commit(row).await
+    }
+
+    /// Reads a project's branches' newest ingested commits, or one branch's
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `branch` - The one branch to read, or `None` for every one
+    async fn code_branches(
+        &self,
+        project: &str,
+        branch: Option<&str>,
+    ) -> anyhow::Result<Vec<CodeBranchRow>> {
+        self.inner.code_branches(project, branch).await
+    }
+
+    /// Writes one branch's newest ingested commit
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_code_branch(&self, row: CodeBranchRow) -> anyhow::Result<()> {
+        self.inner.write_code_branch(row).await
     }
     /// Writes an object's bytes in the models' bucket
     ///

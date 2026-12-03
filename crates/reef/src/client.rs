@@ -31,6 +31,10 @@ use reef_api::{
     SignedOut, StartWork, Started, StoredNode, StoredPage, Thread, TokenInfo, Transcript, User,
     UserAdded, UserRemoved, WRITER_HEADER, WorkRecord, Writer, paths,
 };
+use reef_api::{
+    AddCodeBlobs, AddCodeCommit, CodeBlobsAdded, CodeCommitAdded, CodeFileItems, CodeHead,
+    CodeLacking, CodeLacks, CodeSource, StoredCommit,
+};
 use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached, PagesOf};
 use reef_api::{
     Build, DocsNamed, MoveNodes, Moved, NewToken, OpenRun, PlanDocs, PlanSummary, Preferences,
@@ -1193,6 +1197,117 @@ impl Client {
         let path = paths::captures(node);
         let request = self.http.post(self.url(&path)).json(add);
         self.send(request, &path).await
+    }
+
+    /// Asks which of a commit's blobs a project's code lacks items for, and whether it keeps the
+    /// commit already (C186)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `lacks` - The walker's version, the commit and its blobs
+    pub async fn code_lacks(
+        &self,
+        project: &str,
+        lacks: &CodeLacks,
+    ) -> anyhow::Result<CodeLacking> {
+        let path = paths::code_lacks(project);
+        let request = self.http.post(self.url(&path)).json(lacks);
+        self.send(request, &path).await
+    }
+
+    /// Sends blobs of a project's code, each with its text and items
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `add` - The walker's version and the blobs
+    pub async fn add_code_blobs(
+        &self,
+        project: &str,
+        add: &AddCodeBlobs,
+    ) -> anyhow::Result<CodeBlobsAdded> {
+        let path = paths::code_blobs(project);
+        let request = self.http.post(self.url(&path)).json(add);
+        self.send(request, &path).await
+    }
+
+    /// Sends a commit of a project's code, once the service keeps every blob it names, making it
+    /// its branch's newest
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `add` - The commit's code and its branch
+    pub async fn add_code_commit(
+        &self,
+        project: &str,
+        add: &AddCodeCommit,
+    ) -> anyhow::Result<CodeCommitAdded> {
+        let path = paths::code_commits(project);
+        let request = self.http.post(self.url(&path)).json(add);
+        self.send(request, &path).await
+    }
+
+    /// Gets an ingested commit of a project's code, or `None` if it isn't ingested
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit's full id
+    pub async fn code_commit(
+        &self,
+        project: &str,
+        commit: &str,
+    ) -> anyhow::Result<Option<StoredCommit>> {
+        let path = paths::code_commit(project, commit);
+        self.send(self.http.get(self.url(&path)), &path).await
+    }
+
+    /// Gets the newest commit ingested on the branch a plan follows, or `None` if none is
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    pub async fn plan_code(&self, plan: &PlanName) -> anyhow::Result<Option<CodeHead>> {
+        let path = paths::plan_code(plan);
+        self.send(self.http.get(self.url(&path)), &path).await
+    }
+
+    /// Gets one file's items at an ingested commit
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit's full id
+    /// * `file` - The file's path from the repo's root
+    pub async fn code_items(
+        &self,
+        project: &str,
+        commit: &str,
+        file: &str,
+    ) -> anyhow::Result<CodeFileItems> {
+        let path = paths::code_items(project, commit, file);
+        self.send(self.http.get(self.url(&path)), &path).await
+    }
+
+    /// Gets one item's source at an ingested commit, or its whole file's
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit's full id
+    /// * `file` - The file's path from the repo's root
+    /// * `name` - The item's name in the file, or `None` for the whole file
+    pub async fn code_source(
+        &self,
+        project: &str,
+        commit: &str,
+        file: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<CodeSource> {
+        let path = paths::code_source(project, commit, file, name);
+        self.send(self.http.get(self.url(&path)), &path).await
     }
 
     /// Lists a node's revisions, oldest first, each with its files but not their hunks

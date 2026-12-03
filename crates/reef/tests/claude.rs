@@ -180,6 +180,7 @@ async fn two_runs_leave_one_entry_and_one_of_each_hook() -> anyhow::Result<()> {
          allowed",
         "wrote .git/hooks/post-commit: git's post-commit running `reef hook post-commit`",
         "wrote .git/hooks/post-rewrite: git's post-rewrite running `reef hook post-rewrite`",
+        "wrote .git/hooks/post-merge: git's post-merge running `reef hook post-merge`",
         "wrote .claude/skills/reef: the reef skill",
         "commit .mcp.json, .claude/settings.json and .claude/skills/reef, so every worktree \
          checks them out",
@@ -196,6 +197,7 @@ async fn two_runs_leave_one_entry_and_one_of_each_hook() -> anyhow::Result<()> {
          .claude/settings.local.json is set up already\n\
          .git/hooks/post-commit is set up already\n\
          .git/hooks/post-rewrite is set up already\n\
+         .git/hooks/post-merge is set up already\n\
          .claude/skills/reef is set up already\n\
          nothing to change\n"
     );
@@ -403,7 +405,8 @@ async fn a_broken_file_writes_nothing() -> anyhow::Result<()> {
 }
 
 /// The git hooks install writes run reef, in a linked worktree too: a commit runs
-/// `reef hook post-commit`, and an amend that and `reef hook post-rewrite amend`
+/// `reef hook post-commit`, an amend that and `reef hook post-rewrite amend`, and a fast-forward
+/// merge of its branch `reef hook post-merge 0`
 #[tokio::test]
 async fn the_git_hooks_run_reef() -> anyhow::Result<()> {
     // a repo set up, and a linked worktree of it
@@ -446,11 +449,13 @@ async fn the_git_hooks_run_reef() -> anyhow::Result<()> {
         &["commit", "-q", "--amend", "-m", "a, amended"],
         Some(&path),
     );
+    // and the main worktree's branch fast-forwarded to it, which makes no commit
+    git_with(&root, &["merge", "-q", "--ff-only", "linked"], Some(&path));
     // each ran reef's hook command, its standard input closed
     let ran = std::fs::read_to_string(&log)?;
     assert_eq!(
         ran,
-        "hook post-commit|\nhook post-commit|\nhook post-rewrite amend|\n"
+        "hook post-commit|\nhook post-commit|\nhook post-rewrite amend|\nhook post-merge 0|\n"
     );
     Ok(())
 }

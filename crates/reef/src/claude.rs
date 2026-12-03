@@ -20,9 +20,9 @@
 //!   `reef test`, so Claude's runs of the tests reach central reef with no prompt (C106), and
 //!   offers to clear the planning's context when a plan is approved. It goes in the repo's
 //!   `info/exclude`, and reef's WorktreeCreate copies it into each member's worktree.
-//! - **git's hooks where git runs them:** post-commit and post-rewrite, in the directory
-//!   `git rev-parse --git-path hooks` names, `core.hooksPath`'s if it is set, else the common
-//!   dir's, which every worktree runs. reef's lines go in a marked block. A shell script there
+//! - **git's hooks where git runs them:** post-commit, post-rewrite and post-merge (C186), in
+//!   the directory `git rev-parse --git-path hooks` names, `core.hooksPath`'s if it is set, else
+//!   the common dir's, which every worktree runs. reef's lines go in a marked block. A shell script there
 //!   already keeps its own lines, with reef's block put just after its shebang so an `exec`
 //!   later on can't skip it. Anything else is left as it is, with the line to add said.
 //! - **Running it again changes nothing.** What is reef's is found and left, however its command
@@ -184,6 +184,10 @@ pub const GIT_HOOKS: &[GitHook] = &[
     GitHook {
         name: "post-rewrite",
         line: "reef hook post-rewrite \"$1\" </dev/null || true",
+    },
+    GitHook {
+        name: "post-merge",
+        line: "reef hook post-merge \"$1\" </dev/null || true",
     },
 ];
 

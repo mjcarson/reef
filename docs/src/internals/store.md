@@ -180,6 +180,16 @@ reef test -p reef-service --features embedded --test store -- --include-ignored 
   Each is kept in the node's history with no version. A move copies the rows alone, and a batch's
   `Proposal` carries the attachments of each node it puts that names any, so the check judges
   the names against them.
+- **A project's code is three tables** (C186, `store/code.rs`). Each file's blob is a row in one
+  of the project's 256 shards, by its id's first byte, keyed by its id and the walker's version,
+  its text and items as JSON, written over whatever its key holds, since a blob never changes.
+  `Store::code_lacking` reads the keys of the blobs an ingest names through the `CodeBlobKey`
+  projection, never their text, and says which it lacks. A commit is a row of its shard too,
+  written by `Store::add_code_commit` only once every blob it names is kept at its version, so
+  a commit that reads has its files' items. A branch's newest is a row of the project's
+  partition, which the latest ingest on it writes over. No lock is taken: each row is
+  content-addressed or last-writer-wins. A project's removal reads every shard's keys and the
+  branches' partition and deletes them; a plan's leaves them, since code is the project's.
 - **Every loop is a row of one partition** (`Store::edit_loop`), under its pane's key, so a
   pane keeps one loop. Every change reads them all under one lock and writes the one row, a
   start `if_absent` and anything else by version, so two loops taking one node at once are
