@@ -11,7 +11,8 @@
 //!   names (C167). A project's own notes, which every plan of it reads, are found the same way
 //!   from their own partition under the empty plan's name, so a plan's removal leaves them and
 //!   the project's takes them (C168), and so are its own pages (C169) and its register entries
-//!   (C174). A plan's promotion rows are its own partition's, so they go with it.
+//!   (C174). A plan's promotion rows are its own partition's, so they go with it, as are its
+//!   documents' vectors, and a project's own vectors are under the empty plan's name (C178).
 //! - **What names a row goes after the rows it names.** A node's and a page's own rows go first,
 //!   then the rows their names were found in, then the plans' rows, and for a project the clone,
 //!   the remote's row and the project's row last of all. So a removal killed partway leaves the
@@ -247,6 +248,11 @@ impl<B: Backend> Store<B> {
                 }),
         );
         naming.extend(self.settings_rows(name, None).await?);
+        // and every plan's documents' vectors, and the project's own (C178)
+        for row in &rows {
+            naming.extend(self.vector_keys(name, &row.name).await?);
+        }
+        naming.extend(self.vector_keys(name, "").await?);
         self.delete_all(naming).await?;
         // and its own pages, which no row key names (C169)
         self.drop_project_pages(name).await?;
@@ -371,6 +377,7 @@ impl<B: Backend> Store<B> {
         // then the rows those names were found in, and the branch and docs it named
         let mut naming = self.naming_rows(project, &found);
         naming.extend(self.settings_rows(project, Some(&plan.plan)).await?);
+        naming.extend(self.vector_keys(project, &plan.plan).await?);
         self.delete_all(naming).await?;
         self.drop_entries_and_revisions(&plans, &rows, &found)
             .await?;

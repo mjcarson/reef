@@ -39,6 +39,9 @@ pub struct Served {
     /// `[remotes]`: where remote projects are cloned
     #[serde(default)]
     pub remotes: RemoteKeys,
+    /// `[search]`: whether a search ranks by meaning too (C178)
+    #[serde(default, skip_serializing_if = "SearchKeys::is_unset")]
+    pub search: SearchKeys,
 }
 
 /// `[shoal]`'s keys
@@ -156,6 +159,21 @@ pub struct RemoteKeys {
     pub token_key: Option<PathBuf>,
 }
 
+/// `[search]`'s keys (C178)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchKeys {
+    /// Whether a search ranks by meaning too, fusing bge-small-en-v1.5's ranking with BM25's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<bool>,
+}
+
+impl SearchKeys {
+    /// Whether the config sets none of `[search]`'s keys, so the section is left out
+    pub fn is_unset(&self) -> bool {
+        self.semantic.is_none()
+    }
+}
+
 /// What a team server's config is made from: deploy's flags, with their defaults filled in
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamFlags {
@@ -220,6 +238,10 @@ impl Served {
                 clones: Some(layout.clones()),
                 fetch_every: Some("5m".to_string()),
                 token_key: Some(layout.data_home.join("token.key")),
+            },
+            // by meaning too, its model fetched once and kept in shoal, as the service defaults
+            search: SearchKeys {
+                semantic: Some(true),
             },
         }
     }

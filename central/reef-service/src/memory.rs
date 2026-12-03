@@ -14,7 +14,7 @@ use crate::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
     NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TokenRow, UserRow, WorkRow,
+    TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
@@ -73,6 +73,8 @@ struct Tables {
     attachments: BTreeMap<NodePartition, BTreeMap<String, AttachmentRow>>,
     /// The attachments' bucket: each object's bytes, by path
     objects: BTreeMap<String, Vec<u8>>,
+    /// The models' bucket: each object's bytes, by path (C178)
+    model_objects: BTreeMap<String, Vec<u8>>,
     /// Each node's runs that ended, by run id
     test_runs: BTreeMap<NodePartition, BTreeMap<String, TestRunRow>>,
     /// Each project's last finished run of each command, by the command as JSON
@@ -85,7 +87,12 @@ struct Tables {
     notes: BTreeMap<PlanPartition, BTreeMap<String, NoteRow>>,
     /// Each plan's items as its promotion keeps them, and each project's register entries, by key
     promotions: BTreeMap<PlanPartition, BTreeMap<String, PromotionRow>>,
+    /// Each document's vectors, by link, in its scope's shard (C178)
+    vectors: BTreeMap<VectorPartition, BTreeMap<String, VectorRow>>,
 }
+
+/// A vector row's partition: its project, its scope and its shard
+type VectorPartition = (String, String, u64);
 
 /// Removes a row from a table by its partition and sort key, and the partition with it once
 /// it is empty, as one never written
@@ -1235,6 +1242,14 @@ impl Backend for MemoryBackend {
                 RowKey::Promotion { project, plan, key } => {
                     remove_from(&mut tables.promotions, &(project, plan), &key);
                 }
+                RowKey::Vector {
+                    project,
+                    scope,
+                    shard,
+                    link,
+                } => {
+                    remove_from(&mut tables.vectors, &(project, scope, shard), &link);
+                }
                 RowKey::Plan { project, name } => {
                     remove_from(&mut tables.plans, &project, &name);
                 }
@@ -1903,5 +1918,80 @@ impl Backend for MemoryBackend {
             tables.promotions.remove(&partition_key);
         }
         Ok(Written::Applied)
+    }
+
+    /// Reads the vector rows stored in one shard of a scope's partitions, in link order, or the
+    /// one of a link
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name, or `""` for a user's own
+    /// * `scope` - The plan's name, `""` for the project's own, or the user's name
+    /// * `shard` - Which of the scope's partitions to read
+    /// * `link` - The one row's link, or `None` for all of them
+    async fn vectors(
+        &self,
+        project: &str,
+        scope: &str,
+        shard: u64,
+        link: Option<&str>,
+    ) -> anyhow::Result<Vec<VectorRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        // the shard's partition, whole or the one row of it
+        let partition_key = (project.to_string(), scope.to_string(), shard);
+        let Some(partition) = tables.vectors.get(&partition_key) else {
+            return Ok(Vec::new());
+        };
+        Ok(match link {
+            Some(link) => partition.get(link).cloned().into_iter().collect(),
+            None => partition.values().cloned().collect(),
+        })
+    }
+
+    /// Writes vector rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_vectors(&self, rows: Vec<VectorRow>) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // each into its own partition, as its keys hash
+        for row in rows {
+            let key = (row.project.clone(), row.scope.clone(), row.shard);
+            tables
+                .vectors
+                .entry(key)
+                .or_default()
+                .insert(row.link.clone(), row);
+        }
+        Ok(())
+    }
+    /// Writes an object's bytes whole at a path in the models' bucket, over any kept there
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    /// * `bytes` - Its bytes
+    /// * `_content_type` - Unused: the twin keeps bytes alone
+    async fn put_model_object(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        _content_type: &str,
+    ) -> anyhow::Result<()> {
+        self.tables()
+            .model_objects
+            .insert(path.to_string(), bytes.to_vec());
+        Ok(())
+    }
+
+    /// Reads an object's bytes from the models' bucket, or `None` if none is kept at its path
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    async fn get_model_object(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        Ok(self.tables().model_objects.get(path).cloned())
     }
 }

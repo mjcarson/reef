@@ -27,15 +27,23 @@
 | `EveryonePreferencesRow` | project | plan name, or empty for the project's every plan | a `version`, and every preference an admin set for everyone working the project or the plan as JSON, each with who set it and when (C151) |
 | `NoteRow` | (project, plan), the plan empty for the project's own notes, and the project empty and the plan the user's name for a user's own | the note's name | a `version`, and the note as JSON: its name, type, description, links, whether it is promoted, and its body (C167, C168) |
 | `PromotionRow` | (project, plan), the plan empty for the project's register entries | an item's link, `note:<name>`, `node:<ID>` or a page's path, or an entry's `<plan>/<ID>` | a `version`, and as JSON an item's flag to promote a page, the project's version it was forked from or last promoted to, and its review once a merge listed it, or a register entry's kind, number, name, whether it was done, its what or why, and the plan, node and commit it came from (C174) |
+| `VectorRow` | (project, scope, shard): a plan's under (project, plan), the project's under (project, `""`), a user's own under (`""`, user), each scope spread over 16 shards by its link's SHA-256 | the document's link | the model's name and revision, the hash of the text its windows were cut from, and each window's vector, 384 `f32` each (C178) |
 
-Beside the tables, one bucket: `attachment_bytes: Bucket<Attachments>`, whose generated
-`AttachmentsObjectMeta` and `AttachmentsStripeMeta` tables hold each attachment's bytes as an
-object at `attachment/<32 hex>`, inline in a pool the in-process pool binds itself and an
-external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)).
+Beside the tables, two buckets, each bound to a pool the in-process pool binds itself and an
+external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)):
 
-The three test-run tables come after the bucket, the preferences for everyone after them, then
-the notes and the promotions last, so the fingerprints before them didn't move and a data
-directory written before C108, C151, C167 or C174 still opens.
+- `attachment_bytes: Bucket<Attachments>`, whose generated `AttachmentsObjectMeta` and
+  `AttachmentsStripeMeta` tables hold each attachment's bytes as an object at
+  `attachment/<32 hex>`, inline;
+- `model_bytes: Bucket<Models>`, whose `ModelsObjectMeta` and `ModelsStripeMeta` hold the model a
+  search by meaning embeds with, each of its three files cut into chunks of at most 8 MiB, each
+  an object at `BAAI/bge-small-en-v1.5/<revision>/<file>/<n>`, inline, so every service over a
+  cluster reads one copy (C178).
+
+The three test-run tables come after the attachments' bucket, the preferences for everyone
+after them, then the notes, the promotions, the vectors and the models' bucket last, so the
+fingerprints before them didn't move and a data directory written before C108, C151, C167, C174
+or C178 still opens.
 
 `schema::tests::fingerprint_is_pinned` pins it. Shoal can't migrate a table yet, so a change to a
 row needs a fresh data directory, and then a new pin. A table added after every other leaves the

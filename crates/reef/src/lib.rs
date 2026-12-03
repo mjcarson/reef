@@ -16,8 +16,9 @@
 //!   and users want the next to know, by version as nodes are, and read each one's history.
 //! - **Memories** ([`memories`]): `reef note import`, a folder of Claude Code's memories listed,
 //!   then put as notes in one batch (C176).
-//! - **Search** ([`search`]): `reef search`, a project's knowledge ranked by BM25, scoped as a
-//!   read is and filtered, each hit led by its link with a snippet of its text (C171).
+//! - **Search** ([`search`]): `reef search`, a project's knowledge ranked by BM25 and by meaning,
+//!   scoped as a read is and filtered, each hit led by its link with a snippet of its text (C171,
+//!   C178).
 //! - **Grep** ([`grep`]): `reef grep`, a pattern matched line by line over the same knowledge,
 //!   with ripgrep's `-i`, `-F`, `-w` and `-C`, printed as ripgrep prints, each line led by its
 //!   link (C172).

@@ -147,10 +147,11 @@ The full key reference is in [reference.md](reference.md). Read it before writin
     repo's own instructions say, then call next_task again for the next group.
 - **Search what is known before planning,** and before reading page by page: a past session
   may have found the trap you are about to walk into. `search` ranks the plan's nodes, page
-  sections, design choices, session decisions and notes, its project's and yours, by BM25, each
-  hit led by the link `get`, a page or `notes` opens. `all_plans` reaches every plan's. For an
-  exact name, path or error text, which search's stemmed words can't find, `grep` matches the
-  same line by line as ripgrep does, each line led by its link.
+  sections, design choices, session decisions and notes, its project's and yours, by BM25 fused
+  with meaning, so a question worded unlike its answer still finds it, each hit led by the link
+  `get`, a page or `notes` opens. `all_plans` reaches every plan's. For an exact name, path or
+  error text, which search's stemmed words can't find, `grep` matches the same line by line as
+  ripgrep does, each line led by its link.
 - **Before starting work, read its node** by id with `get`. Read its `needs`, its group, and
   its `docs` page (`reef page get <PATH>`, or the repo's file at that path): they say what the
   work is gated on and how it was meant to be done.

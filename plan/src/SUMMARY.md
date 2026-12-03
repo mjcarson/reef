@@ -31,6 +31,7 @@
 - [Goals](goals.md)
 - [Requirements](requirements.md)
 - [Knowledge](design/knowledge.md)
+- [Docs tied to code](design/code-ties.md)
 
 # Registers
 

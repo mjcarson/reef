@@ -46,6 +46,7 @@ pub mod remote;
 pub mod repo;
 pub mod schema;
 pub mod seal;
+pub mod semantic;
 pub mod served;
 pub mod service;
 pub mod store;
@@ -56,7 +57,8 @@ pub mod written;
 pub use backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 pub use client::{Mode, ShoalBackend};
 pub use conf::{
-    ApiSettings, AuthSettings, ClientSettings, Conf, RemoteSettings, ShoalSettings, TlsSettings,
+    ApiSettings, AuthSettings, ClientSettings, Conf, RemoteSettings, SearchSettings, ShoalSettings,
+    TlsSettings,
 };
 pub use memory::MemoryBackend;
 pub use served::{NoClient, Served};

@@ -9,7 +9,7 @@ use reef_service::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
     NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TokenRow, UserRow, WorkRow,
+    TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
 use reef_service::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1158,5 +1158,56 @@ impl<B: Backend> Backend for Faulty<B> {
     /// * `row` - The row to delete, as it was read
     async fn delete_promotion(&self, row: &PromotionRow) -> anyhow::Result<Written> {
         self.inner.delete_promotion(row).await
+    }
+
+    /// Reads the vector rows stored in one shard of a scope's partitions
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name, or `""` for a user's own
+    /// * `scope` - The plan's name, `""` for the project's own, or the user's name
+    /// * `shard` - Which of the scope's partitions to read
+    /// * `link` - The one row's link, or `None` for all of them
+    async fn vectors(
+        &self,
+        project: &str,
+        scope: &str,
+        shard: u64,
+        link: Option<&str>,
+    ) -> anyhow::Result<Vec<VectorRow>> {
+        self.inner.vectors(project, scope, shard, link).await
+    }
+
+    /// Writes vector rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_vectors(&self, rows: Vec<VectorRow>) -> anyhow::Result<()> {
+        self.inner.write_vectors(rows).await
+    }
+    /// Writes an object's bytes in the models' bucket
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    /// * `bytes` - Its bytes
+    /// * `content_type` - The media type it says it is
+    async fn put_model_object(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> anyhow::Result<()> {
+        self.inner.put_model_object(path, bytes, content_type).await
+    }
+
+    /// Reads an object's bytes from the models' bucket
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    async fn get_model_object(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        self.inner.get_model_object(path).await
     }
 }

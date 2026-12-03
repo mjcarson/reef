@@ -319,7 +319,7 @@ pub struct NoteArgs {
     pub plan: Option<String>,
 }
 
-/// Searches the project's knowledge, ranked by BM25 (C171)
+/// Searches the project's knowledge, ranked by BM25 and by meaning (C171, C178)
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct SearchArgs {
     /// The words to look for, matched lowercased and stemmed, so "decisions" finds "decision"
@@ -960,10 +960,11 @@ impl Tools {
         said(out, done)
     }
 
-    /// Searches the project's knowledge, ranked by BM25
+    /// Searches the project's knowledge, ranked by BM25 and by meaning
     #[tool(
-        description = "Search reef's knowledge of the project, ranked by BM25: nodes, page \
-                       sections, design-choice bullets, session decisions and notes. A plan's \
+        description = "Search reef's knowledge of the project, ranked by BM25 fused with \
+                       meaning, so a question in other words than its answer finds it: nodes, \
+                       page sections, design-choice bullets, session decisions and notes. A plan's \
                        search sees its own, its project's and the user's own notes, the nearest \
                        of each name; with `all_plans`, every plan's. Words are matched \
                        lowercased and stemmed, so \"decisions\" finds \"decision\", and a word in a \
@@ -1052,7 +1053,7 @@ impl Tools {
                     own, its project's and the user's own, and only reads, and `note` puts or \
                     removes one, in the plan, the project (`scope: project`) or the user's own \
                     (`scope: mine`). `search` ranks the project's knowledge, nodes, pages, \
-                    decisions and notes, by BM25, and `grep` matches the same line by line, as \
+                    decisions and notes, by BM25 and by meaning, and `grep` matches the same line by line, as \
                     ripgrep does, for exact names, paths and errors; both only read. `reply` \
                     answers a comment and `resolve` resolves one answered without a change. \
                     Every write is checked \

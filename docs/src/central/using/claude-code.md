@@ -8,7 +8,7 @@ tools and skill:
   `grep` only read, so plan mode runs them without asking. `history` is `reef node log`: who made each edit
   of a node, and what it changed. `notes` lists the notes the plan reads, its own, its project's
   and yours, or reads one or its history, and `scope` narrows it to one of them
-  ([Notes](notes.md)). `search` is `reef search`: the project's knowledge ranked by BM25, each
+  ([Notes](notes.md)). `search` is `reef search`: the project's knowledge ranked by BM25 and by meaning, each
   hit led by its link, and `grep` is `reef grep`: the same matched line by line, as ripgrep does
   ([Searching](search.md#grep)). `put`, `status`, `accept`, `attach`, `note`, `reply`, `resolve` and
   `next_task` write, with your token; a reply or a resolve is marked as Claude's. `attach` attaches a screenshot or

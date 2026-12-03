@@ -195,8 +195,10 @@ pub fn check_file(file: &Path) -> anyhow::Result<Vec<Problem>> {
     let conf = shoal::Conf::from_file(path)
         .map_err(|error| anyhow::anyhow!("reading {}: {error:?}", file.display()))?;
     let mut problems = check(&conf, Keys::ShoalYml(file));
-    // an external node binds the attachments' bucket itself, as the in-process pool does
+    // an external node binds the attachments' and the models' buckets itself, as the in-process
+    // pool does
     problems.extend(attachment_problems(&conf, file));
+    problems.extend(model_problems(&conf, file));
     // and a cluster's member signs its clients in, so reef can initialize it
     problems.extend(cluster_problems(&conf, file));
     Ok(problems)
@@ -320,49 +322,99 @@ fn on_loopback(address: &str) -> bool {
 /// * `file` - The file it was read from
 fn attachment_problems(conf: &shoal::Conf, file: &Path) -> Vec<Problem> {
     use crate::pool::{ATTACHMENT_BUCKET, ATTACHMENT_POOL};
-    // the binding shoal.example.yml writes, to copy
-    let fix = format!(
-        "bind it in {}: `storage.pools.{ATTACHMENT_POOL}: {{class: ssd, redundancy: {{replicas: 1}}, inline: 8MiB}}` \
-         and `storage.buckets.{ATTACHMENT_BUCKET}: {{pool: {ATTACHMENT_POOL}}}`, as shoal.example.yml does",
-        file.display()
-    );
-    // the bucket must be bound to a pool the config has
-    let Some(binding) = conf.storage.buckets.get(ATTACHMENT_BUCKET) else {
-        return vec![Problem::fatal(
-            format!(
-                "reef's `{ATTACHMENT_BUCKET}` bucket is bound to no pool, so shoal won't start"
-            ),
-            fix,
-        )];
+    let bound = Bound {
+        bucket: ATTACHMENT_BUCKET,
+        pool: ATTACHMENT_POOL,
+        object: reef_api::ATTACHMENT_MAX as u64,
+        what: "an attachment",
     };
-    let Some(pool) = conf.storage.pools.get(&binding.pool) else {
-        return vec![Problem::fatal(
-            format!(
-                "reef's `{ATTACHMENT_BUCKET}` bucket is bound to `{}`, which is no pool",
-                binding.pool
-            ),
-            fix,
-        )];
+    bound.problems(conf, file)
+}
+
+/// The problems of a node's config that leaves the models' bucket unbound, which shoal refuses
+/// to start with, or binds it to a pool that keeps less inline than a chunk of the model's files
+/// (C178)
+///
+/// # Arguments
+///
+/// * `conf` - The node's config
+/// * `file` - The file it was read from
+fn model_problems(conf: &shoal::Conf, file: &Path) -> Vec<Problem> {
+    use crate::pool::{MODEL_BUCKET, MODEL_POOL};
+    let bound = Bound {
+        bucket: MODEL_BUCKET,
+        pool: MODEL_POOL,
+        object: crate::semantic::weights::CHUNK as u64,
+        what: "a chunk of the model's files",
     };
-    // and a pool that keeps less inline than the cap refuses the larger attachments, unless it
-    // stripes them across devices
-    if pool.inline_threshold() < reef_api::ATTACHMENT_MAX as u64 {
-        return vec![Problem::warning(
-            format!(
-                "pool `{}` keeps objects inline up to {} bytes, less than an attachment's {} MiB, so a \
-                 larger one is refused unless its class names devices to stripe across",
-                binding.pool,
-                pool.inline_threshold(),
-                reef_api::ATTACHMENT_MAX >> 20
-            ),
-            format!(
-                "set `storage.pools.{}.inline: 8MiB` in {}",
-                binding.pool,
-                file.display()
-            ),
-        )];
+    bound.problems(conf, file)
+}
+
+/// One of reef's buckets, which a node's config must bind to a pool keeping its objects inline
+struct Bound {
+    /// The bucket's name, its marker's
+    bucket: &'static str,
+    /// The pool shoal.example.yml binds it to
+    pool: &'static str,
+    /// The most bytes reef puts in one of its objects
+    object: u64,
+    /// What one of its objects is, for a warning
+    what: &'static str,
+}
+
+impl Bound {
+    /// The problems of a node's config that leaves this bucket unbound, or binds it to a pool
+    /// that keeps less inline than one of its objects holds
+    ///
+    /// # Arguments
+    ///
+    /// * `conf` - The node's config
+    /// * `file` - The file it was read from
+    fn problems(&self, conf: &shoal::Conf, file: &Path) -> Vec<Problem> {
+        let (bucket, pool_name) = (self.bucket, self.pool);
+        // the binding shoal.example.yml writes, to copy
+        let fix = format!(
+            "bind it in {}: `storage.pools.{pool_name}: {{class: ssd, redundancy: {{replicas: 1}}, inline: 8MiB}}` \
+             and `storage.buckets.{bucket}: {{pool: {pool_name}}}`, as shoal.example.yml does",
+            file.display()
+        );
+        // the bucket must be bound to a pool the config has
+        let Some(binding) = conf.storage.buckets.get(bucket) else {
+            return vec![Problem::fatal(
+                format!("reef's `{bucket}` bucket is bound to no pool, so shoal won't start"),
+                fix,
+            )];
+        };
+        let Some(pool) = conf.storage.pools.get(&binding.pool) else {
+            return vec![Problem::fatal(
+                format!(
+                    "reef's `{bucket}` bucket is bound to `{}`, which is no pool",
+                    binding.pool
+                ),
+                fix,
+            )];
+        };
+        // and a pool that keeps less inline than an object refuses the larger ones, unless it
+        // stripes them across devices
+        if pool.inline_threshold() < self.object {
+            return vec![Problem::warning(
+                format!(
+                    "pool `{}` keeps objects inline up to {} bytes, less than {}'s {} MiB, so a \
+                     larger one is refused unless its class names devices to stripe across",
+                    binding.pool,
+                    pool.inline_threshold(),
+                    self.what,
+                    self.object >> 20
+                ),
+                format!(
+                    "set `storage.pools.{}.inline: 8MiB` in {}",
+                    binding.pool,
+                    file.display()
+                ),
+            )];
+        }
+        Vec::new()
     }
-    Vec::new()
 }
 
 /// Every data path a shoal config names, each with its key
@@ -544,7 +596,7 @@ pub fn in_memory_fs(path: &Path) -> std::io::Result<Option<&'static str>> {
 mod tests {
     use super::{
         Keys, attachment_problems, check, cluster_problems, in_memory_fs, memlock_problem,
-        on_loopback,
+        model_problems, on_loopback,
     };
     use crate::conf::Conf;
     use shoal::server::conf::{DefaultStorageSettings, Resources, Storage};
@@ -707,6 +759,37 @@ mod tests {
             .pool("attachments", crate::pool::attachment_pool())
             .bind("Attachments", "attachments");
         assert!(attachment_problems(&bound, file).is_empty());
+    }
+
+    /// A node's config must bind reef's models' bucket too, to a pool that keeps a chunk of the
+    /// model's files inline, as the in-process pool's does (C178)
+    #[test]
+    fn a_nodes_config_binds_the_models_bucket() {
+        let file = Path::new("shoal.yml");
+        // no binding is fatal, and says what to write
+        let problems = model_problems(&conf(&on_disk()), file);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].fatal && problems[0].fix.contains("storage.buckets.Models"),
+            "{problems:?}"
+        );
+        // a pool keeping less inline than a chunk is a warning
+        let small = shoal::shared::pools::PoolSpec::new(
+            "ssd",
+            shoal::shared::pools::Redundancy::Replicas(1),
+        );
+        let mut bound = conf(&on_disk());
+        bound.storage = bound.storage.pool("models", small).bind("Models", "models");
+        let problems = model_problems(&bound, file);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(!problems[0].fatal, "{problems:?}");
+        // and the in-process pool's binding is none
+        let mut bound = conf(&on_disk());
+        bound.storage = bound
+            .storage
+            .pool("models", crate::pool::model_pool())
+            .bind("Models", "models");
+        assert!(model_problems(&bound, file).is_empty());
     }
 
     /// A cluster member that signs no client in, or a cluster bootstrapped with no admins, is

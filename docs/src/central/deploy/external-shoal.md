@@ -23,17 +23,22 @@ Requires=reef-shoal.service
 After=reef-shoal.service
 ```
 
-The example binds reef's `Attachments` bucket, where a node's screenshots and casts are kept, to
-a pool of its own. Keep that in your config: shoal refuses to start with a bucket bound to no
-pool, and `reef-shoal` says so first. With no devices, the pool keeps each object inline in the
-bucket's rows, so its `inline` must hold reef's 8 MiB cap:
+The example binds reef's two buckets to pools of their own: `Attachments`, where a node's
+screenshots and casts are kept, and `Models`, where the model a search by meaning embeds with is
+kept ([Searching](../using/search.md#search-by-meaning)). Keep both in your config: shoal refuses
+to start with a bucket bound to no pool, and `reef-shoal` says so first. A node's config written
+before C178 binds `Attachments` alone, so add `Models` before upgrading to it. With no devices, a
+pool keeps each object inline in the bucket's rows, so its `inline` must hold reef's 8 MiB cap,
+an attachment's or a chunk of the model's files:
 
 ```yaml
 storage:
   pools:
     attachments: {class: ssd, redundancy: {replicas: 1}, inline: 8MiB}
+    models: {class: ssd, redundancy: {replicas: 1}, inline: 8MiB}
   buckets:
     Attachments: {pool: attachments}
+    Models: {pool: models}
 ```
 
 With an external node, `[shoal]`'s `data`, `cores` and `memory` are ignored, since shoal.yml

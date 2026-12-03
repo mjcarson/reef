@@ -325,6 +325,9 @@ impl<B: Backend> Store<B> {
         let (notes_history, notes_naming) = self.wide_keys(&NoteHome::of_user(name)).await?;
         self.delete_all(notes_history).await?;
         self.delete_all(notes_naming).await?;
+        // and their notes' vectors, under the empty project's name (C178)
+        let vectors = self.vector_keys("", name).await?;
+        self.delete_all(vectors).await?;
         // the row as it was read, deleted only at its version
         let row = UserRow {
             list: USERS.to_string(),

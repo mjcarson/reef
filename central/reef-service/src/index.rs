@@ -14,15 +14,24 @@
 //!
 //! [`grep`] (C172) matches a pattern line by line against the same documents' written text, as
 //! ripgrep matches a file's lines, scoped and filtered as a search is.
+//!
+//! Each document's windows are kept as [`vectors`] too, once embedded (C178), beside its BM25 in
+//! the project's [`Index`], and a search fuses the two rankings ([`fuse`]), so a document asked
+//! for in other words than its own is found by meaning.
 
 pub mod analyze;
 pub mod bm25;
 pub mod documents;
+pub mod fuse;
 pub mod grep;
+pub mod project;
 pub mod query;
 pub mod snippet;
+pub mod vectors;
 
 pub use analyze::Analyzer;
 pub use bm25::{Bm25, Hit};
 pub use documents::{Document, Facets, Kind, Scope, Source};
+pub use project::{Index, Key};
 pub use query::Filter;
+pub use vectors::Vectors;

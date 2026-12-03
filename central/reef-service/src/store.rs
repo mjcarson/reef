@@ -57,6 +57,10 @@
 //! - **A project's own pages under the empty plan name** ([`project_page`]): read by every plan
 //!   of it under its own, and each edit judged from every plan of it under each one's write lock
 //!   (C169).
+//! - **Each document's vectors in its scope's shards** ([`vectors`]): a row a document, written
+//!   over whatever its key held and judged by the model and text hash it names, so a restart
+//!   embeds only what changed since, with the model's files as objects in a bucket of their own
+//!   (C178).
 
 mod activity;
 mod attachment;
@@ -78,6 +82,7 @@ mod removing;
 mod revision;
 mod test_run;
 mod users;
+mod vectors;
 mod work;
 
 pub use attachment::{NoAttachment, NoNode};
@@ -96,6 +101,7 @@ pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
 
 pub use revision::FILE_ROW_MAX;
 pub use test_run::KEPT_NODE_RUNS;
+pub use vectors::vector_shard;
 
 // the store's data types are the JSON API's, so the service and its clients share them
 pub use reef_api::{

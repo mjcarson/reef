@@ -61,6 +61,13 @@
 //! reef = "/opt/reef/current/bin/reef"
 //! # whether a stamped `reef` reading this file updates itself: the CLI's alone, left be here
 //! update = true
+//!
+//! [search]
+//! # whether a search finds by meaning too, fusing bge-small-en-v1.5's ranking with BM25's
+//! semantic = true
+//! # the directory bge-small's three files are imported from, absolute, for a host with no
+//! # network; unset, they are fetched from Hugging Face once and kept in shoal
+//! model = "/srv/models/bge-small-en-v1.5"
 //! ```
 
 use serde::Deserialize;
@@ -85,6 +92,8 @@ pub struct Conf {
     pub remotes: RemoteSettings,
     /// The `reef` this service hands its users, and whether a client updates itself
     pub client: ClientSettings,
+    /// Whether a search finds by meaning too, and where its model comes from (C178)
+    pub search: SearchSettings,
     /// The file this was read from, if one was
     #[serde(skip)]
     pub source: Option<PathBuf>,
@@ -251,6 +260,30 @@ pub struct ClientSettings {
     pub update: bool,
 }
 
+/// Whether a search finds by meaning too, and where its model's files come from (C178)
+///
+/// The model's files are kept in shoal, so every service over a cluster reads one copy. The
+/// first service to find none fetches them from Hugging Face at a pinned revision, or reads
+/// them from `model` on a host with no network, and keeps them there.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchSettings {
+    /// Whether a search fuses bge-small-en-v1.5's ranking with BM25's
+    pub semantic: bool,
+    /// The directory the model's files are imported from, rather than Hugging Face
+    pub model: Option<PathBuf>,
+}
+
+impl Default for SearchSettings {
+    /// By meaning too, its model fetched from Hugging Face once
+    fn default() -> Self {
+        SearchSettings {
+            semantic: true,
+            model: None,
+        }
+    }
+}
+
 impl Default for ClientSettings {
     /// The release's own `reef`, and a client that updates itself
     fn default() -> Self {
@@ -313,7 +346,24 @@ impl Conf {
         conf.check_shoal()?;
         // an interval that can't be read is said now, rather than once the service is up
         conf.fetch_every()?;
+        // as is a model directory named from wherever the service happens to start
+        conf.check_search()?;
         Ok(conf)
+    }
+
+    /// Refuses a `[search]` model directory that isn't absolute, naming the key to change
+    pub fn check_search(&self) -> anyhow::Result<()> {
+        // a directory named from the root, whatever the service's cwd
+        if let Some(dir) = &self.search.model
+            && !dir.is_absolute()
+        {
+            anyhow::bail!(
+                "{} is {}, which is not absolute: name the directory from the root",
+                self.key("search.model"),
+                dir.display()
+            );
+        }
+        Ok(())
     }
 
     /// Refuses `[shoal]` keys that can't be used as written, naming the key to change
@@ -818,6 +868,26 @@ mod tests {
             .clones_dir()
             .expect_err("a relative directory was used");
         assert!(error.to_string().contains("remotes.clones"), "{error}");
+    }
+
+    /// Search by meaning is on with no model directory unless the config says otherwise, and a
+    /// model directory must be absolute
+    #[test]
+    fn search_is_by_meaning_unless_turned_off() {
+        // on, fetched from Hugging Face, by default
+        let conf: Conf = toml::from_str("").expect("an empty config parses");
+        assert!(conf.search.semantic && conf.search.model.is_none());
+        // off, or from a directory named from the root
+        let conf: Conf = toml::from_str("[search]\nsemantic = false\nmodel = \"/srv/bge\"\n")
+            .expect("it parses");
+        assert!(!conf.search.semantic);
+        conf.check_search().unwrap();
+        // a relative one would move with the service's working directory, so it is refused
+        let conf: Conf = toml::from_str("[search]\nmodel = \"bge\"\n").expect("it parses");
+        let error = conf
+            .check_search()
+            .expect_err("a relative directory was kept");
+        assert!(error.to_string().contains("search.model"), "{error}");
     }
 
     /// A configured token key is used as it is, must be absolute, and defaults beside shoal's

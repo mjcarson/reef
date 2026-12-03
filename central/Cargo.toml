@@ -62,6 +62,14 @@ base64 = "0.22"
 frostem = { version = "1.20260821.8", default-features = false, features = ["english"] }
 # grep's patterns over the knowledge index, matched as ripgrep matches them (C172)
 regex = "1.13.2"
+# bge-small-en-v1.5 on the CPU, the model a search by meaning embeds with (C178), as X8's spike
+# ran it: pure Rust, no BLAS, so no C or C++ library comes with it
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+candle-transformers = "0.11.1"
+# bge's WordPiece tokenizer, at the version candle brings, its regexes fancy-regex's rather than
+# oniguruma's C
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 
 # No debuginfo: a debug build of shoal's engine with it runs to several gigabytes.
 [profile.dev]

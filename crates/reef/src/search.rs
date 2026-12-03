@@ -1,4 +1,5 @@
-//! reef's search: a project's knowledge ranked by BM25 through the JSON API (C171)
+//! reef's search: a project's knowledge ranked by BM25, and by meaning, through the JSON API
+//! (C171, C178)
 //!
 //! ```text
 //! reef search <WORDS>... [--all-plans] [--scope S] [--kind K] [--type T] [--status S] [--limit N]
@@ -10,6 +11,9 @@
 //!   else's own notes are ever a hit.
 //! - **Ranked by BM25, titles over bodies.** Words are matched lowercased and stemmed, so
 //!   "decisions" finds "decision", and a word in a title outranks the same word in a body.
+//! - **And by meaning** (C178), once the service has embedded the project's documents: BM25's
+//!   ranking is fused with bge-small's, so a question worded unlike its answer still finds it,
+//!   and a hit only its meaning found shows its text's opening.
 //! - **Filtered, never rescored.** `--scope`, a node's `--kind` and `--status` and a note's
 //!   `--type` narrow which documents may be hits. A node's filters with a note's find nothing, so
 //!   together they are refused.

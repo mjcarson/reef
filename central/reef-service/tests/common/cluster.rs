@@ -357,7 +357,8 @@ fn write_member(
          \x20     latency_sensitive:\n        path: \"{data}\"\n\
          \x20     throughput_sensitive:\n        path: \"{data}\"\n\
          \x20 pools:\n    attachments: {{class: ssd, redundancy: {{replicas: 1}}, inline: 8MiB}}\n\
-         \x20 buckets:\n    Attachments: {{pool: attachments}}\n\
+         \x20   models: {{class: ssd, redundancy: {{replicas: 1}}, inline: 8MiB}}\n\
+         \x20 buckets:\n    Attachments: {{pool: attachments}}\n    Models: {{pool: models}}\n\
          cluster:\n{role}\
          \x20 port: {data_port}\n  control_port: {control}\n\
          \x20 replication_factor: 3\n  control_voters: 3\n\

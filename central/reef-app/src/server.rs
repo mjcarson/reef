@@ -110,10 +110,12 @@ pub async fn serve() -> anyhow::Result<()> {
     // this host and a cookie set over TLS is Secure
     let serving = api::serve_router(router(service), listeners, stopping);
     // fetching every remote project on its interval meanwhile, and stopping any fetch still
-    // running once the server ends
+    // running once the server ends, as is any embedding
     tokio::select! {
         served = serving => served?,
         () = service.follow_remotes() => {}
+        // and loading the model, then embedding each project's documents as they change (C178)
+        () = service.search_by_meaning(&conf.search, |line| eprintln!("reef-app: {line}")) => {}
     }
     Ok(())
 }

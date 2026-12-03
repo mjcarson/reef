@@ -25,6 +25,10 @@
 //! - **An index not built is left alone,** since its first search reads a store that already
 //!   holds the write, and **one whose re-read fails is dropped,** so the next search builds it
 //!   again rather than search what may be stale.
+//! - **Searched by meaning too** (C178): once the worker ([`semantic`](super::semantic)) has read
+//!   a project's kept vectors, a search embeds its query and fuses BM25's ranking with the
+//!   vectors'. Each write wakes the worker, which embeds what it put apart from it, so a write
+//!   never waits on the model, and a search answers by BM25 alone for what isn't embedded yet.
 
 use futures_util::future::{BoxFuture, FutureExt};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
@@ -38,7 +42,7 @@ use tracing::{instrument, warn};
 use super::Service;
 use crate::backend::Backend;
 use crate::index::documents::{self, Document, Scope, Source, is_indexed_page};
-use crate::index::{Bm25, Filter, grep, query};
+use crate::index::{Bm25, Filter, Index, grep, query};
 use crate::store::Wide;
 use crate::tree::Docs;
 
@@ -46,7 +50,7 @@ use crate::tree::Docs;
 const DECISION_READS: usize = 16;
 
 /// A project's index: built, or not yet
-type Slot = Arc<RwLock<Option<Bm25>>>;
+pub(super) type Slot = Arc<RwLock<Option<Index>>>;
 
 /// A search or a grep that can't be run as asked: no word to look for, a pattern regex can't
 /// read, a filter that names nothing it knows, filters that together find nothing, or a limit or
@@ -91,7 +95,7 @@ impl Knowledge {
     /// # Arguments
     ///
     /// * `project` - The project's name
-    fn slot(&self, project: &str) -> Option<Slot> {
+    pub(super) fn slot(&self, project: &str) -> Option<Slot> {
         self.with(|projects| projects.get(project).cloned())
     }
 
@@ -105,7 +109,7 @@ impl Knowledge {
     }
 
     /// Every project's index, with the project's name
-    fn slots(&self) -> Vec<(String, Slot)> {
+    pub(super) fn slots(&self) -> Vec<(String, Slot)> {
         self.with(|projects| {
             projects
                 .iter()
@@ -240,8 +244,17 @@ impl<B: Backend> Service<B> {
             user,
             wanted: &wanted,
         };
+        // the query's vector, once the project has vectors to rank by (C178)
+        let vector = self.query_vector(project, &query.q).await;
         let mut hits = self
-            .with_index(project, |index| query::hits(index, &query.q, &filter))
+            .with_project_index(project, |index| match (&vector, index.vectors()) {
+                // its words' ranking and its meaning's fused
+                (Some(vector), Some(vectors)) => {
+                    query::fused(index.bm25(), vectors, &query.q, vector, &filter)
+                }
+                // or its words' alone
+                _ => query::hits(index.bm25(), &query.q, &filter),
+            })
             .await?;
         // each note hit flagged if its paths changed since it was written (C177)
         self.judge_hits(project, plan, user, &mut hits).await;
@@ -369,8 +382,8 @@ impl<B: Backend> Service<B> {
             .await
     }
 
-    /// Runs a closure over a project's index, building it from the store first if no search has,
-    /// as a bench or a check reads it
+    /// Runs a closure over a project's BM25 index, building it from the store first if no search
+    /// has, as a bench or a check reads it
     ///
     /// # Arguments
     ///
@@ -378,6 +391,23 @@ impl<B: Backend> Service<B> {
     /// * `with` - What to do with its index
     #[instrument(name = "Service::with_index", skip_all, err(Debug))]
     pub async fn with_index<T, F: FnOnce(&Bm25) -> T>(
+        &self,
+        project: &str,
+        with: F,
+    ) -> anyhow::Result<T> {
+        self.with_project_index(project, |index| with(index.bm25()))
+            .await
+    }
+
+    /// Runs a closure over a project's index, its BM25 and its vectors, building it from the
+    /// store first if no search has, then waking the worker to read its kept vectors
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `with` - What to do with its index
+    #[instrument(name = "Service::with_project_index", skip_all, err(Debug))]
+    pub async fn with_project_index<T, F: FnOnce(&Index) -> T>(
         &self,
         project: &str,
         with: F,
@@ -391,7 +421,11 @@ impl<B: Backend> Service<B> {
         let mut held = slot.write().await;
         if held.is_none() {
             match self.build_index(project).await {
-                Ok(index) => *held = Some(index),
+                Ok(index) => {
+                    *held = Some(index);
+                    // its kept vectors read, and what changed since embedded, apart (C178)
+                    self.wake_embedder();
+                }
                 // a project that can't be built, such as one never registered, keeps no slot
                 Err(error) => {
                     drop(held);
@@ -410,7 +444,7 @@ impl<B: Backend> Service<B> {
     ///
     /// * `project` - The project's name
     #[instrument(name = "Service::build_index", skip_all, err(Debug))]
-    async fn build_index(&self, project: &str) -> anyhow::Result<Bm25> {
+    async fn build_index(&self, project: &str) -> anyhow::Result<Index> {
         // refused if the project isn't registered
         self.project_named(project).await?;
         // each plan's own nodes, decisions, pages and notes
@@ -435,8 +469,12 @@ impl<B: Backend> Service<B> {
                 docs.push(documents::note(&scope, &note));
             }
         }
-        let index = Bm25::build(docs);
-        tracing::info!(project, documents = index.len(), "built a project's index");
+        let index = Index::build(docs);
+        tracing::info!(
+            project,
+            documents = index.bm25().len(),
+            "built a project's index"
+        );
         Ok(index)
     }
 
@@ -562,7 +600,11 @@ impl<B: Backend> Service<B> {
                  builds it again"
             );
             *held = None;
+            return;
         }
+        // what the write put embedded, and what it took out dropped, apart from it (C178)
+        drop(held);
+        self.wake_embedder();
     }
 
     /// Reads what a write touched again and swaps its documents into an index
@@ -571,7 +613,7 @@ impl<B: Backend> Service<B> {
     ///
     /// * `index` - The project's index
     /// * `touched` - What the write touched
-    async fn reindex(&self, index: &mut Bm25, touched: Touched<'_>) -> anyhow::Result<()> {
+    async fn reindex(&self, index: &mut Index, touched: Touched<'_>) -> anyhow::Result<()> {
         match touched {
             Touched::Nodes { plan, ids } => {
                 let scope = plan_scope(plan);

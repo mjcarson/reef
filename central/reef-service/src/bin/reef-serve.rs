@@ -123,6 +123,14 @@ fn main() -> ExitCode {
         println!("{}", version(json));
         return ExitCode::SUCCESS;
     }
+    // glibc's malloc tuned for the model a search by meaning embeds with, unless the config
+    // turns it off; a config that can't be read is said once serving reads it (C178)
+    if matches!(args.command, Command::Serve)
+        && Conf::load(args.conf.as_deref()).map_or(true, |conf| conf.search.semantic)
+    {
+        // SAFETY: nothing has started a thread yet
+        unsafe { reef_service::semantic::tune_malloc() };
+    }
     // every request, and the service, on one tokio runtime
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -180,10 +188,12 @@ async fn run(conf: Option<PathBuf>) -> anyhow::Result<()> {
     eprintln!("reef-serve: {}", service.client_note());
     // serve until told to stop, then wait for the requests still open, filling in every plan's
     // activity from its histories meanwhile, then fetching every remote project on its
-    // interval, and stopping any fill-in or fetch still running once it ends
+    // interval, and loading the model a search by meaning embeds with, then embedding each
+    // project's documents as they change (C178), stopping any of it still running once it ends
     tokio::select! {
         served = api::serve(listeners, service.clone(), stopped()) => served?,
         () = fill_then_follow(&service) => {}
+        () = service.search_by_meaning(&conf.search, |line| eprintln!("reef-serve: {line}")) => {}
     }
     // the service is this task's alone once every request has let go of it
     match released(service).await {
@@ -685,14 +695,14 @@ mod tests {
     fn version_prints_the_schema_and_each_table() {
         // one object, the id exact past 2^53
         let printed: serde_json::Value = serde_json::from_str(&version(true)).unwrap();
-        assert_eq!(printed["schema"].as_u64(), Some(16429551928780673627));
+        assert_eq!(printed["schema"].as_u64(), Some(1039826547620395849));
         // each table as a name and its fingerprint, in the schema's order
         let tables = printed["tables"].as_array().unwrap();
         assert_eq!(
             tables[0],
             serde_json::json!(["ProjectRow", 12832186597557680855u64])
         );
-        assert_eq!(tables.len(), 27);
+        assert_eq!(tables.len(), 30);
         // and the x86-64 features it was compiled with, every x86-64 having sse2
         let features = printed["features"].as_array().unwrap();
         assert!(
@@ -702,8 +712,8 @@ mod tests {
         // and the plain form says the same a line each
         let plain = version(false);
         let mut lines = plain.lines();
-        assert_eq!(lines.next(), Some("schema 16429551928780673627"));
+        assert_eq!(lines.next(), Some("schema 1039826547620395849"));
         assert_eq!(lines.next(), Some("ProjectRow 12832186597557680855"));
-        assert_eq!(lines.count(), 26);
+        assert_eq!(lines.count(), 29);
     }
 }

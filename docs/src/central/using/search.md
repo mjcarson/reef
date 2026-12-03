@@ -1,9 +1,9 @@
 # Searching
 
-`reef search` ranks what a project knows by BM25: its nodes, its pages' sections, each bullet of
-a page's *Design choices*, the plans and questions sessions asked approval for, and its notes.
-Each hit leads with its link, then its title, and a few words of its text under it with the
-words it matched in bold.
+`reef search` ranks what a project knows by BM25 and by meaning: its nodes, its pages' sections,
+each bullet of a page's *Design choices*, the plans and questions sessions asked approval for,
+and its notes. Each hit leads with its link, then its title, and a few words of its text under it
+with the words it matched in bold.
 For an exact name, path or error text, [`reef grep`](#grep) matches the same documents line by
 line, as ripgrep does. The app's plan bar searches both ways too, each hit opening what it names
 beside the plan ([The app](app.md)).
@@ -34,10 +34,32 @@ note:schema-pins (gotcha, project)
   above a section, and those over a body's text.
 - **Words match as stems.** Text and query are split at every character that isn't a letter or
   a digit, lowercased and stemmed, so "decisions" finds "decision" and "Running" finds "run".
+- **And by meaning.** central reef embeds each document with bge-small-en-v1.5 and fuses that
+  ranking with BM25's, so "where are passwords kept" finds a note about argon2 hashes that shares
+  none of its words ([Search by meaning](#search-by-meaning)). A hit only its meaning found has no
+  word in bold, and shows its text's opening.
 - **A node shows its status** and a note its type, after its title. A hit kept wider than the
   plan says where: `project`, or `mine` for your own. With `--all-plans`, each plan's says
   `plan <name>`. A note whose linked repo paths changed since it was written says which, as
   `stale: <path> changed` ([Notes that may be stale](notes.md#notes-that-may-be-stale)).
+
+## Search by meaning
+
+A search ranks by BM25 and by bge-small-en-v1.5's vectors of each document, fused by their
+ranks, so a question asked in other words than its answer still finds it (C178). On sixty
+questions an agent would ask, BM25 alone put 0.650 of the answers in its top 5 and the two
+fused 0.850 ([What X8 found](../../internals/knowledge.md#search-by-meaning)).
+
+- **Each document is embedded once,** apart from the write that changed it, so a write never
+  waits for it. Until a document is embedded, a search finds it by its words alone, and once a
+  project's documents are, a search finds the nearest by meaning to any words, so even a word
+  nothing holds lists hits.
+- **Vectors are kept in the store,** so a restart embeds only what changed since. A project's
+  first embedding takes a while: about two minutes for reef's own plan on a 16-core machine.
+- **The model is kept in shoal too.** The first central reef to start with search by meaning on
+  fetches it from Hugging Face and keeps it there, so every server over a cluster shares it.
+  `[search]` in the service's config turns it off or names a directory to import it from
+  ([The config](../deploy/config.md)).
 
 ## What a search sees
 

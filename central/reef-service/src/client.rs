@@ -27,7 +27,7 @@ use crate::schema::{
     CommentRowFilter, CommentRowGet, DecisionRow, DecisionRowDelete, DecisionRowFilter,
     DecisionRowGet, EditRow, EditRowDelete, EditRowGet, EveryonePreferencesRow,
     EveryonePreferencesRowDelete, EveryonePreferencesRowFilter, EveryonePreferencesRowGet, LOOPS,
-    LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, NodeKey, NodeRow, NodeRowDelete,
+    LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, Models, NodeKey, NodeRow, NodeRowDelete,
     NodeRowFilter, NodeRowGet, NoteRow, NoteRowDelete, NoteRowFilter, NoteRowGet, PROJECTS,
     PageKey, PageRow, PageRowDelete, PageRowFilter, PageRowGet, PlanBranchRow, PlanBranchRowDelete,
     PlanBranchRowFilter, PlanBranchRowGet, PlanDocsRow, PlanDocsRowDelete, PlanDocsRowFilter,
@@ -39,7 +39,8 @@ use crate::schema::{
     RevisionRowGet, TOKENS, TestCommandRow, TestCommandRowDelete, TestCommandRowGet, TestResultRow,
     TestResultRowDelete, TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TokenRow,
     TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow, UserRowDelete, UserRowFilter,
-    UserRowGet, WorkRow, WorkRowDelete, WorkRowFilter, WorkRowGet, test_leaf_range,
+    UserRowGet, VectorRow, VectorRowDelete, VectorRowGet, WorkRow, WorkRowDelete, WorkRowFilter,
+    WorkRowGet, test_leaf_range,
 };
 
 #[cfg(feature = "embedded")]
@@ -1136,6 +1137,14 @@ impl Backend for ShoalBackend {
                 RowKey::Promotion { project, plan, key } => {
                     bundle.add_mut(PromotionRowDelete::new(project, plan, key));
                 }
+                RowKey::Vector {
+                    project,
+                    scope,
+                    shard,
+                    link,
+                } => {
+                    bundle.add_mut(VectorRowDelete::new(project, scope, shard, link));
+                }
                 RowKey::Plan { project, name } => {
                     bundle.add_mut(PlanRowDelete::new(project, name));
                 }
@@ -1752,6 +1761,102 @@ impl Backend for ShoalBackend {
             version: Some(vec![row.version]),
         };
         written(self.client.send_one(delete.if_matches(filter)).await)
+    }
+
+    /// Reads the vector rows stored in one shard of a scope's partitions, in link order, or the
+    /// one of a link
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name, or `""` for a user's own
+    /// * `scope` - The plan's name, `""` for the project's own, or the user's name
+    /// * `shard` - Which of the scope's partitions to read
+    /// * `link` - The one row's link, or `None` for all of them
+    #[instrument(name = "ShoalBackend::vectors", skip_all, err(Debug))]
+    async fn vectors(
+        &self,
+        project: &str,
+        scope: &str,
+        shard: u64,
+        link: Option<&str>,
+    ) -> anyhow::Result<Vec<VectorRow>> {
+        // a shard's rows sit in its own partition of the scope's
+        let mut get = VectorRowGet::new(vec![(project.to_string(), scope.to_string(), shard)]);
+        if let Some(link) = link {
+            get = get.sort_keys(vec![link.to_string()]);
+        }
+        self.read::<_, VectorRow>(get).await
+    }
+
+    /// Writes vector rows over whatever is stored under their keys, in one bundle, every answer
+    /// checked
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    #[instrument(name = "ShoalBackend::write_vectors", skip_all, err(Debug))]
+    async fn write_vectors(&self, rows: Vec<VectorRow>) -> anyhow::Result<()> {
+        // nothing to send is nothing to check
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // one bundle of them all, whose every answer `exec` checks
+        let mut bundle = self.client.query();
+        for row in rows {
+            bundle.add_mut(row);
+        }
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing vectors failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Writes an object's bytes whole at a path in the models' bucket, over any kept there
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    /// * `bytes` - Its bytes
+    /// * `content_type` - The media type it says it is
+    #[instrument(name = "ShoalBackend::put_model_object", skip(self, bytes), err(Debug))]
+    async fn put_model_object(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> anyhow::Result<()> {
+        // the object says what it is, as a stat of it reads back
+        let attributes = Attributes {
+            content_type: content_type.to_string(),
+            ..Attributes::default()
+        };
+        let options = PutOptions::default().attributes(attributes);
+        // written whole, under an identity the handle's retries reuse
+        self.client
+            .bucket::<Models>()
+            .put_with(path, bytes, &options)
+            .await?;
+        Ok(())
+    }
+
+    /// Reads an object's bytes from the models' bucket, or `None` if none is kept at its path
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    #[instrument(name = "ShoalBackend::get_model_object", skip(self), err(Debug))]
+    async fn get_model_object(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match self.client.bucket::<Models>().get(path).await {
+            // read whole, range by range
+            Ok((_, bytes)) => Ok(Some(bytes)),
+            // nothing kept there is an answer, not a failure
+            Err(Errors::Object {
+                outcome: ObjectOutcome::NotFound,
+                ..
+            }) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 

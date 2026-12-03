@@ -186,6 +186,44 @@ impl Bm25 {
         self.sources.contains_key(&(scope.clone(), source.clone()))
     }
 
+    /// A live document, by its scope and link
+    ///
+    /// # Arguments
+    ///
+    /// * `scope` - Where it is kept
+    /// * `link` - Its link
+    pub fn document(&self, scope: &Scope, link: &str) -> Option<&Document> {
+        self.slots
+            .get(&(scope.clone(), link.to_string()))
+            .and_then(|slot| self.docs[*slot as usize].as_ref())
+    }
+
+    /// The links of a source's live documents in a scope
+    ///
+    /// # Arguments
+    ///
+    /// * `scope` - Where the source is kept
+    /// * `source` - The source
+    pub fn links_of(&self, scope: &Scope, source: &Source) -> Vec<String> {
+        self.sources
+            .get(&(scope.clone(), source.clone()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The links of every live document of a scope
+    ///
+    /// # Arguments
+    ///
+    /// * `scope` - The scope
+    pub fn scope_links(&self, scope: &Scope) -> Vec<String> {
+        self.sources
+            .iter()
+            .filter(|((kept, _), _)| kept == scope)
+            .flat_map(|(_, links)| links.iter().cloned())
+            .collect()
+    }
+
     /// Replaces every document a source made in a scope with the ones it makes now, which may be
     /// none
     ///

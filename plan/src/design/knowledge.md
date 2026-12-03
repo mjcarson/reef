@@ -345,12 +345,44 @@ and ten rounds:
   the same hits as JSON.
 - **Names stay with the canvas box.** Typo-tolerant matching of ids and titles stays in
   `reef_draw::search`. Search by meaning is [C178](../overview.md)'s, BM25 fused with bge-small as
-  [X8 found](#what-x8-found).
+  [X8 found](#what-x8-found), and the choices that follow say how it is built.
 - **Snippets from the analyzer's ranges,** since there is no tantivy to cut them. Of a hit's
   description and body, the window of about 160 bytes with the most distinct query terms, then
   the most matches, cut at words with `…` where the text goes on. Its whitespace is one line and
   markdown's bold is dropped. Each match is a byte range in it, which the CLI prints in bold and
   the app can draw as it likes. A hit only its title matched shows its text's opening.
+- **By meaning too, fused by rank** ([C178](../overview.md)). bge-small-en-v1.5 embeds each
+  document's windows, of at most 510 wordpieces each, every one after the first led by its
+  title, and a document scores by its best window. A search fuses BM25's best 100 and the
+  vectors' best 100 by Reciprocal Rank Fusion, k 60, both filtered as a search filters, so a hit
+  by meaning is scoped as any other. A tie leans to BM25's ranking, so a document found by its
+  words before it is embedded is never passed over for one found by meaning alone.
+- **Hits by meaning have no floor.** Once a project's documents are embedded, a search lists the
+  nearest by meaning to any words, as X8 measured the fusion, so a word nothing holds still lists
+  hits. A hit only its meaning found has no word to mark, so its snippet opens its text.
+- **The model is kept in shoal, in a bucket of its own.** Its three files, pinned to a revision
+  and each checked against its SHA-256, sit in the `Models` bucket, so every service over a
+  cluster reads one copy and no host keeps them. Each is cut into chunks of at most 8 MiB, since
+  a pool with no devices keeps every object inline, and is checked whole as it is read back. An
+  external node binds the bucket to a pool as it binds `Attachments`. The first service to find
+  none fetches them from Hugging Face, or imports them from `[search] model` on a host with no
+  network, and keeps them. A service loads it in the background, and searches rank by BM25 alone
+  meanwhile.
+- **Vectors kept in the store, by text hash.** A row a document, in its scope's partitions,
+  spread over 16 shards so no read outgrows a frame, naming its model and the hash of its text.
+  A project's index reads its rows once built, and a row whose model and hash match its document
+  is taken as it is, so a restart embeds only what changed since, and a write that leaves a
+  document's text as it was, such as a status set, embeds nothing.
+- **Embedded apart from the write.** A write queues what it put and drops the vectors of what it
+  took out, at once, and wakes a worker, which embeds a few documents at a time off the async
+  threads and swaps each in only if its document still holds the text it embedded. A document
+  of the same text lends its vectors, so a node moved embeds nothing. A write never waits on
+  the model, and a search finds what isn't embedded yet by its words.
+- **candle on the CPU, malloc tuned for it.** Both servers tune glibc's malloc before any thread
+  starts: a 32 MiB mmap threshold, no trimming and a 256 MiB top pad. X8's one arena is left
+  out, since it would slow every other thread's allocations, and isn't needed: reef/central's
+  embedding took 39 minor faults a window. ONNX Runtime stays untried, as it brings a C++
+  library.
 
 ### What X8 found
 

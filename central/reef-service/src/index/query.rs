@@ -17,7 +17,9 @@ use reef_api::{HitKind, NoteScope, SearchHit, Wanted};
 
 use super::bm25::Bm25;
 use super::documents::{Document, Kind, Scope};
+use super::fuse::{DEPTH, K, fuse};
 use super::snippet::snippet;
+use super::vectors::Vectors;
 
 /// What a search may find: the plan whose read it is scoped as, who asks, and its filters
 #[derive(Debug, Clone, Copy)]
@@ -158,7 +160,37 @@ pub(super) fn hit_kind(kind: Kind) -> HitKind {
     }
 }
 
-/// The best hits in an index for a query that a filter keeps, best first, each with its snippet
+/// A hit on a document, with its score and its snippet around the query's terms
+///
+/// # Arguments
+///
+/// * `index` - The project's index, whose analyzer finds the snippet's words
+/// * `doc` - The document hit
+/// * `score` - Its score
+/// * `terms` - The query's terms as the index splits them
+fn hit(index: &Bm25, doc: &Document, score: f32, terms: &[String]) -> SearchHit {
+    SearchHit {
+        link: doc.link.clone(),
+        kind: hit_kind(doc.kind),
+        // a node by its name as text lists print it, anything else by its title
+        title: doc
+            .facets
+            .listed
+            .clone()
+            .unwrap_or_else(|| doc.title.clone()),
+        scope: scope_of(&doc.scope),
+        plan: plan_of(&doc.scope),
+        score,
+        snippet: snippet(index.analyzer(), doc, terms),
+        node_kind: doc.facets.node_kind.clone(),
+        status: doc.facets.status,
+        note_type: doc.facets.note_type.clone(),
+        stale: Vec::new(),
+    }
+}
+
+/// The best hits in an index for a query that a filter keeps, best first, each with its snippet,
+/// ranked by BM25 alone
 ///
 /// # Arguments
 ///
@@ -171,32 +203,65 @@ pub fn hits(index: &Bm25, query: &str, filter: &Filter<'_>) -> Vec<SearchHit> {
     index
         .ranked(query, filter.wanted.limit, |doc| filter.keeps(index, doc))
         .into_iter()
-        .map(|(doc, score)| SearchHit {
-            link: doc.link.clone(),
-            kind: hit_kind(doc.kind),
-            // a node by its name as text lists print it, anything else by its title
-            title: doc
-                .facets
-                .listed
-                .clone()
-                .unwrap_or_else(|| doc.title.clone()),
-            scope: scope_of(&doc.scope),
-            plan: plan_of(&doc.scope),
-            score,
-            snippet: snippet(index.analyzer(), doc, &terms),
-            node_kind: doc.facets.node_kind.clone(),
-            status: doc.facets.status,
-            note_type: doc.facets.note_type.clone(),
-            stale: Vec::new(),
+        .map(|(doc, score)| hit(index, doc, score, &terms))
+        .collect()
+}
+
+/// The best hits in an index for a query that a filter keeps, best first, each with its snippet,
+/// BM25's best [`DEPTH`] and the vectors' fused by Reciprocal Rank Fusion (C178)
+///
+/// Both rankings keep only what the filter keeps, so a hit is in the search's scope whichever
+/// found it, and its score is its fused score. A hit only its meaning found has no word to mark,
+/// so its snippet is its text's opening.
+///
+/// # Arguments
+///
+/// * `index` - The project's index
+/// * `vectors` - Its documents' vectors
+/// * `query` - The query's text
+/// * `vector` - The query's vector, by the model that embedded the documents
+/// * `filter` - What may be a hit, and how many
+pub fn fused(
+    index: &Bm25,
+    vectors: &Vectors,
+    query: &str,
+    vector: &[f32],
+    filter: &Filter<'_>,
+) -> Vec<SearchHit> {
+    // the query's terms as the index splits them, which each snippet marks
+    let terms = index.analyzer().unique_terms(query);
+    // BM25's best and the vectors' best, each by its document's scope and link
+    let words: Vec<(&Scope, &str)> = index
+        .ranked(query, DEPTH, |doc| filter.keeps(index, doc))
+        .into_iter()
+        .map(|(doc, _)| (&doc.scope, doc.link.as_str()))
+        .collect();
+    let meaning: Vec<(&Scope, &str)> = vectors
+        .ranked(vector, DEPTH, |scope, link| {
+            index
+                .document(scope, link)
+                .is_some_and(|doc| filter.keeps(index, doc))
+        })
+        .into_iter()
+        .map(|(scope, link, _)| (scope, link))
+        .collect();
+    // fused, then each made a hit from its document
+    fuse(&[&words, &meaning], K, filter.wanted.limit)
+        .into_iter()
+        .filter_map(|((scope, link), score)| {
+            index
+                .document(scope, link)
+                .map(|doc| hit(index, doc, score, &terms))
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Filter, hits};
+    use super::{Filter, fused, hits};
     use crate::index::bm25::Bm25;
     use crate::index::documents::{Document, Facets, Kind, Scope, Source};
+    use crate::index::vectors::Vectors;
     use reef_api::{HitKind, NoteScope, SearchQuery, Wanted};
     use reef_model::{NodeKind, NoteType, Status};
 
@@ -448,5 +513,68 @@ mod tests {
             },
         );
         assert!(seen.is_empty(), "{seen:?}");
+    }
+
+    /// A fused search finds by meaning what its words miss, keeps a hit both rankings hold
+    /// first, and leaves out by meaning what its filter would leave out by words
+    #[test]
+    fn a_fused_search_finds_by_meaning_within_its_scope() {
+        let central = plan("central");
+        let index = Bm25::build([
+            // the words' answer, the meaning's answer, and another plan's node of that meaning
+            doc(
+                central.clone(),
+                Source::Node("C1".to_string()),
+                "C1 Passwords",
+                "Kept as argon2 hashes.",
+            ),
+            doc(
+                central.clone(),
+                Source::Note("secrets".to_string()),
+                "secrets",
+                "Credentials are salted and stretched.",
+            ),
+            doc(
+                plan("other"),
+                Source::Node("O1".to_string()),
+                "O1 Secrets",
+                "Credentials elsewhere.",
+            ),
+        ]);
+        // two dimensions: passwords and credentials, and anything else
+        let mut vectors = Vectors::new(2);
+        vectors.insert((central.clone(), "node:C1".to_string()), 1, &[0.6, 0.8]);
+        vectors.insert(
+            (central.clone(), "note:secrets".to_string()),
+            2,
+            &[1.0, 0.0],
+        );
+        vectors.insert((plan("other"), "node:O1".to_string()), 3, &[1.0, 0.0]);
+        let wanted = SearchQuery::new("passwords").checked().unwrap();
+        let filter = Filter {
+            plan: Some("central"),
+            user: None,
+            wanted: &wanted,
+        };
+        // the word and the meaning both rank C1 first; the note only by meaning, O1 never
+        let found = fused(&index, &vectors, "passwords", &[1.0, 0.0], &filter);
+        let links: Vec<&str> = found.iter().map(|hit| hit.link.as_str()).collect();
+        assert_eq!(links, ["node:C1", "note:secrets"]);
+        assert!((found[0].score - (1.0 / 61.0 + 1.0 / 62.0)).abs() < 1e-6);
+        // the meaning's hit has no word to mark, so it shows its text's opening
+        assert!(found[1].snippet.marks.is_empty());
+        assert!(found[1].snippet.text.starts_with("Credentials"));
+        // and a note's type leaves the node out of both rankings
+        let mut notes = SearchQuery::new("passwords");
+        notes.note_type = Some("gotcha".to_string());
+        let wanted = notes.checked().unwrap();
+        let filter = Filter {
+            plan: Some("central"),
+            user: None,
+            wanted: &wanted,
+        };
+        let found = fused(&index, &vectors, "passwords", &[1.0, 0.0], &filter);
+        let links: Vec<&str> = found.iter().map(|hit| hit.link.as_str()).collect();
+        assert_eq!(links, ["note:secrets"]);
     }
 }

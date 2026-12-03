@@ -12,7 +12,7 @@ use crate::schema::{
     ActivityRow, AttachmentRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow,
     NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TokenRow, UserRow, WorkRow,
+    TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -169,6 +169,17 @@ pub enum RowKey {
         plan: String,
         /// The item's link, or the entry's `<plan>/<ID>`
         key: String,
+    },
+    /// One document's vectors (C178)
+    Vector {
+        /// The project, or `""` for a user's own
+        project: String,
+        /// The plan's name, `""` for the project's own, or the user's name
+        scope: String,
+        /// Which of the scope's partitions it is in
+        shard: u64,
+        /// The document's link
+        link: String,
     },
     /// The docs a plan names
     PlanDocs {
@@ -1056,4 +1067,58 @@ pub trait Backend: Send + Sync {
         &self,
         row: &PromotionRow,
     ) -> impl Future<Output = anyhow::Result<Written>> + Send;
+
+    /// Reads the vector rows stored in one shard of a scope's partitions, in link order, or the
+    /// one of a link (C178)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name, or `""` for a user's own
+    /// * `scope` - The plan's name, `""` for the project's own, or the user's name
+    /// * `shard` - Which of the scope's partitions to read
+    /// * `link` - The one row's link, or `None` for all of them
+    fn vectors(
+        &self,
+        project: &str,
+        scope: &str,
+        shard: u64,
+        link: Option<&str>,
+    ) -> impl Future<Output = anyhow::Result<Vec<VectorRow>>> + Send;
+
+    /// Writes vector rows over whatever is stored under their keys, in one bundle, every answer
+    /// checked
+    ///
+    /// The writes are not atomic: one that fails partway leaves the rows before it written.
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    fn write_vectors(
+        &self,
+        rows: Vec<VectorRow>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+    /// Writes an object's bytes whole at a path in the models' bucket, over any kept there (C178)
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    /// * `bytes` - Its bytes
+    /// * `content_type` - The media type it says it is
+    fn put_model_object(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads an object's bytes from the models' bucket, or `None` if none is kept at its path
+    /// (C178)
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The object's path
+    fn get_model_object(
+        &self,
+        path: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<Vec<u8>>>> + Send;
 }

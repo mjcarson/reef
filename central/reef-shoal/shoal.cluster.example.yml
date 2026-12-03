@@ -48,13 +48,15 @@ storage:
         path: "/var/lib/reef/shoal-node"
       throughput_sensitive:
         path: "/var/lib/reef/shoal-node"
-  # reef's attachments (C133). With no devices, the pool keeps each object inline in its bucket's
-  # rows, and those rows are copied to every replica like any other, so one copy here is three
-  # in the cluster.
+  # reef's attachments (C133) and the model a search by meaning embeds with (C178). With no
+  # devices, each pool keeps each object inline in its bucket's rows, and those rows are copied to
+  # every replica like any other, so one copy here is three in the cluster.
   pools:
     attachments: {class: ssd, redundancy: {replicas: 1}, inline: 8MiB}
+    models: {class: ssd, redundancy: {replicas: 1}, inline: 8MiB}
   buckets:
     Attachments: {pool: attachments}
+    Models: {pool: models}
 cluster:
   bootstrap: true
   # the address the other nodes reach this one at, required with an interface of 0.0.0.0

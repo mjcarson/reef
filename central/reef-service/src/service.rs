@@ -40,7 +40,9 @@
 //!   order. A refused write sends nothing.
 //! - **Each project's knowledge is indexed in memory** ([`knowledge`], C170): built from the store
 //!   on the project's first [`Service::search`], and brought up to date by each write that
-//!   applies, beside the change it sends, by reading what the write touched again.
+//!   applies, beside the change it sends, by reading what the write touched again. Its documents
+//!   are embedded apart from the writes, by a model a server loads in the background
+//!   ([`semantic`], C178), so a search finds by meaning too once they are.
 //! - **next follows the user's queue.** A project's queue spans its plans, so next reads every
 //!   plan it is asked about, takes the queue's ready entries first, then each plan's other ready
 //!   work in plan order. Asked about one plan, it takes that plan's entries alone.
@@ -128,6 +130,7 @@ mod promotion;
 mod pushes;
 mod remotes;
 mod removing;
+mod semantic;
 mod sessions;
 mod summary;
 mod test_runs;
@@ -190,6 +193,9 @@ pub struct Service<B = ShoalBackend> {
     /// Each project's knowledge, indexed in memory on its first search and kept current by
     /// every write (C170)
     knowledge: knowledge::Knowledge,
+    /// The model a search by meaning embeds with, once loaded, and the bell that wakes the
+    /// worker embedding each project's documents (C178)
+    semantic: semantic::Semantic,
 }
 
 impl Service<ShoalBackend> {
@@ -308,6 +314,7 @@ impl<B: Backend> Service<B> {
                 "this service was given no client to serve".to_string(),
             )),
             knowledge: knowledge::Knowledge::default(),
+            semantic: semantic::Semantic::default(),
         }
     }
 

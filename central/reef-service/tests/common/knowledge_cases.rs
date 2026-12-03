@@ -2,20 +2,166 @@
 //! first search, and kept current by every write, each case run over the twin and shoal
 //!
 //! Each case gives what it writes words of their own, so a search for one finds only what holds
-//! it.
+//! it. A search by meaning (C178) is run with [`Concepts`], a toy model whose dimensions are
+//! groups of words that mean the same, so a query that shares no word with its answer finds it by
+//! meaning alone.
 
 use reef_api::{
     Decided, DecisionKind, GrepQuery, NewUser, NoteEdit, NoteEdited, NoteScope, Outcome,
     PlanRemoved, ProjectRemoved, RecordDecisions, SearchQuery, User, UserAdded, UserRemoved, Via,
 };
 use reef_model::{NodeKind, NoteSpec, PlanName, Status};
-use reef_service::index::Scope;
+use reef_service::index::{Document, Scope};
+use reef_service::semantic::weights::{Taken, Weights};
+use reef_service::semantic::{Embedder, windows};
 use reef_service::{
     Asker, Backend, BadSearch, Checked, NodePut, NodeRemove, NodeWrite, NotListed, PageEdit,
     PageEdited, PageWrite, Puts, WideOf,
 };
 
 use super::{Reopen, Sx, an_admin, work};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The groups of words a [`Concepts`] model knows, each a dimension: words in one group mean the
+/// same, and no two groups share a stem
+const CONCEPTS: [&[&str]; 3] = [
+    &[
+        "credential",
+        "credentials",
+        "passphrase",
+        "passphrases",
+        "password",
+        "passwords",
+    ],
+    &["hashed", "kept", "saved", "stored"],
+    &["canvas", "drawing", "picture", "sketch"],
+];
+
+/// A toy model: a text's vector counts its words of each of [`CONCEPTS`]' groups, beside a
+/// constant dimension every text has, so a text of no group's words is still a vector
+#[derive(Default)]
+pub struct Concepts {
+    /// How many documents it has embedded
+    embedded: AtomicUsize,
+}
+
+impl Concepts {
+    /// How many documents it has embedded
+    pub fn embedded(&self) -> usize {
+        self.embedded.load(Ordering::SeqCst)
+    }
+
+    /// A text's vector, normalised
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text
+    fn vector(text: &str) -> Vec<f32> {
+        // each group's words counted, then the constant dimension
+        let mut vector = vec![0f32; CONCEPTS.len() + 1];
+        for word in text.split(|c: char| !c.is_alphanumeric()) {
+            let word = word.to_lowercase();
+            if let Some(at) = CONCEPTS
+                .iter()
+                .position(|group| group.contains(&word.as_str()))
+            {
+                vector[at] += 1.0;
+            }
+        }
+        vector[CONCEPTS.len()] = 0.5;
+        let norm = vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+        vector.iter().map(|x| x / norm).collect()
+    }
+}
+
+impl Embedder for Concepts {
+    /// Its name, which its vectors are kept with
+    fn model(&self) -> &str {
+        "toy/concepts"
+    }
+
+    /// One dimension a group, and the constant one
+    fn dims(&self) -> usize {
+        CONCEPTS.len() + 1
+    }
+
+    /// A document's whole text, one window
+    ///
+    /// # Arguments
+    ///
+    /// * `doc` - The document
+    fn windows(&self, doc: &Document) -> anyhow::Result<Vec<String>> {
+        // a document is counted as embedded once its windows are asked for
+        self.embedded.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![windows::text(doc)])
+    }
+
+    /// Each window's vector
+    ///
+    /// # Arguments
+    ///
+    /// * `windows` - The windows
+    fn passages(&self, windows: &[String]) -> anyhow::Result<Vec<f32>> {
+        Ok(windows
+            .iter()
+            .flat_map(|text| Concepts::vector(text))
+            .collect())
+    }
+
+    /// A query's vector
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The query
+    fn query(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        Ok(Concepts::vector(text))
+    }
+}
+
+/// Gives a service the toy model, answering it to count what it embeds
+///
+/// # Arguments
+///
+/// * `sx` - The service
+fn with_concepts<B: Backend>(sx: &Sx<B>) -> Arc<Concepts> {
+    let model = Arc::new(Concepts::default());
+    sx.service.set_embedder(model.clone());
+    model
+}
+
+/// A piece of work whose body says something in words of its own, which none of its other text
+/// shares with the queries the cases ask
+///
+/// # Arguments
+///
+/// * `id` - The node's id
+/// * `order` - Where it falls in its plan
+/// * `said` - What its body says
+fn about(id: &str, order: u64, said: &str) -> NodeWrite {
+    let mut node = work(id, order);
+    node.body = format!("# {id}\n\n{said}\n");
+    node
+}
+
+/// The link of a search's first hit, if it has one
+///
+/// # Arguments
+///
+/// * `found` - What the search found
+fn first(found: &Found) -> Option<&str> {
+    found.first().map(|(_, link)| link.as_str())
+}
+
+/// Whether a search found a link at all
+///
+/// # Arguments
+///
+/// * `found` - What the search found
+/// * `link` - The link
+fn holds(found: &Found, link: &str) -> bool {
+    found.iter().any(|(_, held)| held == link)
+}
 
 /// What a search found: each hit's scope and link, best first
 type Found = Vec<(Scope, String)>;
@@ -793,12 +939,16 @@ pub async fn the_index_is_built_from_the_store_after_a_start<B: Reopen>(
 }
 
 /// Removing a node takes its decisions out with it, removing a plan its documents, removing a
-/// user their own notes, and removing the project its index
+/// user their own notes, and removing the project its index, each with their kept vectors
+///
+/// A search by meaning finds the nearest documents to any words, so a removed document is shown
+/// gone by its absence from the hits, not by a search finding nothing.
 ///
 /// # Arguments
 ///
 /// * `sx` - The service and its plan
 pub async fn removals_drop_their_documents<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    with_concepts(&sx);
     let ada = an_admin(&sx.service).await?;
     let admin = Asker {
         user: Some(&ada),
@@ -823,6 +973,20 @@ pub async fn removals_drop_their_documents<B: Backend>(sx: Sx<B>) -> anyhow::Res
         vec![(Scope::Plan("side".to_string()), "node:S1".to_string())]
     );
     assert_eq!(found(&sx, "tapir", Some("bob")).await?.len(), 1);
+    // each embedded, its vectors kept (C178)
+    sx.service.embed_pending().await?;
+    let store = sx.service.store();
+    let project = sx.plan.project.clone();
+    let central = sx.plan.plan.clone();
+    assert!(store.vector(&project, &central, "node:C1").await?.is_some());
+    assert!(
+        store
+            .vector(&project, &central, "node:C1#decision-1")
+            .await?
+            .is_some()
+    );
+    assert!(!store.vectors(&project, "side").await?.is_empty());
+    assert!(!store.vectors("", "bob").await?.is_empty());
     // the node removed, and its decision with it
     let removal = Puts {
         puts: Vec::new(),
@@ -833,22 +997,199 @@ pub async fn removals_drop_their_documents<B: Backend>(sx: Sx<B>) -> anyhow::Res
         .batch(&sx.plan, removal, &reef_api::NOBODY)
         .await?;
     assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
-    assert!(found(&sx, "quokka", None).await?.is_empty());
-    assert!(found(&sx, "ocelot", None).await?.is_empty());
+    assert!(!holds(&found(&sx, "quokka", None).await?, "node:C1"));
+    assert!(!holds(
+        &found(&sx, "ocelot", None).await?,
+        "node:C1#decision-1"
+    ));
+    // their vectors dropped by the worker, never found by meaning meanwhile
+    sx.service.embed_pending().await?;
+    assert!(store.vector(&project, &central, "node:C1").await?.is_none());
+    assert!(
+        store
+            .vector(&project, &central, "node:C1#decision-1")
+            .await?
+            .is_none()
+    );
     // the other plan removed, and its node with it
     let removed = sx.service.remove_plan(admin, &side).await?;
     assert!(matches!(removed, PlanRemoved::Removed(_)), "{removed:?}");
-    assert!(found(&sx, "wombat", None).await?.is_empty());
+    assert!(!holds(&found(&sx, "wombat", None).await?, "node:S1"));
+    assert!(store.vectors(&project, "side").await?.is_empty());
     // the user removed, and their note with them
     let removed = sx.service.remove_user(admin, "bob").await?;
     assert!(
         matches!(removed, UserRemoved::Removed { .. }),
         "{removed:?}"
     );
-    assert!(found(&sx, "tapir", Some("bob")).await?.is_empty());
+    assert!(!holds(
+        &found(&sx, "tapir", Some("bob")).await?,
+        "note:tapir-tips"
+    ));
+    assert!(store.vectors("", "bob").await?.is_empty());
     // the project removed, and its index with it, so a search finds no project to build
+    put_page(
+        &sx,
+        true,
+        "shared.md",
+        "# Shared\n\nThe narwhal swims.\n",
+        None,
+    )
+    .await?;
+    sx.service.embed_pending().await?;
+    assert!(!store.vectors(&project, "").await?.is_empty());
     let removed = sx.service.remove_project(admin, &sx.plan.project).await?;
     assert!(matches!(removed, ProjectRemoved::Removed(_)), "{removed:?}");
     assert!(found(&sx, "anything", None).await.is_err());
+    // with every plan's vectors and its own
+    assert!(store.vectors(&project, &central).await?.is_empty());
+    assert!(store.vectors(&project, "").await?.is_empty());
+    Ok(())
+}
+
+/// A document put is found by meaning once its windows are embedded, and a search until then
+/// answers by BM25 alone (C178)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn a_put_is_found_by_meaning_once_embedded<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    let model = with_concepts(&sx);
+    // a node about passwords, in none of the query's words
+    let asked = "where are passphrases saved";
+    put_new(
+        &sx,
+        &sx.plan,
+        vec![about("C1", 0, "Credentials hashed by argon2.")],
+    )
+    .await?;
+    // the search that builds the index ranks by BM25 alone, which finds it by its own word only
+    assert!(found(&sx, asked, None).await?.is_empty());
+    assert_eq!(found(&sx, "argon2", None).await?, in_plan(&sx, "node:C1"));
+    // once embedded, the question finds it by meaning, and its word still finds it first
+    assert!(sx.service.embed_pending().await? >= 1);
+    assert_eq!(first(&found(&sx, asked, None).await?), Some("node:C1"));
+    assert_eq!(first(&found(&sx, "argon2", None).await?), Some("node:C1"));
+    // a node put afterwards is found by its words at once, and by meaning only once embedded
+    let before = model.embedded();
+    put_new(&sx, &sx.plan, vec![about("C2", 1, "A canvas sketch.")]).await?;
+    assert_eq!(first(&found(&sx, "sketch", None).await?), Some("node:C2"));
+    assert!(!holds(
+        &found(&sx, "picture drawing", None).await?,
+        "node:C2"
+    ));
+    assert_eq!(sx.service.embed_pending().await?, 1);
+    assert_eq!(model.embedded(), before + 1);
+    assert_eq!(
+        first(&found(&sx, "picture drawing", None).await?),
+        Some("node:C2")
+    );
+    // and its question still finds the first
+    assert_eq!(first(&found(&sx, asked, None).await?), Some("node:C1"));
+    Ok(())
+}
+
+/// Vectors outlive a restart: a service started again over the same store reads them, so it
+/// embeds only the documents changed since, and a write that leaves a document's text as it was
+/// embeds nothing (C178)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn vectors_outlive_a_restart<B: Reopen>(sx: Sx<B>) -> anyhow::Result<()> {
+    let nobody = Asker::default();
+    with_concepts(&sx);
+    // two nodes, a page, a plan's note and a user's own note, embedded
+    put_new(
+        &sx,
+        &sx.plan,
+        vec![
+            about("C1", 0, "Credentials hashed by argon2."),
+            about("C2", 1, "A canvas sketch."),
+        ],
+    )
+    .await?;
+    put_page(
+        &sx,
+        false,
+        "design.md",
+        "# Design\n\n## Rows\n\nRows.\n",
+        None,
+    )
+    .await?;
+    put_note(&sx, None, nobody, note("kumquat-facts", "kumquat")).await?;
+    let ada = an_admin(&sx.service).await?;
+    let asker = Asker {
+        user: Some(&ada),
+        ..Asker::default()
+    };
+    put_note(&sx, Some(WideOf::Mine), asker, note("tapir-tips", "tapir")).await?;
+    found(&sx, "rows", None).await?;
+    let first_pass = sx.service.embed_pending().await?;
+    assert!(first_pass >= 5, "embedded {first_pass}");
+    let asked = "where are passphrases saved";
+    assert_eq!(first(&found(&sx, asked, None).await?), Some("node:C1"));
+    // started again, with a model that has embedded nothing
+    let sx = sx.reopen().await?;
+    let model = with_concepts(&sx);
+    // its first search builds the index and ranks by BM25 alone, its vectors not read yet
+    assert!(found(&sx, asked, None).await?.is_empty());
+    // then the kept vectors are read, and nothing is embedded again
+    assert_eq!(sx.service.embed_pending().await?, 0);
+    assert_eq!(model.embedded(), 0);
+    assert_eq!(first(&found(&sx, asked, None).await?), Some("node:C1"));
+    // a node whose text changed is embedded again, alone
+    let changed = reef_api::NodePut::new(about("C2", 1, "A canvas drawing."), Some(1));
+    let answer = sx
+        .service
+        .put(&sx.plan, vec![changed], &reef_api::NOBODY)
+        .await?;
+    assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
+    assert_eq!(sx.service.embed_pending().await?, 1);
+    assert_eq!(model.embedded(), 1);
+    // and one whose status alone changed, its text as it was, embeds nothing
+    let mut done = about("C1", 0, "Credentials hashed by argon2.");
+    done.spec.status = Some(Status::Done);
+    let answer = sx
+        .service
+        .put(
+            &sx.plan,
+            vec![reef_api::NodePut::new(done, Some(1))],
+            &reef_api::NOBODY,
+        )
+        .await?;
+    assert!(matches!(answer, Checked::Applied { .. }), "{answer:?}");
+    assert_eq!(sx.service.embed_pending().await?, 0);
+    assert_eq!(model.embedded(), 1);
+    assert_eq!(first(&found(&sx, asked, None).await?), Some("node:C1"));
+    Ok(())
+}
+
+/// The model's files are kept in the store once checked, and read back from it with no other
+/// source, so a service over shoal needs the network once (C178)
+///
+/// It reads bge-small's files from the Hugging Face cache, as X8's spike left them, and passes
+/// where there is none, since no case may fetch them.
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn the_model_is_kept_in_the_store<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    let Some(cache) = Weights::hugging_face_cache().filter(|cache| cache.exists()) else {
+        return Ok(());
+    };
+    // imported from the cache's snapshot, then read back with nowhere else to read from
+    let store = sx.service.store();
+    let (imported, taken) = Weights::load(store, Some(&cache)).await?;
+    assert_eq!(taken, Taken::Imported);
+    let nowhere = sx.dir.join("no-model-here");
+    let (kept, taken) = Weights::load(store, Some(&nowhere)).await?;
+    assert_eq!(taken, Taken::Kept);
+    assert_eq!(kept.config, imported.config);
+    assert_eq!(kept.tokenizer, imported.tokenizer);
+    assert!(
+        kept.model == imported.model,
+        "the weights came back changed"
+    );
     Ok(())
 }

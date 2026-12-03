@@ -24,6 +24,10 @@ clones = "/var/lib/reef/clones"     # absolute; never move it once projects are 
 fetch_every = "5m"                  # how often every remote project is fetched; "0s" never
 hosts = ["github.com"]              # the only hosts a remote may be cloned from; default any
 token_key = "/var/lib/reef/token.key" # absolute; seals private remotes' tokens, made if missing
+
+[search]
+semantic = true                     # a search ranks by meaning too; false is BM25 alone
+# model = "/srv/models/bge-small"   # absolute; import the model from here, not Hugging Face
 ```
 
 - **A misspelt key stops the server,** naming it, rather than being ignored.
@@ -63,6 +67,18 @@ token_key = "/var/lib/reef/token.key" # absolute; seals private remotes' tokens,
   reef = "/usr/local/bin/reef"        # the stamped reef handed to users; default the release's own
   update = true                       # the CLI's alone: whether a stamped reef reading this updates itself
   ```
+- **Search by meaning needs a model, kept in shoal** ([Searching](../using/search.md#search-by-meaning)).
+  On its first start, a server that finds no copy of bge-small-en-v1.5 in shoal fetches its three
+  files (about 130 MiB) from `huggingface.co` at a pinned revision, checks each one's SHA-256 and
+  keeps them there, and every later start, and every other server over the cluster, reads that
+  copy, in a bucket of its own. An external shoal node must bind that `Models` bucket to a pool
+  ([An external shoal node](external-shoal.md)); the in-process pool binds it itself. Searches
+  rank by BM25 alone until it has loaded. A host with no network names a directory
+  holding `config.json`, `tokenizer.json` and `model.safetensors` as `[search] model`, such as a
+  copy of the Hugging Face cache's snapshot; the files are checked against the same pins. A server
+  that can't load it says why and tries again every ten minutes. Embedding runs on candle's
+  threads, one a physical core unless `CANDLE_NUM_THREADS` says otherwise, and holds about 130 MiB
+  for the model beside each project's vectors.
 - **`[shoal] exclude_cores` keeps the shards off cores,** listed as physical cores, both threads of
   each, such as `[0, 1, 2, 3]`; unset, they may take any cpu but cpu 0. A machine that also
   runs shoal's benchmarks wants it, and a port off theirs: see [Beside a benchmark](benchmarks.md).

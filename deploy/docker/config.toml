@@ -19,3 +19,7 @@ address = "0.0.0.0:12443"           # other hosts, over HTTPS: the port to publi
 clones = "/var/lib/reef/clones"     # never move it once projects are registered
 fetch_every = "5m"                  # how often every remote project is fetched
 token_key = "/var/lib/reef/token.key" # seals private remotes' tokens, made on the first start
+
+[search]
+semantic = true                     # a search ranks by meaning too: the model is fetched once
+# model = "/var/lib/reef/models/bge-small" # import it from here instead, with no network

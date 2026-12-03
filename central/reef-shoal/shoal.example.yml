@@ -20,10 +20,13 @@ storage:
         path: "/home/me/.local/share/reef/shoal-node"
       throughput_sensitive:
         path: "/home/me/.local/share/reef/shoal-node"
-  # reef's attachments (C133): its `Attachments` bucket must be bound to a pool, or the node won't
-  # start. With no devices, a pool keeps each object inline in its bucket's rows, so its `inline`
-  # must hold reef's cap of 8 MiB.
+  # reef's attachments (C133) and the model a search by meaning embeds with (C178): its
+  # `Attachments` and `Models` buckets must each be bound to a pool, or the node won't start. With
+  # no devices, a pool keeps each object inline in its bucket's rows, so its `inline` must hold
+  # reef's cap of 8 MiB, an attachment's or a chunk of the model's files.
   pools:
     attachments: {class: ssd, redundancy: {replicas: 1}, inline: 8MiB}
+    models: {class: ssd, redundancy: {replicas: 1}, inline: 8MiB}
   buckets:
     Attachments: {pool: attachments}
+    Models: {pool: models}

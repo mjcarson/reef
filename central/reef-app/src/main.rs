@@ -26,6 +26,12 @@ fn serve() -> i32 {
     unsafe {
         reef_service::pool::widen_stacks()
     };
+    // glibc's malloc tuned for the model a search by meaning embeds with, unless the config
+    // turns it off; a config that can't be read is said once the server reads it (C178)
+    if reef_service::Conf::load(None).map_or(true, |conf| conf.search.semantic) {
+        // SAFETY: nothing has started a thread yet
+        unsafe { reef_service::semantic::tune_malloc() };
+    }
     // the service, the router and the listener all run on one tokio runtime
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

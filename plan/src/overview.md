@@ -1881,6 +1881,7 @@ nodes:
   - id: C178
     kind: feature
     title: Search by meaning
+    status: done
     optional: true
     needs:
     - X8
@@ -1888,13 +1889,531 @@ nodes:
     - design/knowledge.md#search
     description:
       why: BM25 misses what is asked in other words than its answer. On X8's sixty agent-style queries it found 0.650 of the answers in its top 5, where BM25 fused with bge-small found 0.850.
-      what: reef-serve keeps bge-small-en-v1.5 vectors of each document's windows in the store, embeds what a write changes, and fuses BM25's top 100 with theirs into every search.
-      details: 'X8 chose it ([What X8 found](design/knowledge.md#what-x8-found)): Reciprocal Rank Fusion (k 60) of BM25''s top 100 and the model''s, each document cut into windows of at most 510 wordpieces and scored by its best, run on candle with glibc''s malloc tuned. Embedding shoal/scans took 22 minutes of CPU, so vectors can''t be built on a project''s first search as BM25''s index is: they are kept, only what a write changes is embedded, at about 70 to 140 ms a node, and BM25 answers alone until they are. A query costs about 30 ms, nearly all embedding it. Left open: where reef-serve reads the 128 MiB of weights from, whether ONNX Runtime''s speed is worth its C++ library, and whether a fusion weighted toward the model keeps its lone wins, judged on queries other than X8''s.'
+      what: reef-serve keeps bge-small-en-v1.5 vectors of each document's windows in the store and the model in a shoal bucket of its own, embeds what a write changes apart from it, and fuses BM25's top 100 with theirs into every search.
+      details: 'X8 chose it ([What X8 found](design/knowledge.md#what-x8-found)): Reciprocal Rank Fusion (k 60) of BM25''s top 100 and the model''s, each document cut into windows of at most 510 wordpieces and scored by its best, run on candle with glibc''s malloc tuned. Built as `reef_service::semantic` (the model, its pinned weights, its windows), `index::vectors` and `index::fuse`, `index::Index` wrapping each project''s BM25 and vectors, the `VectorRow` table, and a worker (`Service::search_by_meaning`) that reef-serve and reef-app''s server race beside what they serve. The open questions, settled: the weights are kept in shoal, in a `Models` bucket of their own, each file in 8 MiB chunks a pool with no devices keeps inline, fetched once from Hugging Face at a pinned revision and checked by SHA-256, or imported from `[search] model` on a host with no network; an external node binds `Models` as it binds `Attachments`. ONNX Runtime stays untried. A fusion weighted toward the model stays the design page''s open question. Two choices the build made: a tie in the fusion leans to BM25''s ranking, so a document found by its words before it is embedded isn''t passed over; and hits by meaning have no floor, so once a project is embedded a search lists its nearest by meaning to any words. glibc''s one arena, which X8 also set, is left out, since it slows every other thread, and isn''t needed: reef/central embedded at 39 minor faults a window.'
+    performance:
+      labels:
+      - X8's spike
+      - reef-serve
+      metrics:
+      - name: Recall at 5 over X8's sixty queries, BM25 + bge-small
+        key: recall-at-5
+        better: higher
+        before: 0.85
+        after: 0.85
+      - name: Recall at 5 over X8's sixty queries, BM25 alone
+        key: recall-at-5-bm25
+        better: higher
+        before: 0.65
+        after: 0.65
+      - name: A query's p50 over shoal/scans, its query embedded, ms
+        key: hybrid-search-shoal-ms
+        unit: ms
+        before: 29.79
+        after: 30.27
+      - name: A query's p99 over shoal/scans, its query embedded, ms
+        key: hybrid-search-shoal-p99-ms
+        unit: ms
+        before: 32.02
+        after: 32.34
+      - name: A query's p50 over reef/central, its query embedded, ms
+        key: hybrid-search-ms
+        unit: ms
+        before: 27.89
+        after: 27.96
+      - name: A query's p99 over reef/central, its query embedded, ms
+        key: hybrid-search-p99-ms
+        unit: ms
+        before: 30.34
+        after: 30.96
+      - name: One node updated until a search finds it, reef/central, ms
+        key: embed-update-ms
+        unit: ms
+        before:
+        - 140.93
+        - 137.15
+        - 185.09
+        after:
+        - 149.35
+        - 136.27
+        - 178.15
+      - name: One node updated until a search finds it, shoal/scans, ms
+        key: embed-update-shoal-ms
+        unit: ms
+        before:
+        - 74.13
+        - 70.26
+        - 80.05
+        after:
+        - 78.86
+        - 72.95
+        - 82.64
+      - name: reef/central's 1,527 windows embedded, s
+        key: embed-build-s
+        unit: s
+        before: 104.6
+        after: 98.6
+      - name: shoal/scans' 17,737 windows embedded, s
+        key: embed-build-shoal-s
+        unit: s
+        before: 1299.6
+        after: 1300.7
+      note: 'reef-service''s `examples/semantic_bench.rs` against X8''s `x8-semantic bench` and `rank`, on the same Ryzen 9 9950X (16 cores, 32 threads), release builds by nightly rustc 1.100 with `-C target-cpu=native`, the CPU alone, candle 0.11 on its default threads, glibc''s malloc tuned as reef-serve tunes it (`tune_malloc`: 32 MiB mmap threshold, no trim, 256 MiB top pad, no one arena; X8 also kept one arena). The corpora are X7''s as `x7-search fetch` wrote them on 2026-12-01 (958 and 10,326 documents), each made a document of reef-service''s index, cut by its own `semantic::windows` and embedded by its own `Bge`; recall is where `query::fused` and `query::hits` place each of X8''s sixty answers (`spikes/x8-semantic/queries.toml`), 51 and 39 in the top 5, as X8 found. A query is each project''s thirty asked three warm-up rounds then ten, embedded and fused into a top 10 with snippets, p50 and p99 pooled over 300. An update is the median-length node given a new line, cut, embedded, swapped into the vectors and BM25, and searched for by its title, three warm-up rounds then ten, `[median, lo, hi]`. Embedding is one run each: reef''s alone, 39 minor faults a window; shoal''s while cargo built and ran tests beside it, 4 a window.'
     acceptance:
     - perf: Recall at 5 over X8's sixty queries is at least 0.80 (recall-at-5)
+      metric: recall-at-5
+      at-least: 0.8
     - perf: A search's p99 over shoal/scans, its query embedded, is within 50 ms (hybrid-search-shoal-p99-ms)
+      metric: hybrid-search-shoal-p99-ms
+      at-most: 50.0
     - integration: A document put is found by meaning once its windows are embedded, and searches until then answer by BM25 alone
+      status: met
+      test: central/reef-service/tests/common/knowledge_cases.rs::a_put_is_found_by_meaning_once_embedded
     - integration: Vectors outlive a restart, so reef-serve embeds again only the documents changed since they were kept
+      status: met
+      test: central/reef-service/tests/common/knowledge_cases.rs::vectors_outlive_a_restart, central/reef-service/tests/common/knowledge_cases.rs::the_model_is_kept_in_the_store
+  - id: C185
+    kind: issue
+    title: Stale notes in a shallow clone
+    needs:
+    - C177
+    docs:
+    - design/knowledge.md#notes-that-may-be-stale
+    description:
+      why: A URL project's depth-1 clone can't reach a note's commit, so C177 never flags its notes.
+      what: A note on a URL project is flagged once its linked paths change, as it would be on a local project.
+      details: |
+        Inferred from the code, not run yet. A remote project's clone is fetched `--depth=1`
+        (`central/reef-service/src/remote.rs`), so it holds its branch's tip alone.
+        `written.rs` judges only notes written at a commit the clone has, by a walk back from the
+        plan's commit. A note written at an earlier commit isn't in the clone, and one written at the
+        tip falls behind the shallow boundary at the next fetch, so neither is ever judged.
+
+        The first step is to confirm the gap on a URL project.
+    acceptance:
+    - integration: On a URL project, a note whose linked path changes in a later fetched commit is flagged
+- id: M19
+  kind: milestone
+  title: A tidier plan bar
+  docs:
+  - design/app.md#the-shell
+  description:
+    why: The plan page's bar has gained a control for each feature added, a branch picker, a docs-in-sidebar toggle, two searches, a name and a Sign out, some confusing and some doing one job twice.
+    what: The bar holds the plan's name and switch, the main area's views, one search field and a menu under the user's name.
+  nodes:
+  - id: C180
+    kind: issue
+    title: No branch picker in the plan bar
+    docs:
+    - design/app.md#the-shell
+    description:
+      why: The plan bar's "follows" picker moves the plan to another branch, as `reef plan branch` does, though a plan is made for one branch. Picking one has failed each time it was tried.
+      what: The plan bar shows the branch the plan follows with no way to change it there; moving a plan to another branch stays `reef plan branch`'s.
+      details: |
+        The picker is `BranchPicker` in `central/reef-app/src/app.rs`, which lists the repo's
+        branches through `calls::branches` and moves the plan through `calls::set_plan_branch`. The
+        plan switch's tabs and its +N menu already name the branch each plan follows
+        (`central/reef-app/src/plan_switch.rs`), so the bar keeps saying it.
+
+        Take the picker, its "follows" word and its narrow-bar styles out of the bar, and the two
+        server functions with them if nothing else calls them. The error the picker gave wasn't
+        recorded: if `reef plan branch` fails the same way, that is a bug of its own, with a node of
+        its own. `design/app.md#the-shell` names the picker in its 1500 px rule; update it.
+    acceptance:
+    - feature: The plan bar has no branch picker, and its plan switch still names the branch each plan follows
+    - feature: A plan moved with `reef plan branch` shows its new branch in an open plan page's bar, live
+  - id: C181
+    kind: feature
+    title: Any view in the sidebar
+    needs:
+    - C124
+    - C141
+    docs:
+    - design/app.md#a-plans-docs
+    description:
+      why: Only the docs can go to the sidebar, by a "Docs in sidebar" button in the plan bar, so the graph can't sit beside the docs or the timeline, nor the timeline beside the graph.
+      what: A button on the main area moves the view it shows, the graph, the docs or the timeline, to the sidebar, and the main area turns to the next of the three, wrapping round. The bar's "Docs in sidebar" button is gone.
+      details: |
+        The order is the bar's: Graph, Docs, Timeline. Moving the graph to the sidebar shows the
+        docs in the main area, moving the docs shows the timeline, and moving the timeline shows the
+        graph.
+
+        Today the bar's `PaneSwitch` (`central/reef-app/src/panes.rs`) holds Graph | Docs |
+        Timeline for the main area and the "Docs in sidebar" toggle, and the sidebar's `SidePanes`
+        switches between the selected node's tabs and the docs. `Side` gains the graph and the
+        timeline beside `Node` and `Docs`, kept per plan under `reef-app-panes:{project}/{plan}` as
+        the panes' other choices are, and the sidebar's switch names the node's tabs and whichever
+        view it holds.
+
+        The docs and the timeline are drawn inside the plan's canvas, in the diagram's place, so
+        the graph's camera, open groups and selection stand while they show. The graph in the
+        sidebar keeps them the same way.
+
+        Left for this node's plan to settle with the user:
+        - Where a node selected on the graph shows its tabs while the graph is in the sidebar.
+        - What picking, in the bar's switch, the view the sidebar holds does, such as swapping the
+          two.
+        - How a view in the sidebar goes back to the main area.
+    acceptance:
+    - feature: The plan bar has no "Docs in sidebar" button
+    - feature: A button on the main area moves the graph, the docs or the timeline to the sidebar, and the main area then shows the next of them, wrapping (graph to docs, docs to timeline, timeline to graph)
+    - feature: The graph in the sidebar pans, zooms and selects nodes as it does in the main area
+    - feature: What the sidebar holds is kept per plan across a reload, as the panes' other choices are
+  - id: C182
+    kind: feature
+    title: One search field
+    needs:
+    - C173
+    docs:
+    - design/knowledge.md#in-the-app
+    description:
+      why: The plan page has two searches, the canvas toolbar's "Search nodes" and the bar's "Search docs, notes" (C173), each with its own results and its own ways to narrow them, so a reader must know which one finds what.
+      what: One field in the plan bar searches nodes, docs and notes together, narrowed as GitLab's search is by filters typed in the field, such as `kind:feature` or `status:done`, each offered as you type.
+      details: |
+        The canvas's search (`Search` in `central/reef-app/src/canvas/toolbar.rs`) matches the drawn
+        graph's ids and titles as `reef_draw::search` does, and `/` focuses it. C173's
+        (`central/reef-app/src/search.rs`) ranks or greps the project's nodes, page sections, design
+        choices, session decisions and notes, with Ranked | Grep, All plans, and selects for scope,
+        kind of node, status and type of note in its pop-over.
+
+        The one field takes `/`, and its pop-over keeps both: the graph's own matches, to go to a
+        node at once, and the ranked or grepped hits. The pop-over's selects become filters typed in
+        the field as tokens, such as `kind:`, `status:`, `type:`, `scope:`, `in:` for nodes, docs or
+        notes, and `plan:all`, as GitLab's filtered search writes them: typing a key, or picking one
+        offered, offers its values, and each token can be taken out again. A ```reef fence's view in
+        the docs, which has no plan bar, keeps its own toolbar search.
+    acceptance:
+    - feature: The plan page has one search field, in its bar, and `/` focuses it; the plan page's canvas toolbar has none
+    - feature: One search finds the plan's nodes, its docs' sections and its notes, and Enter goes to its first node match on the graph
+    - feature: Filters typed in the field, such as `kind:feature` or `status:done`, narrow the hits; typing offers each key and its values, and a filter is taken out as GitLab's are
+  - id: C183
+    kind: feature
+    title: Nodes lit by who and when
+    needs:
+    - C182
+    docs:
+    - design/app.md#a-plans-timeline
+    description:
+      why: The graph can't show whose work a node is or when it was done; who added a node or took it to done, and when, is read only in its History tab or line by line in the timeline.
+      what: Search filters for a user and a span of dates light the nodes on the graph that user added or took to done, within that span, and fade the rest.
+      details: |
+        The plan's writes say who wrote each change and when, and which nodes each took to done, as
+        the timeline (C141) and its calendar (C142) read them. Filters in the one search field
+        (C182), such as an author's and a date range's, name a user and a span, and the graph
+        lights the nodes whose adding or finishing falls within them until the filter is taken out.
+    acceptance:
+    - feature: A filter naming a user lights the nodes that user added, or took to done, on the graph, and fades the rest
+    - feature: A filter naming a span of dates lights the nodes added, or taken to done, within it, alone or with a user's
+    - integration: The server answers which of a plan's nodes a user added or took to done, within a span, from the plan's writes
+  - id: C184
+    kind: feature
+    title: A menu under the user's name
+    needs:
+    - C136
+    docs:
+    - design/app.md#the-shell
+    description:
+      why: The bar's top right spells out "signed in as" before the name, which links to the account page, with a Sign out button beside it, taking room the bar is short of; the preferences are found only partway down the account page.
+      what: The user's name at the bar's top right opens a menu of Account, Preferences, which opens a page of its own, and Sign out.
+      details: |
+        `SignedInAs` (`central/reef-app/src/sign_in.rs`) draws the name, its link to `/account` and
+        the Sign out form, in the bars of the explorer, the plan page, the docs' own page and the
+        account page. The menu takes their place in each, and Sign out stays a POST to the sign-out
+        path. The bar's "Live updates stopped: sign in again" stays beside the name.
+
+        The account page holds your password, your tokens and your preferences (C136). The
+        preferences move to a page of their own, `/preferences`, which the menu opens, and the
+        account page keeps the password, the tokens and an admin's users.
+    acceptance:
+    - feature: Clicking the user's name at the bar's top right opens a menu of Account, Preferences and Sign out, in every page's bar, and Esc or a click outside closes it
+    - feature: Sign out in the menu signs the browser out, as the bar's button did
+    - feature: Preferences opens a page of its own with each preference and override the account page listed, and the account page no longer lists them
+- id: M20
+  kind: milestone
+  title: Docs tied to code
+  docs:
+  - design/code-ties.md
+  description:
+    why: A note or page that describes code can drift from it unseen. C177 flags a note only by whole files, so any edit of a linked file flags it.
+    what: Sections of notes and pages are tied to Rust items held in central reef. A section is flagged only when its item's interface changes, the agent clears flags as it commits, the code shows as a graph, and a change runs only the tests that reach it.
+  nodes:
+  - id: X9
+    kind: spike
+    title: Which code changes stale a doc
+    docs:
+    - design/code-ties.md#fingerprints
+    description:
+      why: A tie that flags on every edit of its file buries real staleness, and how often each kind of change hits real ties is unknown.
+      what: How often file, token and signature changes flag this repo's ties is known per 100 commits, with a sample judged by hand, and C186's fingerprints are fixed.
+      details: |
+        Ties don't exist yet, so the spike writes them by hand: one for each item that this repo's
+        notes and design pages name. It replays the repo's history over them and counts the flags
+        per 100 commits that each of three triggers would raise:
+        - any change to the item's file, as C177 judges a note today
+        - any change to the item's tokens, whitespace and comments dropped
+        - any change to the item's signature
+
+        A sample of each trigger's flags is judged by hand: did the section really need a look?
+        The findings fix the fingerprints C186 keeps, and go in the design page's
+        *Fingerprints*, as *What X9 found*.
+    acceptance:
+    - feature: The findings are written in the design page's *What X9 found*, under *Fingerprints*
+  - id: X10
+    kind: spike
+    title: A Rust code graph's edges, priced
+    docs:
+    - design/code-ties.md#the-code-graph
+    description:
+      why: Calls and uses between items need names resolved, which tree-sitter only guesses at, and what rust-analyzer or rustdoc would cost to know them is unknown.
+      what: Tree-sitter name matching, rust-analyzer's SCIP and rustdoc JSON are priced on this repo and on shoal, and one is chosen for C192's edges.
+      details: |
+        Each way is measured on this repo and on shoal:
+        - precision and recall on a sample of call edges checked by hand
+        - the time to build the edges from nothing
+        - the cost of an update after one commit
+
+        The findings go in the design page's *The code graph*, as *What X10 found*.
+    acceptance:
+    - feature: The findings are written in the design page's *What X10 found*, and one way is chosen
+  - id: C186
+    kind: feature
+    title: A commit's Rust code in central reef
+    needs:
+    - X9
+    - C101
+    docs:
+    - design/code-ties.md#code-in-central-reef
+    description:
+      why: Showing, judging and graphing code needs its items at a commit, and the service has at best a depth-1 clone, which it never parses.
+      what: Every commit's Rust items, with their crate paths, kinds, spans, source and fingerprints, are held in central reef, and a plan reads the newest commit ingested on its branch.
+      details: |
+        `reef code ingest`, which the post-commit hook runs on every commit, sends each Rust item
+        to central reef with:
+        - its path within its crate
+        - its kind and span
+        - its source text
+        - its signature and body fingerprints
+
+        Items are stored by file blob, so an ingest sends only the files that changed. Each commit
+        keeps its parents, so the service can walk history with no repo. A plan reads the newest
+        commit ingested on its branch.
+
+        The outline's `Grammar::items` already finds every item. It is extended to name an item by
+        its file's module path, as `NamedTest::place` finds it, and not only its inline modules.
+        The post-commit hook drafts only the node a worktree is on (`crates/reef/src/hook.rs`), so
+        the ingest is a path of its own there. A new store table moves the schema id pinned in
+        three places ([schema-pins](note:schema-pins)).
+    acceptance:
+    - unit: Every item is found with its module path and its source
+    - unit: Fingerprints ignore whitespace and comments, and a signature's also ignores the body
+    - integration: A second ingest sends only the changed blobs, and reads the same as a whole one
+    - integration: Items and their source are served with no repo on the service's machine
+    - perf: A whole ingest of this repo takes at most 10 s, and one commit's at most 250 ms (code-ingest-ms)
+  - id: C187
+    kind: feature
+    title: Sections tied to code
+    needs:
+    - C186
+    - C177
+    docs:
+    - design/code-ties.md#ties
+    description:
+      why: Nothing ties a note or a page's section to the item it describes, so nothing can tell when that item changes.
+      what: A note's links and a page section's text name Rust items by `code:` links, and each tie is stamped with its item's fingerprints when it is written.
+      details: |
+        A link is `code:<path>::<item>`, such as
+        `code:crates/reef/src/outline/rust.rs::Rust::items`. `<T as Trait>::m` picks a trait's
+        method, and `?body` asks the tie to watch the body.
+
+        It goes in a note's `links:`, or in the text of a page section, where a section is the span
+        of a heading.
+
+        The writer's checkout stamps it, as C177's notes are stamped:
+        - A note's `written` gains each item's fingerprints.
+        - Store pages keep their stamps in a new `TieRow`, keyed by project, plan, page and anchor.
+        - The post-commit hook stamps a repo doc's section again when a commit changes its text.
+    acceptance:
+    - unit: A `code:` link parses, and one naming no item is a problem that names the closest items
+    - integration: A put stamps its ties
+    - integration: A commit that changes a repo doc's section stamps it again
+  - id: C188
+    kind: feature
+    title: Sections flagged when their code changes
+    needs:
+    - C187
+    docs:
+    - design/code-ties.md#judging
+    description:
+      why: A tie's stamp says nothing until something compares it with the code as it is now.
+      what: A section whose watched fingerprint differs at the plan's newest ingested commit is flagged changed, gone or moved wherever it is read, until it is confirmed.
+      details: |
+        A section is not judged until its writer's commit has been ingested on the plan's branch.
+        Its flag says:
+        - *changed*
+        - *gone*
+        - *moved*, when the same body is found under another name or path
+
+        It shows in `ls`, `get`, search hits, next_task's notes, the app and `check`, and it never
+        refuses a write. `reef tie confirm`, or the note tool's `confirm`, clears it.
+    acceptance:
+    - integration: A signature tie flags on a changed parameter, and not on a changed body, comment or format
+    - integration: A body tie flags on a token change only
+    - integration: A moved or renamed item is offered as the tie's new place
+    - integration: Confirming a section clears its flag
+    - integration: A section isn't judged before its writer's commit is ingested
+  - id: C189
+    kind: feature
+    title: Ties kept current at commit
+    needs:
+    - C188
+    - C175
+    docs:
+    - design/code-ties.md#ties-at-commit
+    description:
+      why: Flags left for people to clear add work to every change, and the agent that changed the code knows best whether a section still holds.
+      what: Finishing a node lists the sections tied to items its diff changed, and the agent updates or confirms each before the commit, so people see only what is left.
+      details: |
+        Finishing a node lists the sections tied to items its diff changed in a way their ties
+        watch. next_task's finishing steps say to update or confirm them. Stop holds the turn once,
+        naming those still unconfirmed and unchanged, and never twice.
+    acceptance:
+    - integration: A signature change holds Stop once, and holds it no more once the section is confirmed
+    - integration: A change to a body or a comment alone holds nothing
+    - unit: next_task's finishing steps name the tied sections
+  - id: C190
+    kind: feature
+    title: Ties suggested
+    needs:
+    - C187
+    docs:
+    - design/code-ties.md#suggested-ties
+    description:
+      why: A tie written by hand is one its writer remembered, and most sections that name an item never get one.
+      what: '`reef tie suggest` offers ties for names that resolve to exactly one item, and for items a node changed that its new notes or sections name, and the agent accepts or drops each.'
+      details: |
+        It offers:
+        - backticked names that resolve to exactly one item
+        - items a node changed that the node's own new notes or sections name
+    acceptance:
+    - unit: An offer is made only for a name that resolves to exactly one item
+    - integration: An accepted offer is stamped
+  - id: C191
+    kind: feature
+    title: A section's code in the app
+    needs:
+    - C188
+    - C173
+    docs:
+    - design/code-ties.md#a-sections-code-in-the-app
+    description:
+      why: A reader of a note or a page can't see the code it describes, nor what changed in a flagged item since the section was written.
+      what: A note's page and a page section's sidebar list their tied items, each opening its source highlighted, and a flagged one its diff since its stamp with a Confirm button.
+      details: |
+        Each item opens its source from the store, highlighted with C126's syntect
+        (`reef-render/src/highlight.rs`). No repo is read.
+    acceptance:
+    - feature: The tied items are listed, and each opens highlighted
+    - feature: A flagged item shows its diff since its stamp, and can be confirmed
+    - integration: The code is read from the store alone
+  - id: C192
+    kind: feature
+    title: Edges between items
+    needs:
+    - X10
+    - C186
+    docs:
+    - design/code-ties.md#the-code-graph
+    description:
+      why: The code graph and the tests found by reach need edges between items, and an ingest keeps only the items.
+      what: Each ingest keeps the contains, calls, uses and implements edges between items, found as X10 chose, and the service serves an item's callers and callees.
+    acceptance:
+    - integration: The edges meet X10's targets on its sample checked by hand
+    - integration: A commit updates the edges without a whole ingest again
+  - id: C193
+    kind: refactor
+    title: C193 The canvas drawn over any graph
+    docs:
+    - design/code-ties.md#the-code-graph
+    description:
+      why: '`reef-draw`''s `Scene` and `markup`, and the app''s `Diagram`, read a plan''s fields, so the canvas can draw nothing but a plan.'
+      what: The canvas draws any graph whose boxes give their own label, kind and badges, with the layout, camera, groups and search it gives the plan.
+    acceptance:
+    - feature: The plan canvas draws as before (`central/reef-app/check.py`)
+    - unit: A graph that isn't a plan lays out and draws
+  - id: C194
+    kind: feature
+    title: The code graph
+    needs:
+    - C192
+    - C193
+    - C191
+    docs:
+    - design/code-ties.md#the-code-graph
+    description:
+      why: A code base of about 10k items can't be followed file by file, and nothing shows how its items connect.
+      what: A Code view opens crates, then modules, then a module's items with their edges, badged by ties and flags, and a click shows an item's source, sections and tests.
+      details: |
+        The Code view is a `Main` pane variant. It goes one level at a time: crates, then modules,
+        then a module's items with their edges and their outside neighbours faded. This repo has
+        about 10k items, and the canvas has been tried on up to 366 nodes.
+    acceptance:
+    - feature: Each level opens
+    - feature: Tied and flagged items are badged, and a click shows an item's source, sections and tests in the sidebar
+    - perf: The largest module of this repo lays out in at most 100 ms (code-graph-layout-ms)
+  - id: C195
+    kind: feature
+    title: Tests found by reach
+    needs:
+    - C192
+    docs:
+    - design/code-ties.md#tests-and-the-code-they-reach
+    description:
+      why: A change can't run only the tests it needs while nothing says which tests reach which items.
+      what: Each test fn's reach through call edges is kept at every ingest, and an item names the tests that reach it.
+    acceptance:
+    - integration: A test that reaches an item through other items, not only directly, is named
+  - id: C196
+    kind: feature
+    title: Tests found by coverage
+    needs:
+    - C186
+    - C107
+    docs:
+    - design/code-ties.md#tests-and-the-code-they-reach
+    description:
+      why: Reach through call edges misses calls it can't see, such as a trait object's, and test runs record no commit, so a map's age is unknown.
+      what: '`reef test --map` runs the suite under coverage and keeps the items each test ran at that commit, and every test run records its commit.'
+      details: |
+        It runs under nextest with `-C instrument-coverage` and a profile for each process.
+        llvm-cov's exported regions are matched to item spans, and each test keeps the items it
+        ran at that commit.
+    acceptance:
+    - integration: The map is kept
+    - integration: Test runs record their commit
+    - integration: With no llvm tools, it says what to install and runs nothing
+  - id: C197
+    kind: feature
+    title: Only the tests a change needs
+    needs:
+    - C195
+    - C196
+    docs:
+    - design/code-ties.md#tests-and-the-code-they-reach
+    description:
+      why: A change to one fn reruns the whole suite.
+      what: '`reef test --affected` runs only the tests whose coverage or reach holds an item changed since the base, with safety fallbacks, and says which map it used.'
+      details: |
+        It always runs:
+        - the tests in changed test files
+        - new tests
+        - the whole suite, when a changed file has no map
+
+        It says which map it used and how old that map is.
+    acceptance:
+    - integration: A change to one fn runs only the tests that reach it
+    - integration: A changed file with no map runs the whole suite
+    - integration: Replaying the last 100 commits leaves out no test that failed on a whole run
+    - perf: It runs at most half the tests on the median commit (affected-share)
 ---
 # Centralized reef
 

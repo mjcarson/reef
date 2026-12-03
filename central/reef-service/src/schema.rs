@@ -4,7 +4,8 @@
 //! projects were registered by, who made each edit of a node, a page or a queue, the branch
 //! each plan follows, each plan's activity and docs, each node's attachments, whose bytes sit in
 //! a bucket of their own, and each node's ended test runs and tests' last results, with each
-//! project's last finished run of a command
+//! project's last finished run of a command, each document's vectors, and the model that embeds
+//! them, in a bucket of its own
 //!
 //! Shoal on its `ScanSupport` branch has no client table scans, so everything reef lists sits in
 //! a partition whose key it already knows. All projects share one constant partition, a project's
@@ -858,6 +859,53 @@ pub struct PromotionRow {
     pub spec: String,
 }
 
+/// Names the bucket the model a search by meaning embeds with is kept in (C178)
+///
+/// A marker, whose name is the bucket's: a shoal node binds `Models` to a pool, which the
+/// in-process pool does itself ([`crate::pool::shoal_conf`]). Each of the model's files is kept as
+/// chunks small enough for a pool that keeps every object inline.
+pub struct Models;
+
+/// The partitions each scope's vectors are spread over, so no one is read as more than a frame
+/// holds: shoal/scans' 26 MiB are about 1.6 MiB a partition
+pub const VECTOR_SHARDS: u64 = 16;
+
+/// One document's vectors, a vector of each of its windows, as a search by meaning ranks it
+/// (C178)
+///
+/// A document is kept under its scope as a project's index keys it, by its link: a plan's own
+/// under its project and plan, the project's under its project and `""`, and a user's own under
+/// `""` and the user, as their notes are, since every project's index holds them. Each scope's
+/// documents are spread over [`VECTOR_SHARDS`] partitions by a hash of the link, which a read of
+/// the scope reads each of. A row is written over whatever is stored under its key, so it has no
+/// version: it says which model embedded it and the hash of the text it was cut from, and a row
+/// that names another model or text is embedded again.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct VectorRow {
+    /// The project the document is kept in, or `""` for a user's own
+    #[shoal(partition)]
+    pub project: String,
+    /// The plan's name within its project, `""` for the project's own, or the user's name
+    #[shoal(partition)]
+    pub scope: String,
+    /// Which of the scope's partitions it is in, by a hash of its link
+    #[shoal(partition)]
+    pub shard: u64,
+    /// The document's link, unique in its scope, which sorts the partition
+    #[shoal(sort)]
+    pub link: String,
+    /// The model that embedded it, its name and revision
+    pub model: String,
+    /// The hash of the model and the text its windows were cut from
+    pub hash: u64,
+    /// Each window's vector, one after another
+    pub vectors: Vec<f32>,
+}
+
 /// reef's database
 ///
 /// With `embedded` this is the full schema, which also generates the client. Without it only the
@@ -919,6 +967,10 @@ pub struct Reef {
     pub notes: PersistentSortedTable<NoteRow, FileSystem>,
     /// Each plan's items as its promotion keeps them, and each project's register entries
     pub promotions: PersistentSortedTable<PromotionRow, FileSystem>,
+    /// Each document's vectors, by link, a scope's spread over its shards
+    pub vectors: PersistentSortedTable<VectorRow, FileSystem>,
+    /// The model a search by meaning embeds with, its files' chunks an object each
+    pub model_bytes: Bucket<Models>,
 }
 
 #[cfg(test)]
@@ -927,7 +979,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 16429551928780673627;
+    const SCHEMA_ID: u64 = 1039826547620395849;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -958,6 +1010,9 @@ mod tests {
         ("EveryonePreferencesRow", 2207494900162429368),
         ("NoteRow", 4746588826322137848),
         ("PromotionRow", 14642083716420702528),
+        ("VectorRow", 12141642720004639779),
+        ("ModelsObjectMeta", 1000765985267623547),
+        ("ModelsStripeMeta", 14119576686835241584),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

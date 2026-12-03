@@ -38,3 +38,7 @@ data:
     token_key = "/var/lib/reef/token.key" # seals private remotes' tokens, made on the first start
     # The only hosts a remote project may be cloned from; unset, any.
     # hosts = ["github.com"]
+
+    [search]
+    semantic = true                     # a search ranks by meaning too: the model is fetched once
+    # model = "/var/lib/reef/models/bge-small" # import it from here instead, with no network

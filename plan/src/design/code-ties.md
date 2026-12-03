@@ -1,0 +1,240 @@
+# Docs tied to code
+
+## Context
+
+A note or a page that describes code can drift from it, and nothing tells a reader so until
+what it says turns out wrong. [C177](../overview.md) flags a note once a repo path it links has
+changed since it was written. It compares whole files, so any edit of a linked file flags the
+note: a comment, a reformat or a new function beside the one it describes. Pages aren't judged
+at all, and nothing ties a sentence to the item it is about.
+
+reef already reads Rust. C101's outline (`crates/reef/src/outline/`) walks a file with
+tree-sitter-rust and finds its structs, enums, traits, impls with their owner and trait,
+members, modules and fns, each with its span. Today it keeps only the items a diff changed, and
+names them by their inline modules alone. `NamedTest::place`
+(`crates/reef-api/src/test_result.rs`) already turns a file's path into its module path.
+
+Nothing maps tests to the code they check. A test run keeps each test's outcome for its node,
+but not the commit it ran at, nor how long it took, and there is no coverage tooling. The
+canvas draws the plan alone: `reef-layout` is generic, but `reef-draw`'s `Scene` and the app's
+`Diagram` read a plan's fields. It has been tried on up to 366 nodes, and its layout reruns in
+full on every toggle. This repo has 416 Rust files, about 245k lines and about 10k items.
+
+[M20](../overview.md) ties sections of notes and pages to Rust items held in central reef. A section
+is flagged only when its item's interface changes, and the agent clears flags as it commits.
+The code shows as a graph, and a change runs only the tests that reach it.
+
+### Design choices
+
+- **Rust only, through `Grammar`.** The outline's `Grammar` trait is the seam for other
+  languages, so nothing here is written for Rust alone but the grammar.
+- **False positives cost the user nothing.** A flag that is wrong is cleared by the agent as it
+  commits, never by a person, and a flag never refuses a write. People see only what the agent
+  left.
+- **The code lives in shoal.** The CLI ingests each commit's items, with their source, so the
+  service shows, judges and graphs code without cloning or parsing a repo.
+
+## Code in central reef
+
+Every view here needs the code at a commit: its items, their source and their fingerprints. A
+project registered by its URL has only a depth-1 clone on the service's machine, too shallow to
+judge even C177's notes ([C185](../overview.md)), and parsing a repo is no work for the service. So
+the code is sent to it, as a node's changes are ([C186](../overview.md)).
+
+### Design choices
+
+- **Ingested by the CLI, as a capture is.** `reef code ingest` reads the local checkout alone,
+  and reef-service never clones or parses a repo, as
+  [Capturing a node's changes](code-and-comments.md#capturing-a-nodes-changes) has it.
+- **On every commit, by the post-commit hook.** The hook drafts only the node a worktree is on,
+  so ingest is a path of its own there, run on every commit, a node started or not. It skips a
+  rebase's picks, as drafting does, and post-rewrite ingests once the rebase ends. An ingest
+  that fails is said, and never fails the commit.
+- **Stored by file blob.** A file's items are kept by its git blob, so two commits that share a
+  file share its rows, and an ingest sends only the blobs the service lacks. A commit's own row
+  is its parents and its tree's Rust paths and blobs.
+- **Each item keeps:**
+  - its path within its crate, such as `reef::outline::rust::Rust::items`, from the file's
+    module path and its inline modules
+  - its kind, its owner and the trait it implements, and its span in its file
+  - its source text, its doc comments and attributes included
+  - its signature and body fingerprints ([Fingerprints](#fingerprints))
+- **Read at the newest commit ingested on the plan's branch.** A local project and a URL
+  project read the same. The commits' parents, kept with each, let the service walk history
+  with no repo.
+- **Run by hand too.** `reef code ingest` in a checkout whose hooks aren't installed ingests
+  its HEAD, sending what the service lacks.
+- **A new store table moves the schema id,** pinned in three places
+  ([schema-pins](note:schema-pins)).
+
+## Ties
+
+A tie says that a section describes an item, so the section may be out of date once the item
+changes ([C187](../overview.md)).
+
+### Design choices
+
+- **A `code:` link names an item by its file and its path in it:**
+  `code:crates/reef/src/outline/rust.rs::Rust::items`. The file keeps two items of the same name
+  in different crates apart, and lets a reader find it.
+  - `<T as Trait>::m` picks a trait's method on a type, where `T::m` would be ambiguous.
+  - `?body` asks the tie to watch the item's body as well as its signature.
+- **A tie goes where its text is.** In a note, it is one of its `links:`. In a page, it is a
+  link in the text of a section, and a section is the span from a heading to the next heading
+  of its level or above. The text before a page's first heading is a section of its own.
+- **Stamped by the writer's checkout, as C177's notes are.** A tie's item is often one the
+  writer's own commit adds or changes, which the service hasn't ingested yet, so the CLI
+  resolves the link and fingerprints the item from the worktree as it is.
+  - A note's `written` gains each tied item's fingerprints, beside its paths' objects.
+  - A store page keeps its sections' stamps in a new `TieRow`, keyed by project, plan, page and
+    anchor, since a page's text has no key to hold them.
+  - A repo doc's section is stamped again by the post-commit hook when a commit changes its
+    text, since no put writes it.
+- **An unresolved link is a problem,** like any unknown link, and names the closest items by
+  their paths, so a typo is caught as it is written.
+
+## Fingerprints
+
+What should flag a section decides whether flags are worth reading. One that flags on every
+edit of its file buries the real ones, as C177's do. [X9](../overview.md) measures how often each kind
+of change hits real ties and how often it matters, and fixes the fingerprints C186 keeps.
+
+### Design choices
+
+- **Normalized tokens.** A fingerprint hashes the item's tokens as tree-sitter reads them,
+  comments and doc comments dropped, so whitespace, comments and formatting never count.
+- **The signature by default.** A tie watches its item's interface: a fn's everything but its
+  block, a type's whole definition, a trait's or an impl's header and its members' signatures,
+  a module's public items' signatures. A change inside a fn's body leaves its ties alone.
+- **The body when asked.** A `?body` tie watches all of the item's tokens, for a section that
+  describes how a fn works rather than how it is called.
+- **X9's findings go here,** as *What X9 found*, and may move the default.
+
+## Judging
+
+A tied section is judged against its item at the plan's newest ingested commit
+([C188](../overview.md)).
+
+### Design choices
+
+- **By the service, from the store alone.** The watched fingerprint at that commit is compared
+  with the stamp, and no repo is read.
+- **Fresh, changed, gone or moved.**
+  - The same fingerprint is fresh.
+  - Another is **changed**.
+  - No item at the tie's path is **gone**.
+  - **Moved** is gone, with an item of the same body fingerprint under another name or path,
+    which is offered as the tie's new place.
+- **Not judged before the writer's commit is ingested.** A stamp's commit that the newest
+  ingested commit on the branch doesn't reach is not judged, so a section isn't flagged before
+  its own work lands.
+- **Shown wherever a section is read:** `reef note ls` and `get`, search hits, the notes
+  next_task hands a node, the app and `reef check`. As with C177, a flag is a problem check
+  lists, never one a write is refused for.
+- **Cleared by saying it still holds.** `reef tie confirm`, or the note tool's `confirm`,
+  stamps a section again at the writer's checkout, and so does editing its text.
+
+## Ties at commit
+
+The agent that changed the code knows best whether a section still holds, so it deals with each
+flag as it commits ([C189](../overview.md)).
+
+### Design choices
+
+- **Found from the node's diff, before the commit.** Finishing a node lists the sections tied
+  to items its diff changed in a way their ties watch. C101's outline gives both sides of each
+  changed item, so nothing waits on an ingest.
+- **next_task's finishing steps say to update or confirm each.** The agent edits a section
+  that no longer holds and confirms one that does.
+- **Stop holds the turn once,** naming the sections still unconfirmed and unchanged, as it
+  does for a background task left running. It never holds twice, so a section the agent leaves
+  can't trap the loop, and what it left is flagged for people.
+- **A body or comment change alone holds nothing,** unless a tie watches the body.
+
+## Suggested ties
+
+A tie written by hand is one a writer remembered to write. Suggestions find the ones they
+didn't ([C190](../overview.md)).
+
+### Design choices
+
+- **Offered, never made unasked.** `reef tie suggest` lists the offers, and the agent accepts
+  or drops each. An accepted offer is stamped like any tie.
+- **Two sources:**
+  - a backticked name in a section that resolves to exactly one item
+  - an item a node changed that the node's own new notes or sections name
+- **Unique only.** A name that resolves to two items is never offered, since a wrong tie is a
+  false flag later.
+
+## A section's code in the app
+
+A reader should see the code a section describes beside it, and what changed when it is
+flagged ([C191](../overview.md)).
+
+### Design choices
+
+- **Listed with its section.** A note's page and a page section's sidebar list the items tied
+  to them, each flagged or not.
+- **Opened from the store,** highlighted with C126's syntect (`reef-render/src/highlight.rs`).
+  No repo is read.
+- **A flagged item shows its diff since its stamp,** from the stamp's ingested source to
+  today's, with a Confirm button that stamps it again.
+
+## The code graph
+
+A code base is easier to follow as a graph of its items and the edges between them, and the
+same edges find the tests a change needs ([C192](../overview.md), [C194](../overview.md)).
+
+### Design choices
+
+- **Edges as [X10](../overview.md) chooses:** contains, calls, uses and implements. Contains comes
+  from the parse alone. Calls and uses need names resolved, which tree-sitter can only guess at,
+  and rust-analyzer's SCIP or rustdoc's JSON know at the cost of a build. X10 prices each on
+  this repo and on shoal: precision and recall on a hand-checked sample of call edges, build
+  time, and an update's cost after a commit.
+- **Updated per commit,** for the blobs it changed, without a whole re-ingest.
+- **One level at a time.** About 10k items is far past the 366 nodes the canvas has drawn. So
+  the view opens crates, then a crate's modules, then a module's items with their edges, their
+  outside neighbours faded.
+- **The canvas made generic first** ([C193](../overview.md)). `reef-draw`'s `Scene`, `markup` and
+  the app's `Diagram` take a graph whose boxes give their own label, kind and badges, so the
+  code graph reuses the layout, camera, groups and search, and the plan draws as before.
+- **Badged by ties and flags.** A click shows the item's source, its sections and its tests in
+  the sidebar.
+- **X10's findings go here,** as *What X10 found*.
+
+## Tests and the code they reach
+
+A change to one fn reruns the whole suite today. A map from tests to the items they run lets a
+change run only the tests it needs, as long as it never leaves out one that would fail
+([C195](../overview.md), [C196](../overview.md), [C197](../overview.md)).
+
+### Design choices
+
+- **Two maps, used together.**
+  - **Reach** follows call edges from each test fn, at every ingest. It is cheap and current,
+    but misses what a call edge can't see, such as a trait object's dispatch.
+  - **Coverage** is what a test ran. It is precise for its commit, but costly, so it is run now
+    and then.
+- **Coverage by `reef test --map`.** It runs the suite under nextest, a process a test, with
+  `-C instrument-coverage` and a profile for each process. llvm-cov's exported regions are
+  matched to item spans, and each test keeps the items it ran at that commit. With no llvm
+  tools it says what to install and runs nothing.
+- **Test runs record their commit,** which they don't today, so a map is known by its age.
+- **`reef test --affected`** runs every test whose coverage or reach holds an item changed
+  since the base. It also always runs:
+  - the tests in changed test files
+  - new tests
+  - the whole suite, when a changed file has no map
+- **It says which map it used and how old it is.**
+- **Safety measured by replay.** The last 100 commits replayed must leave out no test that
+  failed on a whole run.
+
+## Open questions
+
+- **Other languages.** Which comes next through `Grammar`, and whether its items have paths as
+  stable as Rust's.
+- **C177's file links.** Whether a note's links to files should move onto ingested code, so
+  stale notes are judged from the store too, as C185 would need.
+- **The fallback's reach.** Which files outside every crate, such as `docs/` and `plan/`, can be
+  left out of `--affected`'s whole-suite fallback.

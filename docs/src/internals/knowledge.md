@@ -83,6 +83,70 @@ the two routes all run it ([Searching](../central/using/search.md)).
   description, else its body. English Snowball only changes a word's end, so a snippet stems
   only the words whose first letter starts a query term (`Analyzer::each_starting`).
 
+## Search by meaning
+
+A search also ranks by meaning once a project's documents are embedded (C178), as X8's spike
+chose (`design/knowledge.md#what-x8-found`): bge-small-en-v1.5 on candle on the CPU, its ranking
+fused with BM25's by Reciprocal Rank Fusion. The model is `reef_service::semantic`, the vectors
+`index::vectors`, the fusion `index::fuse`, and the worker that keeps them in step
+`service/semantic.rs`.
+
+- **The model** (`semantic::model::Bge`) is a BERT encoder of 384 dimensions, pooled by its
+  `[CLS]` token and L2-normalised, embedding four windows a pass, sorted by length so a batch is
+  little padding. A query is led by bge's retrieval instruction; a window is not. It sits behind
+  the `semantic::Embedder` trait, which the tests give a toy of their own (`Concepts`, a
+  dimension a group of words that mean the same).
+- **Its files are kept in shoal** (`semantic::weights`): `config.json`, `tokenizer.json` and
+  `model.safetensors` of `BAAI/bge-small-en-v1.5` at a pinned revision, each checked against its
+  pinned SHA-256 wherever it is read from, in a bucket of their own, `Models`, so no host keeps
+  the files and every service over a cluster reads one copy. Each file is cut into chunks of at
+  most 8 MiB, each an object at `BAAI/bge-small-en-v1.5/<revision>/<file>/<n>`, since a pool with
+  no devices to stripe across, as the in-process pool's, keeps every object inline in its rows. A
+  file is read chunk by chunk until one isn't there, and checked whole, so one cut off partway is
+  written again. A service that finds none reads them from `[search] model`, else downloads them
+  from Hugging Face, then keeps them. The model is built from their bytes. An external node
+  binds `Models` to a pool as it binds `Attachments`, which `reef-shoal`'s checks require.
+- **Windows** (`semantic::windows`): a document's title, description and body, its empty fields
+  left out, joined by newlines, cut by bge's own tokenizer into windows of at most 510
+  wordpieces, each after the first led by the title where it is at most 64 wordpieces. A
+  document scores by its best window.
+- **Vectors in memory** (`index::Vectors`), keyed by scope and link as BM25's documents are,
+  never by BM25's slot, which a re-add or a compaction moves. Each document keeps its windows'
+  vectors in one buffer and the hash of its text by the model (`semantic::text_hash`). A search
+  scans every window brute force, about 2 ms over shoal/scans' 17,737. Dead windows are
+  compacted once past 1,024 and outnumbering the live ones.
+- **Vectors in the store** (`VectorRow`, `store/vectors.rs`): a row a document, in its scope's
+  partitions, a plan's under the project and plan, the project's under the project and `""`, a
+  user's own under `""` and the user, spread over 16 shards by a hash of the link so no read is
+  bigger than a frame holds. A row names its model and text hash and is written over whatever
+  its key held. A plan's, project's or user's removal takes its rows.
+- **`index::Index`** wraps a project's `Bm25` and its vectors, so every write's documents pass
+  through both. A document put is queued; one taken out drops its vectors at once and queues
+  its row's removal, lending its vectors by text hash to a document of the same text put in the
+  same write, such as a node moved to another plan.
+- **The worker** (`Service::search_by_meaning`), which reef-serve and reef-app's server race
+  beside what they serve, loads the model in the background, trying again every ten minutes,
+  then waits to be woken by each index built and each write. Each pass
+  (`Service::embed_pending`) of a project reads its kept rows first, once: a row whose model
+  and hash match its live document is taken as it is, and one with no live document is dropped.
+  Then it judges the queued documents 256 at a time under the index's lock, passing over those
+  whose vectors hold their text's hash, taking a twin's vectors by hash, or a kept row's that
+  matches, such as a user's note another project embedded. The rest are embedded sixteen at a
+  time off the async threads, kept, and swapped in only where the document still holds the text
+  they were cut from. A write never waits on the model.
+- **A search** (`Service::search`) embeds its query only once its project holds vectors, then
+  fuses BM25's best 100 and the vectors' best 100 (`query::fused`), both kept by the same
+  `Filter`, so a hit by meaning is scoped as any other. Each document scores `1 / (60 + rank)` in
+  each ranking it is in. A tie goes to the better rank, then to BM25's ranking, so a document
+  not embedded yet that its words found isn't passed over. A hit's score is then its fused
+  score, and one only its meaning found has no mark in its snippet, which opens its text. A query
+  that can't be embedded is searched by BM25 alone.
+- **glibc's malloc is tuned** (`semantic::tune_malloc`) by both servers' `main`, before any
+  thread starts and unless `[search] semantic` is off: a 32 MiB mmap threshold, a trim threshold
+  of `i32::MAX` and a 256 MiB top pad, so candle's tensors stop being mapped and faulted in afresh
+  each op (note `candle-malloc`). X8's one arena is left out, since it slows every other
+  thread's allocations.
+
 ## Grep
 
 `Service::grep` takes what `Service::search` takes, with a `GrepQuery` for its query, and answers
@@ -261,4 +325,20 @@ its own top 10 (`search-ms`), the same with snippets (`search-hits-ms`), and thr
 ```sh
 cargo run --release -p reef-service --example index_bench
 cargo +nightly run --release -p reef-service --features embedded --example index_bench
+```
+
+`examples/semantic_bench.rs` measures search by meaning (C178) over X7's corpora as
+`x7-search fetch` wrote them, so X8's answers' links resolve, with X8's sixty queries
+(`spikes/x8-semantic/queries.toml`). It embeds each document with reef-service's own cutter and
+model, read from the Hugging Face cache or `--model`, caching each document's vectors under
+`central/target/bench/semantic` by its text's hash, so only the first run embeds shoal/scans'
+twenty minutes. It prints where each query's answer falls in the fused top 10 and BM25's,
+recall at 5 for each project and all sixty (`recall-at-5`), each project's queries embedded and
+fused, p50 and p99 over three warm-up rounds then ten (`hybrid-search-ms`,
+`hybrid-search-shoal-ms`), one node changed until a search finds it (`embed-update-ms`), and the
+minor faults the embedding took:
+
+```sh
+cargo run --release -p reef-service --example semantic_bench
+cargo run --release -p reef-service --example semantic_bench -- --project reef
 ```

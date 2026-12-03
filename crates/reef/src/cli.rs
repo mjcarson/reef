@@ -336,8 +336,9 @@ pub enum Command {
     /// nodes, pages, notes and files it bears on. Markdown links one as `note:<name>`.
     #[command(subcommand)]
     Note(NoteCommand),
-    /// Search the project's knowledge, ranked by BM25: nodes, page sections, design choices,
-    /// session decisions and notes, each hit led by its link with a snippet of its text
+    /// Search the project's knowledge, ranked by BM25 and by meaning: nodes, page sections,
+    /// design choices, session decisions and notes, each hit led by its link with a snippet of
+    /// its text
     ///
     /// A plan's search sees its own, its project's and your own notes, the nearest of each name,
     /// and `--all-plans` every plan's. Words are matched lowercased and stemmed, so "decisions"

@@ -182,7 +182,10 @@ pub fn shoal_conf(settings: &ShoalSettings, dir: &Path) -> anyhow::Result<Conf> 
     // bucket's rows up to the cap, since this pool has no devices to stripe one across
     let storage = storage
         .pool(ATTACHMENT_POOL, attachment_pool())
-        .bind(ATTACHMENT_BUCKET, ATTACHMENT_POOL);
+        .bind(ATTACHMENT_BUCKET, ATTACHMENT_POOL)
+        // and the models' bucket to another, each chunk of the model's files held inline (C178)
+        .pool(MODEL_POOL, model_pool())
+        .bind(MODEL_BUCKET, MODEL_POOL);
     Ok(Conf::default()
         .resources(resources)
         .networking(networking)
@@ -194,6 +197,20 @@ pub const ATTACHMENT_BUCKET: &str = "Attachments";
 
 /// The pool the in-process pool binds [`ATTACHMENT_BUCKET`] to
 pub const ATTACHMENT_POOL: &str = "attachments";
+
+/// The bucket the model a search by meaning embeds with is kept in, by its marker's name (C178)
+pub const MODEL_BUCKET: &str = "Models";
+
+/// The pool the in-process pool binds [`MODEL_BUCKET`] to
+pub const MODEL_POOL: &str = "models";
+
+/// The pool the model's files are kept in: one copy, each chunk of them inline
+///
+/// As with attachments, the pool has no devices to stripe across, so every object is a row of
+/// the bucket's tables, and each file is kept as chunks no bigger than that.
+pub fn model_pool() -> PoolSpec {
+    PoolSpec::new("ssd", Redundancy::Replicas(1)).inline(crate::semantic::weights::CHUNK as u64)
+}
 
 /// The pool attachments are kept in: one copy, each object inline up to the cap
 ///
