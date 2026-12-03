@@ -26,11 +26,11 @@ performance charts, M27's steps' trend, then the plan's timeline.*
 
   ![europa's front page: reef and shoal, each plan's progress, what is in progress and the live sessions](../../media/shots/app-explorer.png)
 - **A plan's page** draws the plan, and follows changes live. Its bar lists the project's plans,
-  each with its branch, to move between them, and picks the branch the plan follows from the
-  repo's branches: a pick is checked as `reef plan branch` is, and one that would break a link
-  says which. The bar stays one row however many plans there are: the tabs it has no room for
-  fold into a **+N** menu beside them, the shown plan's always in the row, and a narrow window
-  drops the bar's "signed in as" and "follows" and scrolls it sideways rather than wrap it.
+  each with the branch it follows, to move between them. A plan is made for one branch, so the
+  bar doesn't change it: `reef plan branch` moves a plan, and an open page's bar names its new
+  branch as it moves. The bar stays one row however many plans there are: the tabs it has no
+  room for fold into a **+N** menu beside them, the shown plan's always in the row, and a narrow
+  window drops the bar's "signed in as" and scrolls it sideways rather than wrap it.
   The queue beside it is the plan's own, and a fetch
   reloads it only when the branch it follows moved. Click an entry of the queue, or press Enter
   on one, to show its node: a collapsed group hiding it opens, the graph pans to it, and its

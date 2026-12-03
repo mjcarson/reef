@@ -179,8 +179,15 @@ const SESSION_KINDS: &[&str] = &["session-changed", "loop-changed", "missed"];
 const TEST_RUN_KINDS: &[&str] = &["test-run-changed", "missed"];
 
 /// The changes that mean reading a project's plans again, for a plan page's switcher: a plan
-/// listed or removed, the project removed, or a gap (C164)
-const PLANS_KINDS: &[&str] = &["plan-added", "plan-removed", "project-removed", "missed"];
+/// listed, removed or moved to another branch, which its tab names, the project removed, or a gap
+/// (C164, C180)
+const PLANS_KINDS: &[&str] = &[
+    "plan-added",
+    "plan-removed",
+    "plan-branched",
+    "project-removed",
+    "missed",
+];
 
 /// The changes that mean reading every project again: one registered or removed, or a gap, which
 /// may have dropped any project's changes
@@ -321,7 +328,8 @@ pub struct ProjectChanges {
     pub sessions: ReadSignal<u64>,
     /// How many changes to its test runs have come, the stream's first opening among them
     pub runs: ReadSignal<u64>,
-    /// How many of its plans were listed or removed, or the project itself removed (C164)
+    /// How many of its plans were listed, removed or moved to another branch, or the project
+    /// itself removed (C164, C180)
     pub plans: ReadSignal<u64>,
     /// How many writes its knowledge index reads have come, in any of its plans (C173)
     pub index: ReadSignal<u64>,

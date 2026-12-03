@@ -2004,6 +2004,7 @@ nodes:
   - id: C180
     kind: issue
     title: No branch picker in the plan bar
+    status: done
     docs:
     - design/app.md#the-shell
     description:
@@ -2021,7 +2022,13 @@ nodes:
         its own. `design/app.md#the-shell` names the picker in its 1500 px rule; update it.
     acceptance:
     - feature: The plan bar has no branch picker, and its plan switch still names the branch each plan follows
+      status: met
+      test: central/reef-app/check.py::c180_the_bar_follows_a_branch_moved_by_the_cli
+      evidence:
+      - reef-app-bar-branch.png
     - feature: A plan moved with `reef plan branch` shows its new branch in an open plan page's bar, live
+      status: met
+      test: central/reef-app/check.py::c180_the_bar_follows_a_branch_moved_by_the_cli
   - id: C181
     kind: feature
     title: Any view in the sidebar

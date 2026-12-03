@@ -185,8 +185,11 @@ sidebar. [C55](../milestones/m4.md) draws all of it with Dioxus.
   them, in the project's order, and those past it fold into a **+N** menu that lists each with
   the branch it follows; the shown plan's tab never folds, taking the row's last slot if it
   would. The switch measures its tabs as its room changes, so a server render, which can't
-  measure, shows them all. Below 1500 px the bar drops its "signed in as" and "follows", narrows
-  the branch picker and tightens its gaps; past that it scrolls sideways rather than wrap.
+  measure, shows them all. Below 1500 px the bar drops its "signed in as" and tightens its gaps;
+  past that it scrolls sideways rather than wrap.
+- **The bar names a plan's branch, and doesn't change it** ([C180](../overview.md)). A plan is made
+  for one branch, so the switch's tabs and its **+N** menu name the branch each plan follows,
+  read again live as `reef plan branch` moves one, and moving a plan is the CLI's alone.
 
 ## Docs in central mode
 
