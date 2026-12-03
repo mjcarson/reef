@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "x9-ties"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.3"
+# the outline's own versions (crates/reef/Cargo.toml), so items are read as reef reads them
+tree-sitter = "=0.27.2"
+tree-sitter-rust = "=0.24.2"

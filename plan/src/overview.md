@@ -2244,6 +2244,7 @@ nodes:
   - id: X9
     kind: spike
     title: Which code changes stale a doc
+    status: done
     docs:
     - design/code-ties.md#fingerprints
     description:
@@ -2262,6 +2263,8 @@ nodes:
         *Fingerprints*, as *What X9 found*.
     acceptance:
     - feature: The findings are written in the design page's *What X9 found*, under *Fingerprints*
+      status: met
+      test: spikes/x9-ties/runs/score.md, spikes/x9-ties/tests/fingerprint.rs
   - id: X10
     kind: spike
     title: A Rust code graph's edges, priced
@@ -2296,7 +2299,13 @@ nodes:
         - its path within its crate
         - its kind and span
         - its source text
-        - its signature and body fingerprints
+        - its signature and body fingerprints, as [Fingerprints](../../../design/code-ties.md#fingerprints)
+          has them since X9: tokens with comments and attributes dropped, and a signature that
+          leaves out a fn's block, a struct's private fields and a constant's value
+
+        An enum's variants and a struct's named fields are items too, each with a fingerprint of
+        its own, so a tie can watch one member without its siblings. X9 found sections naming one
+        variant of `Edited` flagged 50 times by others.
 
         Items are stored by file blob, so an ingest sends only the files that changed. Each commit
         keeps its parents, so the service can walk history with no repo. A plan reads the newest
@@ -2304,12 +2313,14 @@ nodes:
 
         The outline's `Grammar::items` already finds every item. It is extended to name an item by
         its file's module path, as `NamedTest::place` finds it, and not only its inline modules.
-        The post-commit hook drafts only the node a worktree is on (`crates/reef/src/hook.rs`), so
-        the ingest is a path of its own there. A new store table moves the schema id pinned in
-        three places ([schema-pins](note:schema-pins)).
+        X9's walker (`spikes/x9-ties/src/items.rs`) shows the fingerprints over the same
+        tree-sitter. The post-commit hook drafts only the node a worktree is on
+        (`crates/reef/src/hook.rs`), so the ingest is a path of its own there. A new store table
+        moves the schema id pinned in three places ([schema-pins](note:schema-pins)).
     acceptance:
     - unit: Every item is found with its module path and its source
-    - unit: Fingerprints ignore whitespace and comments, and a signature's also ignores the body
+    - unit: Fingerprints ignore whitespace, comments and attributes, and a signature's also ignores a fn's body, a private field and a constant's value
+    - unit: Each enum variant and named struct field is an item with a fingerprint of its own
     - integration: A second ingest sends only the changed blobs, and reads the same as a whole one
     - integration: Items and their source are served with no repo on the service's machine
     - perf: A whole ingest of this repo takes at most 10 s, and one commit's at most 250 ms (code-ingest-ms)
@@ -2327,7 +2338,8 @@ nodes:
       details: |
         A link is `code:<path>::<item>`, such as
         `code:crates/reef/src/outline/rust.rs::Rust::items`. `<T as Trait>::m` picks a trait's
-        method, and `?body` asks the tie to watch the body.
+        method, `T::Variant` or `T::field` one member of a type, which the tie watches alone, and
+        `?body` asks the tie to watch the body.
 
         It goes in a note's `links:`, or in the text of a page section, where a section is the span
         of a heading.
@@ -2337,7 +2349,7 @@ nodes:
         - Store pages keep their stamps in a new `TieRow`, keyed by project, plan, page and anchor.
         - The post-commit hook stamps a repo doc's section again when a commit changes its text.
     acceptance:
-    - unit: A `code:` link parses, and one naming no item is a problem that names the closest items
+    - unit: A `code:` link parses, one naming a variant or field included, and one naming no item is a problem that names the closest items
     - integration: A put stamps its ties
     - integration: A commit that changes a repo doc's section stamps it again
   - id: C188
@@ -2355,13 +2367,15 @@ nodes:
         Its flag says:
         - *changed*
         - *gone*
-        - *moved*, when the same body is found under another name or path
+        - *moved*, when the same body is found under another name or path, or failing that the one
+          item of the same kind and name, which X9 found 2 of 16 moves by
 
         It shows in `ls`, `get`, search hits, next_task's notes, the app and `check`, and it never
         refuses a write. `reef tie confirm`, or the note tool's `confirm`, clears it.
     acceptance:
     - integration: A signature tie flags on a changed parameter, and not on a changed body, comment or format
     - integration: A body tie flags on a token change only
+    - integration: A tie naming a variant or field flags on that member alone, not its siblings
     - integration: A moved or renamed item is offered as the tie's new place
     - integration: Confirming a section clears its flag
     - integration: A section isn't judged before its writer's commit is ingested

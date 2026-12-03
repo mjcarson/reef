@@ -59,6 +59,7 @@ the code is sent to it, as a node's changes are ([C186](../overview.md)).
   - its kind, its owner and the trait it implements, and its span in its file
   - its source text, its doc comments and attributes included
   - its signature and body fingerprints ([Fingerprints](#fingerprints))
+  - an enum's variants and a struct's named fields as items of their own, so a tie can name one
 - **Read at the newest commit ingested on the plan's branch.** A local project and a URL
   project read the same. The commits' parents, kept with each, let the service walk history
   with no repo.
@@ -78,6 +79,8 @@ changes ([C187](../overview.md)).
   `code:crates/reef/src/outline/rust.rs::Rust::items`. The file keeps two items of the same name
   in different crates apart, and lets a reader find it.
   - `<T as Trait>::m` picks a trait's method on a type, where `T::m` would be ambiguous.
+  - `T::Variant` or `T::field` names one variant or field of a type, which the tie watches
+    alone, as `Edited::Promoted` does.
   - `?body` asks the tie to watch the item's body as well as its signature.
 - **A tie goes where its text is.** In a note, it is one of its `links:`. In a page, it is a
   link in the text of a section, and a section is the span from a heading to the next heading
@@ -102,13 +105,67 @@ of change hits real ties and how often it matters, and fixes the fingerprints C1
 ### Design choices
 
 - **Normalized tokens.** A fingerprint hashes the item's tokens as tree-sitter reads them,
-  comments and doc comments dropped, so whitespace, comments and formatting never count.
-- **The signature by default.** A tie watches its item's interface: a fn's everything but its
-  block, a type's whole definition, a trait's or an impl's header and its members' signatures,
-  a module's public items' signatures. A change inside a fn's body leaves its ties alone.
-- **The body when asked.** A `?body` tie watches all of the item's tokens, for a section that
-  describes how a fn works rather than how it is called.
-- **X9's findings go here,** as *What X9 found*, and may move the default.
+  comments and doc comments dropped, so whitespace, comments and formatting never count. So do
+  attributes, which X9 found move nothing a section says.
+- **The signature by default.** A tie watches its item's interface:
+  - a fn's everything but its block
+  - a struct's header and its public fields, an enum's or a union's whole definition, and a
+    type alias's
+  - a constant's or a static's name and type, its value being its body
+  - a trait's or an impl's header and its members' signatures
+  - a module's public items' signatures
+
+  A change inside a fn's body, to a private field, or to a constant's value leaves its ties
+  alone.
+- **The body when asked.** A `?body` tie watches all of the item's tokens. That suits a section
+  that describes how a fn works rather than how it is called, or what a constant's value is.
+- **A member watched alone.** Each variant of an enum and each named field of a struct keeps its
+  own fingerprint, its every token, so a tie that names one isn't flagged by its siblings.
+
+### What X9 found
+
+X9 (`spikes/x9-ties`) tied 508 items by hand to the 83
+sections that name them, across the design pages, the notes and `docs/src/internals`. It
+replayed this repo's 210 commits over them: each commit is a whole node. It then judged 124 of
+the flags, a stratified sample, by one rule: did the commit change something the section says
+about the item?
+
+| Trigger | Tie flags per 100 commits | Sections flagged per 100 | Precision | Recall |
+|---|---:|---:|---:|---:|
+| Any change to the file, as C177 judges | 2,190 | 755 | 8% | 100% |
+| Any change to the tokens | 557 | 362 | 24% | 71% |
+| The signature | 295 | 206 | 24% | 38% |
+| The signature, the body where asked, as first designed | 377 | 247 | 35% | 71% |
+| As the choices above now have it | 267 | 180 | 47% | 68% |
+
+Recall is of the needed flags among those the file trigger raises.
+
+- **The file is noise.** Three of four file flags left the item's tokens alone, and 1 of 30
+  judged was needed.
+- **The body matters where the section asks for it.** A body change was needed 11 times of 15
+  on a tie whose section says how its item works, and 0 of 10 elsewhere. So the signature stays
+  the default, and `?body` is the writer's call. 152 of the 508 ties take it, most in
+  `docs/src/internals`, whose bullets say how things work.
+- **A type's whole definition flagged too widely.** Of 359 flags on types and constants, 21% were
+  needed. The rest came mostly from three sources, each now left out:
+  - **Pins.** `SCHEMA_ID` and `TABLES` moved 114 times, and none of 7 judged was needed.
+  - **Siblings of the named member.** `Edited` gained variants 50 times beside the one each
+    section names, and 1 of 8 was needed.
+  - **Private fields.** 56 flags, none of 8 needed.
+
+  Leaving these out loses 3 points of recall.
+- **Attributes count for nothing either way:** one more flag in 210 commits.
+- **Moves are rare and worth a flag:** 16, 9 of 15 needed. 10 kept their body, 4 were a file
+  renamed with the item unchanged, and 2 changed both name and body (`Store::shared` to
+  `Service::shared`), found only by their kind and name.
+- **Big sections draw the flags.** Four sections of `docs/src/internals` drew 195 of the 519
+  sections flagged under the first design: the central workspace's, whose ties are its crates'
+  public modules, the JSON API's, whose route table holds 114 ties, the service's and the
+  store's. A tie's flag should name its item, so a big section's reader knows where to look.
+- **Replayed backward, so "needed" includes what brought the code to what the section says.**
+  The ties were written at HEAD, so a needed flag is often the commit that added the variant a
+  section names or the check it describes. Forward, that is a section written ahead of its code,
+  as a design page is.
 
 ## Judging
 
@@ -124,7 +181,8 @@ A tied section is judged against its item at the plan's newest ingested commit
   - Another is **changed**.
   - No item at the tie's path is **gone**.
   - **Moved** is gone, with an item of the same body fingerprint under another name or path,
-    which is offered as the tie's new place.
+    or failing that the one item of the same kind and name, which is offered as the tie's new
+    place. X9 found 2 of 16 moves by name alone.
 - **Not judged before the writer's commit is ingested.** A stamp's commit that the newest
   ingested commit on the branch doesn't reach is not judged, so a section isn't flagged before
   its own work lands.
