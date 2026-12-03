@@ -2032,11 +2032,13 @@ nodes:
   - id: C181
     kind: feature
     title: Any view in the sidebar
+    status: done
     needs:
     - C124
     - C141
     docs:
     - design/app.md#a-plans-docs
+    - design/app.md#any-view-in-the-sidebar
     description:
       why: Only the docs can go to the sidebar, by a "Docs in sidebar" button in the plan bar, so the graph can't sit beside the docs or the timeline, nor the timeline beside the graph.
       what: A button on the main area moves the view it shows, the graph, the docs or the timeline, to the sidebar, and the main area turns to the next of the three, wrapping round. The bar's "Docs in sidebar" button is gone.
@@ -2056,16 +2058,39 @@ nodes:
         the graph's camera, open groups and selection stand while they show. The graph in the
         sidebar keeps them the same way.
 
-        Left for this node's plan to settle with the user:
-        - Where a node selected on the graph shows its tabs while the graph is in the sidebar.
-        - What picking, in the bar's switch, the view the sidebar holds does, such as swapping the
-          two.
-        - How a view in the sidebar goes back to the main area.
+        Settled with the user in this node's plan:
+        - The graph in the sidebar splits it: the graph keeps the top, and a node selected on it,
+          or by a link, shows its tabs below. The node's × or Escape closes the tabs alone.
+        - Picking, in the bar's switch, the view the sidebar holds swaps the two: the main area
+          shows it, and the sidebar takes what the main area showed. The docs take their chapter.
+        - That swap is the only way back to the main area; the sidebar's × closes it.
+        - The button is one corner button over the main area's top right, whichever view shows.
+
+        `Kept`'s pure methods (`to_side`, `pick_main`, `open_docs`) hold the rules, and a note,
+        search hit, review item or timeline page opens in the docs beside what shows
+        ([Any view in the sidebar](../../../design/app.md#any-view-in-the-sidebar)).
     acceptance:
     - feature: The plan bar has no "Docs in sidebar" button
+      status: met
+      test: central/reef-app/check.py::c181_the_bar_has_no_docs_in_sidebar
+      evidence:
+      - reef-app-c181-graph-side.png
     - feature: A button on the main area moves the graph, the docs or the timeline to the sidebar, and the main area then shows the next of them, wrapping (graph to docs, docs to timeline, timeline to graph)
+      status: met
+      test: central/reef-app/check.py::c181_the_corner_button_moves_each_view
+      evidence:
+      - reef-app-c181-docs-side.png
+      - reef-app-c181-timeline-side.png
+      - reef-app-c181-timeline-side-dark.png
     - feature: The graph in the sidebar pans, zooms and selects nodes as it does in the main area
+      status: met
+      test: central/reef-app/check.py::c181_the_graph_in_the_sidebar_pans_zooms_and_selects
+      evidence:
+      - reef-app-c181-graph-split.png
+      - reef-app-c181-graph-split-dark.png
     - feature: What the sidebar holds is kept per plan across a reload, as the panes' other choices are
+      status: met
+      test: central/reef-app/check.py::c181_the_sidebar_is_kept_across_reloads
   - id: C182
     kind: feature
     title: One search field

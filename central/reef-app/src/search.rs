@@ -9,8 +9,8 @@
 //!
 //! A hit opens what it names and closes the pop-over: a node is shown on the plan's canvas, a
 //! session decision at its node's Decisions tab, and a page section, a design choice or a note
-//! opens in the sidebar's docs, beside whatever the main area shows. Another plan's hit opens
-//! that plan's page, or its docs.
+//! opens in the docs, beside whatever else shows (C181's `Panes::open_docs`). Another plan's hit
+//! opens that plan's page, or its docs.
 
 use dioxus::prelude::*;
 use reef_api::{
@@ -21,7 +21,7 @@ use reef_model::{NOTE_TYPES, Status};
 use crate::app::Route;
 use crate::calls;
 use crate::notes::note_path;
-use crate::panes::{Open, Panes, Side};
+use crate::panes::{Open, Panes};
 use crate::side::Tab;
 use crate::sign_in::CallFailed;
 
@@ -676,10 +676,7 @@ fn Results(
             (None, Opens::Node { id, decisions }) => {
                 ask.show(id, decisions.then_some(Tab::Decisions));
             }
-            (None, Opens::Doc { path, anchor }) => {
-                panes.open_side(Open { path, anchor });
-                panes.set_side(Side::Docs);
-            }
+            (None, Opens::Doc { path, anchor }) => panes.open_docs(Open { path, anchor }),
         }
         search.close();
     };

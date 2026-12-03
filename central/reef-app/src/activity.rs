@@ -2,7 +2,7 @@
 //!
 //! - **A third choice for the main area,** beside the graph and the docs, kept per plan as they
 //!   are. It takes the diagram's place as the docs do, so the camera, open groups and selection
-//!   stand while it shows.
+//!   stand while it shows, and it moves to the sidebar as they do (C181).
 //! - **A line a write,** as `reef plan log` prints them: when, relative and exact on hover as
 //!   the front page's times are, who, a whole plan's write tagged, then each node it changed,
 //!   with its id, the version it left it at, its title and what it changed, and each page it
@@ -11,8 +11,9 @@
 //! - **The titles are the plan's own now,** from the graph drawn, so a node removed or moved
 //!   since is named by its id alone, with nothing to open.
 //! - **Its links open beside it.** A node's id selects the node with its sidebar open, as a
-//!   `node:` link in the docs does, and a page's path opens it in the sidebar's docs, so the
-//!   timeline stays as it was.
+//!   `node:` link in the docs does, and a page's path opens it in the docs beside it: the
+//!   sidebar's beside the timeline in the main area, the main area's beside the timeline in the
+//!   sidebar, so the timeline stays as it was.
 //! - **The newest 200 first, older ones on asking.** "Older changes" reads 200 more, from the
 //!   newest each time, so a write while older ones are shown leaves no gap among them.
 //! - **Read again on each change to the plan,** to its nodes or its pages, so a write from the
@@ -29,15 +30,14 @@ use crate::calendar::{Calendar, CalendarSwitch, Picked, keep_by, use_calendar_by
 use crate::calls;
 use crate::canvas::{View, dom};
 use crate::explorer::{ago, use_clock};
-use crate::panes::{Open, Panes, Side};
+use crate::panes::{Open, Panes, SideHead};
 use crate::side::when;
 
 /// What a plan's timeline with no write kept says
 const NO_WRITE: &str =
     "No change to this plan is kept yet. Each write from now on is, with who made it.";
 
-/// The plan's timeline in the main area, in the graph's place, left of the sidebar when it shows,
-/// read again after each change to the plan
+/// The plan's timeline in the main area, in the graph's place, left of the sidebar when it shows
 ///
 /// # Arguments
 ///
@@ -47,6 +47,52 @@ const NO_WRITE: &str =
 /// * `changes` - How many changes to the plan have come, which read the timeline again
 #[component]
 pub fn MainTimeline(
+    panes: Panes,
+    project: ReadSignal<String>,
+    plan: ReadSignal<String>,
+    changes: ReadSignal<u64>,
+) -> Element {
+    rsx! {
+        div { class: "reef-app-activity-main",
+            PlanTimeline { panes, project, plan, changes }
+        }
+    }
+}
+
+/// The plan's timeline in the sidebar, beside the graph or the docs (C181)
+///
+/// # Arguments
+///
+/// * `panes` - The plan's panes
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `changes` - How many changes to the plan have come, which read the timeline again
+#[component]
+pub fn SideTimeline(
+    panes: Panes,
+    project: ReadSignal<String>,
+    plan: ReadSignal<String>,
+    changes: ReadSignal<u64>,
+) -> Element {
+    rsx! {
+        aside { class: "reef-side reef-app-side-timeline",
+            SideHead {}
+            PlanTimeline { panes, project, plan, changes }
+        }
+    }
+}
+
+/// The plan's timeline, in either pane: its calendar, then its writes, read again after each
+/// change to the plan
+///
+/// # Arguments
+///
+/// * `panes` - The plan's panes
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `changes` - How many changes to the plan have come, which read the timeline again
+#[component]
+fn PlanTimeline(
     panes: Panes,
     project: ReadSignal<String>,
     plan: ReadSignal<String>,
@@ -127,9 +173,8 @@ pub fn MainTimeline(
                     titles,
                     on_node: move |id: String| view.goto(&id),
                     on_page: move |path: String| {
-                        // the page opens in the sidebar's docs, beside the timeline
-                        panes.open_side(Open { path, anchor: String::new() });
-                        panes.set_side(Side::Docs);
+                        // the page opens in the docs beside the timeline, in whichever pane
+                        panes.open_docs(Open { path, anchor: String::new() });
                     },
                 }
                 if activity.page.older.is_some() {
@@ -147,30 +192,28 @@ pub fn MainTimeline(
         }
     };
     rsx! {
-        div { class: "reef-app-activity-main",
-            div { class: "reef-app-activity",
-                div { class: "reef-app-activity-head",
-                    h2 { class: "reef-app-activity-title", "Activity" }
-                    CalendarSwitch { by: by(), on_by }
-                }
-                {calendar}
-                div { class: "reef-app-activity-head",
-                    h2 { class: "reef-app-activity-title reef-app-changes-title", "{heading}" }
-                    if shown.is_some() {
-                        button {
-                            class: "reef-button reef-app-activity-all",
-                            r#type: "button",
-                            title: "Show every change to the plan again",
-                            onclick: move |_| {
-                                count.set(HISTORY_MAX);
-                                picked.set(None);
-                            },
-                            "All changes"
-                        }
+        div { class: "reef-app-activity",
+            div { class: "reef-app-activity-head",
+                h2 { class: "reef-app-activity-title", "Activity" }
+                CalendarSwitch { by: by(), on_by }
+            }
+            {calendar}
+            div { class: "reef-app-activity-head",
+                h2 { class: "reef-app-activity-title reef-app-changes-title", "{heading}" }
+                if shown.is_some() {
+                    button {
+                        class: "reef-button reef-app-activity-all",
+                        r#type: "button",
+                        title: "Show every change to the plan again",
+                        onclick: move |_| {
+                            count.set(HISTORY_MAX);
+                            picked.set(None);
+                        },
+                        "All changes"
                     }
                 }
-                {body}
             }
+            {body}
         }
     }
 }
@@ -339,8 +382,8 @@ fn node_line(
     }
 }
 
-/// One page a write changed: its path, which opens it in the sidebar's docs unless the write
-/// removed it, the version the write left it at, and what it changed
+/// One page a write changed: its path, which opens it in the docs beside the timeline unless the
+/// write removed it, the version the write left it at, and what it changed
 ///
 /// # Arguments
 ///
@@ -362,7 +405,7 @@ fn page_line(touched: &Touched, on_page: EventHandler<String>) -> Element {
                 button {
                     class: "reef-app-write-path",
                     r#type: "button",
-                    title: "Open {path} in the sidebar's docs",
+                    title: "Open {path} in the docs beside the timeline",
                     onclick: move |_| on_page.call(open.clone()),
                     "{touched.name}"
                 }

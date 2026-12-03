@@ -36,6 +36,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import shutil
 import signal
 import ssl
@@ -2537,6 +2538,71 @@ PLAN_VIEW = ".reef-app-stage > .reef.reef-page"
 PLAN_SVG = PLAN_VIEW + " > .reef-stage > .reef-svg"
 # each pane of the plan's page that can show its docs
 PANE_DOCS = {"main": ".reef-app-docs-main", "side": ".reef-app-side-docs"}
+# the plan page's corner button, which moves what its main area shows to the sidebar (C181)
+TO_SIDE = PLAN_VIEW + " > .reef-stage > .reef-app-to-side"
+# the plan page's diagram while its sidebar holds it (C181)
+SIDE_SVG = PLAN_VIEW + " > .reef-stage .reef-app-side-graph > .reef-app-side-board > .reef-svg"
+# what each pane of the plan's page shows, as a function of the plan view's selector (C181): the main area's view, and
+# the view the sidebar holds, `node` for a node's tabs alone, or null for no sidebar
+PANES_SHOWN = """(view) => {
+    const stage = document.querySelector(view + ' > .reef-stage');
+    const has = (s) => !!stage?.querySelector(s);
+    const main = has(':scope > .reef-svg') ? 'graph' : has(':scope > .reef-app-docs-main') ? 'docs'
+        : has(':scope > .reef-app-activity-main') ? 'timeline' : null;
+    const side = has('.reef-app-side-graph') ? 'graph' : has('.reef-app-side-docs') ? 'docs'
+        : has('.reef-app-side-timeline') ? 'timeline' : has('.reef-side') ? 'node' : null;
+    return {main, side};
+}"""
+
+
+def to_side(page):
+    """Presses the plan page's corner button, moving what its main area shows to the sidebar (C181)."""
+    page.click(TO_SIDE)
+
+
+def docs_to_side(page):
+    """Shows the plan's docs in the sidebar beside its graph, as the bar's Docs in sidebar did before C181: the docs in
+    the main area, moved to the sidebar at the chapter they had, then the graph back in the main area."""
+    page.click(".reef-app-bar [data-pane=docs]")
+    page.wait_for_selector(PANE_DOCS["main"], timeout=10000)
+    to_side(page)
+    page.wait_for_selector(PANE_DOCS["side"], timeout=10000)
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_plan_drawn(page)
+
+
+def close_side(page):
+    """Closes the plan page's sidebar by its ×, letting go of the view it holds and of the node selected."""
+    page.locator(PLAN_VIEW + " > .reef-stage .reef-side .reef-close").first.click()
+    page.wait_for_timeout(200)
+
+
+def panes_state(page):
+    """What the plan page's panes show (C181): the main area's view, the view the sidebar holds, the bar's switches,
+    those pressed and the one the sidebar holds, and the view the corner button would move."""
+    return page.evaluate(f"""([view]) => {{
+        const shown = ({PANES_SHOWN})(view);
+        const bar = [...document.querySelectorAll('.reef-app-bar [data-pane]')];
+        return {{
+            main: shown.main,
+            side: shown.side,
+            buttons: bar.map(b => b.dataset.pane),
+            pressed: bar.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.dataset.pane),
+            held: bar.filter(b => b.dataset.held === 'true').map(b => b.dataset.pane),
+            corner: document.querySelector(view + ' > .reef-stage > .reef-app-to-side')?.dataset.view ?? null,
+        }};
+    }}""", [PLAN_VIEW])
+
+
+def wait_panes(page, main, side, timeout=10000):
+    """Waits for the plan page's main area to show one view and its sidebar to hold another, or None for none (C181)."""
+    try:
+        page.wait_for_function(f"""([view, main, side]) => {{
+            const shown = ({PANES_SHOWN})(view);
+            return shown.main === main && shown.side === side;
+        }}""", arg=[PLAN_VIEW, main, side], timeout=timeout)
+    except Exception:
+        pass
 
 
 def pane_heading(page, pane):
@@ -2556,7 +2622,7 @@ def wait_pane_heading(page, pane, heading, timeout=10000):
 
 def plan_state(page):
     """What the plan's page shows: its diagram's camera and boxes, whether its toolbar shows, each pane's chapter, the
-    sidebar's node, the node selected on the diagram, and each switch pressed."""
+    sidebar's node, the node selected on the diagram, each switch pressed, and the bar's switch the sidebar holds."""
     return page.evaluate("""([view, svg, main, side]) => {
         const one = (s) => document.querySelector(s);
         const text = (el) => el ? el.textContent.trim() : null;
@@ -2572,6 +2638,7 @@ def plan_state(page):
             pressed: Object.fromEntries([...document.querySelectorAll('[data-pane]')]
                 .map(b => [(b.closest('.reef-side') ? 'side ' : 'bar ') + b.dataset.pane,
                            b.getAttribute('aria-pressed') + (b.disabled ? ' disabled' : '')])),
+            held: document.querySelector('.reef-app-bar [data-held=true]')?.dataset.pane ?? null,
         };
     }""", [PLAN_VIEW, PLAN_SVG, PANE_DOCS["main"], PANE_DOCS["side"]])
 
@@ -2625,8 +2692,8 @@ def c124_the_sidebar_shows_the_docs(page):
     book_plan()
     page.goto(URL + "/plans/check/book")
     wait_plan_drawn(page)
-    # with nothing selected, the bar's toggle shows the docs in the sidebar, with no node to switch to
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    # with nothing selected, the docs moved to the sidebar beside the graph, with no node to switch to (C181)
+    docs_to_side(page)
     wait_pane_heading(page, "side", "The book")
     bare = plan_state(page)
     page.screenshot(path=str(SHOTS / "reef-app-docs-side.png"))
@@ -2661,10 +2728,11 @@ def c124_the_sidebar_shows_the_docs(page):
     closed = plan_state(page)
     check("C124 the sidebar shows the docs with no node selected",
           bare["side"] == "The book" and bare["node"] is None and bare["selected"] is None
-          and bare["pressed"].get("side node") == "false disabled" and bare["pressed"].get("bar side-docs") == "true",
+          and bare["pressed"].get("side node") == "false disabled" and bare["held"] == "docs",
           bare)
     check("C124 the sidebar shows the docs with a node selected, and switches back to its tabs",
-          picked["node"] == "BK1" and picked["side"] is None and picked["pressed"].get("bar side-docs") == "false"
+          picked["node"] == "BK1" and picked["side"] is None and picked["pressed"].get("side docs") == "false"
+          and picked["held"] == "docs"
           and beside["side"] == "The book" and beside["node"] is None and "BK1" in (beside["selected"] or "")
           and beside["pressed"].get("side node") == "false" and back["node"] == "BK1" and back["side"] is None,
           {"picked": picked, "beside": beside, "back": back})
@@ -2695,13 +2763,9 @@ def c124_a_node_link_opens_it_in_the_sidebar(page):
     page.emulate_media(color_scheme="dark")
     page.screenshot(path=str(SHOTS / "reef-app-docs-main-node-dark.png"))
     page.emulate_media(color_scheme="light")
-    # the graph back, with nothing selected, and the docs in the sidebar at the same chapter
+    # the graph back, with nothing selected, and the docs moved to the sidebar, at the chapter they had (C181)
     page.click(".reef-side .reef-close")
-    page.click(".reef-app-bar [data-pane=graph]")
-    wait_plan_drawn(page)
-    page.click(".reef-app-bar [data-pane=side-docs]")
-    wait_pane_heading(page, "side", "The book")
-    page.click(PANE_DOCS["side"] + " .reef-app-book-main a:has-text('the views')")
+    docs_to_side(page)
     wait_pane_heading(page, "side", "Views")
     # there the link selects the node on the graph and shows its tabs
     page.click(PANE_DOCS["side"] + " .reef-app-run a[data-goto=BK1]")
@@ -2723,7 +2787,7 @@ def c124_a_node_link_opens_it_in_the_sidebar(page):
 
 def c124_the_panes_are_kept_across_reloads(page):
     """C124: each pane's choice and open chapter are kept across reloads, per plan, and the docs' own page's Graph link
-    opens the graph."""
+    opens the graph. Since C181 the docs show in one pane at a time, so each pane's chapter is taken in turn."""
     book_plan()
     page.goto(URL + "/plans/check/book")
     wait_plan_drawn(page)
@@ -2732,8 +2796,17 @@ def c124_the_panes_are_kept_across_reloads(page):
     page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-bar a", timeout=10000)
     page.locator(PANE_DOCS["main"] + " .reef-app-book-bar a", has_text="Views").first.click()
     wait_pane_heading(page, "main", "Views")
-    # and the section's own page in the sidebar, from its folded bar
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    main_url = page.url
+    in_main = plan_state(page)
+    # a reload shows it again
+    page.reload()
+    wait_pane_heading(page, "main", "Views")
+    main_reloaded = plan_state(page)
+    # the docs moved to the sidebar beside the graph, and the section's own page opened there from its folded bar
+    to_side(page)
+    page.wait_for_selector(PANE_DOCS["side"], timeout=10000)
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_plan_drawn(page)
     toggle = PANE_DOCS["side"] + " .reef-app-book-toggle"
     page.wait_for_selector(toggle, timeout=10000)
     folded = page.get_attribute(toggle, "aria-expanded")
@@ -2741,15 +2814,15 @@ def c124_the_panes_are_kept_across_reloads(page):
     page.locator(PANE_DOCS["side"] + " .reef-app-book-bar a", has_text="Part one").first.click()
     wait_pane_heading(page, "side", "Part one")
     refolded = page.get_attribute(toggle, "aria-expanded")
-    url = page.url
-    picked = plan_state(page)
+    side_url = page.url
+    in_side = plan_state(page)
     # the sidebar's bar closed again, as the checks after expect it (C179)
     page.click(toggle)
-    # a reload shows both again
+    # a reload shows the graph and the docs beside it again
     page.reload()
-    wait_pane_heading(page, "main", "Views")
+    wait_plan_drawn(page)
     wait_pane_heading(page, "side", "Part one")
-    reloaded = plan_state(page)
+    side_reloaded = plan_state(page)
     # another plan of the project, switched to, opens as its own were kept, on its graph
     go_to_plan(page, "first")
     page.wait_for_selector(PLAN_SVG + " .reef-node", timeout=20000)
@@ -2757,33 +2830,39 @@ def c124_the_panes_are_kept_across_reloads(page):
     other = plan_state(page)
     # and the plan switched back to has its own again
     go_to_plan(page, "book")
-    wait_pane_heading(page, "main", "Views")
+    wait_plan_drawn(page)
     wait_pane_heading(page, "side", "Part one")
     again = plan_state(page)
-    # the docs' own page's Graph link opens the plan's page on its graph
+    # the docs picked in the bar come back to the main area, the graph going to the sidebar
+    page.click(".reef-app-bar [data-pane=docs]")
+    wait_pane_heading(page, "main", "Part one")
+    # and the docs' own page's Graph link opens the plan's page on its graph, the docs beside it
     page.goto(URL + "/plans/check/book/docs")
-    wait_heading(page, "The book")
+    wait_docs_heading(page, "The book")
     page.click(".reef-app-bar .reef-app-pane-link:has-text('Graph')")
     wait_plan_drawn(page)
+    wait_pane_heading(page, "side", "Part one")
     graphed = plan_state(page)
-    # the plan left with no docs in either pane, for the checks after
-    page.click(".reef-app-bar [data-pane=side-docs]")
-    page.wait_for_timeout(200)
+    # the plan left with nothing in the sidebar, for the checks after
+    close_side(page)
     left = plan_state(page)
     check("C124 a chapter opened in either pane stays on the plan's page, the sidebar's bar staying as it was left",
-          url.endswith("/plans/check/book") and picked["main"] == "Views" and picked["side"] == "Part one"
-          and folded == "false" and refolded == "true",
-          {"url": url, "state": picked, "expanded": (folded, refolded)})
+          main_url.endswith("/plans/check/book") and side_url.endswith("/plans/check/book")
+          and in_main["main"] == "Views" and in_side["side"] == "Part one" and folded == "false" and refolded == "true",
+          {"urls": [main_url, side_url], "main": in_main, "side": in_side, "expanded": (folded, refolded)})
     check("C124 each pane's choice and chapter are kept across a reload",
-          reloaded["main"] == "Views" and reloaded["side"] == "Part one" and reloaded["camera"] is None
-          and reloaded["pressed"].get("bar docs") == "true" and reloaded["pressed"].get("bar side-docs") == "true",
-          reloaded)
+          main_reloaded["main"] == "Views" and main_reloaded["camera"] is None
+          and main_reloaded["pressed"].get("bar docs") == "true"
+          and side_reloaded["side"] == "Part one" and side_reloaded["camera"] is not None
+          and side_reloaded["pressed"].get("bar graph") == "true" and side_reloaded["held"] == "docs",
+          {"main": main_reloaded, "side": side_reloaded})
     check("C124 the panes are kept per plan",
           other["camera"] is not None and other["main"] is None and other["side"] is None
-          and again["main"] == "Views" and again["side"] == "Part one",
+          and again["side"] == "Part one" and again["camera"] is not None,
           {"other": other, "again": again})
     check("C124 the docs' own Graph link opens the plan's graph",
-          graphed["camera"] is not None and graphed["main"] is None and left["side"] is None,
+          graphed["camera"] is not None and graphed["main"] is None and graphed["side"] == "Part one"
+          and left["side"] is None,
           {"graphed": graphed, "left": left})
 
 
@@ -2862,8 +2941,9 @@ def c179_the_toggle_slides_the_bar(page):
     seen["main sliding"] = book_bar(page, "main")
     wait_slid(page)
     seen["main again"] = book_bar(page, "main")
-    # the sidebar's docs, the bar closed, then opened by its own toggle over the graph
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    # the docs moved to the sidebar (C181), the graph back beside them, the bar closed, then opened by its own toggle
+    # over the graph
+    to_side(page)
     page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
     page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-bar a", state="attached", timeout=10000)
     page.click(".reef-app-bar [data-pane=graph]")
@@ -2885,7 +2965,7 @@ def c179_the_toggle_slides_the_bar(page):
     wait_slid(page)
     seen["side shut"] = book_bar(page, "side")
     # the plan left with no docs in the sidebar
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    close_side(page)
     open_, closed, sliding, again = (seen["main open"], seen["main closed"], seen["main sliding"],
                                      seen["main again"])
     main_ok = (open_["expanded"] == "true" and open_["shown"] is True and open_["bar"][0] == open_["pane"][0]
@@ -2919,7 +2999,7 @@ def c179_the_bar_moves_with_the_sidebar(page):
     wait_plan_drawn(page)
     seen = {}
     # the sidebar's docs, the bar opened over the graph at the default width
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    docs_to_side(page)
     page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
     page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
     wait_slid(page)
@@ -2967,8 +3047,7 @@ def c179_the_bar_moves_with_the_sidebar(page):
     seen["floating shut"] = book_bar(page, "side")
     # docked again and the docs out of the sidebar, as the checks after expect
     page.click(PANE_DOCS["side"] + " [data-act=dock]")
-    page.click(".reef-app-bar [data-pane=side-docs]")
-    page.wait_for_timeout(200)
+    close_side(page)
     out, wide, narrow, cramped = seen["out"], seen["wide"], seen["narrow"], seen["cramped"]
     floating, left = seen["floating"], seen["floating left"]
     moves = (bar_out(out) and out["pane"][2] < 600 and wide["pane"][2] >= 600 and bar_inside(wide)
@@ -2991,28 +3070,37 @@ def c179_the_bar_moves_with_the_sidebar(page):
 
 def c179_the_bars_are_kept_across_reloads(page):
     """C179: each pane's chapter bar, open or closed, is kept across reloads, per plan, and the docs' own page's bar is
-    the main area's."""
+    the main area's. Since C181 the docs show in one pane at a time, so each pane's bar is set in turn."""
     book_plan()
     page.goto(URL + "/plans/check/book")
     wait_plan_drawn(page)
-    # the main area's bar closed and the sidebar's opened
+    # the main area's bar closed
     page.click(".reef-app-bar [data-pane=docs]")
     page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-main h1", timeout=10000)
-    page.click(".reef-app-bar [data-pane=side-docs]")
-    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
     page.click(PANE_DOCS["main"] + " .reef-app-book-toggle")
+    wait_slid(page)
+    left = {"main": book_bar(page, "main")}
+    # and the sidebar's opened, the docs moved there beside the graph
+    to_side(page)
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_plan_drawn(page)
     page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
     wait_slid(page)
-    left = {"main": book_bar(page, "main"), "side": book_bar(page, "side")}
-    # a reload shows both as they were left, with no slide
+    left["side"] = book_bar(page, "side")
+    # a reload shows the sidebar's as it was left, with no slide
     page.reload()
-    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-main h1", timeout=10000)
     page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=10000)
     page.wait_for_timeout(300)
-    reloaded = {"main": book_bar(page, "main"), "side": book_bar(page, "side")}
+    reloaded = {"side": book_bar(page, "side")}
+    # and the docs picked back into the main area show its bar as it was left
+    page.click(".reef-app-bar [data-pane=docs]")
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-main h1", timeout=10000)
+    page.wait_for_timeout(300)
+    reloaded["main"] = book_bar(page, "main")
     # the docs' own page has the main area's bar
     page.goto(URL + "/plans/check/book/docs")
-    wait_heading(page, "The book")
+    wait_docs_heading(page, "The book")
     page.wait_for_timeout(300)
     own = page.evaluate("""() => [document.querySelector('.reef-app-book-toggle')?.getAttribute('aria-expanded'),
         getComputedStyle(document.querySelector('.reef-app-book-bar')).visibility]""")
@@ -3021,18 +3109,21 @@ def c179_the_bars_are_kept_across_reloads(page):
     wait_plan_drawn(page)
     page.click(".reef-app-bar [data-pane=docs]")
     page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-toggle", timeout=10000)
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    other = {"main": book_bar(page, "main")}
+    to_side(page)
     page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-toggle", timeout=10000)
-    other = {"main": book_bar(page, "main"), "side": book_bar(page, "side")}
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    other["side"] = book_bar(page, "side")
+    close_side(page)
     page.click(".reef-app-bar [data-pane=graph]")
-    # the book's bars set back as they first open, and its panes on the graph
+    # the book's bars set back as they first open, and its panes on the graph with nothing in the sidebar
     page.goto(URL + "/plans/check/book")
     page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-toggle", timeout=10000)
     page.wait_for_timeout(300)
     page.click(PANE_DOCS["main"] + " .reef-app-book-toggle")
+    to_side(page)
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-toggle", timeout=10000)
     page.click(PANE_DOCS["side"] + " .reef-app-book-toggle")
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    close_side(page)
     page.click(".reef-app-bar [data-pane=graph]")
     page.wait_for_timeout(200)
     ok_left = (left["main"]["expanded"] == "false" and left["main"]["shown"] is False
@@ -3044,6 +3135,296 @@ def c179_the_bars_are_kept_across_reloads(page):
     check("C179 each pane's chapter bar is kept across a reload, the docs' own page's with the main area's",
           ok_left and ok_reloaded and own == ["false", "hidden"], {"left": left, "reloaded": reloaded, "own": own})
     check("C179 the chapter bars are kept per plan", ok_other, other)
+
+
+def side_graph(page):
+    """The plan page's diagram in the sidebar (C181): its camera and its scale, its boxes, the node selected on it, the
+    node whose tabs show below it, and as [x, y, w, h] the diagram and those tabs."""
+    seen = page.evaluate("""([svg]) => {
+        const one = (s) => document.querySelector(s);
+        const box = (el) => {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+        };
+        return {
+            camera: one(svg + ' > .reef-viewport')?.getAttribute('transform') ?? null,
+            boxes: [...document.querySelectorAll(svg + ' .reef-node, ' + svg + ' .reef-group')]
+                .map(e => [e.getAttribute('class').split(' ').sort().join(' '), e.textContent]).sort(),
+            selected: one(svg + ' .reef-node.sel')?.textContent.trim() ?? null,
+            node: one('.reef-app-side-graph > .reef-side .reef-id')?.textContent ?? null,
+            board: box(one(svg)),
+            tabs: box(one('.reef-app-side-graph > .reef-side')),
+        };
+    }""", [SIDE_SVG])
+    seen["scale"] = camera_scale(seen["camera"])
+    return seen
+
+
+def camera_scale(camera):
+    """The scale of a diagram's camera, from its viewport's transform, or None for none."""
+    found = re.search(r"scale\(([0-9.]+)\)", camera or "")
+    return float(found.group(1)) if found else None
+
+
+def c181_the_bar_has_no_docs_in_sidebar(page):
+    """C181: the plan bar's switch holds Graph, Docs and Timeline alone, with no Docs in sidebar button."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    seen = panes_state(page)
+    labels = page.eval_on_selector_all(".reef-app-bar button", "bs => bs.map(b => b.textContent.trim())")
+    check("C181 the plan bar has no Docs in sidebar button, its switch Graph, Docs and Timeline alone",
+          seen["buttons"] == ["graph", "docs", "timeline"] and "Docs in sidebar" not in labels
+          and not page.query_selector(".reef-app-bar [data-pane=side-docs]"),
+          {"seen": seen, "labels": labels})
+
+
+def c181_the_corner_button_moves_each_view(page):
+    """C181: the main area's corner button moves the graph, the docs or the timeline to the sidebar, the main area then
+    showing the next of them, wrapping round, the docs taking their chapter; and picking in the bar the view the
+    sidebar holds swaps the two."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    seen = {"start": panes_state(page)}
+    # the views chapter in the main area's docs, for the docs to take with them, then the graph back
+    page.click(".reef-app-bar [data-pane=docs]")
+    page.wait_for_selector(PANE_DOCS["main"] + " .reef-app-book-bar a", timeout=10000)
+    page.locator(PANE_DOCS["main"] + " .reef-app-book-bar a", has_text="Views").first.click()
+    wait_pane_heading(page, "main", "Views")
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_plan_drawn(page)
+    # the graph to the sidebar shows the docs
+    to_side(page)
+    wait_panes(page, "docs", "graph")
+    page.wait_for_selector(SIDE_SVG + " .reef-node", timeout=10000)
+    wait_pane_heading(page, "main", "Views")
+    page.wait_for_timeout(300)
+    seen["graph moved"] = panes_state(page)
+    page.screenshot(path=str(SHOTS / "reef-app-c181-graph-side.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(SHOTS / "reef-app-c181-graph-side-dark.png"))
+    page.emulate_media(color_scheme="light")
+    # the docs to the sidebar show the timeline, the docs at the chapter they had
+    to_side(page)
+    wait_panes(page, "timeline", "docs")
+    wait_pane_heading(page, "side", "Views")
+    page.wait_for_selector(".reef-app-activity-main .reef-app-write", timeout=10000)
+    seen["docs moved"] = panes_state(page)
+    seen["docs moved"]["chapter"] = pane_heading(page, "side")
+    page.screenshot(path=str(SHOTS / "reef-app-c181-docs-side.png"))
+    # the timeline to the sidebar shows the graph, wrapping round
+    to_side(page)
+    wait_panes(page, "graph", "timeline")
+    page.wait_for_selector(".reef-app-side-timeline .reef-app-write", timeout=10000)
+    wait_plan_drawn(page)
+    page.wait_for_timeout(300)
+    seen["timeline moved"] = panes_state(page)
+    # the graph back in the main area has what was in the middle of the sidebar in the middle of the part the
+    # sidebar leaves free
+    seen["timeline moved"]["middle"] = page.evaluate("""([svg]) => {
+        const group = document.querySelector(svg + ' .reef-group, ' + svg + ' .reef-node')?.getBoundingClientRect();
+        const stage = document.querySelector(svg).getBoundingClientRect();
+        const side = document.querySelector('.reef-app-side-timeline')?.getBoundingClientRect();
+        return group && side ? [Math.round(group.x + group.width / 2), Math.round((stage.x + side.x) / 2)] : null;
+    }""", [PLAN_SVG])
+    page.screenshot(path=str(SHOTS / "reef-app-c181-timeline-side.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(SHOTS / "reef-app-c181-timeline-side-dark.png"))
+    page.emulate_media(color_scheme="light")
+    # the timeline picked in the bar swaps with the graph, and the graph picked swaps them back
+    page.click(".reef-app-bar [data-pane=timeline]")
+    wait_panes(page, "timeline", "graph")
+    seen["swapped"] = panes_state(page)
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_panes(page, "graph", "timeline")
+    seen["back"] = panes_state(page)
+    # the docs, picked while the sidebar holds the timeline, leave it be
+    page.click(".reef-app-bar [data-pane=docs]")
+    wait_panes(page, "docs", "timeline")
+    seen["beside"] = panes_state(page)
+    # the sidebar closed and the graph back, for the checks after
+    close_side(page)
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_panes(page, "graph", None)
+    seen["closed"] = panes_state(page)
+    start, graph, docs, timeline = seen["start"], seen["graph moved"], seen["docs moved"], seen["timeline moved"]
+    check("C181 the corner button moves the graph to the sidebar, and the main area shows the docs",
+          start["main"] == "graph" and start["side"] is None and start["corner"] == "graph"
+          and graph["main"] == "docs" and graph["side"] == "graph" and graph["pressed"] == ["docs"]
+          and graph["held"] == ["graph"] and graph["corner"] == "docs",
+          {"start": start, "graph moved": graph})
+    check("C181 the corner button moves the docs to the sidebar at their chapter, and the main area shows the timeline",
+          docs["main"] == "timeline" and docs["side"] == "docs" and docs["chapter"] == "Views"
+          and docs["pressed"] == ["timeline"] and docs["held"] == ["docs"] and docs["corner"] == "timeline",
+          docs)
+    check("C181 the corner button moves the timeline to the sidebar, and the main area shows the graph, wrapping round",
+          timeline["main"] == "graph" and timeline["side"] == "timeline" and timeline["pressed"] == ["graph"]
+          and timeline["held"] == ["timeline"] and timeline["corner"] == "graph"
+          and timeline["middle"] is not None and abs(timeline["middle"][0] - timeline["middle"][1]) <= 40,
+          timeline)
+    check("C181 picking in the bar the view the sidebar holds swaps the two, and another view leaves the sidebar be",
+          seen["swapped"]["main"] == "timeline" and seen["swapped"]["side"] == "graph"
+          and seen["swapped"]["held"] == ["graph"] and seen["back"]["main"] == "graph"
+          and seen["back"]["side"] == "timeline" and seen["beside"]["main"] == "docs"
+          and seen["beside"]["side"] == "timeline" and seen["closed"]["side"] is None,
+          {k: seen[k] for k in ["swapped", "back", "beside", "closed"]})
+
+
+def c181_the_graph_in_the_sidebar_pans_zooms_and_selects(page):
+    """C181: the graph in the sidebar keeps the camera's scale and the open groups it had, pans, zooms and selects as it
+    does in the main area, shows the node selected's tabs below it, and goes back to the main area as it was."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    # every group open on the main area's graph
+    page.click(PLAN_VIEW + " button[data-act=expand]")
+    page.wait_for_timeout(300)
+    before = plan_state(page)
+    # the graph moved to the sidebar, its groups as they were
+    to_side(page)
+    wait_panes(page, "docs", "graph")
+    page.wait_for_selector(SIDE_SVG + " .reef-node", timeout=10000)
+    page.wait_for_timeout(300)
+    seen = {"moved": side_graph(page)}
+    # the wheel over it zooms, about the pointer
+    board = page.locator(SIDE_SVG).bounding_box()
+    middle = (board["x"] + board["width"] / 2, board["y"] + board["height"] / 2)
+    page.mouse.move(*middle)
+    page.mouse.wheel(0, -200)
+    page.wait_for_timeout(300)
+    seen["wheeled"] = side_graph(page)
+    # a drag on its background pans
+    page.mouse.move(board["x"] + 12, board["y"] + board["height"] - 12)
+    page.mouse.down()
+    page.mouse.move(board["x"] + 72, board["y"] + board["height"] - 52, steps=6)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    seen["dragged"] = side_graph(page)
+    # its head's Fit fits it, and + zooms in
+    page.click(".reef-app-side-graph [data-act=side-fit]")
+    page.wait_for_timeout(300)
+    seen["fitted"] = side_graph(page)
+    page.click(".reef-app-side-graph [data-act=side-in]")
+    page.wait_for_timeout(300)
+    seen["zoomed in"] = side_graph(page)
+    page.click(".reef-app-side-graph [data-act=side-fit]")
+    page.wait_for_timeout(300)
+    # a box clicked selects it, its tabs below the graph
+    page.locator(SIDE_SVG + " .reef-node", has_text="BK1 The first of the book").click()
+    try:
+        page.wait_for_function(
+            "() => document.querySelector('.reef-app-side-graph > .reef-side .reef-id')?.textContent === 'BK1'",
+            timeout=5000)
+    except Exception:
+        pass
+    page.wait_for_timeout(300)
+    seen["picked"] = side_graph(page)
+    page.screenshot(path=str(SHOTS / "reef-app-c181-graph-split.png"))
+    page.emulate_media(color_scheme="dark")
+    page.screenshot(path=str(SHOTS / "reef-app-c181-graph-split-dark.png"))
+    page.emulate_media(color_scheme="light")
+    # Escape closes the node's tabs, the graph staying, and again the sidebar
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    seen["escaped"] = {**side_graph(page), **panes_state(page)}
+    # another box picked, its tabs' × closes them alone
+    page.locator(SIDE_SVG + " .reef-node", has_text="BK2 The second of the book").click()
+    page.wait_for_selector(".reef-app-side-graph > .reef-side .reef-id", timeout=5000)
+    page.click(".reef-app-side-graph > .reef-side .reef-close")
+    page.wait_for_timeout(300)
+    seen["unpicked"] = {**side_graph(page), **panes_state(page)}
+    # the scale it was left at, then the graph picked back into the main area, the docs going to the sidebar
+    page.click(".reef-app-side-graph [data-act=side-in]")
+    page.wait_for_timeout(300)
+    left = side_graph(page)
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_panes(page, "graph", "docs")
+    wait_plan_drawn(page)
+    page.wait_for_timeout(300)
+    back = plan_state(page)
+    # and the sidebar closed by Escape, with no node selected, for the checks after
+    page.locator(PLAN_SVG).click(position={"x": 8, "y": 8})
+    page.keyboard.press("Escape")
+    wait_panes(page, "graph", None)
+    closed = panes_state(page)
+    moved = seen["moved"]
+    check("C181 the graph moved to the sidebar keeps its open groups and its camera's scale",
+          moved["boxes"] == before["boxes"] and moved["scale"] == camera_scale(before["camera"])
+          and moved["board"] is not None and moved["tabs"] is None,
+          {"before": (before["camera"], len(before["boxes"])), "moved": moved})
+    check("C181 the graph in the sidebar zooms by the wheel and its buttons, and pans by a drag",
+          (seen["wheeled"]["scale"] or 0) > (moved["scale"] or 0)
+          and seen["dragged"]["camera"] != seen["wheeled"]["camera"] and seen["dragged"]["scale"] == seen["wheeled"]["scale"]
+          and seen["fitted"]["camera"] != seen["dragged"]["camera"]
+          and (seen["zoomed in"]["scale"] or 0) > (seen["fitted"]["scale"] or 0),
+          {k: seen[k]["camera"] for k in ["moved", "wheeled", "dragged", "fitted", "zoomed in"]})
+    picked, escaped, unpicked = seen["picked"], seen["escaped"], seen["unpicked"]
+    split = (picked["board"] is not None and picked["tabs"] is not None
+             and picked["board"][1] + picked["board"][3] <= picked["tabs"][1] + 2)
+    check("C181 a box picked on the graph in the sidebar selects it, its tabs below the graph",
+          picked["node"] == "BK1" and "BK1" in (picked["selected"] or "") and split,
+          picked)
+    check("C181 Escape or the node's × closes its tabs, the graph staying in the sidebar",
+          escaped["node"] is None and escaped["selected"] is None and escaped["side"] == "graph"
+          and escaped["tabs"] is None and unpicked["node"] is None and unpicked["side"] == "graph",
+          {"escaped": escaped, "unpicked": unpicked})
+    check("C181 the graph picked back into the main area has its open groups and scale, and Escape closes the sidebar",
+          back["boxes"] == before["boxes"] and camera_scale(back["camera"]) == left["scale"] and back["toolbar"]
+          and back["side"] is not None and closed["side"] is None,
+          {"left": left["camera"], "back": back["camera"], "closed": closed})
+
+
+def c181_the_sidebar_is_kept_across_reloads(page):
+    """C181: the view the sidebar holds, the graph, the docs or the timeline, is kept per plan across a reload."""
+    book_plan()
+    page.goto(URL + "/plans/check/book")
+    wait_plan_drawn(page)
+    seen = {}
+    # the graph in the sidebar, then a reload
+    to_side(page)
+    wait_panes(page, "docs", "graph")
+    page.reload()
+    wait_panes(page, "docs", "graph")
+    page.wait_for_selector(SIDE_SVG + " .reef-node", timeout=20000)
+    seen["graph"] = panes_state(page)
+    # the docs in the sidebar
+    to_side(page)
+    wait_panes(page, "timeline", "docs")
+    page.reload()
+    wait_panes(page, "timeline", "docs")
+    page.wait_for_selector(PANE_DOCS["side"] + " .reef-app-book-main h1", timeout=20000)
+    seen["docs"] = panes_state(page)
+    # the timeline in the sidebar
+    to_side(page)
+    wait_panes(page, "graph", "timeline")
+    page.reload()
+    wait_panes(page, "graph", "timeline")
+    page.wait_for_selector(".reef-app-side-timeline .reef-app-write", timeout=20000)
+    seen["timeline"] = panes_state(page)
+    # another plan of the project keeps its own, nothing in its sidebar
+    go_to_plan(page, "first")
+    page.wait_for_selector(PLAN_SVG + " .reef-node", timeout=20000)
+    page.wait_for_timeout(500)
+    seen["other"] = panes_state(page)
+    # and the book switched back to has its timeline in the sidebar again
+    go_to_plan(page, "book")
+    wait_panes(page, "graph", "timeline")
+    seen["again"] = panes_state(page)
+    # the sidebar closed, for the checks after
+    close_side(page)
+    wait_panes(page, "graph", None)
+    check("C181 the view the sidebar holds is kept across a reload: the graph, the docs and the timeline",
+          (seen["graph"]["main"], seen["graph"]["side"]) == ("docs", "graph")
+          and (seen["docs"]["main"], seen["docs"]["side"]) == ("timeline", "docs")
+          and (seen["timeline"]["main"], seen["timeline"]["side"]) == ("graph", "timeline")
+          and seen["timeline"]["held"] == ["timeline"],
+          {k: seen[k] for k in ["graph", "docs", "timeline"]})
+    check("C181 what the sidebar holds is kept per plan",
+          (seen["other"]["main"], seen["other"]["side"]) == ("graph", None)
+          and (seen["again"]["main"], seen["again"]["side"]) == ("graph", "timeline"),
+          {k: seen[k] for k in ["other", "again"]})
 
 
 # the C141 checks' plan, made once: two nodes put, one set done, then a page put, each a write of its own
@@ -3885,13 +4266,13 @@ def c126_code_reads_in_light_and_dark(page):
     # the docs in the plan page's sidebar, and the node's body in its own
     page.goto(URL + "/plans/check/code")
     wait_plan_drawn(page)
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    docs_to_side(page)
     try:
         page.wait_for_selector(".reef-app-side-docs pre > code.reef-hl", timeout=10000)
     except Exception:
         pass
     side = code_colors(page, ".reef-app-side-docs")
-    page.click(".reef-app-bar [data-pane=side-docs]")
+    close_side(page)
     page.locator(PLAN_SVG + " .reef-node", has_text="CD1 Code in its body").click()
     try:
         page.wait_for_selector(".reef-side .reef-body pre > code.reef-hl", timeout=10000)
@@ -6063,9 +6444,7 @@ def c144_a_queue_entrys_click_shows_its_node(page):
         page.screenshot(path=str(SHOTS / "reef-app-queue-shows-docs.png"))
         page.click(".reef-side .reef-close")
         # the graph back, and the docs in the sidebar: SG2's entry clicked shows its tabs in their place
-        page.click(".reef-app-bar [data-pane=graph]")
-        wait_plan_drawn(page)
-        page.click(".reef-app-bar [data-pane=side-docs]")
+        docs_to_side(page)
         wait_pane_heading(page, "side", "The shown book")
         docs_side = pane_heading(page, "side")
         page.click(entry("SG2") + " .reef-app-queue-title")
@@ -8050,6 +8429,10 @@ def main():
                 c179_the_toggle_slides_the_bar,
                 c179_the_bar_moves_with_the_sidebar,
                 c179_the_bars_are_kept_across_reloads,
+                c181_the_bar_has_no_docs_in_sidebar,
+                c181_the_corner_button_moves_each_view,
+                c181_the_graph_in_the_sidebar_pans_zooms_and_selects,
+                c181_the_sidebar_is_kept_across_reloads,
                 c141_the_timeline_shows_the_plans_writes,
                 c141_a_write_from_the_terminal_shows_live,
                 c141_a_node_id_selects_it_on_the_graph,

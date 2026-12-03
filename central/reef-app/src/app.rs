@@ -441,10 +441,16 @@ button.reef-app-run-pick:hover { border-color: var(--links); }
 .reef-app-mode-pick:disabled { cursor: default; opacity: 0.55; }
 .reef-app-side-panes { display: inline-flex; margin: 0 0 0.5rem; }
 .reef-app-side-panes .reef-app-mode-pick { font-size: 0.8rem; }
+.reef-app-panes .reef-app-mode-pick[data-held=true] { text-decoration: underline dotted; text-underline-offset: 3px; }
+.reef-app-to-side { position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; padding: 5px 6px; border: 1px solid var(--reef-border); border-radius: 6px; background: color-mix(in srgb, var(--bg) 88%, transparent); color: var(--fg); cursor: pointer; opacity: 0.8; }
+.reef-app-to-side:hover, .reef-app-to-side:focus-visible { opacity: 1; color: var(--links); }
+.reef-has-side .reef-app-to-side { right: calc(var(--reef-side-w) + 8px); }
 .reef-app-docs-main { position: absolute; inset: 0; display: flex; background: var(--bg); color: var(--fg); }
 .reef-has-side .reef-app-docs-main { right: var(--reef-side-w); }
 .reef-app-activity-main { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); color: var(--fg); }
 .reef-has-side .reef-app-activity-main { right: var(--reef-side-w); }
+.reef-app-activity-main { container: reef-main / inline-size; }
+@container reef-main (max-width: 840px) { .reef-app-activity-main .reef-app-activity-head:first-child { padding-right: 2.5rem; } }
 .reef-app-activity { max-width: 750px; margin: 0 auto; padding: 1rem 1.25rem 2rem; box-sizing: border-box; line-height: 1.45; }
 .reef-app-activity-title { margin: 0 0 0.5rem; font-size: 1.25rem; }
 .reef-app-activity-head { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: baseline; }
@@ -489,6 +495,17 @@ button.reef-app-write-id:hover, button.reef-app-write-path:hover { text-decorati
 .reef-app-side-head { flex: none; display: flex; align-items: flex-start; gap: 0.5rem; }
 .reef-app-side-head .reef-close { position: static; float: none; margin-left: auto; }
 .reef-app-side-docs > .reef-app-book { flex: 1; min-height: 0; }
+.reef-side.reef-app-side-graph { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.reef-app-side-graph > .reef-app-side-head { align-items: center; padding: 8px 12px 6px 16px; border-bottom: 1px solid var(--sidebar-spacer, var(--reef-border)); }
+.reef-app-side-title { font-size: 0.85rem; }
+.reef-app-side-zoom { display: inline-flex; gap: 4px; }
+.reef-app-side-zoom .reef-button { padding: 1px 8px; font-size: 0.8rem; }
+.reef-app-side-board { position: relative; flex: 1 1 auto; min-height: 0; }
+.reef-app-side-board > .reef-svg { position: absolute; inset: 0; }
+.reef-app-side-graph.split > .reef-app-side-board { flex: 0 0 45%; min-height: 160px; }
+.reef-app-side-graph > .reef-side { position: relative; inset: auto; width: auto; flex: 1 1 0; min-height: 0; border-left: 0; border-top: 1px solid var(--sidebar-spacer, var(--reef-border)); box-shadow: none; }
+.reef-side.reef-app-side-timeline { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+.reef-app-side-timeline > .reef-app-activity { flex: 1; min-height: 0; overflow-y: auto; max-width: none; margin: 0; padding: 0 0 1.5rem; }
 .reef-side-slot { display: contents; }
 .reef-float { position: fixed; z-index: 10; display: flex; flex-direction: column; box-sizing: border-box; color: var(--sidebar-fg, var(--fg)); background: var(--sidebar-bg, var(--bg)); border: 1px solid var(--sidebar-spacer, var(--reef-border)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28); }
 .reef-float > .reef-side { position: relative; inset: auto; width: auto; flex: 1; min-height: 0; border-left: 0; border-radius: 0 0 8px 8px; box-shadow: none; }

@@ -2,8 +2,8 @@
 //!
 //! Each note the plan reads, its own, its project's and the reader's, has a page in the plan's
 //! book at `notes/<name>.md`, which the Docs pane lists under its Notes part. A link naming a note
-//! opens that page in the sidebar's docs, beside whatever the main area shows, as the timeline's
-//! links to pages do, and a node's Details tab lists the notes whose links name it.
+//! opens that page in the docs, beside whatever else shows, as the timeline's links to pages do,
+//! and a node's Details tab lists the notes whose links name it.
 
 use dioxus::prelude::*;
 use reef_api::StoredNote;
@@ -11,7 +11,7 @@ use reef_model::NoteLink;
 
 use crate::calls;
 use crate::live::use_note_changes;
-use crate::panes::{Open, Panes, Side};
+use crate::panes::{Open, Panes};
 use crate::side::Sec;
 use crate::sign_in::CallFailed;
 
@@ -35,19 +35,19 @@ pub fn note_path(name: &str) -> String {
     format!("{NOTES_DIR}/{name}.md")
 }
 
-/// Opens a note's page in the sidebar's docs, beside whatever the main area shows
+/// Opens a note's page in the docs, beside whatever else shows: the sidebar's, unless the main
+/// area shows the docs or the sidebar holds another view (C181)
 ///
 /// # Arguments
 ///
 /// * `panes` - The plan's panes
 /// * `name` - The note's name
 pub fn open_note(panes: Panes, name: &str) {
-    // the note's page as the sidebar's chapter, then the sidebar shows the docs
-    panes.open_side(Open {
+    // the note's page opened in the docs, wherever they show beside what shows now
+    panes.open_docs(Open {
         path: note_path(name),
         anchor: String::new(),
     });
-    panes.set_side(Side::Docs);
 }
 
 /// Whether one of a note's links names a node

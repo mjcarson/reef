@@ -49,9 +49,9 @@ the pages and the JSON API alike.
   after mdbook's light highlight and Tomorrow Night for dark: comments, strings, keywords,
   numbers and types, titles, and keys and variables. mdbook-reef and the CLI build without it.
 - **Either pane of a plan's page shows the docs** (C124, `panes.rs`). `PlanPage` makes the plan's
-  `Panes`, what the main area shows (Graph or Docs), what the sidebar shows (Node or Docs) and
-  the chapter each has open, kept in local storage as JSON under `reef-app-panes:{plan}`
-  (`Kept`). They are read after hydration, and again for each plan the route moves to, since
+  `Panes`, what the main area shows (Graph, Docs or Timeline), what the sidebar holds (Node, for
+  no view, Graph, Docs or Timeline since C181) and the chapter each has open, kept in local
+  storage as JSON under `reef-app-panes:{plan}` (`Kept`). They are read after hydration, and again for each plan the route moves to, since
   the page isn't drawn afresh for it; a route naming a node opens the graph. `Panes` is the
   plan's `Canvas`'s prop, not a context, so a fence's canvas never sees it, and `View` holds it.
   Both docs panes are drawn inside that canvas's stage: `MainDocs` in the diagram's place, with
@@ -60,8 +60,8 @@ the pages and the JSON API alike.
   groups with it. `resized` and `fit` wait for the diagram, and `stage_size` measures the stage
   meanwhile, since the SVG element is gone. `goto` there only selects; **Show in diagram** brings
   the diagram back and asks for the node, which the canvas shows once its SVG mounts and it is
-  fitted, as it does a node a route names. Selecting a node turns the sidebar to its tabs, and
-  its × or Escape closes the docs in it too. `DocsView` takes `on_open`, which a pane gives to
+  fitted, as it does a node a route names. Selecting a node shows its tabs over the docs the
+  sidebar holds (`Panes::tabs`, which isn't kept), and its × or Escape closes the docs in it too. `DocsView` takes `on_open`, which a pane gives to
   keep a chapter opened as its own: its links are router `Link`s with `onclick_only`, so a click
   with a modifier still opens the chapter's own route in a tab. Clicks inside a view are told
   by `.reef-app-fence`, since inside the canvas every click is in a `.reef`. Keys pressed in
@@ -91,7 +91,23 @@ the pages and the JSON API alike.
   counts page edits too, so any write reads it again, and the last read stands meanwhile.
   Titles come from the view's graph, so a node it no longer has is a plain `code`, not a button.
   A node's id calls `View::goto`, which only selects it while the board is hidden, and a page's
-  path opens the sidebar's docs at it (`Panes::open_side`, then `set_side(Side::Docs)`).
+  path opens the docs beside the timeline (`Panes::open_docs`). `PlanTimeline` is drawn by
+  `MainTimeline` in the main area and by `SideTimeline` in the sidebar (C181).
+- **Any view goes to the sidebar** (C181, `panes.rs`, `canvas/mod.rs`). `Side` holds the view the
+  sidebar holds, and `Kept`'s pure methods keep a view in one pane: `to_side` moves the main
+  area's to the sidebar and turns the main area to `Main::next`, `pick_main` swaps a view the
+  sidebar holds with the main area's, the docs carrying their chapter either way (`main_at` and
+  `side_at`), and `open_docs` opens a chapter beside what shows. `from_stored` lets go of a
+  sidebar holding what the main area shows, as the docs in both panes could before. `ToSide` is
+  the corner button, which `Stage` draws over the main area; the bar's `PaneSwitch` marks the
+  view the sidebar holds by `data-held`. `Stage` draws `SideGraph` for the graph: an aside with
+  its own head, the one `Board`, and the selected node's `Sidebar` below it, which leaves out
+  its dock button there. `View::board_shown` and `board_now` mean the board shows in either pane,
+  and `board_in_main` gates the toolbar, the legend and the hint. `free_width` gives the board in
+  the sidebar its whole width. `resized` recentres a board moved between the panes from the free
+  width it was last laid out with (`seen_free`, kept fresh by `keep_free` as the sidebar changes)
+  to the new one, so the free part's middle stays its middle. `close_side` closes the split's
+  node alone, and `close_sidebar` the whole sidebar.
 - **The timeline opens on a calendar** (C142, `calendar.rs`). `calls::activity_counts` asks
   `Service::plan_activity_counts` for the default window by day or by hour in the browser's
   zone, which `dom::time_zone` reads from `Intl.DateTimeFormat().resolvedOptions()` (UTC on the

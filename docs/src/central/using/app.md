@@ -86,7 +86,7 @@ performance charts, M27's steps' trend, then the plan's timeline.*
 
   Under its documentation, the Details tab lists the **Notes** whose `links` name the node, each
   with its type, its name and its description. A wider note also says whose it is. The list
-  follows notes put from anywhere, and a name opens the note in the sidebar's docs.
+  follows notes put from anywhere, and a name opens the note in the docs beside it.
 
   | Change bars and before and after, O168 | A group's trend, M27's steps |
   |---|---|
@@ -147,13 +147,22 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   resize it. The browser keeps whether it floats, and where, over a reload.
 - **A plan's docs**, read as a book: the docs it names with `reef plan docs`, or else its
   root node then its pages. **Graph** and **Docs** in the plan's bar show the docs in the
-  graph's place and back, the graph as you left it, and **Docs in sidebar** shows them in the
-  sidebar, with a node selected or none. The sidebar's switch turns from the docs to the
-  selected node's tabs and back, and a node picked on the graph shows its tabs there. A link
-  naming a node, in either pane, opens it in the sidebar, and selects it on the graph if the
-  graph shows. Each pane keeps what it shows and its chapter for the plan, over a reload. The
+  graph's place and back, the graph as you left it. With the docs in the sidebar, the sidebar's
+  switch turns from them to the selected node's tabs and back, and a node picked on the graph
+  shows its tabs there. A link naming a node, in either pane, opens it in the sidebar, and
+  selects it on the graph if the graph shows. Each pane keeps what it shows and its chapter for
+  the plan, over a reload. The
   docs also have a page of their own, at `/plans/{project}/{plan}/docs/{path}`, which a
   Ctrl-click on a chapter's link opens.
+- **Any view beside another**: the button at the main area's top right moves what it shows,
+  the graph, the docs or the timeline, to the sidebar, and the main area turns to the next of
+  them: the docs after the graph, the timeline after the docs, and the graph after the
+  timeline. The bar marks the view the sidebar holds with a dotted line, and picking it there
+  swaps the two; the sidebar's × closes it. The docs keep their chapter as they move. The graph
+  in the sidebar pans, zooms and selects as it does in the main area, with zoom and **Fit** in
+  its head, and a node selected shows its tabs below it, where the node's × or Escape closes
+  them, the graph staying. The sidebar keeps what it holds for the plan, over a reload. A note,
+  a search hit or a timeline's page opens in the docs beside what shows.
 
   The chapter bar on the left lists the chapters as mdbook does. The ☰ at the page's top left
   slides it out and back, in the main area and in the sidebar alike, and each pane keeps it open
@@ -174,8 +183,8 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   The page shows the note's name, its type, whose it is, its description, its body and the links
   it names. A note put or taken out anywhere shows with no reload, even one of your own, which no
   one else's browser hears of. A `note:<name>` link in a page or a node's text opens that note's
-  page: in a pane of the docs as its chapter, and from the panel beside the graph in the
-  sidebar's docs. On the docs' own page the browser's back button goes back, and a link naming a node
+  page: in a pane of the docs as its chapter, and from the panel beside the graph in the docs
+  beside it. On the docs' own page the browser's back button goes back, and a link naming a node
   opens the plan's page with that node shown. A page edited, or a fetch that moves the plan's
   branch, shows with no reload. **Graph** there goes back to the plan's graph.
 
@@ -191,7 +200,7 @@ performance charts, M27's steps' trend, then the plan's timeline.*
     selects keep the hits to one scope, kind of node, status or type of note.
   - **A hit opens what it names.** A node is shown on the graph with its panel open, and a
     session's decision opens at its node's Decisions tab. A page's section or design choice, and
-    a note, open in the sidebar's docs, beside whatever the main area shows. Another plan's hit
+    a note, open in the docs beside whatever else shows. Another plan's hit
     opens that plan's page, or its docs.
   - **It follows writes.** A node, page, note or decision written anywhere in the project
     searches again, with no reload. Escape, or a click outside it, closes it, and typing again
@@ -204,7 +213,7 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   - **Promote** copies a note or a page to the project, or keeps a feature or an issue in the
     project's registers, which every plan's register chapters list under **From merged plans**.
     **Leave** keeps an item in the plan alone.
-  - An item's link opens it: a node on the graph, a note or a page in the sidebar's docs.
+  - An item's link opens it: a node on the graph, a note or a page in the docs beside it.
   - An item decided anywhere, the terminal included, goes from the list with no reload.
 - **A plan's timeline**: **Timeline** in the plan's bar shows every write to the plan in the
   graph's place, newest first, as `reef plan log` prints them. Each says when, with the exact
@@ -212,7 +221,7 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   then each node it changed, with its id, the version it left, its title and what it changed,
   a **done** badge where it took the node to done, and each page it edited. A node's id opens
   it in the sidebar, selected on the graph for when you go back to it, and a page's path opens
-  it in the sidebar's docs, the timeline staying beside them. A node the plan no longer has is
+  it in the docs beside the timeline, in whichever pane it isn't. A node the plan no longer has is
   named by its id alone. It shows the newest 200 writes, and **Older changes** shows 200 more.
   It reaches back to the plan's oldest kept edit: reef-serve tells the writes from before C119
   from the nodes' and pages' histories as it starts, each naming only the nodes and pages the

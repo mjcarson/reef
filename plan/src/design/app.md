@@ -656,8 +656,9 @@ plan names its docs, and reads them as a book beside the graph or in its place
 - **Either pane shows the docs.** The main area flips between Graph and Docs, and the sidebar
   shows the docs beside a node's tabs, with or without a node selected. Each pane's choice and its
   open chapter are kept per plan ([C124](../milestones/m15.md)):
-  - The plan's bar holds **Graph | Docs** for the main area and **Docs in sidebar**, and the
-    sidebar a switch from the selected node's tabs to the docs and back.
+  - The plan's bar holds **Graph | Docs | Timeline** for the main area, and the main area's
+    corner button moves the docs to the sidebar ([Any view in the sidebar](#any-view-in-the-sidebar)).
+    The sidebar holding them has a switch from the selected node's tabs to the docs and back.
   - The docs take the diagram's place inside the plan's canvas, so its camera, open groups and
     selection stand, and the sidebar beside them is the one the graph has.
   - A node picked shows its tabs in the sidebar, whether on the graph or by a `node:` link in
@@ -678,6 +679,36 @@ plan names its docs, and reads them as a book beside the graph or in its place
 - **Followed live.** A page edit, or a fetch of the plan's branch, reads the chapter bar and the
   open chapter again.
 
+### Any view in the sidebar
+
+Only the docs could go to the sidebar, by a **Docs in sidebar** button in the plan's bar, so the
+graph couldn't sit beside the docs or the timeline, nor the timeline beside the graph. Any of the
+three goes there now ([C181](../overview.md)).
+
+- **A corner button moves what the main area shows.** It sits over the main area's top right,
+  left of a docked sidebar, whichever view shows, and moves that view to the sidebar. The main
+  area turns to the next of the three in the bar's order, wrapping round: the docs after the
+  graph, the timeline after the docs, the graph after the timeline. A view the sidebar held
+  before is let go, unless it is that next one. The bar's **Docs in sidebar** is gone.
+- **A view shows in one pane at a time.** The sidebar holds one view, or none, kept per plan with
+  the panes' other choices. The bar marks the one it holds, and picking that one **swaps the
+  two**: the main area shows it, and the sidebar takes what the main area showed. That is the
+  only way back to the main area; the sidebar's × closes it.
+- **The docs take their chapter.** Moved or swapped, the docs open at the chapter they had, and
+  each pane keeps its chapter bar open or closed as its own.
+- **The graph splits the sidebar.** The graph in the sidebar is the main area's own diagram, so
+  it pans, zooms and selects as it does there, and the camera's scale, the open groups and the
+  selection carry over as it moves. Its head holds zoom, Fit, the button that floats the sidebar,
+  and ×. A node selected on it, or by a link, shows its tabs below it, the graph keeping the top
+  45%. The node's ×, or Escape, closes the tabs alone, and Escape again the sidebar. The middle
+  of the part of the diagram the sidebar leaves free stays in the middle as it moves.
+- **The docs and the timeline hold the sidebar as the docs did.** A node selected shows its tabs
+  in their place, and the sidebar's switch names the node and the view it holds.
+- **The docs open beside what shows.** A note, a search hit, a review item or a timeline's page
+  opens in the main area's docs while they show there, else in the sidebar's when it holds the
+  docs or no view, else in the main area in place of what it shows, beside the graph or the
+  timeline the sidebar holds.
+
 ## A plan's timeline
 
 The app shows one node's edits at a time, in its History tab, so what changed across a plan
@@ -689,7 +720,8 @@ shows them as a timeline in the graph's place ([C141](../overview.md)).
 
 - **A third choice for the main area.** **Timeline** sits in the plan's bar beside **Graph** and
   **Docs**, and is kept per plan as they are. It takes the diagram's place as the docs do, so
-  the camera, open groups and selection stand while it shows.
+  the camera, open groups and selection stand while it shows, and it moves to the sidebar as they
+  do ([Any view in the sidebar](#any-view-in-the-sidebar)).
 - **A write a line, newest first,** as `reef plan log` prints them ([C140](../overview.md)): when,
   relative and exact on hover as the explorer's times are, who, a whole plan's write tagged, then
   each node it changed, with its id, the version it left it at, its title and what it changed,
@@ -698,8 +730,9 @@ shows them as a timeline in the graph's place ([C141](../overview.md)).
   named by its id alone, with nothing to open.
 - **Its links open beside it.** A node's id selects the node with its sidebar open, as a
   `node:` link in the docs does, and **Show in diagram** there brings the graph back. A page's
-  path opens it in the sidebar's docs, so the timeline stays as it was. A page the write removed
-  has nothing to open.
+  path opens it in the docs beside the timeline, the sidebar's or, with the timeline in the
+  sidebar, the main area's, so the timeline stays as it was. A page the write removed has nothing
+  to open.
 - **200 at a time,** "Older changes" reading 200 more, from the newest each time as History does,
   so a write while older ones are shown leaves no gap among them.
 - **Read again on each change to the plan,** to its nodes or its pages, so a write from the

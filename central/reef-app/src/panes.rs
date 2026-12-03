@@ -1,11 +1,15 @@
-//! The plan page's panes, either of which shows the plan's docs (C124)
+//! The plan page's panes: the main area and the sidebar, either of which shows any of the plan's
+//! views (C124, C181)
 //!
 //! The main area shows the plan's graph, its docs or its timeline (C141), and the sidebar a
-//! node's tabs or the docs, with or without a node selected. The browser keeps each pane's
+//! node's tabs or any view the main area doesn't show (C181). The corner button over the main
+//! area moves the view it shows to the sidebar, the main area turning to the next of the three,
+//! and picking in the bar the view the sidebar holds swaps the two. The browser keeps each pane's
 //! choice, the chapter it has open and whether its chapter bar is open (C179) per plan, so a
-//! reload, or the plan opened again, shows them as they were. Both docs panes, and the timeline, are drawn inside the plan's canvas, so the
-//! sidebar sits beside any main pane, and the graph's camera, open groups and selection stand
-//! while the docs or the timeline show in its place.
+//! reload, or the plan opened again, shows them as they were. Every view is drawn inside the
+//! plan's canvas, so the sidebar sits beside any main pane, and the graph's camera, open groups
+//! and selection stand while the docs or the timeline show in its place, or while it moves
+//! between the panes.
 
 use dioxus::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -26,15 +30,88 @@ pub enum Main {
     Timeline,
 }
 
-/// What the sidebar shows
+impl Main {
+    /// Every view, in the bar's order
+    pub const ALL: [Main; 3] = [Main::Graph, Main::Docs, Main::Timeline];
+
+    /// The view the main area turns to when this one moves to the sidebar: the docs after the
+    /// graph, the timeline after the docs, and the graph after the timeline (C181)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_app::panes::Main;
+    ///
+    /// assert_eq!(Main::Graph.next(), Main::Docs);
+    /// assert_eq!(Main::Docs.next(), Main::Timeline);
+    /// assert_eq!(Main::Timeline.next(), Main::Graph);
+    /// ```
+    pub fn next(self) -> Main {
+        match self {
+            Main::Graph => Main::Docs,
+            Main::Docs => Main::Timeline,
+            Main::Timeline => Main::Graph,
+        }
+    }
+
+    /// The view's name in a sentence, which is also its `data-pane`
+    pub fn noun(self) -> &'static str {
+        match self {
+            Main::Graph => "graph",
+            Main::Docs => "docs",
+            Main::Timeline => "timeline",
+        }
+    }
+
+    /// The view's name on a switch
+    pub fn label(self) -> &'static str {
+        match self {
+            Main::Graph => "Graph",
+            Main::Docs => "Docs",
+            Main::Timeline => "Timeline",
+        }
+    }
+}
+
+/// What the sidebar holds: a view the main area doesn't show, or none, when it shows the
+/// selected node's tabs alone (C181)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
-    /// The selected node's tabs, while a node is selected
+    /// No view: the selected node's tabs, while a node is selected
     #[default]
     Node,
+    /// The plan's graph, with the selected node's tabs below it
+    Graph,
     /// The plan's docs
     Docs,
+    /// The plan's timeline
+    Timeline,
+}
+
+impl Side {
+    /// The sidebar holding a view
+    ///
+    /// # Arguments
+    ///
+    /// * `main` - The view
+    pub fn holding(main: Main) -> Side {
+        match main {
+            Main::Graph => Side::Graph,
+            Main::Docs => Side::Docs,
+            Main::Timeline => Side::Timeline,
+        }
+    }
+
+    /// The view the sidebar holds, if it holds one
+    pub fn view(self) -> Option<Main> {
+        match self {
+            Side::Node => None,
+            Side::Graph => Some(Main::Graph),
+            Side::Docs => Some(Main::Docs),
+            Side::Timeline => Some(Main::Timeline),
+        }
+    }
 }
 
 /// The chapter a pane has open
@@ -59,7 +136,7 @@ pub struct Kept {
     pub main_at: Open,
     /// Whether the main area's chapter bar is open (C179)
     pub main_bar: bool,
-    /// What the sidebar shows
+    /// What the sidebar holds
     pub side: Side,
     /// The chapter the sidebar has open
     pub side_at: Open,
@@ -95,6 +172,9 @@ impl Kept {
     /// The panes as the browser kept them, or the graph and a node's tabs for anything it can't
     /// read
     ///
+    /// A sidebar kept holding what the main area shows, as the docs in both panes were before
+    /// C181, holds nothing.
+    ///
     /// # Arguments
     ///
     /// * `stored` - What the browser kept
@@ -108,7 +188,7 @@ impl Kept {
     ///     main: Main::Docs,
     ///     main_at: Open { path: "book/views.md".to_string(), anchor: "a-view".to_string() },
     ///     main_bar: false,
-    ///     side: Side::Docs,
+    ///     side: Side::Graph,
     ///     side_at: Open::default(),
     ///     side_bar: true,
     /// };
@@ -116,13 +196,22 @@ impl Kept {
     /// assert_eq!(Kept::from_stored("not what was kept"), Kept::default());
     /// assert_eq!(Kept::from_stored(r#"{"main":"elsewhere"}"#).main, Main::Graph);
     /// assert_eq!(Kept::from_stored(r#"{"side":"docs"}"#).side, Side::Docs);
+    /// assert_eq!(Kept::from_stored(r#"{"side":"timeline"}"#).side, Side::Timeline);
     /// assert_eq!(Kept::from_stored(r#"{"main":"timeline"}"#).main, Main::Timeline);
     /// // kept before the bars were, the main area's is open and the sidebar's closed
     /// let before = Kept::from_stored(r#"{"main":"docs","side":"docs"}"#);
     /// assert!(before.main_bar && !before.side_bar);
+    /// // and the docs in both panes, as they could be before C181, stay in the main area alone
+    /// assert_eq!((before.main, before.side), (Main::Docs, Side::Node));
     /// ```
     pub fn from_stored(stored: &str) -> Kept {
-        serde_json::from_str(stored).unwrap_or_default()
+        // what was kept, or the default for anything unread
+        let mut kept: Kept = serde_json::from_str(stored).unwrap_or_default();
+        // a view shows in one pane at a time, the main area's first
+        if kept.side.view() == Some(kept.main) {
+            kept.side = Side::Node;
+        }
+        kept
     }
 
     /// The panes as the browser keeps them
@@ -140,9 +229,143 @@ impl Kept {
             .map(|stored| Kept::from_stored(&stored))
             .unwrap_or_default()
     }
+
+    /// Shows a view in the main area, swapping it with what the main area shows if the sidebar
+    /// holds it, the docs taking their chapter either way (C181)
+    ///
+    /// # Arguments
+    ///
+    /// * `main` - The view
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_app::panes::{Kept, Main, Open, Side};
+    ///
+    /// // the docs in the sidebar, at a chapter, beside the graph
+    /// let views = Open { path: "views.md".to_string(), anchor: String::new() };
+    /// let mut kept = Kept { side: Side::Docs, side_at: views.clone(), ..Kept::default() };
+    /// // the timeline picked leaves the sidebar be
+    /// kept.pick_main(Main::Timeline);
+    /// assert_eq!((kept.main, kept.side), (Main::Timeline, Side::Docs));
+    /// // and the docs picked swap with it, their chapter with them
+    /// kept.pick_main(Main::Docs);
+    /// assert_eq!((kept.main, kept.side), (Main::Docs, Side::Timeline));
+    /// assert_eq!(kept.main_at, views);
+    /// ```
+    pub fn pick_main(&mut self, main: Main) {
+        // the view shown already changes nothing
+        if main == self.main {
+            return;
+        }
+        // the sidebar holding it takes what the main area showed instead
+        if self.side.view() == Some(main) {
+            // the docs coming to the main area bring the sidebar's chapter, and those leaving it
+            // take the main area's
+            if main == Main::Docs {
+                self.main_at = self.side_at.clone();
+            }
+            if self.main == Main::Docs {
+                self.side_at = self.main_at.clone();
+            }
+            self.side = Side::holding(self.main);
+        }
+        self.main = main;
+    }
+
+    /// Moves the view the main area shows to the sidebar, the main area turning to the next of
+    /// them, the docs taking their chapter (C181)
+    ///
+    /// A view the sidebar held before is let go, unless it is the one the main area turns to.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_app::panes::{Kept, Main, Open, Side};
+    ///
+    /// let mut kept = Kept::default();
+    /// // the graph to the sidebar shows the docs
+    /// kept.to_side();
+    /// assert_eq!((kept.main, kept.side), (Main::Docs, Side::Graph));
+    /// // the docs, at a chapter, to the sidebar show the timeline, the chapter going with them
+    /// let views = Open { path: "views.md".to_string(), anchor: String::new() };
+    /// kept.main_at = views.clone();
+    /// kept.to_side();
+    /// assert_eq!((kept.main, kept.side), (Main::Timeline, Side::Docs));
+    /// assert_eq!(kept.side_at, views);
+    /// // and the timeline to the sidebar shows the graph, wrapping round
+    /// kept.to_side();
+    /// assert_eq!((kept.main, kept.side), (Main::Graph, Side::Timeline));
+    /// ```
+    pub fn to_side(&mut self) {
+        let moved = self.main;
+        let next = moved.next();
+        // the docs the sidebar held, coming back to the main area, bring their chapter
+        if next == Main::Docs && self.side == Side::Docs {
+            self.main_at = self.side_at.clone();
+        }
+        // and the docs moving to the sidebar take theirs
+        if moved == Main::Docs {
+            self.side_at = self.main_at.clone();
+        }
+        self.side = Side::holding(moved);
+        self.main = next;
+    }
+
+    /// Opens a chapter of the docs beside what shows: in the main area if the docs are there, in
+    /// the sidebar if it holds them or no view, and in the main area in place of what it shows
+    /// if the sidebar holds the graph or the timeline
+    ///
+    /// Answers whether the chapter opened in the sidebar.
+    ///
+    /// # Arguments
+    ///
+    /// * `at` - The chapter, and the heading it opens at
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_app::panes::{Kept, Main, Open, Side};
+    ///
+    /// let log = Open { path: "log.md".to_string(), anchor: String::new() };
+    /// // beside the graph, the docs open in the sidebar
+    /// let mut kept = Kept::default();
+    /// assert!(kept.open_docs(log.clone()));
+    /// assert_eq!((kept.main, kept.side, kept.side_at.clone()), (Main::Graph, Side::Docs, log.clone()));
+    /// // in the docs the main area shows, they open there
+    /// let mut kept = Kept { main: Main::Docs, ..Kept::default() };
+    /// assert!(!kept.open_docs(log.clone()));
+    /// assert_eq!((kept.side, kept.main_at), (Side::Node, log.clone()));
+    /// // and beside the timeline in the sidebar, they take the main area's place
+    /// let mut kept = Kept { side: Side::Timeline, ..Kept::default() };
+    /// assert!(!kept.open_docs(log.clone()));
+    /// assert_eq!((kept.main, kept.side, kept.main_at), (Main::Docs, Side::Timeline, log));
+    /// ```
+    pub fn open_docs(&mut self, at: Open) -> bool {
+        match (self.main, self.side) {
+            // the docs the main area shows open the chapter
+            (Main::Docs, _) => {
+                self.main_at = at;
+                false
+            }
+            // a sidebar holding the docs, or no view, shows them
+            (_, Side::Docs | Side::Node) => {
+                self.side = Side::Docs;
+                self.side_at = at;
+                true
+            }
+            // and a sidebar holding another view keeps it, the docs taking the main area's place
+            _ => {
+                self.main = Main::Docs;
+                self.main_at = at;
+                false
+            }
+        }
+    }
 }
 
-/// Keeps what a plan's main area shows, for its page to open with
+/// Keeps what a plan's main area shows, for its page to open with, swapping it with the sidebar
+/// as the bar's switch does if the sidebar holds it
 ///
 /// # Arguments
 ///
@@ -151,7 +374,7 @@ impl Kept {
 pub fn keep_main(name: &str, main: Main) {
     // what was kept, with its main area changed
     let mut kept = Kept::load(name);
-    kept.main = main;
+    kept.pick_main(main);
     dom::store(&Kept::key(name), &kept.to_stored());
 }
 
@@ -163,6 +386,9 @@ pub struct Panes {
     name: Signal<String>,
     /// What each pane shows, and the chapter each has open
     kept: Signal<Kept>,
+    /// Whether the selected node's tabs show over the docs or the timeline the sidebar holds,
+    /// which isn't kept, as the selection isn't
+    tabs: Signal<bool>,
 }
 
 impl Panes {
@@ -176,14 +402,34 @@ impl Panes {
         self.kept.peek().main
     }
 
-    /// What the sidebar shows, read by whoever draws it
+    /// What the sidebar holds, read by whoever draws it
     pub fn side(self) -> Side {
         self.kept.read().side
     }
 
-    /// What the sidebar shows now, for an event or a timer, which draws nothing
+    /// What the sidebar holds now, for an event or a timer, which draws nothing
     pub fn side_now(self) -> Side {
         self.kept.peek().side
+    }
+
+    /// Whether the selected node's tabs show over the docs or the timeline the sidebar holds,
+    /// read by whoever draws it
+    pub fn tabs(self) -> bool {
+        *self.tabs.read()
+    }
+
+    /// Shows the selected node's tabs over the docs or the timeline the sidebar holds, or that
+    /// view over them
+    ///
+    /// # Arguments
+    ///
+    /// * `shown` - Whether the node's tabs show
+    pub fn show_tabs(self, shown: bool) {
+        // nothing changed draws nothing again
+        let mut tabs = self.tabs;
+        if *tabs.peek() != shown {
+            tabs.set(shown);
+        }
     }
 
     /// Changes the panes, keeping them for the plan if anything changed
@@ -203,22 +449,47 @@ impl Panes {
         self.kept.set(kept);
     }
 
-    /// Shows the graph, the docs or the timeline in the main area
+    /// Shows the graph, the docs or the timeline in the main area, swapping it with what the
+    /// main area shows if the sidebar holds it
     ///
     /// # Arguments
     ///
     /// * `main` - What it shows
     pub fn set_main(self, main: Main) {
-        self.change(|kept| kept.main = main);
+        let held = self.side_now();
+        self.change(|kept| kept.pick_main(main));
+        // the view swapped into the sidebar shows there, over any node's tabs
+        if self.side_now() != held {
+            self.show_tabs(false);
+        }
     }
 
-    /// Shows a node's tabs or the docs in the sidebar
+    /// Moves the view the main area shows to the sidebar, the main area turning to the next of
+    /// them (C181)
+    pub fn to_side(self) {
+        self.change(Kept::to_side);
+        // the view moved shows in the sidebar, over any node's tabs
+        self.show_tabs(false);
+    }
+
+    /// Opens a chapter of the docs beside what shows, as [`Kept::open_docs`] says where
     ///
     /// # Arguments
     ///
-    /// * `side` - What it shows
-    pub fn set_side(self, side: Side) {
-        self.change(|kept| kept.side = side);
+    /// * `at` - The chapter, and the heading it opens at
+    pub fn open_docs(self, at: Open) {
+        let mut beside = false;
+        self.change(|kept| beside = kept.open_docs(at));
+        // docs opened in the sidebar show over any node's tabs
+        if beside {
+            self.show_tabs(false);
+        }
+    }
+
+    /// Closes the view the sidebar holds, leaving it the selected node's tabs alone
+    pub fn close_side(self) {
+        self.change(|kept| kept.side = Side::Node);
+        self.show_tabs(false);
     }
 
     /// Opens a chapter in the main area
@@ -272,7 +543,8 @@ impl Panes {
 ///
 /// They are read once the page is live, since the server's markup has none of them, and again
 /// for each plan the route moves to, since the page isn't drawn afresh for it. A route naming a
-/// node opens the graph, so a link to a node from the plan's docs shows it there.
+/// node opens the graph, unless the sidebar holds it, so a link to a node from the plan's docs
+/// shows it there.
 ///
 /// # Arguments
 ///
@@ -287,78 +559,121 @@ pub fn use_panes(
     // the plan's name, and its panes as a page fresh from the server draws them
     let mut name = use_signal(|| format!("{}/{}", project.peek(), plan.peek()));
     let mut kept = use_signal(Kept::default);
+    let mut tabs = use_signal(|| false);
     // what the browser kept, read for each plan the route names
     use_effect(move || {
         let named = format!("{}/{}", project(), plan());
         let mut read = Kept::load(&named);
-        // a node the route names is shown on the graph
-        if !node.peek().is_empty() && read.main != Main::Graph {
-            read.main = Main::Graph;
+        // a node the route names is shown on the graph, wherever the graph is
+        if !node.peek().is_empty() && read.main != Main::Graph && read.side != Side::Graph {
+            read.pick_main(Main::Graph);
             dom::store(&Kept::key(&named), &read.to_stored());
         }
         name.set(named);
         kept.set(read);
+        tabs.set(false);
     });
-    Panes { name, kept }
+    Panes { name, kept, tabs }
 }
 
-/// The plan bar's switches: the graph, the docs or the timeline in the main area, and the docs in
-/// the sidebar or not
+/// The plan bar's switch: the graph, the docs or the timeline in the main area, the one the
+/// sidebar holds marked, which a pick swaps with what the main area shows (C181)
 ///
 /// # Arguments
 ///
 /// * `panes` - The plan's panes
 #[component]
 pub fn PaneSwitch(panes: Panes) -> Element {
-    // what each pane shows now
+    // what the main area shows, and the view the sidebar holds
     let main = panes.main();
-    let side = panes.side();
+    let held = panes.side().view();
     rsx! {
         div {
             class: "reef-app-mode reef-app-panes",
             role: "group",
             "aria-label": "What the main area shows",
-            button {
-                class: "reef-app-mode-pick",
-                "data-pane": "graph",
-                "aria-pressed": "{main == Main::Graph}",
-                title: "Show the plan's graph",
-                onclick: move |_| panes.set_main(Main::Graph),
-                "Graph"
-            }
-            button {
-                class: "reef-app-mode-pick",
-                "data-pane": "docs",
-                "aria-pressed": "{main == Main::Docs}",
-                title: "Show the plan's docs in place of its graph",
-                onclick: move |_| panes.set_main(Main::Docs),
-                "Docs"
-            }
-            button {
-                class: "reef-app-mode-pick",
-                "data-pane": "timeline",
-                "aria-pressed": "{main == Main::Timeline}",
-                title: "Show the plan's changes, newest first, in place of its graph",
-                onclick: move |_| panes.set_main(Main::Timeline),
-                "Timeline"
-            }
-        }
-        div { class: "reef-app-mode reef-app-panes",
-            button {
-                class: "reef-app-mode-pick",
-                "data-pane": "side-docs",
-                "aria-pressed": "{side == Side::Docs}",
-                title: if side == Side::Docs { "Close the docs in the sidebar" } else { "Show the plan's docs in the sidebar" },
-                onclick: move |_| {
-                    panes.set_side(if side == Side::Docs { Side::Node } else { Side::Docs });
-                },
-                "Docs in sidebar"
+            for pick in Main::ALL {
+                button {
+                    key: "{pick.noun()}",
+                    class: "reef-app-mode-pick",
+                    "data-pane": pick.noun(),
+                    "data-held": if held == Some(pick) { "true" },
+                    "aria-pressed": "{main == pick}",
+                    title: switch_title(pick, main, held),
+                    onclick: move |_| panes.set_main(pick),
+                    {pick.label()}
+                }
             }
         }
     }
 }
 
-/// The sidebar's switch: the selected node's tabs, which need a node selected, or the docs
+/// What picking a view on the plan bar's switch does, said on its button
+///
+/// # Arguments
+///
+/// * `pick` - The view picked
+/// * `main` - What the main area shows
+/// * `held` - The view the sidebar holds, if any
+fn switch_title(pick: Main, main: Main, held: Option<Main>) -> String {
+    match pick {
+        // the view the sidebar holds swaps with the main area's
+        _ if held == Some(pick) => format!(
+            "Show the plan's {} here, and its {} in the sidebar",
+            pick.noun(),
+            main.noun()
+        ),
+        Main::Graph => "Show the plan's graph".to_string(),
+        Main::Docs => "Show the plan's docs in place of its graph".to_string(),
+        Main::Timeline => {
+            "Show the plan's changes, newest first, in place of its graph".to_string()
+        }
+    }
+}
+
+/// The main area's corner button: moves the view it shows to the sidebar, the main area turning
+/// to the next of them, the docs after the graph, the timeline after the docs and the graph
+/// after the timeline (C181)
+///
+/// # Arguments
+///
+/// * `panes` - The plan's panes
+#[component]
+pub fn ToSide(panes: Panes) -> Element {
+    // what moves, and what shows in its place
+    let main = panes.main();
+    let title = format!(
+        "Move the {} to the sidebar, and show the {} here",
+        main.noun(),
+        main.next().noun()
+    );
+    rsx! {
+        button {
+            class: "reef-app-to-side",
+            r#type: "button",
+            "data-act": "to-side",
+            "data-view": main.noun(),
+            title: title.clone(),
+            "aria-label": title,
+            onclick: move |_| panes.to_side(),
+            svg {
+                class: "reef-dock-icon",
+                view_box: "0 0 16 16",
+                "aria-hidden": "true",
+                // a window with its right side filled, an arrow going into it
+                rect { x: "1.5", y: "2.5", width: "13", height: "11", rx: "1.5" }
+                rect { class: "reef-dock-fill", x: "10", y: "2.5", width: "4.5", height: "11" }
+                path { d: "M3.5 8 H8 M6 5.8 L8.2 8 L6 10.2" }
+            }
+        }
+    }
+}
+
+/// The sidebar's switch: the selected node's tabs, which need a node selected, or the docs or
+/// the timeline the sidebar holds
+///
+/// A sidebar holding the graph draws the node's tabs below it, so it has no switch, and neither
+/// has one holding no view.
 #[component]
 pub fn SidePanes() -> Element {
     // a view with no panes, such as a fence's, has no switch
@@ -366,9 +681,15 @@ pub fn SidePanes() -> Element {
     let Some(panes) = view.panes else {
         return rsx! {};
     };
-    // what the sidebar shows, and the node it would show
-    let side = panes.side();
+    // the view the node's tabs show over, if the sidebar holds one
+    let held = match panes.side() {
+        Side::Docs => Main::Docs,
+        Side::Timeline => Main::Timeline,
+        Side::Node | Side::Graph => return rsx! {},
+    };
+    // the node it would show, and whether its tabs show now
     let selected = view.selected.read().clone();
+    let on_node = panes.tabs() && selected.is_some();
     let (label, title) = match &selected {
         Some(id) => (id.clone(), format!("Show {id}'s tabs")),
         None => (
@@ -383,19 +704,39 @@ pub fn SidePanes() -> Element {
             button {
                 class: "reef-app-mode-pick",
                 "data-pane": "node",
-                "aria-pressed": "{side == Side::Node}",
+                "aria-pressed": "{on_node}",
                 disabled: selected.is_none(),
                 title,
-                onclick: move |_| panes.set_side(Side::Node),
+                onclick: move |_| panes.show_tabs(true),
                 {label}
             }
             button {
                 class: "reef-app-mode-pick",
-                "data-pane": "docs",
-                "aria-pressed": "{side == Side::Docs}",
-                title: "Show the plan's docs",
-                onclick: move |_| panes.set_side(Side::Docs),
-                "Docs"
+                "data-pane": held.noun(),
+                "aria-pressed": "{!on_node}",
+                title: format!("Show the plan's {}", held.noun()),
+                onclick: move |_| panes.show_tabs(false),
+                {held.label()}
+            }
+        }
+    }
+}
+
+/// The head of a sidebar holding a view: its switch, the button that floats it or docks it, and
+/// its ×
+#[component]
+pub fn SideHead() -> Element {
+    let view = use_context::<View>();
+    rsx! {
+        div { class: "reef-app-side-head",
+            SidePanes {}
+            DockToggle {}
+            button {
+                class: "reef-close",
+                "data-act": "close",
+                title: "Close (Esc)",
+                onclick: move |_| view.close_side(),
+                "×"
             }
         }
     }
@@ -457,17 +798,7 @@ pub fn DocsSide(panes: Panes, project: String, plan: String, changes: ReadSignal
     let bar = use_memo(move || panes.side_bar());
     rsx! {
         aside { class: "reef-side reef-app-side-docs",
-            div { class: "reef-app-side-head",
-                SidePanes {}
-                DockToggle {}
-                button {
-                    class: "reef-close",
-                    "data-act": "close",
-                    title: "Close (Esc)",
-                    onclick: move |_| view.close_side(),
-                    "×"
-                }
-            }
+            SideHead {}
             DocsView {
                 project,
                 plan,

@@ -8,7 +8,7 @@
 //!   link, what it is, why it was listed, its title, and why a flagged one was held, with a
 //!   Promote and a Leave button. A refusal is shown in its row.
 //! - **An item's link opens it** as a search hit does: a node on the canvas, a note or a page in
-//!   the sidebar's docs.
+//!   the docs, beside whatever else shows.
 //! - **It follows the plan's stream.** An item listed, promoted or left anywhere reads the list
 //!   again, through [`use_promotion_changes`], so a row decided goes with no reload.
 
@@ -18,7 +18,7 @@ use reef_api::{ItemOf, Promoted, PromotionItem, PromotionKind};
 use crate::calls;
 use crate::live::use_promotion_changes;
 use crate::notes::note_path;
-use crate::panes::{Open, Panes, Side};
+use crate::panes::{Open, Panes};
 use crate::search::NodeAsk;
 use crate::sign_in::CallFailed;
 
@@ -168,7 +168,7 @@ fn ReviewRow(
     let ask = try_use_context::<NodeAsk>();
     let mut problem = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
-    // what its link opens: a node on the canvas, a note or a page in the sidebar's docs
+    // what its link opens: a node on the canvas, a note or a page in the docs beside what shows
     let link = item.item.clone();
     let opens = move |_| match ItemOf::parse(&link) {
         Some(ItemOf::Node(id)) => {
@@ -176,20 +176,14 @@ fn ReviewRow(
                 ask.show(id.to_string(), None);
             }
         }
-        Some(ItemOf::Note(name)) => {
-            panes.open_side(Open {
-                path: note_path(name),
-                anchor: String::new(),
-            });
-            panes.set_side(Side::Docs);
-        }
-        Some(ItemOf::Page(path)) => {
-            panes.open_side(Open {
-                path: path.to_string(),
-                anchor: String::new(),
-            });
-            panes.set_side(Side::Docs);
-        }
+        Some(ItemOf::Note(name)) => panes.open_docs(Open {
+            path: note_path(name),
+            anchor: String::new(),
+        }),
+        Some(ItemOf::Page(path)) => panes.open_docs(Open {
+            path: path.to_string(),
+            anchor: String::new(),
+        }),
         None => {}
     };
     // promoting or leaving it, its refusal said in its row, the list read again either way

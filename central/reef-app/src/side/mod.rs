@@ -33,7 +33,7 @@ pub use decisions::picked;
 
 use crate::canvas::{DockToggle, View, dom};
 use crate::panel::NodeEditor;
-use crate::panes::SidePanes;
+use crate::panes::{Side, SidePanes};
 use crate::queue::{Queue, QueueActions, queue_title};
 use changes::Changes;
 use comments::Comments;
@@ -253,6 +253,8 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
         .zip(queue)
         .and_then(|(name, queue)| queue.actions(&g, i, &name));
     let (status, status_text) = (status_class(&g, i), status_label(&g, i));
+    // below the graph in the sidebar, whose head floats or docks the two together (C181)
+    let split = view.panes.is_some_and(|panes| panes.side() == Side::Graph);
     let tab = *view.tab.read();
     let tab_class = |t: Tab| {
         if t == tab {
@@ -275,7 +277,8 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                     view.goto(&id);
                     return;
                 }
-                // a link naming a note opens its page in the sidebar's docs, on a plan's page (C173)
+                // a link naming a note opens its page in the docs, beside what shows, on a plan's
+                // page (C173)
                 if let Some(panes) = view.panes
                     && let Some(name) = dom::closest(&clicked, "[data-note]").and_then(|a| dom::attr(&a, "data-note"))
                 {
@@ -290,9 +293,11 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                 onclick: move |_| view.close_side(),
                 "×"
             }
-            // on a plan's page, the button that floats the sidebar or docks it, and the switch
-            // to the plan's docs
-            DockToggle {}
+            // on a plan's page, the button that floats the sidebar or docks it, but below the
+            // graph, and the switch to the docs or the timeline the sidebar holds
+            if !split {
+                DockToggle {}
+            }
             SidePanes {}
             div { class: "reef-badges",
                 span { class: "reef-badge {status}", "{status_text}" }
