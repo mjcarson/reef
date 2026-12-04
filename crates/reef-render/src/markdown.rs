@@ -142,6 +142,69 @@ pub fn heading_spans(md: &str) -> Vec<HeadingSpan> {
     out
 }
 
+/// One section of markdown: the text under its nearest heading, up to the next heading of any
+/// level, and the `code:` links it writes (C187)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    /// The id mdbook gives its heading, or `""` for the text before the first heading
+    pub anchor: String,
+    /// Its text, its heading's line first
+    pub text: String,
+    /// Each `code:` link it writes, as written less the space around it, once, in the order it
+    /// writes them
+    pub links: Vec<String>,
+}
+
+/// Each section of markdown, in order: the text before its first heading, if there is any, as
+/// anchor `""`, then each heading's, up to the next heading of any level (C187)
+///
+/// A section's anchor is the id mdbook gives its heading, as a doc link names it, so a `{#id}`
+/// is kept and a repeated heading's id ends `-1`, `-2` and so on. Its `code:` links are found in
+/// one pass, a link written by reference where it is used, and none in a fence.
+///
+/// # Arguments
+///
+/// * `md` - The markdown, after any frontmatter
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::markdown::sections;
+///
+/// let md = "Lead [l](code:a.rs).\n\n# A\n\nSee [m](code:a.rs::m).\n\n## B\n\nNone.\n";
+/// let found = sections(md);
+/// let anchors: Vec<&str> = found.iter().map(|section| section.anchor.as_str()).collect();
+/// assert_eq!(anchors, ["", "a", "b"]);
+/// assert_eq!(found[1].links, ["code:a.rs::m"]);
+/// assert!(found[2].links.is_empty());
+/// ```
+pub fn sections(md: &str) -> Vec<Section> {
+    // where each section starts: the lead's at the top, if it holds anything, then each heading's
+    let headings = heading_spans(md);
+    let first = headings.first().map_or(md.len(), |heading| heading.start);
+    let mut starts: Vec<(String, usize)> = Vec::with_capacity(headings.len() + 1);
+    if !md[..first].trim().is_empty() {
+        starts.push((String::new(), 0));
+    }
+    starts.extend(headings.into_iter().map(|heading| (heading.id, heading.start)));
+    // the code links, each where it starts
+    let links = crate::links::code_link_offsets(md);
+    // each section runs to the next one's start, or the end
+    let mut found = Vec::with_capacity(starts.len());
+    for (index, (anchor, start)) in starts.iter().enumerate() {
+        let end = starts.get(index + 1).map_or(md.len(), |(_, next)| *next);
+        // the links that start within it, each once
+        let mut held: Vec<String> = Vec::new();
+        for (_, link) in links.iter().filter(|(at, _)| *start <= *at && *at < end) {
+            if !held.contains(link) {
+                held.push(link.clone());
+            }
+        }
+        found.push(Section { anchor: anchor.clone(), text: md[*start..end].to_string(), links: held });
+    }
+    found
+}
+
 /// Render a node's body for the sidebar: links made book-relative, its `reef` fences and a
 /// first heading that repeats its title left out.
 ///
@@ -361,8 +424,9 @@ struct Links<'s> {
     source: &'s str,
     /// The node that wrote the markdown, whose attachments `attach:` names, if a node did
     node: Option<&'s str>,
-    /// Whether each link still open names a node, so it is closed as it was opened
-    open: Vec<bool>,
+    /// The HTML that closes each link still open, where it isn't the link's own end, so it is
+    /// closed as it was opened
+    open: Vec<Option<&'static str>>,
     /// The cast whose image is being read: its URL, and its alt text so far
     cast: Option<(String, String)>,
 }
@@ -422,7 +486,7 @@ impl<'s> Links<'s> {
             // a link naming one of the node's attachments leads to its bytes
             Event::Start(Tag::Link { link_type, dest_url, title, id }) if self.attached(link_type, &dest_url).is_some() => {
                 let (url, _) = self.attached(link_type, &dest_url).expect("checked just above");
-                self.open.push(false);
+                self.open.push(None);
                 Event::Start(Tag::Link { link_type, dest_url: CowStr::from(url), title, id })
             }
             // an image of one draws it, and a cast's draws a place for its player
@@ -439,23 +503,31 @@ impl<'s> Links<'s> {
                 if !matches!(link_type, LinkType::Autolink | LinkType::Email)
                     && let Some((node, _)) = paths::node_link(&dest_url)
                 {
-                    self.open.push(true);
+                    self.open.push(Some("</a>"));
                     return Event::InlineHtml(CowStr::from(node_anchor(node, &title)));
                 }
                 // a link naming a note leads to the note's page in the book (C173)
                 if !matches!(link_type, LinkType::Autolink | LinkType::Email)
                     && let Some(name) = note_name(&dest_url)
                 {
-                    self.open.push(true);
+                    self.open.push(Some("</a>"));
                     return Event::InlineHtml(CowStr::from(note_anchor(name, &title)));
                 }
+                // a link naming an item of code leads nowhere yet, its item named in its title
+                // (C187)
+                if !matches!(link_type, LinkType::Autolink | LinkType::Email)
+                    && reef_model::code::is_code_link(&dest_url)
+                {
+                    self.open.push(Some("</span>"));
+                    return Event::InlineHtml(CowStr::from(tie_span(&dest_url)));
+                }
                 // any other leads where it did from its file
-                self.open.push(false);
+                self.open.push(None);
                 Event::Start(Tag::Link { link_type, dest_url: rebase(link_type, self.source, &dest_url), title, id })
             }
             // a link closes as it was opened
             Event::End(TagEnd::Link) => match self.open.pop() {
-                Some(true) => Event::InlineHtml(CowStr::Borrowed("</a>")),
+                Some(Some(close)) => Event::InlineHtml(CowStr::Borrowed(close)),
                 _ => Event::End(TagEnd::Link),
             },
             // an image leads where it did from its file
@@ -465,6 +537,31 @@ impl<'s> Links<'s> {
             e => e,
         }
     }
+}
+
+/// The HTML that opens a `code:` link: a span leading nowhere, which names its item and file in
+/// its title, or the link as written where it doesn't read (C187)
+///
+/// # Arguments
+///
+/// * `dest` - The link as written
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::markdown::tie_span;
+///
+/// assert_eq!(tie_span("code:src/a.rs::<A%20as%20T>::m"), r#"<span class="tie" title="src/a.rs::&lt;A as T&gt;::m">"#);
+/// assert_eq!(tie_span("code:src/a.rs"), r#"<span class="tie" title="src/a.rs">"#);
+/// ```
+pub fn tie_span(dest: &str) -> String {
+    // the item and its file, or the link where it names none
+    let title = match reef_model::CodeLink::parse(dest) {
+        Ok(link) if link.name.is_empty() => link.path,
+        Ok(link) => format!("{}::{}", link.path, link.name),
+        Err(_) => dest.trim().to_string(),
+    };
+    format!("<span class=\"tie\" title=\"{}\">", paths::escape(&title))
 }
 
 /// The HTML that opens a link to a node's box: no page of its own to lead to, and the node's id
@@ -1080,5 +1177,51 @@ mod tests {
     fn one_paragraph_inline() {
         assert_eq!(inline_html("<p>a <b>b</b></p>\n"), "a <b>b</b>");
         assert_eq!(inline_html("<p>a</p><p>b</p>"), "<p>a</p><p>b</p>");
+    }
+
+    /// A tie belongs to the nearest heading above it, whatever its level, and the text before the
+    /// first heading is the section of anchor `""` (C187)
+    #[test]
+    fn a_section_runs_to_the_next_heading_of_any_level() {
+        let md = "Lead, tied to [the crate](code:src/lib.rs).\n\n# Ties\n\nThe top [S](code:src/lib.rs::S).\n\n## Stamps\n\nA [m](code:src/lib.rs::S::m) and [again][m].\n\n### Deeper\n\nNo tie.\n\n## Stamps\n\nOne by [ref][r], one [twice](code:src/lib.rs::S::m) and [twice](code:src/lib.rs::S::m).\n\n[m]: code:src/lib.rs::S::m\n[r]: code:src/lib.rs::<S%20as%20T>::n?body\n";
+        let found = sections(md);
+        // the lead, each heading's, a repeated heading's id ending `-1`
+        let anchors: Vec<&str> = found.iter().map(|section| section.anchor.as_str()).collect();
+        assert_eq!(anchors, ["", "ties", "stamps", "deeper", "stamps-1"]);
+        assert_eq!(found[0].links, ["code:src/lib.rs"]);
+        // a heading's section holds none of its subsections' ties
+        assert_eq!(found[1].links, ["code:src/lib.rs::S"]);
+        assert!(found[1].text.starts_with("# Ties\n"));
+        assert!(!found[1].text.contains("Stamps"));
+        // a link written by reference is its section's, where it is used, and each link is once
+        assert_eq!(found[2].links, ["code:src/lib.rs::S::m"]);
+        assert!(found[3].links.is_empty());
+        assert_eq!(found[4].links, ["code:src/lib.rs::<S%20as%20T>::n?body", "code:src/lib.rs::S::m"]);
+        // and the sections cover the text whole, in order
+        let joined: String = found.iter().map(|section| section.text.as_str()).collect();
+        assert_eq!(joined, md);
+    }
+
+    /// A page with no lead text has no lead section, a `{#id}` names its section, and a link in
+    /// a fence or a code span is no tie
+    #[test]
+    fn sections_keep_ids_and_skip_fences() {
+        let md = "\n# One {#first}\n\n```md\n[x](code:src/lib.rs::X)\n# not a heading\n```\n\n`[y](code:src/lib.rs::Y)`\n\n# Two\n\n<https://example.com/code:z>\n";
+        let found = sections(md);
+        let anchors: Vec<&str> = found.iter().map(|section| section.anchor.as_str()).collect();
+        assert_eq!(anchors, ["first", "two"]);
+        assert!(found.iter().all(|section| section.links.is_empty()));
+        // and markdown with no heading is one lead section, or none if it is blank
+        assert_eq!(sections("Just [a](code:a.rs).\n")[0].anchor, "");
+        assert!(sections("  \n").is_empty());
+    }
+
+    /// A `code:` link renders as a span that names its item, leading nowhere
+    #[test]
+    fn a_code_link_renders_as_a_tie() {
+        let html = render("See [the items](code:src/rust.rs::Rust::items?body) and [a](a.md).", "design/x.md", None, false);
+        assert!(html.contains(r#"<span class="tie" title="src/rust.rs::Rust::items">the items</span>"#), "{html}");
+        assert!(html.contains(r#"<a href="reef-root:/design/a.html">a</a>"#), "{html}");
+        assert!(!html.contains("code:"), "{html}");
     }
 }

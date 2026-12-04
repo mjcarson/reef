@@ -203,6 +203,7 @@ links:                         # what it bears on, each checked but a repo path
 - note:clippy-baseline         # another note
 - design/knowledge.md#notes    # a page, a `.md` path with an optional heading
 - central/reef-service/src/schema.rs   # a file of the repo: never a problem, but judged stale
+- code:crates/reef/src/note.rs::stamp   # an item of code it describes, `?body` to watch its body (C187)
 promote: true                  # promoted to the project when its plan merges (default: false)
 written:                       # kept by reef: each put stamps it from its checkout; never write it
   commit: 33988542355d50b9e47c99d4d98c9a00cb0d525c
@@ -216,6 +217,11 @@ Format each touched file through stdin, never the workspace.
   type or a description of more than a line. A page or heading a note links can't be taken out.
 - A node's or a page's markdown links a note as `[the scope](note:rustfmt-scope)`, and a note
   so linked can't be taken out.
+- **A `code:` link ties a note, or a page's section, to an item:** `code:<file>::<name>`, such
+  as `Rust::items`, `<Rust as Grammar>::items`, `Edited::Promoted` or `S::field`, `?body` to
+  watch its body too, `%20` for a space in markdown. A put resolves each in your worktree as it
+  is and stamps its fingerprints, and one that names no item is refused, naming the closest. In
+  a page, a tie belongs to the nearest heading above it; `reef tie ls` lists what is stamped.
 - **A note may be stale** once a repo path it links changed or went after it was written. Its
   writer's put stamped `written` with the commit and each path as their worktree had it,
   uncommitted edits included. Once the plan's commit has that commit in its history, a path

@@ -31,6 +31,7 @@
 | `CodeBlobRow` | (project, shard): the blob id's first byte, of 256 | `<blob>/<version>`, the walker's version padded to four digits | a file's blob as JSON: its text, unless too large or not UTF-8, its items, each with its name in the file, kind, owner, trait, lines and fingerprints, and why it has none if it has none; its keys alone are read through the `CodeBlobKey` projection (C186) |
 | `CodeCommitRow` | (project, shard): the commit id's first byte, of 256 | the commit's id | the commit's code as JSON: its parents, the walker's version, each Rust file's path, blob and module path, and when it was ingested and by whom; its keys alone are read through the `CodeCommitKey` projection (C186) |
 | `CodeBranchRow` | project | the branch | the branch's newest ingested commit as JSON, and when and by whom (C186) |
+| `TieRow` | (project, plan), the plan empty for a project's own pages | `<home>\n<path>\n<anchor>`, the home `page` or `repo` | one section's stamp as JSON: the commit it was stamped at, its trimmed text's fingerprint, each tie by its link with its item's name, kind and both fingerprints, and when and by whom (C187) |
 
 Beside the tables, two buckets, each bound to a pool the in-process pool binds itself and an
 external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)):
@@ -44,9 +45,9 @@ external node's `shoal.yml` must bind ([An external shoal node](../central/deplo
   cluster reads one copy (C178).
 
 The three test-run tables come after the attachments' bucket, the preferences for everyone
-after them, then the notes, the promotions, the vectors, the models' bucket and the code's
-three tables last, so the fingerprints before them didn't move and a data directory written
-before C108, C151, C167, C174, C178 or C186 still opens.
+after them, then the notes, the promotions, the vectors, the models' bucket, the code's three
+tables and the ties' table last, so the fingerprints before them didn't move and a data
+directory written before C108, C151, C167, C174, C178, C186 or C187 still opens.
 
 `schema::tests::fingerprint_is_pinned` pins it. Shoal can't migrate a table yet, so a change to a
 row needs a fresh data directory, and then a new pin. A table added after every other leaves the

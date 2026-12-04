@@ -83,6 +83,8 @@
 //! | `GET ?path=` | [`CODE_ITEMS`] |
 //! | `GET ?path=&name=` | [`CODE_SOURCE`] |
 //! | `GET` | [`PLAN_CODE`] |
+//! | `GET ?path=`, `POST` | [`PLAN_TIES`] |
+//! | `GET ?path=`, `POST` | [`PROJECT_TIES`] |
 //! | `GET ?project=&plan=` | [`CHANGES`] |
 //! | `POST` | [`TOKENS`] |
 //! | `DELETE` | [`CURRENT_TOKEN`] |
@@ -412,6 +414,14 @@ pub const CODE_SOURCE: &str = "/api/v1/projects/{project}/code/commits/{commit}/
 
 /// The newest commit ingested on the branch a plan follows, with its files
 pub const PLAN_CODE: &str = "/api/v1/projects/{project}/plans/{plan}/code";
+
+/// The ties of a plan's pages' and its repo docs' sections: one page's or doc's put by `POST`,
+/// and listed by `GET`, narrowed to one by the `path` query (C187)
+pub const PLAN_TIES: &str = "/api/v1/projects/{project}/plans/{plan}/ties";
+
+/// The ties of a project's own pages' sections, put by `POST` and listed by `GET`, narrowed to
+/// one page by the `path` query (C187)
+pub const PROJECT_TIES: &str = "/api/v1/projects/{project}/ties";
 
 /// The change stream, as server-sent events, narrowed by the `project` and `plan` queries
 pub const CHANGES: &str = "/api/v1/changes";
@@ -1711,6 +1721,37 @@ pub fn plan_code(plan: &PlanName) -> String {
     format!("{}/code", self::plan(plan))
 }
 
+/// The path of the ties of a plan's pages and repo docs, or of a project's own pages, narrowed
+/// to one page's or doc's if a path is named (C187)
+///
+/// # Arguments
+///
+/// * `of` - Whose pages' ties
+/// * `path` - The one page's or doc's path, if one is named
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::{PagesOf, paths};
+/// use reef_model::PlanName;
+///
+/// let plan = PlanName::new("reef", "central").unwrap();
+/// assert_eq!(paths::ties_of(PagesOf::Plan(&plan), None), "/api/v1/projects/reef/plans/central/ties");
+/// assert_eq!(paths::ties_of(PagesOf::Project("reef"), Some("docs/a b.md")), "/api/v1/projects/reef/ties?path=docs%2Fa%20b.md");
+/// ```
+pub fn ties_of(of: PagesOf<'_>, path: Option<&str>) -> String {
+    // the plan's or the project's ties
+    let ties = match of {
+        PagesOf::Plan(plan) => format!("{}/ties", self::plan(plan)),
+        PagesOf::Project(project) => format!("{PROJECTS}/{}/ties", encode(project)),
+    };
+    // narrowed to one page's or doc's
+    match path {
+        Some(path) => format!("{ties}?path={}", encode(path)),
+        None => ties,
+    }
+}
+
 /// The path of one user's tokens, as an admin lists them
 ///
 /// # Arguments
@@ -2048,6 +2089,15 @@ mod tests {
             format!("{}?path=a.rs", commit(super::CODE_SOURCE))
         );
         assert_eq!(super::plan_code(&plan), filled_note(super::PLAN_CODE));
+        // and the ties of a plan's pages and docs, and of a project's pages (C187)
+        assert_eq!(
+            super::ties_of(PagesOf::Plan(&plan), None),
+            filled_note(super::PLAN_TIES)
+        );
+        assert_eq!(
+            super::ties_of(PagesOf::Project("reef"), Some("a.md")),
+            format!("{}?path=a.md", filled_note(super::PROJECT_TIES))
+        );
         // and a token, a user, their password and an admin's listing of their tokens
         let user = |template: &str| template.replace("{id}", "0a1b").replace("{name}", "ada");
         assert_eq!(super::token("0a1b"), user(super::TOKEN));

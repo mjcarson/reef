@@ -364,6 +364,8 @@ impl<B: Backend> Store<B> {
                     .map_err(|error| {
                         error.context(format!("removing page `{path}` of project `{project}`"))
                     })?;
+                // and its sections' ties (C187)
+                self.drop_page_ties(project, "", &path).await?;
                 None
             }
         };

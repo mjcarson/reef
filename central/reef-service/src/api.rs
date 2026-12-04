@@ -101,6 +101,10 @@
 //! | `GET /api/v1/projects/{project}/code/commits/{commit}/items?path=` | `code_items` | [`CodeFileItems`]: one file's items; 404 if the commit or the file isn't kept |
 //! | `GET /api/v1/projects/{project}/code/commits/{commit}/source?path=&name=` | `code_source` | [`CodeSource`]: an item's source, or its whole file's; 404 if the commit, the file or the item isn't kept, 400 for a name that finds several |
 //! | `GET /api/v1/projects/{project}/plans/{plan}/code` | `plan_code` | the [`CodeHead`] of the branch the plan follows, or `null` if nothing is ingested on it |
+//! | `POST /api/v1/projects/{project}/plans/{plan}/ties` | `put_plan_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the plan's pages or repo docs are kept, those unchanged keeping their stamps; 404 for a page the plan doesn't keep, 400 for a commit id, a path or anchors no checkout sends (C187) |
+//! | `GET /api/v1/projects/{project}/plans/{plan}/ties?path=` | `plan_ties` | every [`StoredTies`] of the plan's pages and repo docs, or of one |
+//! | `POST /api/v1/projects/{project}/ties` | `put_project_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the project's own pages are kept; 404 for a page it doesn't keep, 400 for a repo doc |
+//! | `GET /api/v1/projects/{project}/ties?path=` | `project_ties` | every [`StoredTies`] of the project's own pages, or of one |
 //! | `GET /api/v1/changes?project=&plan=` | `changes` | server-sent [`Change`]s |
 //! | `POST /api/v1/tokens` | `sign_in` | [`IssuedToken`]: 201, 401 if no user has that name and password, or 429 if too many failed lately |
 //! | `GET /api/v1/tokens?user=` | `tokens` | every [`TokenInfo`] of the caller's, or of the user an admin names; 401 or 403 otherwise |
@@ -201,6 +205,7 @@ use reef_api::{GrepMatches, GrepQuery};
 use reef_api::{
     NoteEdit, NoteEdited, NoteEdits, NoteListing, NotesEdited, SearchHits, SearchQuery, StoredNote,
 };
+use reef_api::{PagesOf, StoredTies, TiesPut, TiesQuery, TiesStamped};
 use reef_api::{Promote, Promoted, PromotionListing, RegisterListing};
 use reef_model::{
     AttachmentError, Book, Diagnostic, NameError, Next, NodeName, NoteNameError, Payload, PlanName,
@@ -229,7 +234,7 @@ use crate::service::{
     Unsigned, WideOf,
 };
 use crate::store::{
-    BadCounts, BadCursor, NoAttachment, NoCode, NoNode, NotListed, NotRegistered,
+    BadCounts, BadCursor, NoAttachment, NoCode, NoNode, NoPage, NotListed, NotRegistered,
     PROJECT_PAGES_REVISION, Pending, Unkeepable,
 };
 use crate::tls::{self, TlsListener};
@@ -460,6 +465,18 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(paths::CODE_ITEMS, get(code_items::<S>))
         .route(paths::CODE_SOURCE, get(code_source::<S>))
         .route(paths::PLAN_CODE, get(plan_code::<S>))
+        .route(
+            paths::PLAN_TIES,
+            get(plan_ties::<S>)
+                .post(put_plan_ties::<S>)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(
+            paths::PROJECT_TIES,
+            get(project_ties::<S>)
+                .post(put_project_ties::<S>)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
         .route(paths::CHANGES, get(changes::<S>))
         .route(paths::TOKENS, get(tokens::<S>).post(issue_token::<S>))
         .route(
@@ -763,6 +780,7 @@ impl From<anyhow::Error> for Failure {
             || error.downcast_ref::<NoNode>().is_some()
             || error.downcast_ref::<NoAttachment>().is_some()
             || error.downcast_ref::<NoCode>().is_some()
+            || error.downcast_ref::<NoPage>().is_some()
         {
             ErrorCode::NotFound
         } else if let Some(refused) = error.downcast_ref::<AttachmentError>() {
@@ -4014,6 +4032,94 @@ async fn plan_code<S: Serves>(
     let plan = segments.name()?;
     let head = serves.service().plan_code(&plan).await?;
     Ok(Json(head))
+}
+
+/// Puts one of a plan's pages' or repo docs' sections' ties, as the writer's checkout stamped
+/// them (C187)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the stamps name
+/// * `segments` - The plan's project and name
+/// * `put` - The page's or doc's sections and their ties
+#[instrument(name = "api::put_plan_ties", skip_all, err(Debug))]
+async fn put_plan_ties<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<PlanSegments>,
+    Body(put): Body<TiesPut>,
+) -> Result<Json<TiesStamped>, Failure> {
+    let plan = segments.name()?;
+    let stamped = serves
+        .service()
+        .put_ties(PagesOf::Plan(&plan), put, &caller.author())
+        .await?;
+    Ok(Json(stamped))
+}
+
+/// The stamped sections of a plan's pages and repo docs, or of one (C187)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The plan's project and name
+/// * `query` - The one page's or doc's path, if one is named
+#[instrument(name = "api::plan_ties", skip_all, err(Debug))]
+async fn plan_ties<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<PlanSegments>,
+    Params(query): Params<TiesQuery>,
+) -> Result<Json<Vec<StoredTies>>, Failure> {
+    let plan = segments.name()?;
+    let ties = serves
+        .service()
+        .ties(PagesOf::Plan(&plan), query.path.as_deref())
+        .await?;
+    Ok(Json(ties))
+}
+
+/// Puts one of a project's own pages' sections' ties, as the writer's checkout stamped them
+/// (C187)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the stamps name
+/// * `segments` - The project's name
+/// * `put` - The page's sections and their ties
+#[instrument(name = "api::put_project_ties", skip_all, err(Debug))]
+async fn put_project_ties<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(put): Body<TiesPut>,
+) -> Result<Json<TiesStamped>, Failure> {
+    let stamped = serves
+        .service()
+        .put_ties(PagesOf::Project(&segments.project), put, &caller.author())
+        .await?;
+    Ok(Json(stamped))
+}
+
+/// The stamped sections of a project's own pages, or of one (C187)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+/// * `query` - The one page's path, if one is named
+#[instrument(name = "api::project_ties", skip_all, err(Debug))]
+async fn project_ties<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+    Params(query): Params<TiesQuery>,
+) -> Result<Json<Vec<StoredTies>>, Failure> {
+    let ties = serves
+        .service()
+        .ties(PagesOf::Project(&segments.project), query.path.as_deref())
+        .await?;
+    Ok(Json(ties))
 }
 
 /// Follows the change stream: one server-sent event a change, from now on

@@ -33,7 +33,7 @@ use reef_api::{
 };
 use reef_api::{
     AddCodeBlobs, AddCodeCommit, CodeBlobsAdded, CodeCommitAdded, CodeFileItems, CodeHead,
-    CodeLacking, CodeLacks, CodeSource, StoredCommit,
+    CodeLacking, CodeLacks, CodeSource, StoredCommit, StoredTies, TiesPut, TiesStamped,
 };
 use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached, PagesOf};
 use reef_api::{
@@ -1271,6 +1271,35 @@ impl Client {
     /// * `plan` - The plan's full name
     pub async fn plan_code(&self, plan: &PlanName) -> anyhow::Result<Option<CodeHead>> {
         let path = paths::plan_code(plan);
+        self.send(self.http.get(self.url(&path)), &path).await
+    }
+
+    /// Puts the ties of one page's or repo doc's sections, each section whose text is unchanged
+    /// keeping its stamp, and those not sent dropped (C187)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - The plan whose pages and docs they are, or the project whose pages
+    /// * `ties` - The page's or the doc's sections and their ties
+    pub async fn put_ties(&self, of: PagesOf<'_>, ties: &TiesPut) -> anyhow::Result<TiesStamped> {
+        let path = paths::ties_of(of, None);
+        let request = self.http.post(self.url(&path)).json(ties);
+        self.send(request, &path).await
+    }
+
+    /// Lists the stamped sections of a plan's pages and docs, or of a project's pages, or of one
+    /// page or doc (C187)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - The plan whose pages and docs they are, or the project whose pages
+    /// * `page` - The one page's or doc's path, if one is named
+    pub async fn ties(
+        &self,
+        of: PagesOf<'_>,
+        page: Option<&str>,
+    ) -> anyhow::Result<Vec<StoredTies>> {
+        let path = paths::ties_of(of, page);
         self.send(self.http.get(self.url(&path)), &path).await
     }
 

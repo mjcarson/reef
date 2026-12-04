@@ -61,6 +61,9 @@
 //!   over whatever its key held and judged by the model and text hash it names, so a restart
 //!   embeds only what changed since, with the model's files as objects in a bucket of their own
 //!   (C178).
+//! - **Each section's ties in its plan's partition** ([`ties`]): a row a section of a page or a
+//!   repo doc, kept where its text is unchanged, stamped anew where it changed, and dropped once
+//!   it holds no ties, a page's going with it (C187).
 
 mod activity;
 mod attachment;
@@ -82,6 +85,7 @@ mod remotes;
 mod removing;
 mod revision;
 mod test_run;
+mod ties;
 mod users;
 mod vectors;
 mod work;
@@ -99,6 +103,7 @@ pub use project_page::PROJECT_PAGES_REVISION;
 pub use promotion::{ItemReview, ItemSpec};
 pub use remotes::{KeptRemote, SealedToken, StoredRemote};
 pub use removing::PlanRemoval;
+pub use ties::NoPage;
 pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
 
 pub use revision::FILE_ROW_MAX;
@@ -1623,6 +1628,9 @@ impl<B: Backend> Store<B> {
                 self.keep_page_edit(plan, &path, None, edited, author).await;
                 // and what its promotion kept, so one at its path later is new (C174)
                 self.drop_item(plan, &path).await?;
+                // and its sections' ties (C187)
+                self.drop_page_ties(&plan.project, &plan.plan, &path)
+                    .await?;
                 Ok(PageEdited::Applied { version: None })
             }
         }

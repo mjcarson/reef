@@ -136,6 +136,7 @@ mod sessions;
 mod summary;
 mod test_runs;
 mod throttle;
+mod ties;
 mod tokens;
 mod users;
 mod work;

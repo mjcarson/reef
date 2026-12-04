@@ -2212,7 +2212,8 @@ async fn putting_or_confirming_a_note_clears_its_stale_flag() -> anyhow::Result<
             .is_some_and(|line| line.starts_with("v2 ") && line.contains("written")),
         "{log}"
     );
-    // a note naming no repo path is never stale, and a confirm leaves it as it is
+    // a note naming no repo path and tying no code is never stale, and a confirm leaves it as it
+    // is
     let plain = cx.yaml(
         "plain.md",
         "---\nname: plain\ntype: recipe\ndescription: Run it\n---\nRun it.\n",
@@ -2221,7 +2222,8 @@ async fn putting_or_confirming_a_note_clears_its_stale_flag() -> anyhow::Result<
     let confirmed = cx.reef(&repo, &["note", "confirm", "plain"]).await?;
     assert_eq!(
         confirmed,
-        "note `plain` links no repo path, so nothing can make it stale: left as it is\n"
+        "note `plain` links no repo path and ties no code, so nothing can make it stale: left \
+         as it is\n"
     );
     let got = cx.reef(&repo, &["note", "get", "plain"]).await?;
     assert!(
@@ -7590,5 +7592,241 @@ pub trait Grammar {
         )
         .await?;
     assert!(error.contains("no item named `Nope`"), "{error}");
+    Ok(())
+}
+
+/// A crate's library a tie can name: an enum's variants, a struct's field and method, and a
+/// trait's method on the struct (C187)
+const TIED_LIB: &str = "\
+pub enum Edited {
+    Promoted,
+    Kept,
+}
+
+pub struct S {
+    pub f: u32,
+}
+
+impl S {
+    pub fn m(&self) -> u32 {
+        self.f
+    }
+}
+
+pub trait Tr {
+    fn n(&self) -> u32;
+}
+
+impl Tr for S {
+    fn n(&self) -> u32 {
+        1
+    }
+}
+";
+
+/// The stamp `Grammar::code` gives an item of a Rust file's text, as a tie of it keeps
+///
+/// # Arguments
+///
+/// * `text` - The file's text
+/// * `name` - The item's name in the file
+fn tie_of(text: &str, name: &str) -> reef_model::Tie {
+    let grammar = reef::outline::grammar_for("src/lib.rs").expect("Rust has a grammar");
+    let items = grammar.code(text).expect("the file parses");
+    let item = items
+        .iter()
+        .find(|item| item.name == name)
+        .unwrap_or_else(|| panic!("no item `{name}`"));
+    reef_model::Tie::from(item)
+}
+
+/// A line of `reef tie ls` for one tie: its link, its item's kind and name, and its prints
+///
+/// # Arguments
+///
+/// * `link` - The link as written
+/// * `tie` - The tie's stamp
+fn tie_line(link: &str, tie: &reef_model::Tie) -> String {
+    format!(
+        "  {link}  {} {}  sig {}  body {}\n",
+        tie.kind.label(),
+        tie.name,
+        tie.sig,
+        tie.body
+    )
+}
+
+/// A put stamps its ties: a note's `written` keeps each `code:` link's item as the worktree has
+/// it, a typo is refused naming the closest items, and a page's sections are stamped at HEAD,
+/// one whose text is unchanged keeping its stamp and one that lost its ties dropped (C187)
+#[tokio::test]
+async fn a_put_stamps_its_ties() -> anyhow::Result<()> {
+    let cx = Cx::new("ties").await?;
+    let repo = cx.ax.repo.clone();
+    let plan = PlanName::new("reef", "central")?;
+    // a crate committed, then its method's signature edited and left uncommitted
+    write_files(&repo, &[("src/lib.rs", TIED_LIB)])?;
+    let head = commit_all(&repo, "a crate")?;
+    let edited = TIED_LIB.replace("pub fn m(&self) -> u32", "pub fn m(&self, by: u32) -> u32");
+    std::fs::write(repo.join("src/lib.rs"), &edited)?;
+    // a note tying a method, a trait's method's body, a variant and a field
+    let note = cx.yaml(
+        "tied.md",
+        "---\nname: tied\ntype: finding\ndescription: Tied to code\nlinks:\n- code:src/lib.rs::S::m\n- code:src/lib.rs::<S as Tr>::n?body\n- code:src/lib.rs::Edited::Promoted\n- code:src/lib.rs::S::f\n- src/lib.rs\n---\nIt holds.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &note]).await?;
+    // each stamped as the worktree has it, the uncommitted edit included, at HEAD
+    let client = cx.client()?;
+    let stored = client.note(reef_api::NotesOf::Plan(&plan), "tied").await?;
+    let written = stored.note.written.expect("the note is stamped");
+    assert_eq!(written.commit, head);
+    let expected: std::collections::BTreeMap<String, reef_model::Tie> = [
+        ("code:src/lib.rs::S::m", "S::m"),
+        ("code:src/lib.rs::<S as Tr>::n?body", "<S as Tr>::n"),
+        ("code:src/lib.rs::Edited::Promoted", "Edited::Promoted"),
+        ("code:src/lib.rs::S::f", "S::f"),
+    ]
+    .into_iter()
+    .map(|(link, name)| (link.to_string(), tie_of(&edited, name)))
+    .collect();
+    assert_eq!(written.code, expected);
+    assert_ne!(
+        written.code["code:src/lib.rs::S::m"].sig,
+        tie_of(TIED_LIB, "S::m").sig
+    );
+    assert_eq!(written.paths.len(), 1);
+    // a typo is refused, naming the closest, and no note is written
+    let typo = cx.yaml(
+        "typo.md",
+        "---\nname: typo\ntype: finding\ndescription: A typo\nlinks:\n- code:src/lib.rs::S::mm\n- code:src/gone.rs::x\n---\nOops.\n",
+    )?;
+    let (_, error) = cx.failing(&repo, &["note", "put", &typo]).await?;
+    assert!(
+        error.contains(
+            "- `code:src/lib.rs::S::mm` names no item of `src/lib.rs`; the closest are \
+             `code:src/lib.rs::S::m`"
+        ),
+        "{error}"
+    );
+    assert!(
+        error.contains("- `code:src/gone.rs::x` names `src/gone.rs`, which isn't a file"),
+        "{error}"
+    );
+    assert!(error.contains("so nothing was put"), "{error}");
+    assert!(
+        client
+            .note(reef_api::NotesOf::Plan(&plan), "typo")
+            .await
+            .is_err()
+    );
+    // the edit committed, and a page whose two sections hold ties put
+    let second = commit_all(&repo, "m takes a step")?;
+    let short = &second[..12];
+    let text = "# Tied\n\nNo tie here.\n\n## One\n\nSee [m](code:src/lib.rs::S::m).\n\n## Two\n\nSee [the variant](code:src/lib.rs::Edited::Promoted) and [n](code:src/lib.rs::<S%20as%20Tr>::n?body).\n";
+    let page = cx.yaml("tied-page.md", text)?;
+    let put = cx
+        .reef(&repo, &["page", "put", "design/tied.md", &page])
+        .await?;
+    assert!(
+        put.contains(&format!(
+            "stamped the ties of page `design/tied.md`'s sections at {short}: 2 stamped, 0 kept, \
+             0 dropped\n"
+        )),
+        "{put}"
+    );
+    // both are listed at HEAD, each tie with its item and prints
+    let one = format!(
+        "design/tied.md#one  (page) at {short}\n{}",
+        tie_line("code:src/lib.rs::S::m", &tie_of(&edited, "S::m"))
+    );
+    let two_at = |commit: &str, lib: &str| {
+        format!(
+            "design/tied.md#two  (page) at {commit}\n{}{}",
+            tie_line(
+                "code:src/lib.rs::<S%20as%20Tr>::n?body",
+                &tie_of(lib, "<S as Tr>::n")
+            ),
+            tie_line(
+                "code:src/lib.rs::Edited::Promoted",
+                &tie_of(lib, "Edited::Promoted")
+            )
+        )
+    };
+    let listed = cx.reef(&repo, &["tie", "ls", "design/tied.md"]).await?;
+    assert_eq!(listed, format!("{one}{}", two_at(short, &edited)));
+    // the variant two ties changed and two's text edited, then the page put again
+    let promoted = edited.replace("    Promoted,", "    Promoted(u8),");
+    std::fs::write(repo.join("src/lib.rs"), &promoted)?;
+    let third = commit_all(&repo, "a promotion holds a byte")?;
+    let edited_text = text.replace("See [the variant]", "Now see [the variant]");
+    let page = cx.yaml(
+        "tied-page.md",
+        &format!("<!-- version: 1 -->\n{edited_text}"),
+    )?;
+    let put = cx
+        .reef(&repo, &["page", "put", "design/tied.md", &page])
+        .await?;
+    assert!(put.contains(": 1 stamped, 1 kept, 0 dropped\n"), "{put}");
+    // one keeps its stamp, and two is stamped again at the new commit with the new signature
+    let listed = cx.reef(&repo, &["tie", "ls", "design/tied.md"]).await?;
+    assert_eq!(listed, format!("{one}{}", two_at(&third[..12], &promoted)));
+    assert_ne!(
+        tie_of(&promoted, "Edited::Promoted").sig,
+        tie_of(&edited, "Edited::Promoted").sig
+    );
+    // two's ties taken out drops its row
+    let untied = edited_text.replace(
+        "Now see [the variant](code:src/lib.rs::Edited::Promoted) and [n](code:src/lib.rs::<S%20as%20Tr>::n?body).",
+        "Now see the variant.",
+    );
+    let page = cx.yaml("tied-page.md", &format!("<!-- version: 2 -->\n{untied}"))?;
+    let put = cx
+        .reef(&repo, &["page", "put", "design/tied.md", &page])
+        .await?;
+    assert!(put.contains(": 0 stamped, 1 kept, 1 dropped\n"), "{put}");
+    let listed = cx.reef(&repo, &["tie", "ls"]).await?;
+    assert_eq!(listed, one);
+    // a page tying a typo is refused before anything is written
+    let typo = cx.yaml(
+        "typo-page.md",
+        "# T\n\n[x](code:src/lib.rs::Edited::Promotd)\n",
+    )?;
+    let (_, error) = cx
+        .failing(&repo, &["page", "put", "design/typo.md", &typo])
+        .await?;
+    assert!(
+        error.contains(
+            "- section `#t`: `code:src/lib.rs::Edited::Promotd` names no item of `src/lib.rs`; \
+             the closest are `code:src/lib.rs::Edited::Promoted`"
+        ),
+        "{error}"
+    );
+    let pages = cx.reef(&repo, &["page", "ls", "--scope", "plan"]).await?;
+    assert!(!pages.contains("design/typo.md"), "{pages}");
+    // a project's page is stamped in the project, its lead section included
+    let lead = cx.yaml(
+        "lead.md",
+        "Tied to [the crate](code:src/lib.rs).\n\n# After\n\nNone.\n",
+    )?;
+    let put = cx
+        .reef(
+            &repo,
+            &["page", "put", "design/lead.md", &lead, "--scope", "project"],
+        )
+        .await?;
+    assert!(put.contains(": 1 stamped, 0 kept, 0 dropped\n"), "{put}");
+    let listed = cx.reef(&repo, &["tie", "ls", "--scope", "project"]).await?;
+    assert_eq!(
+        listed,
+        format!(
+            "design/lead.md  (page) at {}\n{}",
+            &third[..12],
+            tie_line("code:src/lib.rs", &tie_of(&promoted, ""))
+        )
+    );
+    // and a page taken out takes its ties with it
+    cx.reef(&repo, &["page", "rm", "design/tied.md"]).await?;
+    let listed = cx.reef(&repo, &["tie", "ls"]).await?;
+    assert_eq!(listed, "no section holds a tie in `reef/central`\n");
     Ok(())
 }

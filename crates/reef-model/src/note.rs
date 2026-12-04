@@ -8,7 +8,8 @@
 //!
 //! Its links are written in markdown's own schemes: `node:<ID>` names a node and `note:<name>`
 //! another note, a path ending `.md`, with an optional `#anchor`, names a page, and any other
-//! path names a file of the repo. A node's or a page's markdown links a note as `note:<name>`.
+//! path names a file of the repo. `code:<path>::<name>` names an item of the repo's code, which
+//! the note is tied to (C187). A node's or a page's markdown links a note as `note:<name>`.
 //!
 //! As a file, a note is its keys as frontmatter and its body after, as `reef export` writes it
 //! to `notes/<name>.md`.
@@ -16,6 +17,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+
+use crate::code::{CODE_SCHEME, Tie};
 
 #[cfg(feature = "parse")]
 use crate::spec::{SpecError, split_frontmatter};
@@ -167,6 +170,47 @@ impl NoteSpec {
         }
         paths
     }
+
+    /// The `code:` links it names, each as written less the space around it, once, in the
+    /// order it links them (C187)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::NoteSpec;
+    ///
+    /// let note = NoteSpec { links: vec!["code:src/a.rs::f".into(), "src/a.rs".into(), " code:src/a.rs::f ".into()], ..NoteSpec::default() };
+    /// assert_eq!(note.code_links(), vec!["code:src/a.rs::f"]);
+    /// ```
+    pub fn code_links(&self) -> Vec<&str> {
+        // each link to an item of code, once
+        let mut links: Vec<&str> = Vec::new();
+        for link in &self.links {
+            if let NoteLink::Code(link) = NoteLink::of(link)
+                && !links.contains(&link)
+            {
+                links.push(link);
+            }
+        }
+        links
+    }
+
+    /// Whether a put of it is stamped: it links a repo path or an item of code, which a change
+    /// can make stale (C177, C187)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::NoteSpec;
+    ///
+    /// let linking = |link: &str| NoteSpec { links: vec![link.into()], ..NoteSpec::default() };
+    /// assert!(linking("src/a.rs").is_stamped());
+    /// assert!(linking("code:src/a.rs::f").is_stamped());
+    /// assert!(!linking("node:C1").is_stamped());
+    /// ```
+    pub fn is_stamped(&self) -> bool {
+        !self.repo_paths().is_empty() || !self.code_links().is_empty()
+    }
 }
 
 /// What a note was written against: the commit its writer's checkout was at, and each repo path
@@ -179,6 +223,10 @@ pub struct NoteWritten {
     /// [`repo_path`] reads it, or `None` where the worktree had nothing at it
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub paths: BTreeMap<String, Option<String>>,
+    /// The item each `code:` link it names resolved to in the writer's worktree, with both of
+    /// its fingerprints, by the link as written (C187)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub code: BTreeMap<String, Tie>,
 }
 
 impl NoteWritten {
@@ -309,6 +357,9 @@ pub enum NoteLink<'a> {
         /// The heading, if one is named
         anchor: Option<&'a str>,
     },
+    /// An item of the repo's code, written `code:<path>::<name>`, held as written with its
+    /// scheme, which [`CodeLink::parse`](crate::code::CodeLink::parse) reads (C187)
+    Code(&'a str),
     /// A file of the repo, at any other path, which is never checked
     Path(&'a str),
 }
@@ -331,6 +382,7 @@ impl<'a> NoteLink<'a> {
     ///     NoteLink::of("design/store.md#rows"),
     ///     NoteLink::Page { path: "design/store.md", anchor: Some("rows") }
     /// );
+    /// assert_eq!(NoteLink::of("code:src/a.rs::f"), NoteLink::Code("code:src/a.rs::f"));
     /// assert_eq!(NoteLink::of("crates/reef/src/note.rs"), NoteLink::Path("crates/reef/src/note.rs"));
     /// ```
     pub fn of(link: &'a str) -> NoteLink<'a> {
@@ -344,6 +396,10 @@ impl<'a> NoteLink<'a> {
         // another note
         if let Some(name) = link.strip_prefix(NOTE_SCHEME) {
             return NoteLink::Note(name);
+        }
+        // an item of code, held whole, since its file may end `.md` and its name hold a `#`
+        if link.starts_with(CODE_SCHEME) {
+            return NoteLink::Code(link);
         }
         // a page is a markdown file, maybe at a heading
         let (path, anchor) = split_anchor(link);
@@ -670,6 +726,7 @@ mod tests {
                     ("src/a.rs".to_string(), Some("b".repeat(40))),
                     ("src/gone.rs".to_string(), None),
                 ]),
+                ..NoteWritten::default()
             }),
             ..NoteSpec::default()
         };

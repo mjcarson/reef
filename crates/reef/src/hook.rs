@@ -2,7 +2,7 @@
 //! sealed once it is done
 //!
 //! ```text
-//! reef hook post-commit          # git: ingest the commit, draft the node this worktree is on, unless mid-rebase
+//! reef hook post-commit          # git: ingest the commit, stamp its docs' ties, draft the node this worktree is on, unless mid-rebase
 //! reef hook post-rewrite <KIND>  # git: the same once a rebase ends; an amend is post-commit's
 //! reef hook post-merge [SQUASH]  # git: ingest the commit a merge or a pull left
 //! reef hook post-tool-use        # Claude Code, after reef's status tool: draft a node marked done
@@ -22,6 +22,11 @@
 //!   merge's too, and a fast-forward's or a pull's by post-merge, which makes no commit, so the
 //!   service keeps each branch's newest code ([`crate::code`]). A rebase's picks are skipped, and
 //!   post-rewrite ingests its end. An ingest that fails is said, and never stops the draft.
+//! - **post-commit stamps the repo docs a commit changed** (C187): each `.md` file whose text
+//!   differs from the first parent's and holds or held a `code:` link has its sections' ties
+//!   resolved against the commit and sent to the project's only plan, or the one the checkout
+//!   picks ([`crate::tie`]). A link that resolves to no item is said and left out, and a stamp
+//!   that fails is said; neither stops the commit or the draft.
 //! - **A merge commit is no node's work.** It brings in someone else's: what the base branch
 //!   brought in is carried at the next capture, and a group's member merged back after its group
 //!   is that member's. So post-commit drafts nothing for one, which would otherwise show a done
@@ -93,7 +98,7 @@ use crate::code;
 use crate::decisions;
 use crate::git::Checkout;
 use crate::work::parse_status;
-use crate::{task, worktree};
+use crate::{task, tie, worktree};
 
 /// What Claude Code hands PostToolUse: the tool that ran, what it was called with, and where
 #[derive(Debug, Deserialize)]
@@ -604,6 +609,8 @@ pub async fn post_commit<W: Write>(client: &Client, cwd: &Path, out: &mut W) -> 
     }
     // every commit's code is kept, a merge's too
     ingest(client, &checkout, out).await?;
+    // and the repo docs it changed have their ties stamped again (C187)
+    stamp_docs(client, &checkout, out).await?;
     // but a merge brings in work that isn't the node's
     if checkout.head_merges()? {
         return Ok(());
@@ -639,6 +646,26 @@ async fn ingest<W: Write>(client: &Client, checkout: &Checkout, out: &mut W) -> 
     // an ingest says nothing when it works, since it runs on every commit
     if let Err(error) = code::ingest_checkout(client, checkout).await {
         writeln!(out, "reef: code ingest: {error:#}")?;
+    }
+    Ok(())
+}
+
+/// Stamps the ties of each repo doc a commit changed again, saying so if it fails, which leaves
+/// the hook's other work to go on (C187)
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `checkout` - The checkout the hook runs in
+/// * `out` - Where to say what didn't resolve, or that it failed
+async fn stamp_docs<W: Write>(
+    client: &Client,
+    checkout: &Checkout,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // a stamp says nothing when it works, since it runs on every commit
+    if let Err(error) = tie::stamp_docs(client, checkout, out).await {
+        writeln!(out, "reef: doc ties: {error:#}")?;
     }
     Ok(())
 }

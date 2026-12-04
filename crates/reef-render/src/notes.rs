@@ -18,9 +18,11 @@
 //! attachment (C169).
 
 use crate::docs::Renderer;
-use crate::links::{attachment_links, note_links};
+use crate::links::{attachment_links, code_links, note_links};
 use crate::source::{DocSource, doc_body};
-use reef_model::{Diagnostic, Graph, NOTE_TYPES, NoteLink, NoteSpec, NoteType, check_note_name};
+use reef_model::{
+    CodeLink, Diagnostic, Graph, NOTE_TYPES, NoteLink, NoteSpec, NoteType, check_note_name,
+};
 use std::collections::BTreeSet;
 
 /// The folder a book keeps its notes in, under its `src`, each at `<name>.md`
@@ -174,14 +176,19 @@ pub fn scope_note_problems(notes: &[NoteSpec], kept: &str) -> Vec<Diagnostic> {
     // the notes a link may name: those of the same scope alone
     let names: BTreeSet<&str> = notes.iter().map(|note| note.name.as_str()).collect();
     each_note(notes, kept, |note, said| {
-        // each link to a note naming one kept beside it, and every other link left as written
+        // each link to a note naming one kept beside it, each to an item of code that reads
+        // (C187), and every other link left as written
         for link in &note.links {
-            if let NoteLink::Note(name) = NoteLink::of(link)
-                && !names.contains(name)
-            {
-                said(format!(
+            match NoteLink::of(link) {
+                NoteLink::Note(name) if !names.contains(name) => said(format!(
                     "the link `note:{name}` names `{name}`, which is not a note of {kept}"
-                ));
+                )),
+                NoteLink::Code(code) => {
+                    if let Err(error) = CodeLink::parse(code) {
+                        said(error.to_string());
+                    }
+                }
+                _ => {}
             }
         }
     })
@@ -243,6 +250,12 @@ where
             said(format!(
                 "the link `attach:{name}` names an attachment, which only a node's own text can"
             ));
+        }
+        // and each link to an item of code reads (C187)
+        for link in code_links(doc_body(text)) {
+            if let Err(error) = CodeLink::parse(&link) {
+                said(error.to_string());
+            }
         }
     }
     diags
@@ -329,6 +342,9 @@ fn link_problem<S: DocSource>(
         // a page a doc the plan reads, and the heading it names one of the doc's, as a node's
         // doc link must be
         NoteLink::Page { .. } => renderer.doc_link("", link.trim()).err(),
+        // an item of code a link that reads, since only the writer's checkout holds its file
+        // (C187)
+        NoteLink::Code(code) => CodeLink::parse(code).err().map(|error| error.to_string()),
         // while a file of the repo is never judged
         NoteLink::Path(_) => None,
     }

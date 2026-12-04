@@ -12,8 +12,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use reef_model::code::{CodeLink, Tie};
+
 use crate::outline::{ItemKind, Span};
 use crate::user::Author;
+
+/// The fingerprint, kept in reef-model beside the ties that stamp it (C187)
+pub use reef_model::code::Fingerprint;
 
 /// The version of the walker that finds a file's items and prints them, which keys the items
 /// kept for a blob, so a walker that changes sends its blobs again
@@ -24,74 +29,6 @@ pub const CODE_TEXT_MAX: usize = 1 << 20;
 
 /// The most blob text an ingest sends in one request, well under the route's body limit
 pub const CODE_BATCH_BYTES: usize = 8 << 20;
-
-/// A hash of an item's tokens, as tree-sitter reads them, comments and attributes dropped
-///
-/// It is the first 8 bytes of a SHA-256, so it is the same on every build and every machine,
-/// and it is written as 16 hex digits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-pub struct Fingerprint(pub u64);
-
-impl std::fmt::Display for Fingerprint {
-    /// Writes the fingerprint as 16 hex digits
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:016x}", self.0)
-    }
-}
-
-impl std::str::FromStr for Fingerprint {
-    type Err = String;
-
-    /// Reads a fingerprint from its 16 hex digits
-    ///
-    /// # Arguments
-    ///
-    /// * `text` - The fingerprint's digits
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use reef_api::code::Fingerprint;
-    ///
-    /// let print: Fingerprint = "00000000000000ff".parse().unwrap();
-    /// assert_eq!(print, Fingerprint(255));
-    /// assert_eq!(print.to_string(), "00000000000000ff");
-    /// assert!("ff".parse::<Fingerprint>().is_err());
-    /// ```
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        // exactly 16 hex digits, as one is written
-        if text.len() != 16 {
-            return Err(format!("a fingerprint is 16 hex digits, not `{text}`"));
-        }
-        u64::from_str_radix(text, 16)
-            .map(Fingerprint)
-            .map_err(|_| format!("a fingerprint is 16 hex digits, not `{text}`"))
-    }
-}
-
-impl Serialize for Fingerprint {
-    /// Writes the fingerprint as its 16 hex digits
-    ///
-    /// # Arguments
-    ///
-    /// * `serializer` - Where it is written
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for Fingerprint {
-    /// Reads the fingerprint from its 16 hex digits
-    ///
-    /// # Arguments
-    ///
-    /// * `deserializer` - Where it is read from
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // read the digits, then parse them
-        let text = String::deserialize(deserializer)?;
-        text.parse().map_err(serde::de::Error::custom)
-    }
-}
 
 /// One item of a file's code, as an ingest finds it
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,6 +184,223 @@ pub fn named<'a>(items: &'a [CodeItem], name: &str) -> Vec<&'a CodeItem> {
     }
     // else each item whose plain name it is
     items.iter().filter(|item| item.plain() == name).collect()
+}
+
+/// The most items a link naming none of a file's offers in its place
+const CLOSEST_MAX: usize = 3;
+
+/// Why a `code:` link resolves to no one item (C187)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unresolved {
+    /// Its file isn't there
+    NoFile(CodeLink),
+    /// Its file is there, but no grammar reads it
+    NoGrammar(CodeLink),
+    /// Its file is there, but too large, not UTF-8 or not parsing, so its items are unknown
+    Unread(CodeLink, Unread),
+    /// Its file holds no item of its name: the closest are offered, each as a link
+    NoItem {
+        /// The link
+        link: CodeLink,
+        /// Up to three links to the items whose plain names are closest to its, closest first
+        closest: Vec<CodeLink>,
+    },
+    /// Its name is the plain name of several items: each is offered, as a link
+    Several {
+        /// The link
+        link: CodeLink,
+        /// A link to each item it could name
+        names: Vec<CodeLink>,
+    },
+}
+
+/// Writes links as a list in backticks, `a`, `b` and `c`
+///
+/// # Arguments
+///
+/// * `links` - The links
+fn listed(links: &[CodeLink]) -> String {
+    let quoted: Vec<String> = links.iter().map(|link| format!("`{link}`")).collect();
+    match quoted.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+impl std::fmt::Display for Unresolved {
+    /// Says which link resolves to no item, and what it could name instead
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unresolved::NoFile(link) => {
+                write!(f, "`{link}` names `{}`, which isn't a file", link.path)
+            }
+            Unresolved::NoGrammar(link) => write!(
+                f,
+                "`{link}` names `{}`, which no grammar reads: only Rust's items can be tied",
+                link.path
+            ),
+            Unresolved::Unread(link, unread) => write!(
+                f,
+                "`{link}` names `{}`, whose items are unknown since it {}",
+                link.path,
+                match unread {
+                    Unread::TooLarge => "is too large",
+                    Unread::NotUtf8 => "isn't UTF-8",
+                    Unread::Unparsed => "doesn't parse",
+                }
+            ),
+            Unresolved::NoItem { link, closest } if closest.is_empty() => {
+                write!(f, "`{link}` names no item of `{}`", link.path)
+            }
+            Unresolved::NoItem { link, closest } => write!(
+                f,
+                "`{link}` names no item of `{}`; the closest are {}",
+                link.path,
+                listed(closest)
+            ),
+            Unresolved::Several { link, names } => write!(
+                f,
+                "`{link}` names {} items of `{}`: name one of {}",
+                names.len(),
+                link.path,
+                listed(names)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Unresolved {}
+
+/// The one item of a file a `code:` link names: the one of its name, else the one whose plain
+/// name it is (C187)
+///
+/// # Arguments
+///
+/// * `items` - The items of the link's file
+/// * `link` - The link
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::code::{CodeItem, Fingerprint, resolve};
+/// use reef_api::outline::{ItemKind, Span};
+/// use reef_model::code::CodeLink;
+///
+/// let item = |name: &str| CodeItem {
+///     name: name.to_string(),
+///     kind: ItemKind::Fn,
+///     owner: None,
+///     via: None,
+///     span: Span { start: 1, end: 1 },
+///     sig: Fingerprint(0),
+///     body: Fingerprint(0),
+/// };
+/// let items = vec![item(""), item("<Rust as Grammar>::items")];
+/// let link = CodeLink::parse("code:src/rust.rs::Rust::items").unwrap();
+/// assert_eq!(resolve(&items, &link).unwrap().name, "<Rust as Grammar>::items");
+/// let typo = CodeLink::parse("code:src/rust.rs::Rust::item").unwrap();
+/// assert_eq!(
+///     resolve(&items, &typo).unwrap_err().to_string(),
+///     "`code:src/rust.rs::Rust::item` names no item of `src/rust.rs`; the closest are \
+///      `code:src/rust.rs::Rust::items`"
+/// );
+/// ```
+pub fn resolve<'a>(items: &'a [CodeItem], link: &CodeLink) -> Result<&'a CodeItem, Unresolved> {
+    // the one item it names, exactly or by its plain name
+    let found = named(items, &link.name);
+    match found.as_slice() {
+        [item] => Ok(item),
+        // several, each offered by its own name
+        [_, _, ..] => Err(Unresolved::Several {
+            link: link.clone(),
+            names: found.iter().map(|item| link.named(&item.name)).collect(),
+        }),
+        // none, the closest offered
+        [] => Err(Unresolved::NoItem {
+            link: link.clone(),
+            closest: closest(items, &link.name)
+                .into_iter()
+                .map(|name| link.named(&name))
+                .collect(),
+        }),
+    }
+}
+
+/// The names of up to three items whose plain names are closest to a name, by edit distance,
+/// closest first, each as a link would name it: its plain name where that names it alone
+///
+/// # Arguments
+///
+/// * `items` - A file's items
+/// * `name` - The name that named none of them
+fn closest(items: &[CodeItem], name: &str) -> Vec<String> {
+    // each item but the file's own module, by how far its plain name is from the name's
+    let wanted: Vec<char> = plain(name).chars().collect();
+    let mut ranked: Vec<(usize, String)> = items
+        .iter()
+        .filter(|item| !item.name.is_empty())
+        .map(|item| {
+            let plain = item.plain();
+            let distance = edit_distance(&wanted, &plain.chars().collect::<Vec<char>>());
+            // named by its plain name where that finds it alone, else by its own
+            let named = match named(items, &plain).as_slice() {
+                [only] if only.name == item.name => plain,
+                _ => item.name.clone(),
+            };
+            (distance, named)
+        })
+        .collect();
+    ranked.sort();
+    ranked.dedup_by(|a, b| a.1 == b.1);
+    ranked
+        .into_iter()
+        .take(CLOSEST_MAX)
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// The Levenshtein distance between two strings: the fewest characters inserted, removed or
+/// replaced that turn one into the other
+///
+/// # Arguments
+///
+/// * `a` - One string's characters
+/// * `b` - The other's
+fn edit_distance(a: &[char], b: &[char]) -> usize {
+    // one row of the table at a time, each cell the distance between prefixes
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            let replaced = diagonal + usize::from(ca != cb);
+            row[j + 1] = replaced.min(above + 1).min(row[j] + 1);
+            diagonal = above;
+        }
+    }
+    row[b.len()]
+}
+
+impl From<&CodeItem> for Tie {
+    /// The stamp of a tie to an item: its name, its kind and both of its fingerprints
+    ///
+    /// # Arguments
+    ///
+    /// * `item` - The item the tie's link resolved to
+    fn from(item: &CodeItem) -> Self {
+        Tie {
+            name: item.name.clone(),
+            kind: item.kind,
+            sig: item.sig,
+            body: item.body,
+        }
+    }
 }
 
 /// The parts of a source file's path below its crate's `src/`, or its target's directory, that
@@ -563,6 +717,96 @@ mod tests {
         assert_eq!(named(&items, "A::m"), vec![&items[0], &items[1]]);
         // and a name of no item finds none
         assert!(named(&items, "C::m").is_empty());
+    }
+
+    /// Reads a link, failing the test if it doesn't read
+    ///
+    /// # Arguments
+    ///
+    /// * `link` - The link as written
+    fn link(link: &str) -> CodeLink {
+        CodeLink::parse(link).unwrap()
+    }
+
+    /// A link resolves to the one item it names, while one naming none offers up to three of the
+    /// closest and one naming several offers each
+    #[test]
+    fn a_link_naming_no_item_names_the_closest() {
+        let items = vec![
+            item(""),
+            item("S"),
+            item("S::field"),
+            item("S::m"),
+            item("S::new"),
+            item("S::next"),
+            item("<A as Tr>::m"),
+            item("<A as Other>::m"),
+            item("Edited::Promoted"),
+        ];
+        // a member, a trait's method by its plain name and a variant each resolve
+        assert_eq!(
+            resolve(&items, &link("code:src/lib.rs::S::m"))
+                .unwrap()
+                .name,
+            "S::m"
+        );
+        assert_eq!(
+            resolve(&items, &link("code:src/lib.rs::<A%20as%20Tr>::m"))
+                .unwrap()
+                .name,
+            "<A as Tr>::m"
+        );
+        assert_eq!(
+            resolve(&items, &link("code:src/lib.rs::Edited::Promoted"))
+                .unwrap()
+                .name,
+            "Edited::Promoted"
+        );
+        // and the file alone its module
+        assert_eq!(resolve(&items, &link("code:src/lib.rs")).unwrap().name, "");
+        // a typo offers the three closest, by their plain names where those name them alone
+        let typo = resolve(&items, &link("code:src/lib.rs::S::nex?body")).unwrap_err();
+        match &typo {
+            Unresolved::NoItem { closest, .. } => assert_eq!(
+                closest.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                [
+                    "code:src/lib.rs::S::new?body",
+                    "code:src/lib.rs::S::next?body",
+                    "code:src/lib.rs::S::m?body"
+                ]
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            typo.to_string(),
+            "`code:src/lib.rs::S::nex?body` names no item of `src/lib.rs`; the closest are \
+             `code:src/lib.rs::S::new?body`, `code:src/lib.rs::S::next?body` and \
+             `code:src/lib.rs::S::m?body`"
+        );
+        // and a plain name of several offers each by its own name, which resolves alone
+        let several = resolve(&items, &link("code:src/lib.rs::A::m")).unwrap_err();
+        assert_eq!(
+            several.to_string(),
+            "`code:src/lib.rs::A::m` names 2 items of `src/lib.rs`: name one of \
+             `code:src/lib.rs::<A%20as%20Tr>::m` and `code:src/lib.rs::<A%20as%20Other>::m`"
+        );
+        // while a file holding nothing near offers nothing
+        let lone = vec![item("")];
+        assert_eq!(
+            resolve(&lone, &link("code:src/lib.rs::S"))
+                .unwrap_err()
+                .to_string(),
+            "`code:src/lib.rs::S` names no item of `src/lib.rs`"
+        );
+    }
+
+    /// Edit distance counts the fewest single-character edits
+    #[test]
+    fn edit_distance_counts_edits() {
+        let chars = |text: &str| text.chars().collect::<Vec<char>>();
+        assert_eq!(edit_distance(&chars("kitten"), &chars("sitting")), 3);
+        assert_eq!(edit_distance(&chars(""), &chars("abc")), 3);
+        assert_eq!(edit_distance(&chars("same"), &chars("same")), 0);
     }
 
     /// An item reads back as it was written, its fingerprints as hex digits

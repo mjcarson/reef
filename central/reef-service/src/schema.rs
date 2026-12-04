@@ -5,8 +5,8 @@
 //! each plan follows, each plan's activity and docs, each node's attachments, whose bytes sit in
 //! a bucket of their own, and each node's ended test runs and tests' last results, with each
 //! project's last finished run of a command, each document's vectors, and the model that embeds
-//! them, in a bucket of its own, and each project's code: its files' blobs, its commits and its
-//! branches' newest commits (C186)
+//! them, in a bucket of its own, each project's code: its files' blobs, its commits and its
+//! branches' newest commits (C186), and the ties of its pages' and repo docs' sections (C187)
 //!
 //! Shoal on its `ScanSupport` branch has no client table scans, so everything reef lists sits in
 //! a partition whose key it already knows. All projects share one constant partition, a project's
@@ -1016,6 +1016,56 @@ pub struct CodeBranchRow {
     pub record: String,
 }
 
+/// The sort key of one section's ties: its home, its page's or doc's path and its anchor, a
+/// newline apart, so one page's or doc's sections are one range and a plan page and a repo file
+/// at one path never share rows (C187)
+///
+/// # Arguments
+///
+/// * `home` - Where the page is: `page` or `repo`
+/// * `path` - The page's or the doc's path
+/// * `anchor` - The section's anchor, `""` for the text before the first heading
+pub fn tie_key(home: &str, path: &str, anchor: &str) -> String {
+    format!("{home}\n{path}\n{anchor}")
+}
+
+/// The range of the sort keys of one page's or doc's sections' ties: from its own prefix to the
+/// next character after the newline that ends it (C187)
+///
+/// # Arguments
+///
+/// * `home` - Where the page is: `page` or `repo`
+/// * `path` - The page's or the doc's path
+pub fn tie_range(home: &str, path: &str) -> (String, String) {
+    (format!("{home}\n{path}\n"), format!("{home}\n{path}\u{b}"))
+}
+
+/// One section's ties, as the writer's checkout stamped them: a section of one of a plan's pages
+/// or repo docs, or of a project's own pages (C187)
+///
+/// A plan's sections share its partition, and a project's own pages' are under the empty plan's
+/// name, sorted by [`tie_key`], so one page's or doc's sections are one range. A row is written
+/// over whatever its key holds, so it has no version. Its record is one JSON field: the commit it
+/// was stamped at, its text's fingerprint, its ties, when and by whom.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct TieRow {
+    /// The project whose pages or repo the section is in
+    #[shoal(partition)]
+    pub project: String,
+    /// The plan whose page or doc it is, or `""` for a project's own page
+    #[shoal(partition)]
+    pub plan: String,
+    /// `<home>\n<path>\n<anchor>`
+    #[shoal(sort)]
+    pub key: String,
+    /// The section's stamp as JSON
+    pub record: String,
+}
+
 /// reef's database
 ///
 /// With `embedded` this is the full schema, which also generates the client. Without it only the
@@ -1089,6 +1139,9 @@ pub struct Reef {
     pub code_commits: PersistentSortedTable<CodeCommitRow, FileSystem>,
     /// Each project's branches' newest ingested commits, by branch
     pub code_branches: PersistentSortedTable<CodeBranchRow, FileSystem>,
+    /// Each plan's pages' and repo docs' sections' ties, and each project's own pages', by home,
+    /// path and anchor (C187)
+    pub ties: PersistentSortedTable<TieRow, FileSystem>,
 }
 
 #[cfg(test)]
@@ -1097,7 +1150,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 837106498146899807;
+    const SCHEMA_ID: u64 = 5220957868799718220;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -1134,6 +1187,7 @@ mod tests {
         ("CodeBlobRow", 13506515406486828351),
         ("CodeCommitRow", 8146536155264794391),
         ("CodeBranchRow", 10922462576129420938),
+        ("TieRow", 9080711189678791193),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

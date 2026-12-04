@@ -190,6 +190,15 @@ reef test -p reef-service --features embedded --test store -- --include-ignored 
   partition, which the latest ingest on it writes over. No lock is taken: each row is
   content-addressed or last-writer-wins. A project's removal reads every shard's keys and the
   branches' partition and deletes them; a plan's leaves them, since code is the project's.
+- **A section's ties are a row of its plan's partition** (C187, `store/ties.rs`), a project's
+  own pages' under the empty plan's name, keyed by its home, its page's or doc's path and its
+  anchor, so one page's sections are one range, read by `Store::tie_rows`. `Store::put_ties`
+  takes one page's or doc's sections that hold ties and applies one rule to either home: a
+  section whose stored text fingerprint matches keeps its row, any other is written over, and a
+  stored section of that page and home that wasn't sent is deleted. A page's removal deletes its
+  rows (`Store::drop_page_ties`), and a plan's or a project's removal its partitions'. A
+  whole-plan write leaves them: a section whose heading is gone is never judged. No lock is
+  taken, since each row is the last writer's stamp.
 - **Every loop is a row of one partition** (`Store::edit_loop`), under its pane's key, so a
   pane keeps one loop. Every change reads them all under one lock and writes the one row, a
   start `if_absent` and anything else by version, so two loops taking one node at once are

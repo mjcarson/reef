@@ -91,6 +91,7 @@ pub mod search;
 pub mod session;
 pub mod test_result;
 pub mod test_run;
+pub mod tie;
 pub mod user;
 pub mod work;
 
@@ -102,7 +103,7 @@ pub use change::{Change, FollowedThread, PutNode, PutPage};
 pub use code::{
     AddCodeBlobs, AddCodeCommit, CODE_VERSION, CodeBlob, CodeBlobsAdded, CodeCommit,
     CodeCommitAdded, CodeFile, CodeFileItems, CodeHead, CodeItem, CodeLacking, CodeLacks,
-    CodeSource, Fingerprint, StoredCommit, Unread,
+    CodeSource, Fingerprint, StoredCommit, Unread, Unresolved,
 };
 pub use comment::{
     COMMENT_BODY_MAX, Comment, Commented, MarkReview, MarkThread, Marked, NewReply, NewThread,
@@ -164,6 +165,7 @@ pub use test_run::{
     Binary, BinaryState, Eta, FailedTest, OpenRun, RunReport, RunState, TestRun, command_line,
     cut_output,
 };
+pub use tie::{SectionTies, StoredTies, TieHome, TiesPut, TiesQuery, TiesStamped};
 pub use user::{
     Author, IssuedToken, Me, NOBODY, NewUser, PasswordChange, PasswordChanged, SignIn, SignedOut,
     TokenInfo, TokenKind, User, UserAdded, UserRemoved, WRITER_HEADER,

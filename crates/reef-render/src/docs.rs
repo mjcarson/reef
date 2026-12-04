@@ -2,7 +2,7 @@
 //! source of docs, and rendering the plan for the viewer.
 
 use crate::extract::{self, has_text, Section};
-use crate::links::{attachment_links, node_links, note_links};
+use crate::links::{attachment_links, code_links, node_links, note_links};
 use crate::markdown::{attachment_url, heading_spans, inline_html, render_node, HeadingSpan, ROOT};
 use crate::paths::{self, Target};
 use crate::source::{doc_body, DocSource};
@@ -475,6 +475,12 @@ pub fn page_node_problems<'a, I: IntoIterator<Item = (&'a str, &'a str)>>(graph:
         for name in attachment_links(doc_body(text)) {
             let message = format!("the link `attach:{name}` names an attachment, which only a node's own text can");
             diags.push(Diagnostic { source: format!("page `{path}`"), line: None, message });
+        }
+        // and each link to an item of code reads, since only the writer's checkout holds its file (C187)
+        for link in code_links(doc_body(text)) {
+            if let Err(error) = reef_model::CodeLink::parse(&link) {
+                diags.push(Diagnostic { source: format!("page `{path}`"), line: None, message: error.to_string() });
+            }
         }
     }
     diags

@@ -15,7 +15,7 @@ use reef_api::{
     HitKind, NoteListing, NoteScope, NotesOf, Pane, SEARCH_MAX, SearchHit, SearchOf, SearchQuery,
     StoredNode, StoredNote,
 };
-use reef_model::{NOTE_TYPES, NodeName, NoteLink, NoteSpec};
+use reef_model::{CodeLink, NOTE_TYPES, NodeName, NoteLink, NoteSpec};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -80,6 +80,9 @@ const STOP_WORDS: &[&str] = &[
 /// assert!(bears_on(&linking("crates/reef/"), &node, &text));
 /// assert!(!bears_on(&linking("src/note.rs"), &node, &text));
 /// assert!(!bears_on(&linking("crates/re"), &node, &text));
+/// // and an item of code in a file its text names (C187)
+/// assert!(bears_on(&linking("code:crates/reef/src/note.rs::put"), &node, &text));
+/// assert!(!bears_on(&linking("code:crates/reef/src/page.rs::put"), &node, &text));
 /// ```
 pub fn bears_on(note: &NoteSpec, node: &StoredNode, text: &str) -> bool {
     note.links.iter().any(|link| match NoteLink::of(link) {
@@ -89,6 +92,10 @@ pub fn bears_on(note: &NoteSpec, node: &StoredNode, text: &str) -> bool {
         NoteLink::Page { path, anchor } => names_page(&node.spec.docs, path, anchor),
         // a file or directory of the repo its text names
         NoteLink::Path(path) => names_path(text, path),
+        // an item of code bears as its file does (C187)
+        NoteLink::Code(code) => {
+            CodeLink::parse(code).is_ok_and(|code| names_path(text, &code.path))
+        }
         // another note bears on no node by itself
         NoteLink::Note(_) => false,
     })

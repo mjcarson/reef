@@ -238,7 +238,7 @@ fn from_notes(md: &str) -> String {
 }
 
 /// One line of a note's page's list of links: a node or a note by its scheme, a page from one
-/// folder up, and a file of the repo as code
+/// folder up, an item of code by its name and file, and a file of the repo as code
 ///
 /// # Arguments
 ///
@@ -249,7 +249,29 @@ fn link_line(link: &str) -> String {
     match NoteLink::of(link) {
         NoteLink::Node { .. } | NoteLink::Note(_) => format!("- [`{link}`]({link})\n"),
         NoteLink::Page { .. } => format!("- [`{link}`](../{link})\n"),
+        NoteLink::Code(code) => code_line(code),
         NoteLink::Path(_) => format!("- `{link}`\n"),
+    }
+}
+
+/// One line of a note's page's list of links for an item of code it is tied to: the item, its
+/// file and whether its body is watched, or the link as written where it doesn't read (C187)
+///
+/// # Arguments
+///
+/// * `link` - The `code:` link as the note writes it
+fn code_line(link: &str) -> String {
+    match reef_model::CodeLink::parse(link) {
+        Ok(code) => {
+            // the item, or the file's own module, then what the tie watches
+            let item = match code.name.is_empty() {
+                true => format!("the module of `{}`", code.path),
+                false => format!("`{}` in `{}`", code.name, code.path),
+            };
+            let body = if code.body { ", its body watched" } else { "" };
+            format!("- {item}{body}\n")
+        }
+        Err(_) => format!("- `{link}`\n"),
     }
 }
 

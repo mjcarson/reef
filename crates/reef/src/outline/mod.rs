@@ -25,7 +25,7 @@
 mod rust;
 
 use crate::git::Checkout;
-use reef_api::code::CodeItem;
+use reef_api::code::{CodeItem, Fingerprint};
 use reef_api::outline::{Item, ItemChange, ItemKind, Outline, Owner, Span, attribute};
 use reef_api::revision::{FileDiff, Hunk, LineKind};
 use std::collections::{BTreeMap, HashMap};
@@ -101,6 +101,31 @@ pub trait Grammar {
         paths: &[String],
         read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     ) -> BTreeMap<String, String>;
+}
+
+/// A fingerprint of text as it is written, such as a page section's: the first 8 bytes of its
+/// SHA-256, as an item's fingerprints are taken, so it is the same on every machine (C187)
+///
+/// # Arguments
+///
+/// * `text` - The text
+///
+/// # Examples
+///
+/// ```
+/// use reef::outline::text_print;
+///
+/// assert_eq!(text_print("a"), text_print("a"));
+/// assert_ne!(text_print("a"), text_print("b"));
+/// assert_eq!(text_print("").to_string(), "e3b0c44298fc1c14");
+/// ```
+pub fn text_print(text: &str) -> Fingerprint {
+    use sha2::{Digest, Sha256};
+    // the digest's first 8 bytes, read big-endian
+    let digest = Sha256::digest(text.as_bytes());
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&digest[..8]);
+    Fingerprint(u64::from_be_bytes(first))
 }
 
 /// The grammar that reads a path, if any does

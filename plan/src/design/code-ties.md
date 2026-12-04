@@ -88,8 +88,10 @@ changes ([C187](../overview.md)).
     alone, as `Edited::Promoted` does.
   - `?body` asks the tie to watch the item's body as well as its signature.
 - **A tie goes where its text is.** In a note, it is one of its `links:`. In a page, it is a
-  link in the text of a section, and a section is the span from a heading to the next heading
-  of its level or above. The text before a page's first heading is a section of its own.
+  link in the text of a section, and it belongs to the nearest heading above it: a section's
+  own text runs to the next heading of any level, as X9 measured. The text before a page's
+  first heading is a section of its own, of anchor `""`, and reading a span such as `#ties`
+  gathers its subsections' ties.
 - **Stamped by the writer's checkout, as C177's notes are.** A tie's item is often one the
   writer's own commit adds or changes, which the service hasn't ingested yet, so the CLI
   resolves the link and fingerprints the item from the worktree as it is.

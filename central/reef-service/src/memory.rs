@@ -15,7 +15,7 @@ use crate::schema::{
     CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
     NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
+    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
@@ -96,6 +96,8 @@ struct Tables {
     code_commits: BTreeMap<CodePartition, BTreeMap<String, CodeCommitRow>>,
     /// Each project's branches' newest ingested commits, by branch (C186)
     code_branches: BTreeMap<String, BTreeMap<String, CodeBranchRow>>,
+    /// Each plan's sections' ties, and each project's own pages' under `""`, by key (C187)
+    ties: BTreeMap<PlanPartition, BTreeMap<String, TieRow>>,
 }
 
 /// A code row's partition: its project and its shard
@@ -1277,6 +1279,9 @@ impl Backend for MemoryBackend {
                 RowKey::CodeBranch { project, branch } => {
                     remove_from(&mut tables.code_branches, &project, &branch);
                 }
+                RowKey::Tie { project, plan, key } => {
+                    remove_from(&mut tables.ties, &(project, plan), &key);
+                }
                 RowKey::Plan { project, name } => {
                     remove_from(&mut tables.plans, &project, &name);
                 }
@@ -2173,6 +2178,54 @@ impl Backend for MemoryBackend {
             .entry(row.project.clone())
             .or_default()
             .insert(row.branch.clone(), row);
+        Ok(())
+    }
+
+    /// Reads the rows of a plan's sections' ties, or a project's own pages', or those of one
+    /// page's or doc's sections
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name, or `""` for the project's own pages
+    /// * `range` - The range of keys one page's or doc's sections sit in, or `None` for every row
+    async fn ties(
+        &self,
+        project: &str,
+        plan: &str,
+        range: Option<(String, String)>,
+    ) -> anyhow::Result<Vec<TieRow>> {
+        let tables = self.tables();
+        // the plan's partition, or the range of it one page's sections sit in
+        let key = (project.to_string(), plan.to_string());
+        let Some(partition) = tables.ties.get(&key) else {
+            return Ok(Vec::new());
+        };
+        Ok(match range {
+            Some((start, end)) => partition
+                .range((Bound::Included(start), Bound::Excluded(end)))
+                .map(|(_, row)| row.clone())
+                .collect(),
+            None => partition.values().cloned().collect(),
+        })
+    }
+
+    /// Writes rows of sections' ties over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_ties(&self, rows: Vec<TieRow>) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // each into its own partition, as its keys hash
+        for row in rows {
+            let key = (row.project.clone(), row.plan.clone());
+            tables
+                .ties
+                .entry(key)
+                .or_default()
+                .insert(row.key.clone(), row);
+        }
         Ok(())
     }
     /// Writes an object's bytes whole at a path in the models' bucket, over any kept there

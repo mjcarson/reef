@@ -30,6 +30,9 @@
 //!   anew from the directory it runs in, whatever `written` its text says, and `confirm` puts a
 //!   note back as it stands, stamped, to say it still holds. `ls` and `get` say which paths
 //!   changed. A note linking no repo path keeps no stamp, since nothing can make it stale.
+//! - **So is each of its `code:` links** (C187): resolved in the worktree as it is, and stamped
+//!   with its item's name, kind and fingerprints. One that resolves to no one item refuses the
+//!   put, naming the closest items, before anything is sent.
 //! - **Every edit is checked.** A plan's note's links must lead to nodes, pages, headings and
 //!   notes the plan reads, and a note a node's or a page's text links can't be taken out. A
 //!   project's or a user's note's links to notes must name another of its scope.
@@ -49,6 +52,7 @@ use std::path::Path;
 use crate::client::Client;
 use crate::git::Checkout;
 use crate::node::read_version;
+use crate::tie;
 
 /// The comment `get` prints a note's version in, inside its frontmatter
 const VERSION_LINE: &str = "# version:";
@@ -560,25 +564,35 @@ pub async fn put<W: Write>(
 }
 
 /// What a note is written against in the checkout a directory is in, or `None` for a note that
-/// links no repo path, which nothing can make stale, and outside any git repo, or in one with no
-/// commit yet (C177)
+/// links no repo path and ties no code, which nothing can make stale, and outside any git repo,
+/// or in one with no commit yet (C177)
+///
+/// Each `code:` link it names is resolved in the worktree as it is and stamped with its item's
+/// fingerprints, and one that resolves to no one item refuses the put, naming the closest
+/// items, before anything is sent (C187).
 ///
 /// # Arguments
 ///
 /// * `dir` - The directory, in the writer's checkout
 /// * `note` - The note to stamp
 pub fn stamp(dir: &Path, note: &NoteSpec) -> anyhow::Result<Option<NoteWritten>> {
-    // a note naming no repo path has nothing to judge, so it keeps no stamp
-    if note.repo_paths().is_empty() {
+    // a note naming no repo path and tying no code has nothing to judge, so it keeps no stamp
+    if !note.is_stamped() {
         return Ok(None);
     }
     // a directory in no repo, or a bare one, stamps nothing
     let Ok(checkout) = Checkout::open(dir) else {
         return Ok(None);
     };
-    checkout
+    let written = checkout
         .written(note)
-        .with_context(|| format!("stamping note `{}` at {}", note.name, dir.display()))
+        .with_context(|| format!("stamping note `{}` at {}", note.name, dir.display()))?;
+    // and each tie its item's prints, as the worktree has it
+    let Some(mut written) = written else {
+        return Ok(None);
+    };
+    written.code = tie::note_ties(&checkout, note)?;
+    Ok(Some(written))
 }
 
 /// Puts a note back as it stands, stamped at this checkout, to say it still holds, which clears
@@ -601,11 +615,13 @@ pub async fn confirm<W: Write>(
     // the note at the version it stands at, so one that moves on before the confirm is kept
     let stored = read(client, Whose::Only(of), name).await?;
     let mut note = stored.note;
-    // one naming no repo path is never judged stale, so there is nothing to confirm
-    if note.repo_paths().is_empty() {
+    // one naming no repo path and tying no code is never judged stale, so there is nothing to
+    // confirm
+    if !note.is_stamped() {
         writeln!(
             out,
-            "note `{name}`{} links no repo path, so nothing can make it stale: left as it is",
+            "note `{name}`{} links no repo path and ties no code, so nothing can make it stale: \
+             left as it is",
             scope_said(of)
         )?;
         return Ok(());
@@ -778,6 +794,7 @@ mod tests {
                     ("src/a.rs".to_string(), Some("1".repeat(40))),
                     ("src/b.rs".to_string(), Some("2".repeat(40))),
                 ]),
+                ..NoteWritten::default()
             }),
             ..note
         };

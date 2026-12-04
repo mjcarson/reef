@@ -560,6 +560,60 @@ pub fn note_links(md: &str) -> Vec<String> {
         .collect()
 }
 
+/// The `code:` links markdown writes, each as written less the space around it, with where it
+/// starts, in the order it writes them (C187)
+///
+/// A link written by reference is found where it is used, not where it is defined, and one in a
+/// fence or a code span is no link; an autolink names a URL, never an item.
+///
+/// # Arguments
+///
+/// * `md` - The markdown to look in
+pub(crate) fn code_link_offsets(md: &str) -> Vec<(usize, String)> {
+    // markdown that never names the scheme ties nothing
+    if !md.contains(reef_model::CODE_SCHEME) {
+        return Vec::new();
+    }
+    Parser::new_ext(md, md_options())
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            // a link written with a destination, not an autolink, that names an item of code
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) if !matches!(link_type, LinkType::Autolink | LinkType::Email)
+                && reef_model::code::is_code_link(&dest_url) =>
+            {
+                Some((range.start, dest_url.trim().to_string()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The `code:` links markdown writes, each as written less the space around it, in the order it
+/// writes them (C187)
+///
+/// # Arguments
+///
+/// * `md` - The markdown to look in
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::links::code_links;
+///
+/// let md = "See [m](code:src/lib.rs::S::m), `[no](code:x)` and [r].\n\n[r]: code:src/lib.rs?body\n";
+/// assert_eq!(code_links(md), ["code:src/lib.rs::S::m", "code:src/lib.rs?body"]);
+/// ```
+pub fn code_links(md: &str) -> Vec<String> {
+    code_link_offsets(md)
+        .into_iter()
+        .map(|(_, link)| link)
+        .collect()
+}
+
 /// The attachments a node's markdown names, by name, in the order it names them (C133)
 ///
 /// Each is a link or an image whose destination is `attach:<name>`; an autolink names none.

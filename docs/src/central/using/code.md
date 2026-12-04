@@ -2,7 +2,7 @@
 
 central reef keeps each commit's Rust code, sent from your checkout, so it can show, judge and
 graph code with no repo of its own (C186). Ties from notes and pages to the items they describe
-build on it.
+build on it ([Ties](#ties)).
 
 - **Every commit is sent by git's hooks,** which `reef claude install` writes
   ([Set the repo up for Claude Code](../projects/claude.md)): post-commit on each commit, a
@@ -43,3 +43,66 @@ build on it.
   alone, so they work from anywhere, with `--project` naming the project.
 - **Only Rust, for now.** A file over 1 MiB, or not UTF-8, is kept with no text, and one that
   doesn't parse with its text alone. A module mounted by `#[path]` is named where its file sits.
+
+## Ties
+
+A note or a page section that describes an item of code names it with a `code:` link, and each
+such tie is stamped with the item's fingerprints when it is written (C187), so a later change to
+the item can be told from what the text was written against.
+
+- **A link names an item by its file and its name in it,** as `reef code show` does:
+
+  ```text
+  code:crates/reef/src/outline/rust.rs::Rust::items       a method
+  code:src/lib.rs::<Rust as Grammar>::items                 a trait's method on a type
+  code:src/lib.rs::Edited::Promoted                         one variant, watched alone
+  code:src/lib.rs::S::field                                 one named field
+  code:src/lib.rs::S::m?body                                its body watched too
+  code:src/lib.rs                                           the file's own module
+  ```
+
+  The first `::` ends the file. A tie watches its item's signature, and `?body` its every token
+  too. A markdown link can't hold a space, so a page writes `<Rust%20as%20Grammar>::items`; a
+  note's `links:` writes the spaces as they are, and either reads the other's.
+- **Where a tie goes.** In a note, it is one of its `links:`. In a page, it is a link in a
+  section's text, as `[the walker](code:crates/reef/src/outline/rust.rs::Rust::items)`, and it
+  belongs to the **nearest heading above it**: a section's text runs to the next heading of any
+  level, and the text before the first heading is a section of its own. A section with
+  subsections holds none of theirs. A page draws a tie as its text, naming the item when
+  pointed at, and leading nowhere yet.
+- **When each is stamped.** The writer's checkout resolves each link from its worktree as it is,
+  uncommitted edits included, and stamps it with its item's name, kind and both fingerprints,
+  at the commit HEAD is at:
+  - `reef note put`, the note tool and `reef note confirm` stamp a note's ties in its
+    `written`, beside its paths' objects;
+  - `reef page put` stamps each of a page's sections that holds a tie, a plan's or, with
+    `--scope project`, its project's. A section whose text is unchanged keeps the stamp it had,
+    and one that no longer holds a tie is dropped. Taking the page out takes its stamps;
+  - git's post-commit hook stamps a repo doc's sections again when a commit changes its text,
+    resolving them against that commit, in the project's only plan or the one the checkout
+    picks. A commit that changes only the code leaves the stamps as they were.
+
+  Outside a checkout, a note or a page is put unstamped.
+- **A link that resolves to no one item refuses the put,** before anything is sent, naming the
+  closest items as links to paste:
+
+  ```text
+  note `a-trap` ties code that doesn't resolve in /home/ada/reef, so nothing was put:
+  - `code:src/lib.rs::S::nex` names no item of `src/lib.rs`; the closest are
+    `code:src/lib.rs::S::new`, `code:src/lib.rs::S::next` and `code:src/lib.rs::S::m`
+  ```
+
+  A name that several items share, such as two traits' `m` on one type, is refused naming each
+  as `<S as Tr>::m`. The post-commit hook can't refuse a commit, so it says such a link, leaves
+  it out and lets the commit land.
+- **`reef tie ls` lists what is stamped:** each section of the plan's pages and repo docs, or
+  with `--scope project` of the project's pages, or of the one page or doc named, with the
+  commit it was stamped at, then each tie with its item, kind and fingerprints:
+
+  ```sh
+  reef tie ls design/code-ties.md
+  # design/code-ties.md#ties  (page) at 1a2b3c4d5e6f
+  #   code:crates/reef/src/outline/rust.rs::Rust::items  fn <Rust as Grammar>::items  sig 9c1e…  body 04d2…
+  ```
+
+  Judging a stamp against the plan's newest code is C188's.

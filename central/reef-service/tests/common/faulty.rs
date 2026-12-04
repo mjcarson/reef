@@ -10,7 +10,7 @@ use reef_service::schema::{
     CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
     NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
+    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
 use reef_service::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1305,6 +1305,31 @@ impl<B: Backend> Backend for Faulty<B> {
     /// * `row` - The row to write
     async fn write_code_branch(&self, row: CodeBranchRow) -> anyhow::Result<()> {
         self.inner.write_code_branch(row).await
+    }
+
+    /// Reads a plan's sections' ties, or a project's own pages', or one page's or doc's
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name, or `""` for the project's own pages
+    /// * `range` - The range of keys one page's or doc's sections sit in, or `None` for every row
+    async fn ties(
+        &self,
+        project: &str,
+        plan: &str,
+        range: Option<(String, String)>,
+    ) -> anyhow::Result<Vec<TieRow>> {
+        self.inner.ties(project, plan, range).await
+    }
+
+    /// Writes rows of sections' ties
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_ties(&self, rows: Vec<TieRow>) -> anyhow::Result<()> {
+        self.inner.write_ties(rows).await
     }
     /// Writes an object's bytes in the models' bucket
     ///

@@ -41,7 +41,6 @@ use gix::refs::{FullName, Target};
 use reef_api::ResolvingCommit;
 use reef_api::revision::{FileDiff, FileStatus, Hunk, Line, LineKind};
 use reef_model::{NodeName, NoteSpec, NoteWritten};
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -791,7 +790,7 @@ impl Checkout {
         };
         let mut written = NoteWritten {
             commit,
-            paths: BTreeMap::new(),
+            ..NoteWritten::default()
         };
         // a note naming no repo path needs no snapshot
         let paths = note.repo_paths();

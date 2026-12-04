@@ -39,10 +39,10 @@ use crate::schema::{
     ReefQueryKinds, RemoteRow, RemoteRowDelete, RemoteRowFilter, RemoteRowGet, RevisionFileRow,
     RevisionFileRowDelete, RevisionFileRowGet, RevisionRow, RevisionRowDelete, RevisionRowFilter,
     RevisionRowGet, TOKENS, TestCommandRow, TestCommandRowDelete, TestCommandRowGet, TestResultRow,
-    TestResultRowDelete, TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TokenRow,
-    TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow, UserRowDelete, UserRowFilter,
-    UserRowGet, VectorRow, VectorRowDelete, VectorRowGet, WorkRow, WorkRowDelete, WorkRowFilter,
-    WorkRowGet, test_leaf_range,
+    TestResultRowDelete, TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TieRow,
+    TieRowDelete, TieRowGet, TokenRow, TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow,
+    UserRowDelete, UserRowFilter, UserRowGet, VectorRow, VectorRowDelete, VectorRowGet, WorkRow,
+    WorkRowDelete, WorkRowFilter, WorkRowGet, test_leaf_range,
 };
 
 #[cfg(feature = "embedded")]
@@ -1164,6 +1164,9 @@ impl Backend for ShoalBackend {
                 RowKey::CodeBranch { project, branch } => {
                     bundle.add_mut(CodeBranchRowDelete::new(project, branch));
                 }
+                RowKey::Tie { project, plan, key } => {
+                    bundle.add_mut(TieRowDelete::new(project, plan, key));
+                }
                 RowKey::Plan { project, name } => {
                     bundle.add_mut(PlanRowDelete::new(project, name));
                 }
@@ -1997,6 +2000,53 @@ impl Backend for ShoalBackend {
             .exec(bundle)
             .await
             .map_err(|error| anyhow::anyhow!("writing a code branch failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads the rows of a plan's sections' ties, or a project's own pages', or those of one
+    /// page's or doc's sections
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name, or `""` for the project's own pages
+    /// * `range` - The range of keys one page's or doc's sections sit in, or `None` for every row
+    #[instrument(name = "ShoalBackend::ties", skip_all, err(Debug))]
+    async fn ties(
+        &self,
+        project: &str,
+        plan: &str,
+        range: Option<(String, String)>,
+    ) -> anyhow::Result<Vec<TieRow>> {
+        // the plan's partition, whole or the range of it one page's sections sit in
+        let mut get = TieRowGet::new(vec![(project.to_string(), plan.to_string())]);
+        if let Some((start, end)) = range {
+            get = get.sort_range(SortRange::new(Bound::Included(start), Bound::Excluded(end)));
+        }
+        self.read::<_, TieRow>(get).await
+    }
+
+    /// Writes rows of sections' ties over whatever is stored under their keys, in one bundle,
+    /// every answer checked
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    #[instrument(name = "ShoalBackend::write_ties", skip_all, err(Debug))]
+    async fn write_ties(&self, rows: Vec<TieRow>) -> anyhow::Result<()> {
+        // nothing to send is nothing to check
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // one bundle of them all, whose every answer `exec` checks
+        let mut bundle = self.client.query();
+        for row in rows {
+            bundle.add_mut(row);
+        }
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing ties failed: {error:?}"))?;
         Ok(())
     }
 

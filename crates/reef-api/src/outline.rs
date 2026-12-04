@@ -23,80 +23,8 @@ use crate::revision::{Hunk, Line, LineKind, Side};
 /// The key of the group of a file's lines that no item holds, such as its imports
 pub const OTHER_KEY: &str = "other";
 
-/// What kind of code an item is
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ItemKind {
-    /// A struct's definition
-    Struct,
-    /// An enum's definition
-    Enum,
-    /// A union's definition
-    Union,
-    /// A trait's definition
-    Trait,
-    /// An impl block's own lines: its head, its closing brace and any line no member holds
-    Impl,
-    /// A function, or a method of an impl or a trait
-    Fn,
-    /// A constant
-    Const,
-    /// A static
-    Static,
-    /// A type alias, or an associated type
-    Type,
-    /// A macro's definition, or a macro called where an item goes
-    Macro,
-    /// An inline module's own lines
-    Mod,
-    /// One variant of an enum, which a commit's code keeps as an item of its own (C186)
-    Variant,
-    /// One named field of a struct or a union, which a commit's code keeps as an item of its own
-    Field,
-    /// A kind a newer grammar names, which this build doesn't know
-    #[serde(other)]
-    Other,
-}
-
-impl ItemKind {
-    /// The kind as a file's outline labels it
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use reef_api::outline::ItemKind;
-    ///
-    /// assert_eq!(ItemKind::Struct.label(), "struct");
-    /// assert_eq!(ItemKind::Fn.label(), "fn");
-    /// ```
-    pub fn label(self) -> &'static str {
-        match self {
-            ItemKind::Struct => "struct",
-            ItemKind::Enum => "enum",
-            ItemKind::Union => "union",
-            ItemKind::Trait => "trait",
-            ItemKind::Impl => "impl",
-            ItemKind::Fn => "fn",
-            ItemKind::Const => "const",
-            ItemKind::Static => "static",
-            ItemKind::Type => "type",
-            ItemKind::Macro => "macro",
-            ItemKind::Mod => "mod",
-            ItemKind::Variant => "variant",
-            ItemKind::Field => "field",
-            ItemKind::Other => "item",
-        }
-    }
-
-    /// Whether items of this kind head a group of their own members: a type, a trait or a
-    /// module
-    pub fn owns(self) -> bool {
-        matches!(
-            self,
-            ItemKind::Struct | ItemKind::Enum | ItemKind::Union | ItemKind::Trait | ItemKind::Mod
-        )
-    }
-}
+/// What kind of code an item is, kept in reef-model beside the ties that name one (C187)
+pub use reef_model::code::ItemKind;
 
 /// What a revision did to an item
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

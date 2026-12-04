@@ -3,11 +3,13 @@
 //! (`record`), what it says to do next (`next`), in the user's order first (`queue`), what a
 //! view of it shows (`view`), the names that hold across projects and plans (`name`), the facts
 //! it keeps beside its work (`note`), the features and issues its project keeps once promoted
-//! (`register`), and its docs read as a book (`chapters`).
+//! (`register`), its docs read as a book (`chapters`), and the `code:` links that tie a note or a
+//! page section to an item of code (`code`).
 
 pub mod accept;
 pub mod attachment;
 pub mod chapters;
+pub mod code;
 pub mod graph;
 pub mod kind;
 pub mod name;
@@ -26,6 +28,7 @@ pub use attachment::{
     attachment_link, check_attachment, check_attachment_name,
 };
 pub use chapters::{Book, BookFrom, BookItem, Chapter, ChapterText, Run};
+pub use code::{CODE_SCHEME, CodeLink, CodeLinkError, Fingerprint, ItemKind, Tie};
 pub use graph::{Diagnostic, EdgeKind, Graph, Link, Node, PerfDoc, Unmet};
 pub use kind::{NodeKind, Numbered};
 pub use name::{NameError, NodeName, PlanName};

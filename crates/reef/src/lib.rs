@@ -68,6 +68,9 @@
 //!   in the session's checkout and handed back whole, or what everything waits on. A loop wider
 //!   than one node takes a group, each member worked by a session of its own. A done node whose
 //!   comments want an answer is taken again first, for a round of them.
+//! - **Ties** ([`tie`]): a note's or a page section's `code:` links resolved in the writer's
+//!   worktree and stamped with their items' fingerprints as each is put, and a repo doc's by
+//!   the post-commit hook of a commit that changes it (C187).
 //! - **Notes in the loop** ([`recall`]): next_task hands a node the notes that bear on it and
 //!   those its title and why find, and SessionStart gives a session the index of the notes its
 //!   plan reads, a line each (C175).
@@ -149,6 +152,7 @@ pub mod skill;
 pub mod start;
 pub mod task;
 pub mod test_run;
+pub mod tie;
 pub mod title;
 pub mod update;
 pub mod wait;

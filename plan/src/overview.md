@@ -2396,6 +2396,7 @@ nodes:
   - id: C187
     kind: feature
     title: Sections tied to code
+    status: done
     needs:
     - C186
     - C177
@@ -2417,10 +2418,30 @@ nodes:
         - A note's `written` gains each item's fingerprints.
         - Store pages keep their stamps in a new `TieRow`, keyed by project, plan, page and anchor.
         - The post-commit hook stamps a repo doc's section again when a commit changes its text.
+
+        As built: `reef_model::code` reads a link (`CodeLink`, its name percent-decoded so a markdown
+        link writes `<T%20as%20Trait>::m`) and holds a tie's stamp (`Tie`: the item's name as
+        resolved, its kind and both prints, whatever it watches), with `Fingerprint` and `ItemKind`
+        moved there from reef-api. `reef_api::code::resolve` finds one item, or offers the three
+        closest plain names by edit distance, or each item a shared plain name finds. A section is the
+        text under its nearest heading, up to the next of any level, and the lead text is anchor
+        `""` (`reef_render::markdown::sections`); a page draws a tie as a span leading nowhere until
+        C191. The CLI resolves from the worktree on disk for notes and pages, and from the commit's
+        tree in post-commit (`crates/reef/src/tie.rs`), refusing an unresolved link before anything is
+        sent, while the hook says it and leaves it out. `TieRow` joins the schema last, keyed by
+        `<home>\n<path>\n<anchor>` in the plan's partition, a project's pages under the empty plan;
+        `Store::put_ties` keeps a section whose text print is unchanged, stamps any other anew and
+        drops a stored one not sent, and a page's removal drops its rows. `reef tie ls` lists them.
     acceptance:
     - unit: A `code:` link parses, one naming a variant or field included, and one naming no item is a problem that names the closest items
+      status: met
+      test: crates/reef-model/src/code.rs::tests::a_code_link_parses, crates/reef-api/src/code.rs::tests::a_link_naming_no_item_names_the_closest, crates/reef-render/src/markdown.rs::tests::a_section_runs_to_the_next_heading_of_any_level
     - integration: A put stamps its ties
+      status: met
+      test: central/reef-service/tests/cli.rs::a_put_stamps_its_ties
     - integration: A commit that changes a repo doc's section stamps it again
+      status: met
+      test: central/reef-service/tests/hooks.rs::a_commit_that_changes_a_docs_section_stamps_it_again
   - id: C188
     kind: feature
     title: Sections flagged when their code changes
@@ -2441,6 +2462,9 @@ nodes:
 
         It shows in `ls`, `get`, search hits, next_task's notes, the app and `check`, and it never
         refuses a write. `reef tie confirm`, or the note tool's `confirm`, clears it.
+
+        A stamp whose commit a rebase rewrote is never reached by the branch's newest commit, so it
+        isn't judged until it is stamped again; C177's notes have the same gap.
     acceptance:
     - integration: A signature tie flags on a changed parameter, and not on a changed body, comment or format
     - integration: A body tie flags on a token change only

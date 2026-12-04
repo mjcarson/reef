@@ -4326,3 +4326,135 @@ async fn session_start_lists_the_notes_the_plan_reads() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// A crate's library a doc's ties name: an enum's variant and a struct's method (C187)
+const TIED_LIB: &str = "\
+pub enum Edited {
+    Promoted,
+    Kept,
+}
+
+pub struct S {
+    pub f: u32,
+}
+
+impl S {
+    pub fn m(&self) -> u32 {
+        self.f
+    }
+}
+";
+
+/// The stamp `Grammar::code` gives an item of a Rust file's text, as a tie of it keeps
+///
+/// # Arguments
+///
+/// * `text` - The file's text
+/// * `name` - The item's name in the file
+fn tie_of(text: &str, name: &str) -> reef_model::Tie {
+    let grammar = reef::outline::grammar_for("src/lib.rs").expect("Rust has a grammar");
+    let items = grammar.code(text).expect("the file parses");
+    let item = items
+        .iter()
+        .find(|item| item.name == name)
+        .unwrap_or_else(|| panic!("no item `{name}`"));
+    reef_model::Tie::from(item)
+}
+
+/// A commit that changes a repo doc's section stamps it again: git's post-commit resolves each
+/// section's `code:` links against the commit, a commit that leaves the doc alone stamps
+/// nothing, a section whose text is unchanged keeps its stamp, and a link that resolves to no
+/// item is said while the commit lands (C187)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commit_that_changes_a_docs_section_stamps_it_again() -> anyhow::Result<()> {
+    let hx = Hx::new("doc-ties", &[]).await?;
+    let client = hx.client()?;
+    let plan = PlanName::new("cli", "docs")?;
+    let of = reef_api::PagesOf::Plan(&plan);
+    hx.reef(&hx.repo, &["plan", "branch", "docs", "main"])
+        .await?;
+    // a crate and a doc whose two sections tie its items, committed together
+    std::fs::create_dir_all(hx.repo.join("src"))?;
+    std::fs::create_dir_all(hx.repo.join("docs"))?;
+    std::fs::write(hx.repo.join("src/lib.rs"), TIED_LIB)?;
+    hooked(&hx.repo, &["add", "src/lib.rs"]).await?;
+    let doc = "# Doc\n\n## One\n\nSee [m](code:src/lib.rs::S::m).\n\n## Two\n\nSee [the variant](code:src/lib.rs::Edited::Promoted?body).\n";
+    let first = committed(&hx.repo, "docs/a.md", doc, "a crate and its doc").await?;
+    // both sections are stamped at that commit, each with its item's prints there
+    let stamps = |ties: &[reef_api::StoredTies]| -> Vec<(String, String, Vec<reef_model::Tie>)> {
+        ties.iter()
+            .map(|section| {
+                (
+                    section.anchor.clone(),
+                    section.commit.clone(),
+                    section.ties.values().cloned().collect(),
+                )
+            })
+            .collect()
+    };
+    let ties = client.ties(of, Some("docs/a.md")).await?;
+    assert!(
+        ties.iter()
+            .all(|section| section.home == reef_api::TieHome::Repo),
+        "{ties:?}"
+    );
+    let one_at_first = (
+        "one".to_string(),
+        first.clone(),
+        vec![tie_of(TIED_LIB, "S::m")],
+    );
+    let two_at_first = (
+        "two".to_string(),
+        first.clone(),
+        vec![tie_of(TIED_LIB, "Edited::Promoted")],
+    );
+    assert_eq!(stamps(&ties), [one_at_first.clone(), two_at_first.clone()]);
+    // a commit changing only the item's signature leaves the stamps as they were
+    let stepped = TIED_LIB.replace("pub fn m(&self) -> u32", "pub fn m(&self, by: u32) -> u32");
+    committed(&hx.repo, "src/lib.rs", &stepped, "m takes a step").await?;
+    let ties = client.ties(of, Some("docs/a.md")).await?;
+    assert_eq!(stamps(&ties), [one_at_first.clone(), two_at_first.clone()]);
+    // a commit changing section one's text stamps one again, with the new signature, and two
+    // keeps its stamp
+    let reworded = doc.replace("See [m]", "Now see [m]");
+    let third = committed(&hx.repo, "docs/a.md", &reworded, "one reworded").await?;
+    let ties = client.ties(of, Some("docs/a.md")).await?;
+    let one_at_third = ("one".to_string(), third, vec![tie_of(&stepped, "S::m")]);
+    assert_ne!(one_at_third.2, one_at_first.2);
+    assert_eq!(stamps(&ties), [one_at_third.clone(), two_at_first.clone()]);
+    // and the hooks said nothing of any of it
+    assert!(
+        hx.logged()?.iter().all(|(_, said)| said.is_empty()),
+        "{:?}",
+        hx.logged()?
+    );
+    // a section tying a typo is said, and the commit lands with the rest stamped
+    let typo = format!("{reworded}\n## Three\n\nSee [mm](code:src/lib.rs::S::mm).\n");
+    let fourth = committed(&hx.repo, "docs/a.md", &typo, "a typo").await?;
+    assert_eq!(
+        hooked(&hx.repo, &["log", "-1", "--format=%s"]).await?,
+        "a typo"
+    );
+    let said: Vec<String> = hx
+        .logged()?
+        .into_iter()
+        .filter(|(_, said)| !said.is_empty())
+        .map(|(args, said)| format!("{args}: {said}"))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "hook post-commit: reef: doc ties: `docs/a.md` section `#three`: \
+          `code:src/lib.rs::S::mm` names no item of `src/lib.rs`; the closest are \
+          `code:src/lib.rs::S::m`, `code:src/lib.rs::S::f` and `code:src/lib.rs::S`\n"
+        ],
+    );
+    let ties = client.ties(of, Some("docs/a.md")).await?;
+    assert_eq!(stamps(&ties), [one_at_third, two_at_first]);
+    assert!(ties.iter().all(|section| section.commit != fourth));
+    // and a doc taken out takes its stamps with it
+    hooked(&hx.repo, &["rm", "-q", "docs/a.md"]).await?;
+    hooked(&hx.repo, &["commit", "-q", "-m", "no doc"]).await?;
+    assert!(client.ties(of, None).await?.is_empty());
+    Ok(())
+}

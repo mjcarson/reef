@@ -287,6 +287,9 @@ session that needs it.
 - **Link what it bears on.** next_task hands a note to each node it links (`node:<ID>`), whose
   docs it links (a page, with or without a heading), or whose text names a repo path it links.
   So link the node it was learned on, and the pages, files or directories it is about.
+- **Tie it to the code it describes** with a `code:<file>::<item>` link, in a note's `links:` or
+  a page section's text, so a change to that item can be told from it; a put stamps each and
+  refuses one that names no item, naming the closest ([reference.md](reference.md)).
 - **`promote: true` marks what outlives the plan.** A note so marked goes to the project when
   the plan's branch merges, for every plan after it. Leave it out of what only this plan's work
   needs. The user's own ways, across every project, are kept as theirs with `scope: mine`.

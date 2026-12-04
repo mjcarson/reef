@@ -27,6 +27,11 @@
 //!   `--scope plan`, it is the plan's fork of the project's page, flagged to promote (C174).
 //! - **A plan's page can be flagged to promote** when its plan merges, by `put --promote`, and
 //!   `--no-promote` clears it. `ls` marks a flagged page `promote` (C174).
+//! - **Its ties are stamped** (C187). Each `code:` link in a section's text, the text under its
+//!   nearest heading, is resolved in the worktree as it is before the page is sent, and one that
+//!   resolves to no one item refuses the put. Once the page is written, each section's ties are
+//!   sent with its items' fingerprints and the commit HEAD is at; a section whose text is
+//!   unchanged keeps the stamp it had. Outside a checkout the page is put unstamped.
 //! - **Every edit is checked.** A page that a node's doc link names, or whose heading one
 //!   names, can't be taken out or lose that heading while the link stands. A project's page is
 //!   checked against every plan of the project, and its links to notes against the project's.
@@ -44,6 +49,7 @@ use std::path::{Path, PathBuf};
 
 use crate::client::{Client, is_code};
 use crate::git::Checkout;
+use crate::tie;
 
 /// What opens the comment `get` prints a page's version in
 const VERSION_OPEN: &str = "<!-- version:";
@@ -299,6 +305,8 @@ pub async fn put<W: Write>(
     // the version its writer read, and the markdown without the lines that say it and its scope
     let (read, rest) = read_version(put.text)?;
     let (_, text) = read_scope(rest)?;
+    // its ties, resolved here before anything is sent, so one that resolves to nothing refuses it
+    let ties = tie::page_ties(cwd, path, text)?;
     let page = PageWrite::new(path, text);
     let edit = match (put.fork, read) {
         (true, Some(from)) => PageEdit::Fork { page, from },
@@ -324,6 +332,10 @@ pub async fn put<W: Write>(
             version.unwrap_or_default(),
             scope_said(of)
         )?,
+    }
+    // its ties stamped, once it is written
+    if let Some(ties) = &ties {
+        tie::put_page_ties(client, of, ties, out).await?;
     }
     // and its flag set or cleared, once it is written
     if let Some(promote) = put.flag {

@@ -158,6 +158,7 @@ use crate::search::{self, Knowledge};
 use crate::skill;
 use crate::start;
 use crate::task;
+use crate::tie;
 use crate::title;
 use crate::update;
 use crate::work;
@@ -605,6 +606,13 @@ pub enum Command {
     /// files the service lacks, so a plan reads the newest commit ingested on its branch.
     #[command(subcommand)]
     Code(CodeCommand),
+    /// Read the ties of pages' and repo docs' sections to items of code, each stamped with its
+    /// item's fingerprints by the writer's checkout (C187)
+    ///
+    /// `reef page put` stamps a page's sections' `code:` links, and git's post-commit hook a repo
+    /// doc's when a commit changes it.
+    #[command(subcommand)]
+    Tie(TieCommand),
     /// Serve get, check, next, next_task, put, status, accept, comments, reply and resolve as
     /// MCP tools over standard input and output, for Claude Code
     ///
@@ -1280,6 +1288,25 @@ pub enum CodeCommand {
         /// The plan whose branch to read, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
+    },
+}
+
+/// The ties of pages' and repo docs' sections to items of code (C187)
+#[derive(Debug, Subcommand)]
+pub enum TieCommand {
+    /// List each stamped section of the plan's pages and repo docs, or of the project's pages:
+    /// its path and anchor, where it is kept and the commit it was stamped at, then each tie with
+    /// its item, kind and fingerprints
+    Ls {
+        /// The one page's or doc's path, from the repo's root
+        #[arg(value_name = "PATH")]
+        path: Option<String>,
+        /// The plan whose pages and docs to read, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+        /// The plan's pages and docs, else the project's own pages
+        #[command(flatten)]
+        scope: PageScopeFlag,
     },
 }
 
@@ -2634,6 +2661,16 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         Command::Code(CodeCommand::Show { item, commit, pick }) => {
             let plan = picked_plan(&client, cwd, &pick).await?;
             code::show(&client, cwd, &plan, &item, commit.as_deref(), out).await
+        }
+        Command::Tie(TieCommand::Ls { path, pick, scope }) => {
+            // the plan's pages and docs, or the project's own pages
+            let picked = match scope.scope.unwrap_or_default() {
+                PageScope::Plan => page::Picked::Plan(picked_plan(&client, cwd, &pick).await?),
+                PageScope::Project => {
+                    page::Picked::Project(picked(&client, cwd, &pick.project).await?.name)
+                }
+            };
+            tie::ls(&client, picked.of(), path.as_deref(), out).await
         }
         Command::Hook(HookCommand::PostToolUse) => {
             let input = stdin()?;

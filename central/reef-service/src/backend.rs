@@ -13,7 +13,7 @@ use crate::schema::{
     CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
     NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
     PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TokenRow, UserRow, VectorRow, WorkRow,
+    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -206,6 +206,15 @@ pub enum RowKey {
         project: String,
         /// The branch
         branch: String,
+    },
+    /// One section's ties, of a plan's page or repo doc or a project's own page (C187)
+    Tie {
+        /// The project
+        project: String,
+        /// The plan, or `""` for a project's own page
+        plan: String,
+        /// `<home>\n<path>\n<anchor>`
+        key: String,
     },
     /// The docs a plan names
     PlanDocs {
@@ -1225,6 +1234,30 @@ pub trait Backend: Send + Sync {
         &self,
         row: CodeBranchRow,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the rows of a plan's sections' ties, or a project's own pages', in key order, or
+    /// those of one page's or doc's sections (C187)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name, or `""` for the project's own pages
+    /// * `range` - The range of keys one page's or doc's sections sit in, or `None` for every row
+    fn ties(
+        &self,
+        project: &str,
+        plan: &str,
+        range: Option<(String, String)>,
+    ) -> impl Future<Output = anyhow::Result<Vec<TieRow>>> + Send;
+
+    /// Writes rows of sections' ties over whatever is stored under their keys, in one bundle,
+    /// every answer checked (C187)
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    fn write_ties(&self, rows: Vec<TieRow>) -> impl Future<Output = anyhow::Result<()>> + Send;
+
     /// Writes an object's bytes whole at a path in the models' bucket, over any kept there (C178)
     ///
     /// # Arguments
