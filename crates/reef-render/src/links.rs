@@ -560,6 +560,53 @@ pub fn note_links(md: &str) -> Vec<String> {
         .collect()
 }
 
+/// One inline code span of markdown, as a section may name an item of code in it (C190)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeSpan {
+    /// Where it is in the markdown, its backticks included
+    pub range: Range<usize>,
+    /// Its text, less its backticks
+    pub text: String,
+    /// Whether it is a link's or an image's text, as `` [`S::m`](code:src/lib.rs::S::m) `` is
+    pub linked: bool,
+}
+
+/// Each inline code span markdown writes, in the order it writes them, none in a fence (C190)
+///
+/// # Arguments
+///
+/// * `md` - The markdown to look in
+///
+/// # Examples
+///
+/// ```
+/// use reef_render::links::code_spans;
+///
+/// let md = "Calls `S::m`, as [`S::m`](code:src/lib.rs::S::m) is.\n\n```rust\nlet x = `y`;\n```\n";
+/// let spans = code_spans(md);
+/// assert_eq!(spans.len(), 2);
+/// assert_eq!((spans[0].text.as_str(), &md[spans[0].range.clone()], spans[0].linked), ("S::m", "`S::m`", false));
+/// assert!(spans[1].linked);
+/// ```
+pub fn code_spans(md: &str) -> Vec<CodeSpan> {
+    // markdown with no backtick writes no span
+    if !md.contains('`') {
+        return Vec::new();
+    }
+    // each span, with whether a link or an image it sits in is open
+    let mut depth = 0usize;
+    let mut found = Vec::new();
+    for (event, range) in Parser::new_ext(md, md_options()).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => depth += 1,
+            Event::End(TagEnd::Link | TagEnd::Image) => depth = depth.saturating_sub(1),
+            Event::Code(text) => found.push(CodeSpan { range, text: text.to_string(), linked: depth > 0 }),
+            _ => {}
+        }
+    }
+    found
+}
+
 /// The `code:` links markdown writes, each as written less the space around it, with where it
 /// starts, in the order it writes them (C187)
 ///

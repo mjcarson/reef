@@ -309,7 +309,7 @@ pub fn note_message(note: &NoteSpec, flag: &FlaggedTie) -> String {
     )
 }
 
-/// Where a section is, as check and `reef tie confirm` name it: its page's or doc's path, then
+/// Where a section is, as check and `reef link confirm` name it: its page's or doc's path, then
 /// its anchor after a `#` unless it is the text before the first heading
 ///
 /// # Arguments
@@ -356,14 +356,14 @@ pub fn section_source(section: &StoredTies) -> String {
 /// assert_eq!(
 ///     section_message(&section, &gone),
 ///     "ties `code:src/a.rs::f`, gone since the section was stamped at 0123456: check it still \
-///      holds, then `reef tie confirm design/a.md#ties` or edit it"
+///      holds, then `reef link confirm design/a.md#ties` or edit it"
 /// );
 /// ```
 pub fn section_message(section: &StoredTies, flag: &FlaggedTie) -> String {
     flag_message(
         flag,
         &format!("the section was stamped at {}", short(&section.commit)),
-        &format!("`reef tie confirm {}` or edit it", section_place(section)),
+        &format!("`reef link confirm {}` or edit it", section_place(section)),
     )
 }
 

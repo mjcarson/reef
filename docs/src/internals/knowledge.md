@@ -282,7 +282,7 @@ fingerprints (C187) and judged by the service against the code it keeps (C188).
   `Service::flag_sections` in the same reads, and for a section hit by `flag_section_hits`.
   `Service::check` adds a problem for each flagged tie of the plan's own notes and of its
   pages' and repo docs' sections. Code that can't be read logs a warning and flags nothing.
-- **Cleared by a stamp:** a note's `confirm` or put stamps its ties again, and `reef tie
+- **Cleared by a stamp:** a note's `confirm` or put stamps its ties again, and `reef link
   confirm` sends a page's or a doc's sections with `TiesPut.confirm` naming those to stamp anew
   though their text is unchanged.
 
@@ -305,7 +305,7 @@ the node's own checkout, so nothing waits on an ingest and the service gains no 
   none where the stamp holds the print it watches now (an edit or a confirm since), else
   `Changed`, or `Gone` with no item.
 - **`tie::untended`** gathers the sections with any tie waiting, each a `TiedPlace` whose
-  `confirm` is the command that clears it. `reef tie changed` lists them with
+  `confirm` is the command that clears it. `reef link changed` lists them with
   `tie::listed_untended`.
 - **Stop** (`hook::held_open`) asks `tie::untended` only in a loop's pane, on a turn no Stop
   hook kept going, once `task::due` names the node the worktree is on. Its reason,
@@ -313,6 +313,46 @@ the node's own checkout, so nothing waits on an ingest and the service gains no 
   stamps is said in Stop's lines and holds nothing.
 - **`task::tied`** is the finishing step next_task prints, after the work and before the node
   is marked done.
+
+## Suggested ties
+
+`reef link suggest` offers the ties a text's names ask for (C190), from the writer's checkout
+alone, as `tie::suggest` builds them; the service gains no route, and nothing is kept of an
+offer.
+
+- **The repo's items** are every file of the tree a grammar reads, with the module
+  `code::code_files` names it, as an ingest sends it (`read_commit` now shares it). The tree is
+  the node's worktree as `capture::sides` writes it, or `Checkout::snapshot` where no node was
+  started. Blobs are read one at a time and parsed across the host's cores: a whole parse of
+  this repo is about 0.9 s in a debug build.
+- **`suggest::Names`** keys each item by its plain name, `<T as Tr>::m` by its own name too,
+  and a file's own module by its module's last part. A name is split every way into the
+  modules it writes and an item's own name, and finds each item whose module holds the written
+  modules in order (`within`), so a `pub use` that lifts an item past modules, as
+  `index::Index` does, finds it too and makes the name ambiguous where another crate has one.
+  The node's changed items (`changed_names`: new, or with another body print than the base's)
+  are a second `Names`, which only chooses among the items a name finds, so a member's own
+  name alone never finds one because the node changed it. Run on C190's own text, that rule and
+  the next took its offers from about ninety, mostly noise, to about sixty, nearly all right.
+- **`suggest::code_name`** reads a span: `::` paths of identifiers, a trailing `()` and a leading
+  `crate::` dropped, `Type.member` as `Type::member`, a name of one part only if it is
+  capitalised or holds an `_`, and a name std's prelude gives, alone, as std's. `reef_render::markdown::sections` now carries each section's code spans
+  (`links::code_spans`, none in a fence, each marked if it is a link's text) and where it
+  starts.
+- **`suggest::offers`** is the rule: a span outside a link whose name the repo finds one item
+  for, or several of which the node changed exactly one, and never an item its text ties
+  already or a span before it asked for.
+- **The node's own text** (`own_texts`): sections of each `.md` its diff changed whose trimmed
+  text the base's same anchor lacks, outside a book whose `book.toml` runs reef's preprocessor
+  (the plan's export), under `.claude/` and past a page at its path; every section of a
+  plan's or a project's page whose newest history entry is at or after the record's
+  `started_at`; and each note linking `node:<ID>`.
+- **`suggest::accept`** rewrites the first span of the name outside a link with
+  `suggest::linked` and puts a page through `page::put`, which stamps it; writes a doc and puts
+  its sections' stamps from the worktree (`tie::sections_put`, which `page_ties` now uses
+  too); or adds the link to a note's `links:` and puts it through `note::put`.
+- **`task::suggested`** is the finishing step next_task prints, after what the node taught is
+  put and before the commit. Stop holds nothing for it, since an offer left alone is a choice.
 
 ## In the loop
 

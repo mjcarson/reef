@@ -333,7 +333,7 @@ fn the_skill_says_to_keep_tied_sections_in_step() {
     let text: String = FILES.iter().map(|(_, text)| *text).collect();
     for said in [
         "Sections tied to code the node changed are brought in step before the commit.",
-        "`reef tie changed`",
+        "`reef link changed`",
         "Stop holds\n  the node's turn once",
     ] {
         assert!(text.contains(said), "the skill never says {said:?}");
@@ -347,4 +347,29 @@ fn the_skill_says_to_keep_tied_sections_in_step() {
     let done = steps.find("mark `C1` done").unwrap();
     let commit = steps.find("Commit everything it changed").unwrap();
     assert!(tied < done && done < commit, "{steps}");
+}
+
+/// The skill says to accept the ties a node's new text asks for, with the commands that offer
+/// and accept them, and next_task's finishing steps ask for it after what the node taught is put
+/// and before the commit (C190)
+#[test]
+fn the_skill_says_to_accept_suggested_ties() {
+    // the skill's own text, as `reef skill` writes it
+    let text: String = FILES.iter().map(|(_, text)| *text).collect();
+    for said in [
+        "Accept the ties your new text asks for.",
+        "`reef link suggest [PLACE]`",
+        "`reef link accept <PLACE> <NAME> <LINK>`",
+    ] {
+        assert!(text.contains(said), "the skill never says {said:?}");
+    }
+    // and the steps next_task ends a node with ask for it, after the note and before the commit
+    let node = "reef/central/C1".parse().unwrap();
+    let steps = reef::task::finish_steps(&node, &[], reef_api::WorkMode::Plan);
+    let suggested = steps
+        .find(&reef::task::suggested("C1"))
+        .unwrap_or_else(|| panic!("the steps never ask for suggested ties: {steps}"));
+    let learned = steps.find(&reef::task::learned("C1")).unwrap();
+    let commit = steps.find("Commit everything it changed").unwrap();
+    assert!(learned < suggested && suggested < commit, "{steps}");
 }

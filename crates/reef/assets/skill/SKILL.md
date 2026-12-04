@@ -60,8 +60,10 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Read the plan's notes, its project's and yours | `mcp__reef__notes` | `reef note ls`, `reef note get <NAME>` |
   | Put or remove a note | `mcp__reef__note` | `reef note put <FILE> [--scope project\|mine]`, `reef note rm <NAME>` |
   | Say a stale note still holds | `mcp__reef__note` with `confirm` | `reef note confirm <NAME>` |
-  | Say a flagged section still holds | | `reef tie confirm <PATH>[#ANCHOR]` |
-  | List the sections tied to code this node changed | | `reef tie changed` |
+  | Say a flagged section still holds | | `reef link confirm <PATH>[#ANCHOR]` |
+  | List the sections tied to code this node changed | | `reef link changed` |
+  | Offer the ties its new text's names ask for | | `reef link suggest [PLACE]` |
+  | Accept one offered | | `reef link accept <PLACE> <NAME> <LINK>` |
   | Search what the project knows | `mcp__reef__search` | `reef search <WORDS> [--all-plans]` |
   | Find an exact name, path or error in it | `mcp__reef__grep` | `reef grep <PATTERN> [-i] [-F] [-w] [-C N]` |
   | See the user's order | | `reef queue ls` |
@@ -262,7 +264,7 @@ In the same change that finishes the work:
   the trailer writes nothing in it. That goes for a thread left on a node while it is worked as
   much as for a round's.
 - **Sections tied to code the node changed are brought in step before the commit.**
-  `reef tie changed` lists each note, page section and repo doc section whose `code:` tie
+  `reef link changed` lists each note, page section and repo doc section whose `code:` tie
   watches an item the node's diff changed, and that wasn't edited or confirmed since: edit each
   that no longer holds, and confirm each that does with the command it names. A change to a
   fn's body or a comment alone lists none, unless a tie watches the body. In a loop, Stop holds
@@ -298,6 +300,12 @@ session that needs it.
 - **Tie it to the code it describes** with a `code:<file>::<item>` link, in a note's `links:` or
   a page section's text, so a change to that item can be told from it; a put stamps each and
   refuses one that names no item, naming the closest ([reference.md](reference.md)).
+- **Accept the ties your new text asks for.** Once a node's notes and doc edits are written,
+  `reef link suggest` offers a tie for each name in backticks among them that resolves to
+  exactly one item, or to several of which the node changed one, each with the
+  `reef link accept` that writes the link and stamps it. Accept those whose section describes
+  the item, and leave the rest: an offer left alone is forgotten. `reef link suggest <PLACE>`
+  reads one page, doc, section or `note:<NAME>` whole.
 - **`promote: true` marks what outlives the plan.** A note so marked goes to the project when
   the plan's branch merges, for every plan after it. Leave it out of what only this plan's work
   needs. The user's own ways, across every project, are kept as theirs with `scope: mine`.
@@ -309,8 +317,8 @@ session that needs it.
   `# stale:` lines say. Check what it says against the path or the item before relying on it,
   then confirm it (`mcp__reef__note` with `confirm`) if it holds, or put it right, which stamps
   it anew either way. A tie whose item moved names its new place: link that instead.
-- **A section flagged in `reef tie ls` or `check`** ties code that changed since it was stamped.
-  Read it against the item, then `reef tie confirm <path>#<anchor>` if it holds, or edit the
+- **A section flagged in `reef link ls` or `check`** ties code that changed since it was stamped.
+  Read it against the item, then `reef link confirm <path>#<anchor>` if it holds, or edit the
   section, which stamps it again.
 - **Per-machine facts stay in Claude's memory.** What holds only on this machine, such as its
   paths, ports, tunnels, disk, the binaries installed on it or where its credentials live,

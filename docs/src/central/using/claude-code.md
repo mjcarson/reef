@@ -55,11 +55,15 @@ tools and skill:
   `reef loop ls` and the app's sessions panel say why: `/clear` and `next`, or `! reef start`,
   carry on.
 - **A node ends with the docs that tie its code in step** (C189). next_task's finishing steps
-  have Claude run `reef tie changed` and edit or confirm each note, page section and repo doc
+  have Claude run `reef link changed` and edit or confirm each note, page section and repo doc
   section whose `code:` tie watches an item the node changed. If any is left as its turn ends,
   reef holds the turn open once, naming each with what clears it, beside any background work;
   the next turn's end moves on, and what is left stays flagged for you
   ([At commit](code.md#at-commit)).
+- **A node ends with its new text tied to the code it names** (C190). Once its notes and doc
+  edits are written, the finishing steps have Claude run `reef link suggest` and accept each
+  offered tie whose section describes the item, leaving the rest
+  ([Suggested](code.md#suggested)).
 - **Every node the loop takes is planned in plan mode,** whatever Claude would choose. As
   next_task hands a node out, reef's hooks put the session in plan mode, with nothing typed, so
   Claude plans it and asks you to approve the plan before anything is written. Until the plan is

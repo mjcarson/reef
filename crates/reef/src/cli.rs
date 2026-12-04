@@ -608,14 +608,15 @@ pub enum Command {
     Code(CodeCommand),
     /// Read the ties of pages' and repo docs' sections to items of code, each stamped with its
     /// item's fingerprints by the writer's checkout (C187), confirm a flagged section still
-    /// holds (C188), and list the sections a node's change left behind (C189)
+    /// holds (C188), list the sections a node's change left behind (C189), and offer and accept
+    /// the ties a text's names ask for (C190)
     ///
     /// `reef page put` stamps a page's sections' `code:` links, and git's post-commit hook a repo
     /// doc's when a commit changes it. A tie whose item changed, went or moved since it was
     /// stamped, at the newest commit ingested on the plan's branch, is flagged until its section
     /// is edited or confirmed.
     #[command(subcommand)]
-    Tie(TieCommand),
+    Link(LinkCommand),
     /// Serve get, check, next, next_task, put, status, accept, comments, reply and resolve as
     /// MCP tools over standard input and output, for Claude Code
     ///
@@ -1296,7 +1297,7 @@ pub enum CodeCommand {
 
 /// The ties of pages' and repo docs' sections to items of code (C187)
 #[derive(Debug, Subcommand)]
-pub enum TieCommand {
+pub enum LinkCommand {
     /// List each stamped section of the plan's pages and repo docs, or of the project's pages:
     /// its path and anchor, where it is kept and the commit it was stamped at, then each tie with
     /// its item, kind and fingerprints, and how its item changed since, if it did (C188)
@@ -1341,6 +1342,51 @@ pub enum TieCommand {
         /// The project, if not the one the working directory belongs to
         #[command(flatten)]
         pick: Pick,
+    },
+    /// Offer the ties a text asks for: each name in backticks that resolves to exactly one item
+    /// of the repo, and each that names exactly one item the node this worktree is on changed,
+    /// with the `reef link accept` that writes it (C190)
+    ///
+    /// With no place, it reads the node's own text: the sections of repo docs its diff changed,
+    /// the plan's and its project's pages edited since it started, and the notes that link it.
+    /// The repo's items are read from the worktree as a seal takes it. Nothing is written, and
+    /// an offer left alone is forgotten.
+    Suggest {
+        /// A page's or doc's path, from the repo's root, then `#` and one section's anchor if
+        /// one is named, or `note:<NAME>`; else the node's own text
+        #[arg(value_name = "PLACE")]
+        place: Option<String>,
+        /// The plan whose pages, docs and notes to read, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+        /// A page of the plan's, else of the project's own
+        #[command(flatten)]
+        scope: PageScopeFlag,
+    },
+    /// Tie a name a section or a note writes to the item a link names, as `reef link suggest`
+    /// offers it, and stamp it at this checkout (C190)
+    ///
+    /// A page's or a repo doc's section has its first writing of the name in backticks, outside
+    /// a link, made the link: a page is put, and a doc is written in the worktree and its
+    /// sections stamped there. A note gains the link in its `links:` and is put in its own
+    /// scope. A link that resolves to no one item refuses it, naming the closest.
+    Accept {
+        /// The section, `PATH#ANCHOR` (`#` alone for the text before the first heading), or
+        /// `note:<NAME>`
+        #[arg(value_name = "PLACE")]
+        place: String,
+        /// The name, as the text writes it between its backticks
+        #[arg(value_name = "NAME")]
+        name: String,
+        /// The `code:` link that ties it
+        #[arg(value_name = "LINK")]
+        link: String,
+        /// The plan whose pages, docs and notes to write, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+        /// A page of the plan's, else of the project's own
+        #[command(flatten)]
+        scope: PageScopeFlag,
     },
 }
 
@@ -2696,7 +2742,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             let plan = picked_plan(&client, cwd, &pick).await?;
             code::show(&client, cwd, &plan, &item, commit.as_deref(), out).await
         }
-        Command::Tie(TieCommand::Ls { path, pick, scope }) => {
+        Command::Link(LinkCommand::Ls { path, pick, scope }) => {
             // the plan's pages and docs, or the project's own pages
             let picked = match scope.scope.unwrap_or_default() {
                 PageScope::Plan => page::Picked::Plan(picked_plan(&client, cwd, &pick).await?),
@@ -2706,7 +2752,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             };
             tie::ls(&client, picked.of(), path.as_deref(), out).await
         }
-        Command::Tie(TieCommand::Confirm { place, pick, scope }) => {
+        Command::Link(LinkCommand::Confirm { place, pick, scope }) => {
             // the plan's pages and docs, or the project's own pages
             let picked = match scope.scope.unwrap_or_default() {
                 PageScope::Plan => page::Picked::Plan(picked_plan(&client, cwd, &pick).await?),
@@ -2716,7 +2762,35 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             };
             tie::confirm(&client, picked.of(), cwd, &place, out).await
         }
-        Command::Tie(TieCommand::Changed { pick }) => tie::changed(&client, cwd, &pick, out).await,
+        Command::Link(LinkCommand::Changed { pick }) => {
+            tie::changed(&client, cwd, &pick, out).await
+        }
+        Command::Link(LinkCommand::Suggest { place, pick, scope }) => {
+            // a page named is the plan's, or the project's own
+            let project_pages = scope.scope == Some(PageScope::Project);
+            tie::suggest::suggest(&client, cwd, &pick, project_pages, place.as_deref(), out).await
+        }
+        Command::Link(LinkCommand::Accept {
+            place,
+            name,
+            link,
+            pick,
+            scope,
+        }) => {
+            // a page named is the plan's, or the project's own
+            let project_pages = scope.scope == Some(PageScope::Project);
+            tie::suggest::accept(
+                &client,
+                cwd,
+                &pick,
+                project_pages,
+                &place,
+                &name,
+                &link,
+                out,
+            )
+            .await
+        }
         Command::Hook(HookCommand::PostToolUse) => {
             let input = stdin()?;
             hook::post_tool_use(&client, cwd, &input, out).await

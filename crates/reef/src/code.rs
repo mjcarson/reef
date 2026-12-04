@@ -203,17 +203,33 @@ async fn send_blobs(client: &Client, project: &str, blobs: Vec<CodeBlob>) -> any
 /// * `checkout` - The checkout the commit is in
 /// * `head` - The commit's full id
 pub fn read_commit(checkout: &Checkout, head: &str) -> anyhow::Result<CodeCommit> {
-    // every file of the commit, by path
+    // every file of the commit, by path, and those a grammar reads with their modules
     let files: BTreeMap<String, String> = checkout.files_at(head)?.into_iter().collect();
+    Ok(CodeCommit {
+        sha: head.to_string(),
+        parents: checkout.parents(head)?,
+        version: CODE_VERSION,
+        files: code_files(checkout, &files),
+    })
+}
+
+/// Each file of a tree a grammar reads, in path order, with the module it names, as an ingest
+/// sends them and a tie's suggestions index them (C190)
+///
+/// # Arguments
+///
+/// * `checkout` - The checkout the tree's blobs are in
+/// * `files` - Every file of the tree, its blob by its path
+pub fn code_files(checkout: &Checkout, files: &BTreeMap<String, String>) -> Vec<CodeFile> {
+    // each grammar names its files' modules, reading what it needs from the tree
     let paths: Vec<String> = files.keys().cloned().collect();
-    // each grammar names its files' modules, reading what it needs at the commit
     let mut read = |path: &str| files.get(path).and_then(|blob| checkout.blob(blob).ok());
     let mut modules: BTreeMap<String, String> = BTreeMap::new();
     for grammar in outline::grammars() {
         modules.extend(grammar.modules(&paths, &mut read));
     }
     // and the files a grammar reads, in path order
-    let code: Vec<CodeFile> = files
+    files
         .iter()
         .filter(|(path, _)| outline::grammar_for(path).is_some())
         .map(|(path, blob)| CodeFile {
@@ -221,13 +237,7 @@ pub fn read_commit(checkout: &Checkout, head: &str) -> anyhow::Result<CodeCommit
             blob: blob.clone(),
             module: modules.get(path).cloned().unwrap_or_default(),
         })
-        .collect();
-    Ok(CodeCommit {
-        sha: head.to_string(),
-        parents: checkout.parents(head)?,
-        version: CODE_VERSION,
-        files: code,
-    })
+        .collect()
 }
 
 /// A blob read and parsed: its text and items, or why it has none

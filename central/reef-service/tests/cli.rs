@@ -7640,7 +7640,7 @@ fn tie_of(text: &str, name: &str) -> reef_model::Tie {
     reef_model::Tie::from(item)
 }
 
-/// A line of `reef tie ls` for one tie: its link, its item's kind and name, and its prints
+/// A line of `reef link ls` for one tie: its link, its item's kind and name, and its prints
 ///
 /// # Arguments
 ///
@@ -7752,7 +7752,7 @@ async fn a_put_stamps_its_ties() -> anyhow::Result<()> {
             )
         )
     };
-    let listed = cx.reef(&repo, &["tie", "ls", "design/tied.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/tied.md"]).await?;
     assert_eq!(listed, format!("{one}{}", two_at(short, &edited)));
     // the variant two ties changed and two's text edited, then the page put again
     let promoted = edited.replace("    Promoted,", "    Promoted(u8),");
@@ -7768,7 +7768,7 @@ async fn a_put_stamps_its_ties() -> anyhow::Result<()> {
         .await?;
     assert!(put.contains(": 1 stamped, 1 kept, 0 dropped\n"), "{put}");
     // one keeps its stamp, and two is stamped again at the new commit with the new signature
-    let listed = cx.reef(&repo, &["tie", "ls", "design/tied.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/tied.md"]).await?;
     assert_eq!(listed, format!("{one}{}", two_at(&third[..12], &promoted)));
     assert_ne!(
         tie_of(&promoted, "Edited::Promoted").sig,
@@ -7784,7 +7784,7 @@ async fn a_put_stamps_its_ties() -> anyhow::Result<()> {
         .reef(&repo, &["page", "put", "design/tied.md", &page])
         .await?;
     assert!(put.contains(": 0 stamped, 1 kept, 1 dropped\n"), "{put}");
-    let listed = cx.reef(&repo, &["tie", "ls"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls"]).await?;
     assert_eq!(listed, one);
     // a page tying a typo is refused before anything is written
     let typo = cx.yaml(
@@ -7815,7 +7815,7 @@ async fn a_put_stamps_its_ties() -> anyhow::Result<()> {
         )
         .await?;
     assert!(put.contains(": 1 stamped, 0 kept, 0 dropped\n"), "{put}");
-    let listed = cx.reef(&repo, &["tie", "ls", "--scope", "project"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "--scope", "project"]).await?;
     assert_eq!(
         listed,
         format!(
@@ -7826,7 +7826,7 @@ async fn a_put_stamps_its_ties() -> anyhow::Result<()> {
     );
     // and a page taken out takes its ties with it
     cx.reef(&repo, &["page", "rm", "design/tied.md"]).await?;
-    let listed = cx.reef(&repo, &["tie", "ls"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls"]).await?;
     assert_eq!(listed, "no section holds a tie in `reef/central`\n");
     Ok(())
 }
@@ -7900,12 +7900,12 @@ async fn land(cx: &Cx, files: &[(&str, &str)], message: &str) -> anyhow::Result<
     Ok(head)
 }
 
-/// Each line of `reef tie ls` for a tie flagged since it was stamped, which ends saying how its
+/// Each line of `reef link ls` for a tie flagged since it was stamped, which ends saying how its
 /// item changed (C188)
 ///
 /// # Arguments
 ///
-/// * `listed` - What `reef tie ls` printed
+/// * `listed` - What `reef link ls` printed
 fn flagged_ties(listed: &str) -> Vec<&str> {
     listed
         .lines()
@@ -8072,7 +8072,7 @@ async fn a_body_tie_flags_on_a_token_change_alone() -> anyhow::Result<()> {
 }
 
 /// A tie naming a variant or a field is flagged by a change to that member alone, never by its
-/// siblings, in `reef tie ls`, a search hit and check (C188)
+/// siblings, in `reef link ls`, a search hit and check (C188)
 #[tokio::test]
 async fn a_member_tie_flags_on_its_member_alone() -> anyhow::Result<()> {
     let cx = Cx::new("judged-members").await?;
@@ -8083,14 +8083,14 @@ async fn a_member_tie_flags_on_its_member_alone() -> anyhow::Result<()> {
     let page = cx.yaml("members.md", text)?;
     cx.reef(&repo, &["page", "put", "design/members.md", &page])
         .await?;
-    let listed = cx.reef(&repo, &["tie", "ls", "design/members.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/members.md"]).await?;
     assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
     // each one's sibling changed flags neither
     let mut lib = JUDGED_LIB
         .replace("    B,\n", "    B(u8),\n")
         .replace("pub b: u32", "pub b: u64");
     land(&cx, &[("src/lib.rs", &lib)], "the siblings change").await?;
-    let listed = cx.reef(&repo, &["tie", "ls", "design/members.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/members.md"]).await?;
     assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
     cx.reef(&repo, &["check"]).await?;
     // the variant itself changed flags its section alone
@@ -8101,7 +8101,7 @@ async fn a_member_tie_flags_on_its_member_alone() -> anyhow::Result<()> {
         "the first variant holds a number",
     )
     .await?;
-    let listed = cx.reef(&repo, &["tie", "ls", "design/members.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/members.md"]).await?;
     let flagged = flagged_ties(&listed);
     assert_eq!(flagged.len(), 1, "{listed}");
     assert!(
@@ -8131,7 +8131,7 @@ async fn a_member_tie_flags_on_its_member_alone() -> anyhow::Result<()> {
         printed,
         format!(
             "error: page `design/members.md#variant`: ties `code:src/lib.rs::E::A`, changed \
-             since the section was stamped at {}: check it still holds, then `reef tie confirm \
+             since the section was stamped at {}: check it still holds, then `reef link confirm \
              design/members.md#variant` or edit it\n",
             &first[..7]
         )
@@ -8204,7 +8204,7 @@ async fn a_moved_item_is_offered_as_its_ties_new_place() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A flagged section is cleared by `reef tie confirm`, which stamps it again at the checkout's
+/// A flagged section is cleared by `reef link confirm`, which stamps it again at the checkout's
 /// commit, and a flagged note by `reef note confirm`; a section holding no tie, or a link that
 /// no longer resolves, has nothing to confirm (C188)
 #[tokio::test]
@@ -8239,7 +8239,7 @@ Call [f](code:src/lib.rs::f).
     // f's parameter changed flags all three
     let lib = JUDGED_LIB.replace("pub fn f(x: u32)", "pub fn f(x: u64)");
     let second = land(&cx, &[("src/lib.rs", &lib)], "f takes a wider number").await?;
-    let listed = cx.reef(&repo, &["tie", "ls"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls"]).await?;
     assert_eq!(flagged_ties(&listed).len(), 2, "{listed}");
     let (printed, _) = cx.failing(&repo, &["check"]).await?;
     assert_eq!(printed.lines().count(), 3, "{printed}");
@@ -8249,7 +8249,7 @@ Call [f](code:src/lib.rs::f).
     );
     // a section holding no tie has nothing to confirm
     let (_, error) = cx
-        .failing(&repo, &["tie", "confirm", "design/calls.md#calls"])
+        .failing(&repo, &["link", "confirm", "design/calls.md#calls"])
         .await?;
     assert_eq!(
         error,
@@ -8257,7 +8257,7 @@ Call [f](code:src/lib.rs::f).
     );
     // the section confirmed is stamped again at the commit the checkout is at
     let confirmed = cx
-        .reef(&repo, &["tie", "confirm", "design/calls.md#calling-f"])
+        .reef(&repo, &["link", "confirm", "design/calls.md#calling-f"])
         .await?;
     assert_eq!(
         confirmed,
@@ -8266,7 +8266,7 @@ Call [f](code:src/lib.rs::f).
             &second[..12]
         )
     );
-    let listed = cx.reef(&repo, &["tie", "ls", "design/calls.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/calls.md"]).await?;
     assert!(
         listed.starts_with(&format!(
             "design/calls.md#calling-f  (page) at {}\n",
@@ -8277,7 +8277,7 @@ Call [f](code:src/lib.rs::f).
     assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
     // the doc's, from the worktree's file
     let confirmed = cx
-        .reef(&repo, &["tie", "confirm", "docs/calling.md"])
+        .reef(&repo, &["link", "confirm", "docs/calling.md"])
         .await?;
     assert_eq!(
         confirmed,
@@ -8295,7 +8295,7 @@ Call [f](code:src/lib.rs::f).
     let gone = lib.replace("pub fn f(x: u64)", "pub fn ff(x: u64)");
     land(&cx, &[("src/lib.rs", &gone)], "f is renamed").await?;
     let (_, error) = cx
-        .failing(&repo, &["tie", "confirm", "design/calls.md"])
+        .failing(&repo, &["link", "confirm", "design/calls.md"])
         .await?;
     assert!(
         error.contains("so nothing was confirmed")
@@ -8323,12 +8323,12 @@ async fn a_section_isnt_judged_before_its_writers_commit_is_ingested() -> anyhow
     cx.reef(&repo, &["page", "put", "design/ahead.md", &page])
         .await?;
     // the newest ingested commit differs, but hasn't reached it, so it isn't judged
-    let listed = cx.reef(&repo, &["tie", "ls", "design/ahead.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/ahead.md"]).await?;
     assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
     cx.reef(&repo, &["check"]).await?;
     // once ingested, it is as stamped
     cx.reef(&repo, &["code", "ingest"]).await?;
-    let listed = cx.reef(&repo, &["tie", "ls", "design/ahead.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/ahead.md"]).await?;
     assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
     // a note put beside an uncommitted edit to f isn't flagged while the edit is uncommitted
     let wider_still = wider.replace("pub fn f(x: u64)", "pub fn f(x: u128)");
@@ -8344,7 +8344,7 @@ async fn a_section_isnt_judged_before_its_writers_commit_is_ingested() -> anyhow
     land(&cx, &[], "f takes a wider number still").await?;
     let ls = cx.reef(&repo, &["note", "ls"]).await?;
     assert_eq!(ls, "finding\n  own-edit: Its own edit\n");
-    let listed = cx.reef(&repo, &["tie", "ls", "design/ahead.md"]).await?;
+    let listed = cx.reef(&repo, &["link", "ls", "design/ahead.md"]).await?;
     assert!(listed.ends_with("  (changed)\n"), "{listed}");
     Ok(())
 }

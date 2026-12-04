@@ -143,16 +143,21 @@ pub fn heading_spans(md: &str) -> Vec<HeadingSpan> {
 }
 
 /// One section of markdown: the text under its nearest heading, up to the next heading of any
-/// level, and the `code:` links it writes (C187)
+/// level, the `code:` links it writes (C187) and its code spans (C190)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
     /// The id mdbook gives its heading, or `""` for the text before the first heading
     pub anchor: String,
+    /// Where its text starts in the markdown
+    pub start: usize,
     /// Its text, its heading's line first
     pub text: String,
     /// Each `code:` link it writes, as written less the space around it, once, in the order it
     /// writes them
     pub links: Vec<String>,
+    /// Each inline code span it writes, in order, with where it is in the markdown, as a name
+    /// of an item a tie could be offered for may be written (C190)
+    pub spans: Vec<crate::links::CodeSpan>,
 }
 
 /// Each section of markdown, in order: the text before its first heading, if there is any, as
@@ -160,7 +165,8 @@ pub struct Section {
 ///
 /// A section's anchor is the id mdbook gives its heading, as a doc link names it, so a `{#id}`
 /// is kept and a repeated heading's id ends `-1`, `-2` and so on. Its `code:` links are found in
-/// one pass, a link written by reference where it is used, and none in a fence.
+/// one pass, a link written by reference where it is used, and none in a fence, and so are its
+/// code spans.
 ///
 /// # Arguments
 ///
@@ -187,8 +193,9 @@ pub fn sections(md: &str) -> Vec<Section> {
         starts.push((String::new(), 0));
     }
     starts.extend(headings.into_iter().map(|heading| (heading.id, heading.start)));
-    // the code links, each where it starts
+    // the code links, each where it starts, and the code spans
     let links = crate::links::code_link_offsets(md);
+    let spans = crate::links::code_spans(md);
     // each section runs to the next one's start, or the end
     let mut found = Vec::with_capacity(starts.len());
     for (index, (anchor, start)) in starts.iter().enumerate() {
@@ -200,7 +207,9 @@ pub fn sections(md: &str) -> Vec<Section> {
                 held.push(link.clone());
             }
         }
-        found.push(Section { anchor: anchor.clone(), text: md[*start..end].to_string(), links: held });
+        // and the spans that start within it
+        let within: Vec<crate::links::CodeSpan> = spans.iter().filter(|span| *start <= span.range.start && span.range.start < end).cloned().collect();
+        found.push(Section { anchor: anchor.clone(), start: *start, text: md[*start..end].to_string(), links: held, spans: within });
     }
     found
 }
@@ -1197,9 +1206,29 @@ mod tests {
         assert_eq!(found[2].links, ["code:src/lib.rs::S::m"]);
         assert!(found[3].links.is_empty());
         assert_eq!(found[4].links, ["code:src/lib.rs::<S%20as%20T>::n?body", "code:src/lib.rs::S::m"]);
-        // and the sections cover the text whole, in order
+        // and the sections cover the text whole, in order, each from where it starts
         let joined: String = found.iter().map(|section| section.text.as_str()).collect();
         assert_eq!(joined, md);
+        assert!(found.iter().all(|section| md[section.start..].starts_with(&section.text)));
+    }
+
+    /// A section's code spans are its own, each with where it is in the markdown and whether it
+    /// is a link's text, and none in a fence (C190)
+    #[test]
+    fn a_sections_code_spans_are_its_own() {
+        let md = "Lead `S`.\n\n# One\n\nCalls `S::m` and [`S::f`](code:src/lib.rs::S::f).\n\n```rust\nlet x = `y`;\n```\n\n## Two\n\n`Edited::Promoted`, and ``T`s``.\n";
+        let found = sections(md);
+        let texts = |at: usize| -> Vec<(&str, bool)> { found[at].spans.iter().map(|span| (span.text.as_str(), span.linked)).collect() };
+        assert_eq!(texts(0), [("S", false)]);
+        assert_eq!(texts(1), [("S::m", false), ("S::f", true)]);
+        assert_eq!(texts(2), [("Edited::Promoted", false), ("T`s", false)]);
+        // each span's range is its backticks and all
+        for section in &found {
+            for span in &section.spans {
+                let written = &md[span.range.clone()];
+                assert!(written.starts_with('`') && written.ends_with('`') && written.contains(&span.text), "{written}");
+            }
+        }
     }
 
     /// A page with no lead text has no lead section, a `{#id}` names its section, and a link in

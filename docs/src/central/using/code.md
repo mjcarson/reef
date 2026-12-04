@@ -2,7 +2,7 @@
 
 central reef keeps each commit's Rust code, sent from your checkout, so it can show, judge and
 graph code with no repo of its own (C186). Ties from notes and pages to the items they describe
-build on it ([Ties](#ties)).
+build on it ([Ties](#ties)), all kept with `reef link`.
 
 - **Every commit is sent by git's hooks,** which `reef claude install` writes
   ([Set the repo up for Claude Code](../projects/claude.md)): post-commit on each commit, a
@@ -95,12 +95,12 @@ the item can be told from what the text was written against.
   A name that several items share, such as two traits' `m` on one type, is refused naming each
   as `<S as Tr>::m`. The post-commit hook can't refuse a commit, so it says such a link, leaves
   it out and lets the commit land.
-- **`reef tie ls` lists what is stamped:** each section of the plan's pages and repo docs, or
+- **`reef link ls` lists what is stamped:** each section of the plan's pages and repo docs, or
   with `--scope project` of the project's pages, or of the one page or doc named, with the
   commit it was stamped at, then each tie with its item, kind and fingerprints:
 
   ```sh
-  reef tie ls design/code-ties.md
+  reef link ls design/code-ties.md
   # design/code-ties.md#ties  (page) at 1a2b3c4d5e6f
   #   code:crates/reef/src/outline/rust.rs::Rust::items  fn <Rust as Grammar>::items  sig 9c1e…  body 04d2…
   ```
@@ -134,7 +134,7 @@ A flagged tie is shown wherever its section is read, and never refuses a write:
 ```sh
 reef note ls             # a-trap: A trap (stale: code:src/lib.rs::f changed)
 reef note get a-trap     # # stale: code:src/lib.rs::f changed since 3398854
-reef tie ls              #   code:src/lib.rs::E::A  variant E::A  sig …  body …  (changed)
+reef link ls             #   code:src/lib.rs::E::A  variant E::A  sig …  body …  (changed)
 reef search plain        # design/a.md#variant  Variant (stale: code:src/lib.rs::E::A changed)
 reef check               # error: page `design/a.md#variant`: ties `code:src/lib.rs::E::A`, …
 ```
@@ -146,12 +146,12 @@ page section's flags show in the app with its tied code once C191 lands.
 
 ```sh
 reef note confirm a-trap                  # a note's ties and paths, at this checkout
-reef tie confirm design/a.md#variant      # one section of a page or a repo doc
-reef tie confirm design/a.md              # every section of it
-reef tie confirm design/a.md#             # the text before its first heading
+reef link confirm design/a.md#variant     # one section of a page or a repo doc
+reef link confirm design/a.md             # every section of it
+reef link confirm design/a.md#            # the text before its first heading
 ```
 
-`reef tie confirm` reads a page as the service keeps it and a repo doc from the worktree, and
+`reef link confirm` reads a page as the service keeps it and a repo doc from the worktree, and
 resolves each link in the worktree as it is, stamping at HEAD. A link that names no item any
 more refuses it, naming the closest: a section whose item moved names the new place in its
 text instead.
@@ -162,13 +162,13 @@ The agent that changed the code knows best whether a section that ties it still 
 deals with each one as it finishes the node, and people see only what it left (C189).
 
 ```sh
-reef tie changed
+reef link changed
 # `reef/central/C44` changed code these sections tie, and they weren't edited or confirmed since:
-# - doc `docs/a.md#one`: `code:src/lib.rs::S::m` changed. Edit it, or if it still holds, `reef tie confirm docs/a.md#one`
+# - doc `docs/a.md#one`: `code:src/lib.rs::S::m` changed. Edit it, or if it still holds, `reef link confirm docs/a.md#one`
 # - note `calling-m`: `code:src/lib.rs::S::m` gone. Edit it: a link that names no item can't be confirmed
 ```
 
-- **Found from the node's own diff.** `reef tie changed` reads the node this worktree is on
+- **Found from the node's own diff.** `reef link changed` reads the node this worktree is on
   from its start, carried over what the base branch brought in, to the worktree as a seal takes
   it, and resolves each tie whose file changed on both sides, so nothing waits on an ingest. It
   reads the plan's pages' and repo docs' sections, its project's pages' and the notes the plan
@@ -185,3 +185,49 @@ reef tie changed
 - **Stop holds a loop's turn once** at the node's end, naming each section still listed with
   what clears it, beside any background work still running. The turn a block continues is never
   held again, so what is left stays flagged for people, as [Flags](#flags) has it.
+
+## Suggested
+
+A tie written by hand is one its writer remembered to write. `reef link suggest` finds the ones
+a text asks for, and the agent accepts or leaves each (C190):
+
+```sh
+reef link suggest
+# the text `reef/central/C44` wrote names these items, which it doesn't tie yet:
+# - doc `docs/a.md#one`: `S::m` is `code:src/lib.rs::S::m`. If it describes it, `reef link accept docs/a.md#one 'S::m' code:src/lib.rs::S::m`
+# - note `calling-m`: `m` is `code:src/lib.rs::S::m`, which `reef/central/C44` changed. If it describes it, `reef link accept note:calling-m 'm' code:src/lib.rs::S::m`
+```
+
+- **Two sources.** A name in backticks that resolves to exactly one item of the repo, and a name
+  that resolves to several of which the node this worktree is on changed exactly one. Any other
+  name two items answer to is never offered, since a wrong tie is a false flag later.
+- **How a name resolves.** An item's plain name, after any of the modules above it in order:
+  `Resolver::resolve`, `tie::Resolver::resolve` or `reef::Resolver::resolve`, as a `pub use`
+  names it, but never `resolve` alone. A name of one part is a type's or a constant's,
+  capitalised, or one with an `_`, since a plain word in backticks is far more often a key or a
+  command. `<T as Tr>::m` is a trait's method on a type, `Type.member` reads as `Type::member`, a
+  trailing `()` is dropped, and a file's own module is named with one module above it at least,
+  `reef_service::tied`. A name with a space, a slash or generics, a span in a link or a fence,
+  and a name std gives alone, such as `String`, is none.
+- **What it reads.** With no place, the node's own text: the sections of repo docs its diff
+  changed, the plan's and its project's pages edited since it started, every section of each
+  (central reef keeps no older text of a page), and the notes that link it. A book reef exports
+  the plan to is left out, its text being the plan's, and so are Claude Code's own files under
+  `.claude/`, which `reef skill` writes. Name one place to read it whole:
+
+  ```sh
+  reef link suggest docs/src/internals/knowledge.md          # every section of a doc
+  reef link suggest design/a.md#ties                         # one section of a page
+  reef link suggest design/b.md --scope project              # a project's page
+  reef link suggest note:calling-m                           # a note
+  ```
+
+  The repo's items are read from the node's worktree as a seal takes it, or the worktree as it
+  is where no node was started.
+- **`reef link accept` writes the link and stamps it.** A page's or a doc's section has its first
+  writing of the name in backticks, outside a link, made the link, `` [`S::m`](code:src/lib.rs::S::m) ``:
+  a page is put, which stamps it, and a doc is written in the worktree and its sections stamped
+  there, as `reef link confirm` stamps them. A note gains the link in its `links:` and is put in
+  its own scope. Nothing is kept of an offer left alone.
+- **next_task's finishing steps ask for it** once what the node taught is put, before the
+  commit. Stop holds nothing for it.

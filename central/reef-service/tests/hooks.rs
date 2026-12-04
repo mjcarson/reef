@@ -1669,20 +1669,20 @@ async fn a_signature_change_holds_stop_once_until_its_sections_are_confirmed() -
     hx.reef(&a, &["note", "put", note]).await?;
     // nothing changed, nothing waits
     let none = "no section tied to code `cli/docs/A` changed waits on an edit or a confirm\n";
-    assert_eq!(hx.reef(&a, &["tie", "changed"]).await?, none);
+    assert_eq!(hx.reef(&a, &["link", "changed"]).await?, none);
     // A changes m's signature, and its turn's end mid-node says nothing
     let stepped = TIED_LIB.replace("pub fn m(&self) -> u32", "pub fn m(&self, by: u32) -> u32");
     committed(&a, "src/lib.rs", &stepped, "m takes a step").await?;
     assert_eq!(hx.stopped_in(&a, Some(pane), false).await?, "");
     // the doc's section and the note tying m wait, the section tying the variant doesn't
     let doc = "- doc `docs/a.md#one`: `code:src/lib.rs::S::m` changed. Edit it, or if it still \
-               holds, `reef tie confirm docs/a.md#one`\n";
+               holds, `reef link confirm docs/a.md#one`\n";
     let noted = "- note `calling-m`: `code:src/lib.rs::S::m` changed. Edit it, or if it still \
                  holds, `reef note confirm calling-m`\n";
     let lead = "`cli/docs/A` changed code these sections tie, and they weren't edited or \
                 confirmed since:\n";
     assert_eq!(
-        hx.reef(&a, &["tie", "changed"]).await?,
+        hx.reef(&a, &["link", "changed"]).await?,
         format!("{lead}{doc}{noted}")
     );
     // once A is done, its turn is held open, naming both and what clears each
@@ -1700,12 +1700,12 @@ async fn a_signature_change_holds_stop_once_until_its_sections_are_confirmed() -
     let listed = hx.reef(&a, &["loop", "ls"]).await?;
     assert!(!listed.contains("acted on"), "{listed}");
     // the section confirmed, a turn's end names the note alone
-    hx.reef(&a, &["tie", "confirm", "docs/a.md#one"]).await?;
+    hx.reef(&a, &["link", "confirm", "docs/a.md#one"]).await?;
     let reason = held_for(&hx.stopped_in(&a, Some(pane), false).await?);
     assert!(reason.contains(noted) && !reason.contains(doc), "{reason}");
     // and with the note confirmed too, nothing waits, and A's end is acted on
     hx.reef(&a, &["note", "confirm", "calling-m"]).await?;
-    assert_eq!(hx.reef(&a, &["tie", "changed"]).await?, none);
+    assert_eq!(hx.reef(&a, &["link", "changed"]).await?, none);
     let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
     assert!(said.contains("`cli/docs/B` is next"), "{said}");
     // B changes m's signature again, but the turn a block continues is never held: B's end is
@@ -1715,13 +1715,198 @@ async fn a_signature_change_holds_stop_once_until_its_sections_are_confirmed() -
     let again = stepped.replace("by: u32", "by: u64");
     committed(&a, "src/lib.rs", &again, "m takes a wider step").await?;
     hx.reef(&a, &["status", "B", "done"]).await?;
-    let waiting = hx.reef(&a, &["tie", "changed"]).await?;
+    let waiting = hx.reef(&a, &["link", "changed"]).await?;
     assert!(
         waiting.contains(doc) && waiting.contains(noted),
         "{waiting}"
     );
     let said = told(&hx.stopped_in(&a, Some(pane), true).await?);
     assert!(said.contains("nothing queued is ready"), "{said}");
+    Ok(())
+}
+
+/// A second file of the crate with its own `S::m`, so `S::m` alone names two items of the repo
+const OTHER_LIB: &str = "\
+pub struct S;
+
+impl S {
+    pub fn m(&self) -> u32 {
+        1
+    }
+}
+";
+
+/// The ties a node's own text asks for are offered, by a name of one item of the repo or of
+/// one item the node changed, and an offer accepted writes its link and is stamped: a page's
+/// section put, a repo doc's written in the worktree, a note's links, so none is offered again
+/// (C190)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_accepted_offer_is_stamped() -> anyhow::Result<()> {
+    let hx = Hx::new("ties-suggest", &["A", "B"]).await?;
+    let pane = "zellij:work:3";
+    // a second `S::m` beside the crate's, committed before A starts
+    std::fs::create_dir_all(hx.repo.join("src"))?;
+    std::fs::write(hx.repo.join("src/other.rs"), OTHER_LIB)?;
+    hooked(&hx.repo, &["add", "src/other.rs"]).await?;
+    let a = tied_loop(&hx, pane).await?;
+    // nothing A wrote asks for a tie yet
+    let none = "no name in the text `cli/docs/A` wrote asks for a tie it doesn't hold\n";
+    assert_eq!(hx.reef(&a, &["link", "suggest"]).await?, none);
+    // A changes the body of the crate's `S::m`, then writes a doc, a note and a page naming items
+    let bodied = TIED_LIB.replace("        self.f\n", "        self.f + 1\n");
+    committed(&a, "src/lib.rs", &bodied, "m adds one").await?;
+    let doc = "# B\n\n## One\n\nThe variant `Edited::Promoted`, and `m` as `S::m` reads `S::f`.\n";
+    committed(&a, "docs/b.md", doc, "a doc naming items").await?;
+    let note = hx.ax.dir.join("calling-m.md");
+    std::fs::write(
+        &note,
+        "---\nname: calling-m\ntype: finding\ndescription: How `m` is called\nlinks:\n- \
+         node:A\n---\n`S::m` takes nothing.\n",
+    )?;
+    let note = note.to_str().expect("the case's dir is utf-8");
+    hx.reef(&a, &["note", "put", note]).await?;
+    let page = hx.ax.dir.join("p.md");
+    std::fs::write(
+        &page,
+        "# P\n\nThe enum `Edited`, and `Edited::Kept` in it.\n",
+    )?;
+    let page = page.to_str().expect("the case's dir is utf-8");
+    hx.reef(&a, &["page", "put", "design/p.md", page]).await?;
+    // each name of one item is offered, `S::m` as the one of two A changed, but `m` alone none,
+    // with the command that accepts it
+    let edited = "- page `design/p.md#p`: `Edited` is `code:src/lib.rs::Edited`. If it describes \
+                  it, `reef link accept design/p.md#p 'Edited' code:src/lib.rs::Edited`\n";
+    let kept = "- page `design/p.md#p`: `Edited::Kept` is `code:src/lib.rs::Edited::Kept`. If it \
+                describes it, `reef link accept design/p.md#p 'Edited::Kept' \
+                code:src/lib.rs::Edited::Kept`\n";
+    let promoted = "- doc `docs/b.md#one`: `Edited::Promoted` is \
+                    `code:src/lib.rs::Edited::Promoted`. If it describes it, `reef link accept \
+                    docs/b.md#one 'Edited::Promoted' code:src/lib.rs::Edited::Promoted`\n";
+    let m = "- doc `docs/b.md#one`: `S::m` is `code:src/lib.rs::S::m`, which `cli/docs/A` \
+             changed. If it describes it, `reef link accept docs/b.md#one 'S::m' \
+             code:src/lib.rs::S::m`\n";
+    let field = "- doc `docs/b.md#one`: `S::f` is `code:src/lib.rs::S::f`. If it describes it, \
+                 `reef link accept docs/b.md#one 'S::f' code:src/lib.rs::S::f`\n";
+    let noted = "- note `calling-m`: `S::m` is `code:src/lib.rs::S::m`, which `cli/docs/A` \
+                 changed. If it describes it, `reef link accept note:calling-m 'S::m' \
+                 code:src/lib.rs::S::m`\n";
+    let lead = "the text `cli/docs/A` wrote names these items, which it doesn't tie yet:\n";
+    assert_eq!(
+        hx.reef(&a, &["link", "suggest"]).await?,
+        format!("{lead}{edited}{kept}{promoted}{m}{field}{noted}")
+    );
+    // the page's offer accepted is put and stamped
+    let said = hx
+        .reef(
+            &a,
+            &[
+                "link",
+                "accept",
+                "design/p.md#p",
+                "Edited",
+                "code:src/lib.rs::Edited",
+            ],
+        )
+        .await?;
+    assert!(
+        said.starts_with("tied `Edited` in page `design/p.md#p` to `code:src/lib.rs::Edited`\n"),
+        "{said}"
+    );
+    let plan = PlanName::new("cli", "docs")?;
+    let of = reef_api::PagesOf::Plan(&plan);
+    let client = hx.client()?;
+    let stamped = client.ties(of, Some("design/p.md")).await?;
+    assert_eq!(stamped.len(), 1, "{stamped:?}");
+    assert_eq!(
+        stamped[0].ties.get("code:src/lib.rs::Edited"),
+        Some(&tie_of(&bodied, "Edited"))
+    );
+    let written = client.page(of, "design/p.md").await?.text;
+    assert!(
+        written.contains("The enum [`Edited`](code:src/lib.rs::Edited), and `Edited::Kept`"),
+        "{written}"
+    );
+    // the doc's is written in the worktree and its section stamped there
+    let said = hx
+        .reef(
+            &a,
+            &[
+                "link",
+                "accept",
+                "docs/b.md#one",
+                "S::m",
+                "code:src/lib.rs::S::m",
+            ],
+        )
+        .await?;
+    assert!(
+        said.contains("stamped the ties of doc `docs/b.md`'s sections at"),
+        "{said}"
+    );
+    let written = std::fs::read_to_string(a.join("docs/b.md"))?;
+    assert!(
+        written.contains("and `m` as [`S::m`](code:src/lib.rs::S::m) reads"),
+        "{written}"
+    );
+    let stamped = client.ties(of, Some("docs/b.md")).await?;
+    assert_eq!(stamped.len(), 1, "{stamped:?}");
+    assert_eq!(stamped[0].anchor, "one");
+    assert_eq!(
+        stamped[0].ties.get("code:src/lib.rs::S::m"),
+        Some(&tie_of(&bodied, "S::m"))
+    );
+    // and the note's gains the link among its own, stamped
+    hx.reef(
+        &a,
+        &[
+            "link",
+            "accept",
+            "note:calling-m",
+            "S::m",
+            "code:src/lib.rs::S::m",
+        ],
+    )
+    .await?;
+    let stored = client
+        .note(reef_api::NotesOf::Plan(&plan), "calling-m")
+        .await?;
+    assert!(
+        stored
+            .note
+            .links
+            .contains(&"code:src/lib.rs::S::m".to_string()),
+        "{stored:?}"
+    );
+    let written = stored.note.written.expect("the note is stamped");
+    assert_eq!(
+        written.code.get("code:src/lib.rs::S::m"),
+        Some(&tie_of(&bodied, "S::m"))
+    );
+    // so none is offered again, and the rest still are
+    assert_eq!(
+        hx.reef(&a, &["link", "suggest"]).await?,
+        format!("{lead}{kept}{promoted}{field}")
+    );
+    // and an offer accepted twice finds no name left to tie
+    let twice = hx
+        .reef(
+            &a,
+            &[
+                "link",
+                "accept",
+                "docs/b.md#one",
+                "S::m",
+                "code:src/lib.rs::S::m",
+            ],
+        )
+        .await
+        .expect_err("a name tied already has nothing to accept");
+    assert!(
+        twice
+            .to_string()
+            .contains("writes no `S::m` in a code span outside a link"),
+        "{twice}"
+    );
     Ok(())
 }
 
@@ -1742,7 +1927,7 @@ async fn a_body_or_comment_change_holds_nothing() -> anyhow::Result<()> {
     committed(&a, "src/lib.rs", &bodied, "m adds one").await?;
     // nothing waits, and A's end is acted on at once
     let none = "no section tied to code `cli/docs/A` changed waits on an edit or a confirm\n";
-    assert_eq!(hx.reef(&a, &["tie", "changed"]).await?, none);
+    assert_eq!(hx.reef(&a, &["link", "changed"]).await?, none);
     hx.reef(&a, &["status", "A", "done"]).await?;
     let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
     assert!(said.contains("`cli/docs/B` is next"), "{said}");
@@ -1759,7 +1944,7 @@ async fn a_body_or_comment_change_holds_nothing() -> anyhow::Result<()> {
     assert!(
         reason.contains(
             "- doc `docs/a.md#three`: `code:src/lib.rs::S::m?body` changed. Edit it, or if it \
-             still holds, `reef tie confirm docs/a.md#three`\n"
+             still holds, `reef link confirm docs/a.md#three`\n"
         ),
         "{reason}"
     );

@@ -221,14 +221,16 @@ Format each touched file through stdin, never the workspace.
   as `Rust::items`, `<Rust as Grammar>::items`, `Edited::Promoted` or `S::field`, `?body` to
   watch its body too, `%20` for a space in markdown. A put resolves each in your worktree as it
   is and stamps its fingerprints, and one that names no item is refused, naming the closest. In
-  a page, a tie belongs to the nearest heading above it; `reef tie ls` lists what is stamped.
+  a page, a tie belongs to the nearest heading above it; `reef link ls` lists what is stamped.
+  `reef link suggest` offers the ties a text's backticked names ask for, and
+  `reef link accept` writes one.
 - **A tie is flagged** once what it watches of its item, its signature or with `?body` its
   every token, differs at the newest commit ingested on the plan's branch: `changed`, `gone`,
   or `moved to <link>` where the item is found elsewhere. A body, comment or format change
   never flags a signature tie, nor a sibling a variant's or field's. Nothing is judged until the
   stamp's commit is ingested, nor while its writer's own edits are uncommitted. It shows beside
-  a note's stale paths, at the end of a tie's line in `reef tie ls`, on search hits and in
-  `check`, never refusing a write. `reef note confirm`, or `reef tie confirm <path>[#anchor]`
+  a note's stale paths, at the end of a tie's line in `reef link ls`, on search hits and in
+  `check`, never refusing a write. `reef note confirm`, or `reef link confirm <path>[#anchor]`
   for a page's or a repo doc's section, stamps it again if it still holds.
 - **A note may be stale** once a repo path it links changed or went after it was written. Its
   writer's put stamped `written` with the commit and each path as their worktree had it,

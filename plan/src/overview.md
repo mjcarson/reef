@@ -2431,7 +2431,7 @@ nodes:
         sent, while the hook says it and leaves it out. `TieRow` joins the schema last, keyed by
         `<home>\n<path>\n<anchor>` in the plan's partition, a project's pages under the empty plan;
         `Store::put_ties` keeps a section whose text print is unchanged, stamps any other anew and
-        drops a stored one not sent, and a page's removal drops its rows. `reef tie ls` lists them.
+        drops a stored one not sent, and a page's removal drops its rows. `reef link ls` lists them.
     acceptance:
     - unit: A `code:` link parses, one naming a variant or field included, and one naming no item is a problem that names the closest items
       status: met
@@ -2462,7 +2462,7 @@ nodes:
           item of the same kind and name, which X9 found 2 of 16 moves by
 
         It shows in `ls`, `get`, search hits, next_task's notes, the app and `check`, and it never
-        refuses a write. `reef tie confirm`, or the note tool's `confirm`, clears it.
+        refuses a write. `reef link confirm`, or the note tool's `confirm`, clears it.
 
         A stamp whose commit a rebase rewrote is never reached by the branch's newest commit, so it
         isn't judged until it is stamped again; C177's notes have the same gap.
@@ -2476,9 +2476,9 @@ nodes:
         `FlaggedTie` (`reef_model::code`). It is carried by `StoredNote.flagged`,
         `SearchHit.flagged`, `StoredTies.flagged` and `BookNote.flagged`. It is said beside C177's
         stale paths in `note ls` and `get`, search hits, `recall::line` and a note's page and badge
-        in the app, and at the end of its tie's line in `reef tie ls`. `check` lists each as a
+        in the app, and at the end of its tie's line in `reef link ls`. `check` lists each as a
         note's, page's or doc's problem. A page section's flags reach the app with C191's sidebar.
-        `reef tie confirm <PATH>[#ANCHOR]` resolves a page's or a repo doc's sections in the
+        `reef link confirm <PATH>[#ANCHOR]` resolves a page's or a repo doc's sections in the
         worktree and sends `TiesPut.confirm`, which stamps the named sections anew even where their
         text is unchanged.
     acceptance:
@@ -2519,7 +2519,7 @@ nodes:
 
         As built, all on the client, from the node's own checkout. Nothing waits on an ingest, and
         the service gains no route:
-        - **`reef tie changed`** lists the sections that wait (`reef::tie::untended`). It reads the
+        - **`reef link changed`** lists the sections that wait (`reef::tie::untended`). It reads the
           node's two sides from `capture::sides`: the base a capture diffs from, and the worktree
           written as a seal writes it. It finds the paths a grammar reads whose blob changed, and
           resolves each tie on them on both sides with a `Resolver` over the trees' blobs. The ties
@@ -2530,7 +2530,7 @@ nodes:
           is as the node found it, or one whose stamp already holds the print it watches now (an
           edit, a put or a confirm since). Anything else is `changed`, or `gone`, which needs an edit
           since its link no longer resolves.
-        - **Each listed section names what clears it:** `reef tie confirm <path>#<anchor>
+        - **Each listed section names what clears it:** `reef link confirm <path>#<anchor>
           [--scope project]` or `reef note confirm <name> [--scope …]`.
         - **next_task's steps** carry `task::tied` after the work and before the node is marked
           done.
@@ -2552,20 +2552,40 @@ nodes:
   - id: C190
     kind: feature
     title: Ties suggested
+    status: done
     needs:
     - C187
     docs:
     - design/code-ties.md#suggested-ties
     description:
       why: A tie written by hand is one its writer remembered, and most sections that name an item never get one.
-      what: '`reef tie suggest` offers ties for names that resolve to exactly one item, and for items a node changed that its new notes or sections name, and the agent accepts or drops each.'
+      what: '`reef link suggest` offers a tie for each backticked name in a node''s own text that resolves to exactly one item of the repo, or to several of which the node changed one, and `reef link accept` writes the link and stamps it.'
       details: |
         It offers:
         - backticked names that resolve to exactly one item
         - items a node changed that the node's own new notes or sections name
+
+        As built: a name finds an item by its plain name after any of the modules above it in
+        order, so a `pub use` that lifts an item past modules (`index::Index`) finds it too and
+        makes the name ambiguous where another crate has one. A name of one part must be
+        capitalised or hold an `_`, and the node's changes only choose among the items a name
+        finds, which run on C190's own text took its offers from about ninety, mostly noise, to
+        about sixty, nearly all right. A bare run reads the node's own
+        text: changed sections of repo docs its diff changed (not the plan's export nor
+        `.claude/`), every
+        section of pages edited since it started, and notes linking it; a place
+        (`PATH[#ANCHOR]`, `note:<NAME>`) reads that whole. Accepting makes the section's first
+        backticked writing of the name the link (a page put, a doc written and stamped from the
+        worktree) or adds it to a note's `links:`. Offers left alone are forgotten, so Stop holds
+        nothing for them; next_task's steps ask for them after the note and before the commit.
+        The command group is `reef link`, renamed from `reef tie` with it.
     acceptance:
     - unit: An offer is made only for a name that resolves to exactly one item
+      status: met
+      test: crates/reef/src/tie/suggest.rs::tests::an_offer_is_made_only_for_a_name_of_one_item
     - integration: An accepted offer is stamped
+      status: met
+      test: central/reef-service/tests/hooks.rs::an_accepted_offer_is_stamped
   - id: C191
     kind: feature
     title: A section's code in the app

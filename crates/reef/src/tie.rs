@@ -2,9 +2,11 @@
 //! names and stamped with that item's fingerprints by the writer's checkout
 //!
 //! ```text
-//! reef tie ls [PATH] [--scope project]   # each stamped section of the plan's pages and docs
-//! reef tie confirm <PATH>[#ANCHOR]       # say a flagged section still holds (C188)
-//! reef tie changed                       # the sections this worktree's node left behind (C189)
+//! reef link ls [PATH] [--scope project]   # each stamped section of the plan's pages and docs
+//! reef link confirm <PATH>[#ANCHOR]       # say a flagged section still holds (C188)
+//! reef link changed                       # the sections this worktree's node left behind (C189)
+//! reef link suggest [PLACE]               # the ties its own text asks for (C190)
+//! reef link accept <PLACE> <NAME> <LINK>  # ties a name a section or a note writes (C190)
 //! ```
 //!
 //! - **Resolved where the writer is.** A tie's item is often one the writer's own change adds or
@@ -20,8 +22,10 @@
 //!   changed is resolved on both of the node's sides, its base and its worktree as a seal takes
 //!   it, from the checkout alone, so nothing waits on an ingest. One whose watched print the diff
 //!   changed, and whose section wasn't stamped again against the change since, waits on an edit
-//!   or a confirm ([`untended`]), which `reef tie changed` lists, and Stop holds the loop's turn
+//!   or a confirm ([`untended`]), which `reef link changed` lists, and Stop holds the loop's turn
 //!   once for.
+//! - **Ties a text asks for are offered** (C190, [`suggest`]): a backticked name of one item of
+//!   the repo, or of one item the node changed, each accepted or left by the agent.
 
 use reef_api::code::{CODE_TEXT_MAX, CodeItem, Unread, Unresolved, resolve};
 use reef_api::{
@@ -42,6 +46,8 @@ use crate::git::Checkout;
 use crate::outline::{grammar_for, text_print};
 use crate::start::checkout_in;
 use crate::update::short;
+
+pub mod suggest;
 
 /// Where a resolver reads the files a tie's link names from
 enum Tree {
@@ -284,25 +290,48 @@ fn at(anchor: &str) -> String {
 /// * `path` - The page's path
 /// * `text` - The page's markdown, as it is put
 pub fn page_ties(cwd: &Path, path: &str, text: &str) -> anyhow::Result<Option<TiesPut>> {
-    // a directory in no checkout, or one with no commit yet, stamps nothing
+    // a directory in no checkout stamps nothing
     let Ok(checkout) = Checkout::open(cwd) else {
         return Ok(None);
     };
+    sections_put(&checkout, TieHome::Page, path, text)
+}
+
+/// The ties of a page's or a repo doc's sections, stamped at a checkout's HEAD from its worktree
+/// as it is, or `None` in a repo with no commit yet, refusing if any link doesn't resolve
+///
+/// # Arguments
+///
+/// * `checkout` - The writer's checkout
+/// * `home` - Where the stamps are kept: with a page the service keeps, or for a repo doc
+/// * `path` - The page's or doc's path
+/// * `text` - Its markdown, as it is put or written
+pub(crate) fn sections_put(
+    checkout: &Checkout,
+    home: TieHome,
+    path: &str,
+    text: &str,
+) -> anyhow::Result<Option<TiesPut>> {
+    // a repo with no commit yet has none to stamp at
     let Some(commit) = checkout.head()? else {
         return Ok(None);
     };
     // each section's ties, from the worktree as it is
-    let mut resolver = Resolver::worktree(&checkout);
+    let mut resolver = Resolver::worktree(checkout);
     let (sections, problems) = section_ties(&mut resolver, text)?;
     if !problems.is_empty() {
+        let what = match home {
+            TieHome::Page => "page",
+            TieHome::Repo => "doc",
+        };
         anyhow::bail!(
-            "page `{path}` ties code that doesn't resolve in {}, so nothing was put:\n{}",
+            "{what} `{path}` ties code that doesn't resolve in {}, so nothing was put:\n{}",
             checkout.root().display(),
             problems.join("\n")
         );
     }
     Ok(Some(TiesPut {
-        home: TieHome::Page,
+        home,
         path: path.to_string(),
         commit,
         sections,
@@ -450,7 +479,7 @@ pub async fn stamp_docs<W: Write>(
     Ok(())
 }
 
-/// Each stamped section, as `reef tie ls` lists it: its path and anchor, its home and the commit
+/// Each stamped section, as `reef link ls` lists it: its path and anchor, its home and the commit
 /// it was stamped at, then each tie with its item, kind and fingerprints, and how its item
 /// changed since, if it did (C188)
 ///
@@ -519,7 +548,7 @@ pub fn listed(ties: &[StoredTies]) -> String {
     out
 }
 
-/// `reef tie ls`: each stamped section of a plan's pages and repo docs, or of a project's pages,
+/// `reef link ls`: each stamped section of a plan's pages and repo docs, or of a project's pages,
 /// or of one page or doc
 ///
 /// # Arguments
@@ -547,7 +576,7 @@ pub async fn ls<W: Write>(
     Ok(())
 }
 
-/// `reef tie confirm`: says a page's or a repo doc's sections still hold, though code they tie
+/// `reef link confirm`: says a page's or a repo doc's sections still hold, though code they tie
 /// changed since they were stamped, by stamping their ties again at the writer's checkout, so
 /// they are flagged no more (C188)
 ///
@@ -704,7 +733,7 @@ impl TiedPlace {
     ///     anchor: String::new(),
     ///     project: false,
     /// };
-    /// assert_eq!(section.confirm(), "reef tie confirm docs/a.md#");
+    /// assert_eq!(section.confirm(), "reef link confirm docs/a.md#");
     /// ```
     pub fn confirm(&self) -> String {
         match self {
@@ -720,8 +749,8 @@ impl TiedPlace {
                 project,
                 ..
             } => match project {
-                true => format!("reef tie confirm {path}#{anchor} --scope project"),
-                false => format!("reef tie confirm {path}#{anchor}"),
+                true => format!("reef link confirm {path}#{anchor} --scope project"),
+                false => format!("reef link confirm {path}#{anchor}"),
             },
         }
     }
@@ -948,7 +977,7 @@ pub async fn untended(
 /// assert_eq!(
 ///     listed_untended(&[section, note]),
 ///     "- page `design/a.md#ties`: `code:src/lib.rs::f` changed. Edit it, or if it still holds, \
-///      `reef tie confirm design/a.md#ties`\n\
+///      `reef link confirm design/a.md#ties`\n\
 ///      - note `a-trap`: `code:src/lib.rs::g` gone. Edit it: a link that names no item can't be \
 ///      confirmed\n"
 /// );
@@ -1017,7 +1046,7 @@ pub fn held_open(node: &NodeName, untended: &[Untended]) -> String {
     )
 }
 
-/// `reef tie changed`: the sections tied to code the node this worktree is on changed, in a way
+/// `reef link changed`: the sections tied to code the node this worktree is on changed, in a way
 /// their ties watch, that weren't edited or confirmed since (C189)
 ///
 /// # Arguments
