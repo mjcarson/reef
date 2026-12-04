@@ -1,0 +1,411 @@
+//! The code graph in the app (C194): one level of a plan's newest ingested commit's code at a
+//! time, its boxes badged by the ties naming them, and one item opened with its source, the
+//! sections and notes that tie it, the tests that reach it and its edges
+//!
+//! - **Read from the store alone.** A commit's files, their blobs and its edges are what the
+//!   ingest sent, so no repo is read.
+//! - **Indexed once a commit.** A commit's code is indexed whole the first time a level of it is
+//!   read, its blobs read a shard at a time and its edges from the edges' own cache, and kept
+//!   for the newest commit read of each project. A put of a commit's edges lets it go.
+//! - **Badged as they are judged.** Each tie of the plan's pages and repo docs, of its project's
+//!   pages and of the notes its reader reads names its item today, a moved one the item it moved
+//!   to, and a gone one none. Ties that can't be read badge nothing, saying why in the log.
+//! - **The tests that reach an item** are found when it is opened, by a walk back over the
+//!   commit's edges into it ([`Index::tests_reaching`]).
+
+use reef_api::PagesOf;
+use reef_api::code::{
+    CodeGraph, CodeItemView, CodeLevel, ITEM_TESTS_MAX, ItemSection, ItemTest, StoredCommit,
+};
+use reef_model::PlanName;
+use reef_render::markdown::heading_spans;
+use reef_render::notes::note_path;
+use reef_render::{DocSource, Layered, doc_body};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
+use tracing::{instrument, warn};
+
+use super::Service;
+use super::tied_code::highlighted;
+use super::users::Asker;
+use crate::backend::Backend;
+use crate::code_graph::{Badges, Index};
+use crate::store::NoCode;
+
+/// What reading the code graph keeps in memory between reads: each project's newest commit
+/// read, and its code indexed
+#[derive(Debug, Default)]
+pub(crate) struct IndexCache {
+    /// Each project's last commit read, and its index
+    indexes: Mutex<HashMap<String, (String, Arc<Index>)>>,
+}
+
+impl IndexCache {
+    /// The index of a commit, if it was read last for its project
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `sha` - The commit's id
+    fn index(&self, project: &str, sha: &str) -> Option<Arc<Index>> {
+        let indexes = self.indexes.lock().unwrap_or_else(PoisonError::into_inner);
+        match indexes.get(project) {
+            Some((kept, index)) if kept == sha => Some(index.clone()),
+            _ => None,
+        }
+    }
+
+    /// Keeps a commit's index, over that of any other commit of its project
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `sha` - The commit's id
+    /// * `index` - Its index
+    fn keep(&self, project: &str, sha: &str, index: Arc<Index>) {
+        let mut indexes = self.indexes.lock().unwrap_or_else(PoisonError::into_inner);
+        indexes.insert(project.to_string(), (sha.to_string(), index));
+    }
+
+    /// Lets go of a project's index, as a put of a commit's edges may change it
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    pub(super) fn forget(&self, project: &str) {
+        let mut indexes = self.indexes.lock().unwrap_or_else(PoisonError::into_inner);
+        indexes.remove(project);
+    }
+}
+
+/// One tie of a plan's pages, its project's or a note, the item it names today and where it is
+struct Tied {
+    /// The item, by its index
+    item: usize,
+    /// Where the tie is, and how its item changed since it was stamped
+    section: ItemSection,
+}
+
+impl<B: Backend> Service<B> {
+    /// A commit's code indexed: kept in memory if it was read last, else read whole from the
+    /// store
+    ///
+    /// A commit whose edges were never sent is indexed with none.
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit
+    #[instrument(name = "Service::code_index", skip_all, err(Debug))]
+    async fn code_index(&self, project: &str, commit: &StoredCommit) -> anyhow::Result<Arc<Index>> {
+        let sha = &commit.commit.sha;
+        if let Some(index) = self.code_index_cache.index(project, sha) {
+            return Ok(index);
+        }
+        // its files' blobs, each shard read once
+        let files = &commit.commit.files;
+        let ids: Vec<String> = files
+            .iter()
+            .map(|file| file.blob.clone())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect();
+        let blobs = self
+            .store
+            .code_blobs(project, &ids, commit.commit.version)
+            .await?
+            .into_iter()
+            .map(|blob| (blob.id.clone(), blob))
+            .collect();
+        // and its edges, none for a commit an older ingest sent none of
+        let modules: HashMap<String, String> = files
+            .iter()
+            .map(|file| (file.path.clone(), file.module.clone()))
+            .collect();
+        let graph = match self.graph(project, sha, &modules).await {
+            Ok(graph) => Some(graph),
+            Err(error) if error.is::<NoCode>() => None,
+            Err(error) => return Err(error),
+        };
+        let edges = graph.iter().flat_map(|graph| {
+            graph.each().map(|(path, from, end)| {
+                (path, from, end.kind, end.path.as_str(), end.name.as_str())
+            })
+        });
+        let index = Arc::new(Index::build(files, &blobs, edges));
+        self.code_index_cache.keep(project, sha, index.clone());
+        Ok(index)
+    }
+
+    /// Each tie a plan's reader reads that names an item of an index: the plan's pages' and
+    /// repo docs' sections', its project's pages', and its reader's notes', each judged
+    ///
+    /// Ties that can't be read are left out, saying why in the log.
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `index` - The commit's code, indexed
+    /// * `asker` - Who reads them, whose own notes are read beside the plan's
+    async fn tied_items(&self, plan: &PlanName, index: &Index, asker: Asker<'_>) -> Vec<Tied> {
+        let mut tied = Vec::new();
+        // the plan's sections and its project's, each judged where it is listed
+        for of in [PagesOf::Plan(plan), PagesOf::Project(&plan.project)] {
+            let sections = match self.ties(of, None).await {
+                Ok(sections) => sections,
+                Err(error) => {
+                    warn!(error = %error, "a plan's tied sections can't be read for its code graph");
+                    continue;
+                }
+            };
+            for section in sections {
+                for (link, tie) in &section.ties {
+                    let Some((item, change)) = index.tied(link, tie, &section.flagged) else {
+                        continue;
+                    };
+                    tied.push(Tied {
+                        item,
+                        section: ItemSection {
+                            page: section.path.clone(),
+                            anchor: section.anchor.clone(),
+                            title: String::new(),
+                            link: link.clone(),
+                            note: false,
+                            change,
+                        },
+                    });
+                }
+            }
+        }
+        // and the notes its reader reads, each of a name the nearest
+        let notes = match self.notes(plan, asker).await {
+            Ok(notes) => notes,
+            Err(error) => {
+                warn!(error = %error, "a plan's notes can't be read for its code graph");
+                Vec::new()
+            }
+        };
+        for note in notes {
+            let Some(written) = &note.note.written else {
+                continue;
+            };
+            for (link, tie) in &written.code {
+                let Some((item, change)) = index.tied(link, tie, &note.flagged) else {
+                    continue;
+                };
+                tied.push(Tied {
+                    item,
+                    section: ItemSection {
+                        page: note_path(&note.note.name),
+                        anchor: String::new(),
+                        title: note.note.name.clone(),
+                        link: link.clone(),
+                        note: true,
+                        change,
+                    },
+                });
+            }
+        }
+        tied
+    }
+
+    /// One level of the code graph of a plan's newest ingested commit, each box badged by the
+    /// ties naming it, or `None` if no commit is ingested on the branch the plan follows
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `level` - The level
+    /// * `asker` - Who reads it, whose own notes' ties badge it too
+    #[instrument(name = "Service::code_graph", skip_all, err(Debug))]
+    pub async fn code_graph(
+        &self,
+        plan: &PlanName,
+        level: &CodeLevel,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<Option<CodeGraph>> {
+        // the newest commit ingested on the plan's branch, indexed
+        let Some(head) = self.plan_code(plan).await? else {
+            return Ok(None);
+        };
+        let index = self.code_index(&plan.project, &head.commit).await?;
+        // each item's ties, and how many are flagged
+        let mut badges = Badges::new();
+        for tied in self.tied_items(plan, &index, asker).await {
+            let badge = badges.entry(tied.item).or_default();
+            badge.tied += 1;
+            if tied.section.change.is_some() {
+                badge.flagged += 1;
+            }
+        }
+        // and the level, refused where the commit holds nothing it names
+        let drawn = index
+            .level(level, &badges)
+            .map_err(|missing| NoCode(missing.0))?;
+        Ok(Some(drawn.answer(
+            &head.commit.commit.sha,
+            &head.branch,
+            level.clone(),
+        )))
+    }
+
+    /// The titles of sections of a plan's pages and repo docs, by their paths and anchors, as
+    /// their headings say; one that can't be read is left out
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `paths` - The pages' and the docs' paths
+    async fn section_titles(
+        &self,
+        plan: &PlanName,
+        paths: Vec<String>,
+    ) -> HashMap<(String, String), String> {
+        // each page, the plan's over its project's over the repo's file, read off the async
+        // threads
+        let read = async {
+            let (pages, repo) = self.doc_source(plan, paths.clone()).await?;
+            let titles = tokio::task::spawn_blocking(move || {
+                let source = Layered::new(pages, repo.source()?);
+                let mut titles = HashMap::new();
+                for path in paths {
+                    let Some(text) = source.read(&path) else {
+                        continue;
+                    };
+                    for heading in heading_spans(doc_body(&text)) {
+                        titles.insert((path.clone(), heading.id), heading.text);
+                    }
+                }
+                anyhow::Ok(titles)
+            })
+            .await??;
+            anyhow::Ok(titles)
+        };
+        match read.await {
+            Ok(titles) => titles,
+            Err(error) => {
+                warn!(error = %error, "a tied section's title can't be read");
+                HashMap::new()
+            }
+        }
+    }
+
+    /// One item of an ingested commit opened in the code graph's panel: its source highlighted,
+    /// the sections and notes that tie it, the tests that reach it and its edges
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan whose reader opens it, whose ties and notes are read
+    /// * `sha` - The commit the graph was read at
+    /// * `file` - The item's file's path from the repo's root
+    /// * `name` - The item's name in the file, or its plain name
+    /// * `asker` - Who reads it, whose own notes' ties are listed too
+    #[instrument(name = "Service::code_item", skip_all, err(Debug))]
+    pub async fn code_item(
+        &self,
+        plan: &PlanName,
+        sha: &str,
+        file: &str,
+        name: &str,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<CodeItemView> {
+        // refused if the project isn't registered, or its plan isn't listed
+        self.listed(plan).await?;
+        let project = &plan.project;
+        // the commit, indexed, and the item the name finds in it
+        let commit = self.store.code_commit(project, sha).await?.ok_or_else(|| {
+            NoCode(format!(
+                "commit {sha} isn't ingested in project `{project}`"
+            ))
+        })?;
+        let index = self.code_index(project, &commit).await?;
+        let at = index
+            .find(file, name)
+            .ok_or_else(|| NoCode(format!("`{file}` at {sha} has no one item named `{name}`")))?;
+        let placed = &index.items[at];
+        let code_file = commit
+            .commit
+            .files
+            .iter()
+            .find(|listed| listed.path == placed.file)
+            .cloned()
+            .ok_or_else(|| NoCode(format!("commit {sha} has no file `{file}`")))?;
+        // its source, highlighted off the async threads, where its file keeps text
+        let blob = self
+            .store
+            .code_blob(project, &code_file.blob, commit.commit.version)
+            .await?;
+        let html = match blob.and_then(|blob| blob.text) {
+            Some(text) => {
+                let source = placed.item.source(&text);
+                let path = placed.file.clone();
+                Some(tokio::task::spawn_blocking(move || highlighted(&path, &source)).await?)
+            }
+            None => None,
+        };
+        // the ties naming it, titled by their headings, flagged ones first
+        let mut sections: Vec<ItemSection> = self
+            .tied_items(plan, &index, asker)
+            .await
+            .into_iter()
+            .filter(|tied| tied.item == at)
+            .map(|tied| tied.section)
+            .collect();
+        let pages: Vec<String> = sections
+            .iter()
+            .filter(|section| !section.note)
+            .map(|section| section.page.clone())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect();
+        let titles = self.section_titles(plan, pages).await;
+        for section in sections.iter_mut().filter(|section| !section.note) {
+            section.title = titles
+                .get(&(section.page.clone(), section.anchor.clone()))
+                .cloned()
+                .unwrap_or_else(|| section.page.clone());
+        }
+        sections.sort_by(|a, b| {
+            (a.change.is_none(), &a.page, &a.anchor).cmp(&(b.change.is_none(), &b.page, &b.anchor))
+        });
+        // the tests that reach it, nearest first
+        let reached = index.tests_reaching(at);
+        let tests_found = reached.len();
+        let tests = reached
+            .into_iter()
+            .take(ITEM_TESTS_MAX)
+            .map(|(test, steps)| ItemTest {
+                file: index.items[test].file.clone(),
+                name: index.items[test].item.name.clone(),
+                path: index.path_of(test),
+                module: index.module_of(test),
+                steps,
+            })
+            .collect();
+        // and its edges both ways, none for a commit with no edges kept
+        let modules: HashMap<String, String> = commit
+            .commit
+            .files
+            .iter()
+            .map(|listed| (listed.path.clone(), listed.module.clone()))
+            .collect();
+        let (out, into) = match self.graph(project, sha, &modules).await {
+            Ok(graph) => graph.ends(&placed.file, &placed.item.name),
+            Err(error) if error.is::<NoCode>() => (Vec::new(), Vec::new()),
+            Err(error) => return Err(error),
+        };
+        Ok(CodeItemView {
+            commit: sha.to_string(),
+            file: code_file,
+            item: placed.item.clone(),
+            path: index.path_of(at),
+            module: index.module_of(at),
+            html,
+            sections,
+            tests,
+            tests_found,
+            out,
+            into,
+        })
+    }
+}

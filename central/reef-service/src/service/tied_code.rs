@@ -89,7 +89,7 @@ fn short(sha: &str) -> &str {
 ///
 /// * `file` - The item's file, whose extension names its language
 /// * `source` - Its source
-fn highlighted(file: &str, source: &str) -> String {
+pub(super) fn highlighted(file: &str, source: &str) -> String {
     // the file's extension names its syntax, as a fence's language would
     let language = std::path::Path::new(file)
         .extension()

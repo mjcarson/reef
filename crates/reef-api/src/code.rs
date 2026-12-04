@@ -882,6 +882,262 @@ pub struct ItemEdges {
     pub into: Vec<EdgeEnd>,
 }
 
+/// Which level of a commit's code graph a view shows (C194): every crate, one crate's modules,
+/// or one module's items
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "level", content = "id", rename_all = "kebab-case")]
+pub enum CodeLevel {
+    /// Every crate of the commit
+    #[default]
+    Crates,
+    /// One crate's modules, by the crate's id
+    Crate(String),
+    /// One module's items, by the module's id
+    Module(String),
+}
+
+impl CodeLevel {
+    /// The level a query names: `crates`, else `crate` or `module` with the id it opens
+    ///
+    /// # Arguments
+    ///
+    /// * `level` - The level's name
+    /// * `id` - The crate's or the module's id, which `crates` ignores
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::code::CodeLevel;
+    ///
+    /// assert_eq!(CodeLevel::parse("crates", ""), Some(CodeLevel::Crates));
+    /// assert_eq!(CodeLevel::parse("module", "m"), Some(CodeLevel::Module("m".to_string())));
+    /// assert_eq!(CodeLevel::parse("crate", ""), None);
+    /// assert_eq!(CodeLevel::parse("files", "f"), None);
+    /// ```
+    pub fn parse(level: &str, id: &str) -> Option<CodeLevel> {
+        match (level, id.is_empty()) {
+            ("crates", _) => Some(CodeLevel::Crates),
+            ("crate", false) => Some(CodeLevel::Crate(id.to_string())),
+            ("module", false) => Some(CodeLevel::Module(id.to_string())),
+            _ => None,
+        }
+    }
+
+    /// The level's name, as a query names it
+    pub fn name(&self) -> &'static str {
+        match self {
+            CodeLevel::Crates => "crates",
+            CodeLevel::Crate(_) => "crate",
+            CodeLevel::Module(_) => "module",
+        }
+    }
+
+    /// The crate's or the module's id it opens, or empty for every crate
+    pub fn id(&self) -> &str {
+        match self {
+            CodeLevel::Crates => "",
+            CodeLevel::Crate(id) | CodeLevel::Module(id) => id,
+        }
+    }
+}
+
+/// What a box of a code graph is (C194)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodeKind {
+    /// A crate
+    Crate,
+    /// A module: a file's, or an inline one
+    Module,
+    /// An item of a module, of its kind
+    Item(ItemKind),
+}
+
+impl CodeKind {
+    /// The key its box's kind is drawn by, such as `crate`, `mod` or `fn`
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::code::CodeKind;
+    /// use reef_api::outline::ItemKind;
+    ///
+    /// assert_eq!(CodeKind::Crate.key(), "crate");
+    /// assert_eq!(CodeKind::Module.key(), "mod");
+    /// assert_eq!(CodeKind::Item(ItemKind::Fn).key(), "fn");
+    /// ```
+    pub fn key(self) -> &'static str {
+        match self {
+            CodeKind::Crate => "crate",
+            CodeKind::Module => "mod",
+            CodeKind::Item(kind) => kind.label(),
+        }
+    }
+
+    /// Whether a click on its box opens a level of its own
+    pub fn opens(self) -> bool {
+        matches!(self, CodeKind::Crate | CodeKind::Module)
+    }
+}
+
+/// One box of a code graph's level: a crate, a module or an item (C194)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeNode {
+    /// Its id: `crate:<dir>#<name>`, `mod:<dir>#<path>`, or an item's `<file>::<name>`
+    pub id: String,
+    /// What its box says
+    pub label: String,
+    /// Its path within its crate, or a crate's name and its package's directory, which a search
+    /// matches beside its label
+    pub path: String,
+    /// What it is
+    pub kind: CodeKind,
+    /// The group it is drawn in, by its index, if any
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<usize>,
+    /// Whether it lies outside what the level opens, a neighbour drawn faded
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
+    /// An item's file, by its path from the repo's root
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// An item's name in its file
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The module an item is in, by the module's id, which a box outside the level opens
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
+    /// How many items a crate or a module holds
+    #[serde(default)]
+    pub items: u32,
+    /// How many ties name it, or the items it holds
+    #[serde(default)]
+    pub tied: u32,
+    /// How many of those ties are flagged
+    #[serde(default)]
+    pub flagged: u32,
+    /// Whether it is a test fn
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test: bool,
+}
+
+/// An arrow of a code graph's level, from one box to another (C194)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CodeArrow {
+    /// The box it starts at, by its index
+    pub from: usize,
+    /// The box it ends at, by its index
+    pub to: usize,
+    /// Whether any edge it stands for is a call, drawn solid, where uses and implements alone
+    /// are drawn dashed
+    pub calls: bool,
+}
+
+/// One step up from a code graph's level, as its trail names it (C194)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeCrumb {
+    /// The level it opens
+    pub level: CodeLevel,
+    /// What the trail says
+    pub label: String,
+}
+
+/// One level of a commit's code graph: its boxes and the arrows between them (C194)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeGraph {
+    /// The commit it was read at
+    pub commit: String,
+    /// The branch that commit is the newest ingested on
+    pub branch: String,
+    /// The level it shows
+    pub level: CodeLevel,
+    /// The box of what the level opens, which holds the rest, by its index; none for every
+    /// crate
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<usize>,
+    /// Its boxes, each group before its members
+    pub nodes: Vec<CodeNode>,
+    /// Its arrows, each pair of boxes once
+    #[serde(default)]
+    pub arrows: Vec<CodeArrow>,
+    /// The levels above it, outermost first, and itself last
+    #[serde(default)]
+    pub trail: Vec<CodeCrumb>,
+}
+
+/// One section or note that ties an item, as the item's panel lists it (C194)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemSection {
+    /// The chapter it is in, by its path from the root of the plan's docs: a page's or a repo
+    /// doc's path, or a note's page
+    pub page: String,
+    /// Its heading's anchor, or empty for a note's or the text before a first heading
+    pub anchor: String,
+    /// Its heading's text, or the note's name
+    pub title: String,
+    /// The tie's link as written
+    pub link: String,
+    /// Whether it is a note rather than a page's section
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
+    /// How its item changed since it was stamped, or `None` where it is fresh
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<reef_model::code::TieChange>,
+}
+
+/// One test that reaches an item, as the item's panel lists it (C194)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemTest {
+    /// The test fn's file, by its path from the repo's root
+    pub file: String,
+    /// Its name in its file
+    pub name: String,
+    /// Its path within its crate
+    pub path: String,
+    /// The module it is in, by the module's id
+    pub module: String,
+    /// How many edges it is from the item: 1 where it calls the item itself
+    pub steps: u32,
+}
+
+/// One item of a commit opened in the code graph's panel: its source, the sections and notes
+/// that tie it, the tests that reach it and its edges (C194)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeItemView {
+    /// The commit it was read at
+    pub commit: String,
+    /// Its file
+    pub file: CodeFile,
+    /// The item
+    pub item: CodeItem,
+    /// Its path within its crate
+    pub path: String,
+    /// The module it is in, by the module's id
+    pub module: String,
+    /// Its source highlighted as HTML, or `None` where its file keeps no text
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    /// The sections and notes that tie it, flagged ones first
+    #[serde(default)]
+    pub sections: Vec<ItemSection>,
+    /// The tests that reach it back through calls, maybe calls and fns used as values, nearest
+    /// first, at most [`ITEM_TESTS_MAX`] of them
+    #[serde(default)]
+    pub tests: Vec<ItemTest>,
+    /// How many tests reach it in all
+    #[serde(default)]
+    pub tests_found: usize,
+    /// The edges out of it, by kind, then by the other end
+    #[serde(default)]
+    pub out: Vec<EdgeEnd>,
+    /// The edges into it, by kind, then by the other end
+    #[serde(default)]
+    pub into: Vec<EdgeEnd>,
+}
+
+/// The most tests an item's panel lists (C194)
+pub const ITEM_TESTS_MAX: usize = 100;
+
 #[cfg(test)]
 mod tests {
     use super::*;

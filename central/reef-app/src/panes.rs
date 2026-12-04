@@ -1,10 +1,10 @@
 //! The plan page's panes: the main area and the sidebar, either of which shows any of the plan's
 //! views (C124, C181)
 //!
-//! The main area shows the plan's graph, its docs or its timeline (C141), and the sidebar a
-//! node's tabs or any view the main area doesn't show (C181). The corner button over the main
-//! area moves the view it shows to the sidebar, the main area turning to the next of the three,
-//! and picking in the bar the view the sidebar holds swaps the two. The browser keeps each pane's
+//! The main area shows the plan's graph, its docs, its timeline (C141) or its code (C194), and
+//! the sidebar a node's tabs or any view the main area doesn't show (C181). The corner button
+//! over the main area moves the view it shows to the sidebar, the main area turning to the next
+//! of the four, and picking in the bar the view the sidebar holds swaps the two. The browser keeps each pane's
 //! choice, the chapter it has open and whether its chapter bar is open (C179) per plan, so a
 //! reload, or the plan opened again, shows them as they were. Every view is drawn inside the
 //! plan's canvas, so the sidebar sits beside any main pane, and the graph's camera, open groups
@@ -28,14 +28,18 @@ pub enum Main {
     Docs,
     /// The plan's timeline: its writes, newest first (C141)
     Timeline,
+    /// The code of the plan's branch as a graph: its crates, a crate's modules or a module's
+    /// items (C194)
+    Code,
 }
 
 impl Main {
     /// Every view, in the bar's order
-    pub const ALL: [Main; 3] = [Main::Graph, Main::Docs, Main::Timeline];
+    pub const ALL: [Main; 4] = [Main::Graph, Main::Docs, Main::Timeline, Main::Code];
 
     /// The view the main area turns to when this one moves to the sidebar: the docs after the
-    /// graph, the timeline after the docs, and the graph after the timeline (C181)
+    /// graph, the timeline after the docs, the code after the timeline (C194), and the graph
+    /// after the code (C181)
     ///
     /// # Examples
     ///
@@ -44,13 +48,15 @@ impl Main {
     ///
     /// assert_eq!(Main::Graph.next(), Main::Docs);
     /// assert_eq!(Main::Docs.next(), Main::Timeline);
-    /// assert_eq!(Main::Timeline.next(), Main::Graph);
+    /// assert_eq!(Main::Timeline.next(), Main::Code);
+    /// assert_eq!(Main::Code.next(), Main::Graph);
     /// ```
     pub fn next(self) -> Main {
         match self {
             Main::Graph => Main::Docs,
             Main::Docs => Main::Timeline,
-            Main::Timeline => Main::Graph,
+            Main::Timeline => Main::Code,
+            Main::Code => Main::Graph,
         }
     }
 
@@ -60,6 +66,7 @@ impl Main {
             Main::Graph => "graph",
             Main::Docs => "docs",
             Main::Timeline => "timeline",
+            Main::Code => "code",
         }
     }
 
@@ -69,6 +76,7 @@ impl Main {
             Main::Graph => "Graph",
             Main::Docs => "Docs",
             Main::Timeline => "Timeline",
+            Main::Code => "Code",
         }
     }
 }
@@ -87,6 +95,8 @@ pub enum Side {
     Docs,
     /// The plan's timeline
     Timeline,
+    /// The code of the plan's branch as a graph (C194)
+    Code,
 }
 
 impl Side {
@@ -100,6 +110,7 @@ impl Side {
             Main::Graph => Side::Graph,
             Main::Docs => Side::Docs,
             Main::Timeline => Side::Timeline,
+            Main::Code => Side::Code,
         }
     }
 
@@ -110,6 +121,7 @@ impl Side {
             Side::Graph => Some(Main::Graph),
             Side::Docs => Some(Main::Docs),
             Side::Timeline => Some(Main::Timeline),
+            Side::Code => Some(Main::Code),
         }
     }
 }
@@ -198,6 +210,7 @@ impl Kept {
     /// assert_eq!(Kept::from_stored(r#"{"side":"docs"}"#).side, Side::Docs);
     /// assert_eq!(Kept::from_stored(r#"{"side":"timeline"}"#).side, Side::Timeline);
     /// assert_eq!(Kept::from_stored(r#"{"main":"timeline"}"#).main, Main::Timeline);
+    /// assert_eq!(Kept::from_stored(r#"{"side":"code"}"#).side, Side::Code);
     /// // kept before the bars were, the main area's is open and the sidebar's closed
     /// let before = Kept::from_stored(r#"{"main":"docs","side":"docs"}"#);
     /// assert!(before.main_bar && !before.side_bar);
@@ -293,9 +306,12 @@ impl Kept {
     /// kept.to_side();
     /// assert_eq!((kept.main, kept.side), (Main::Timeline, Side::Docs));
     /// assert_eq!(kept.side_at, views);
-    /// // and the timeline to the sidebar shows the graph, wrapping round
+    /// // the timeline to the sidebar shows the code (C194)
     /// kept.to_side();
-    /// assert_eq!((kept.main, kept.side), (Main::Graph, Side::Timeline));
+    /// assert_eq!((kept.main, kept.side), (Main::Code, Side::Timeline));
+    /// // and the code to the sidebar shows the graph, wrapping round
+    /// kept.to_side();
+    /// assert_eq!((kept.main, kept.side), (Main::Graph, Side::Code));
     /// ```
     pub fn to_side(&mut self) {
         let moved = self.main;
@@ -314,7 +330,7 @@ impl Kept {
 
     /// Opens a chapter of the docs beside what shows: in the main area if the docs are there, in
     /// the sidebar if it holds them or no view, and in the main area in place of what it shows
-    /// if the sidebar holds the graph or the timeline
+    /// if the sidebar holds the graph, the timeline or the code
     ///
     /// Answers whether the chapter opened in the sidebar.
     ///
@@ -576,8 +592,8 @@ pub fn use_panes(
     Panes { name, kept, tabs }
 }
 
-/// The plan bar's switch: the graph, the docs or the timeline in the main area, the one the
-/// sidebar holds marked, which a pick swaps with what the main area shows (C181)
+/// The plan bar's switch: the graph, the docs, the timeline or the code in the main area, the
+/// one the sidebar holds marked, which a pick swaps with what the main area shows (C181)
 ///
 /// # Arguments
 ///
@@ -628,12 +644,15 @@ fn switch_title(pick: Main, main: Main, held: Option<Main>) -> String {
         Main::Timeline => {
             "Show the plan's changes, newest first, in place of its graph".to_string()
         }
+        Main::Code => {
+            "Show the code of the plan's branch as a graph, in place of the plan's".to_string()
+        }
     }
 }
 
 /// The main area's corner button: moves the view it shows to the sidebar, the main area turning
-/// to the next of them, the docs after the graph, the timeline after the docs and the graph
-/// after the timeline (C181)
+/// to the next of them, the docs after the graph, the timeline after the docs, the code after the
+/// timeline and the graph after the code (C181, C194)
 ///
 /// # Arguments
 ///
@@ -669,8 +688,8 @@ pub fn ToSide(panes: Panes) -> Element {
     }
 }
 
-/// The sidebar's switch: the selected node's tabs, which need a node selected, or the docs or
-/// the timeline the sidebar holds
+/// The sidebar's switch: the selected node's tabs, which need a node selected, or the docs, the
+/// timeline or the code the sidebar holds
 ///
 /// A sidebar holding the graph draws the node's tabs below it, so it has no switch, and neither
 /// has one holding no view.
@@ -685,6 +704,7 @@ pub fn SidePanes() -> Element {
     let held = match panes.side() {
         Side::Docs => Main::Docs,
         Side::Timeline => Main::Timeline,
+        Side::Code => Main::Code,
         Side::Node | Side::Graph => return rsx! {},
     };
     // the node it would show, and whether its tabs show now

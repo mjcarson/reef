@@ -33,6 +33,30 @@ pub(crate) struct Graph {
     into: HashMap<(String, String), Vec<EdgeEnd>>,
 }
 
+impl Graph {
+    /// Each edge: the file and the item it starts at, and its other end (C194)
+    pub(super) fn each(&self) -> impl Iterator<Item = (&str, &str, &EdgeEnd)> {
+        self.out.iter().flat_map(|((path, from), ends)| {
+            ends.iter()
+                .map(move |end| (path.as_str(), from.as_str(), end))
+        })
+    }
+
+    /// The edges out of an item and into it, each by kind then by the other end (C194)
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The item's file's path from the repo's root
+    /// * `name` - The item's name in the file
+    pub(super) fn ends(&self, path: &str, name: &str) -> (Vec<EdgeEnd>, Vec<EdgeEnd>) {
+        let key = (path.to_string(), name.to_string());
+        (
+            self.out.get(&key).cloned().unwrap_or_default(),
+            self.into.get(&key).cloned().unwrap_or_default(),
+        )
+    }
+}
+
 /// What reading edges keeps in memory between reads: each project's newest commit read, and
 /// its graph
 #[derive(Debug, Default)]
@@ -149,8 +173,9 @@ impl<B: Backend> Service<B> {
         // refused if the project isn't registered
         self.project_named(project).await?;
         let added = self.store.add_commit_edges(project, sha, edges).await?;
-        // a graph read of this commit before is stale now
+        // a graph read of this commit before is stale now, and so is its code's index (C194)
         self.edges_cache.forget(project);
+        self.code_index_cache.forget(project);
         Ok(added)
     }
 
@@ -161,7 +186,7 @@ impl<B: Backend> Service<B> {
     /// * `project` - The project's name
     /// * `sha` - The commit's id
     /// * `modules` - Each of its files' module paths, by path
-    async fn graph(
+    pub(super) async fn graph(
         &self,
         project: &str,
         sha: &str,

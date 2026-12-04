@@ -406,6 +406,50 @@ least 95% of each.
   acceptance pills do. The plan draws as before: reef-view's markup and the app's canvas are
   unchanged.
 
+[C194](../overview.md) drew the code graph in the app, as **Code** in a plan's bar:
+
+- **A fourth view.** Code comes after the timeline in the corner button's turn, so it moves to
+  the sidebar as the graph, the docs and the timeline do, its level, camera and selection
+  carried over ([Any view in the sidebar](app.md#any-view-in-the-sidebar)).
+- **A crate is a package's directory and a name.** No manifest is kept, so a file's package is
+  its path before its `src/`, `tests/`, `benches/` or `examples/`, or its `build.rs`
+  ([`package_dir`](../../../design/code:central/reef-service/src/code_graph.rs::package_dir)), and its crate
+  that and its module path's first segment, so each integration test is a crate of its own and
+  two packages' `tests/remote.rs` are two. An item's module is its file's, and the inline module
+  its name starts with. This repo at C193 is 82 crates and 675 modules.
+- **Indexed once a commit.** The service indexes a commit's items, modules and crates, and its
+  edges both ways, from the store alone
+  ([`Index::build`](../../../design/code:central/reef-service/src/code_graph.rs::Index::build)), and keeps the
+  newest commit's per project, as the edges are kept.
+- **One level at a time, its neighbours as ghosts.** A level is answered as its focus box,
+  holding what it opens, then each box outside joined to one of them by a call, a use or an
+  implements, as a box in no group, so `Scene::of` with the focus as its root and ghosts on
+  draws them faded, and reef-draw, reef-model and reef-layout are unchanged. Every crate's level
+  has no focus. A crate's holds its modules, the crates around them outside; a module's holds
+  its items, each type its variants, fields and the methods its impls in the module give it,
+  an impl of a type from elsewhere a group of its own, and the items around them outside.
+- **Calls solid, uses and implements dashed.** Maybe calls aren't drawn, and contains are the
+  groups. An arrow stands for every edge between its two boxes.
+- **Badged by ties.** Each tie of the plan's pages and repo docs, its project's pages and the
+  notes its reader reads names its item today
+  ([`Index::tied`](../../../design/code:central/reef-service/src/code_graph.rs::Index::tied)): a moved one the
+  item it moved to, a gone one none. A box's pills count the ties naming it, or the items it
+  holds, and those flagged, and a test fn says so.
+- **An item's panel** shows its source highlighted, the sections and notes that tie it, each
+  opening in the docs beside the graph, the tests that reach it and its edges both ways, each
+  opening its module with it selected.
+- **Tests found live.** The tests that reach an item are found as its panel opens, by a walk
+  back over calls, maybe calls and uses, stepping only through fns
+  ([`Index::tests_reaching`](../../../design/code:central/reef-service/src/code_graph.rs::Index::tests_reaching)),
+  so a test that passes a fn as a value, as a route does its handler, reaches it.
+  [C195](../overview.md) adds the step from a trait's own fn to its impls' and keeps it per ingest.
+- **Far inside 100 ms.** This repo's largest module by its items, `reef::cli`, is 275 items,
+  drawn with the 331 items around it as 607 boxes and 875 arrows. Opened ten times in a release
+  build of the app, it lays out in 3.0 ms, 2.8 to 5.7 (`check.py`'s
+  `c194_the_largest_module_lays_out`). Laid out natively (`reef-app/examples/code_layout.rs`),
+  `reef_service::api`, the most arrows at 739 boxes and 1,629, takes 5.1 ms, so a level of a
+  module never needs its outside items drawn by their module instead.
+
 ## Tests and the code they reach
 
 A change to one fn reruns the whole suite today. A map from tests to the items they run lets a

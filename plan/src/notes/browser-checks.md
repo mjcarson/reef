@@ -5,6 +5,7 @@ description: How to run reef's Playwright browser checks (spike check.py, centra
 links:
 - note:live-claude-check
 - note:rustfmt-scope
+- node:C194
 ---
 Run the checks with a Python that has Playwright (1.65.2 works) and its Chromium installed; where that lives is a machine's own.
 
@@ -47,5 +48,7 @@ Run the checks with a Python that has Playwright (1.65.2 works) and its Chromium
 **How to apply:** when a reef-view or reef-app criterion needs a browser, use these directly. Related: [live-claude-check](note:live-claude-check), [rustfmt-scope](note:rustfmt-scope).
 
 - **A preferences-page add row's Set button is disabled until hydration (C151, 2026-12-01; the account page's until C184):** `page.click` on it waits its full 30 s on a disabled button and aborts the run. Re-pick the place in a loop until `page.is_enabled(button)`, then pick the value and click. `page.screenshot` stops at the 1000 px viewport, so the preferences page's lower parts need `page.locator(".reef-app-preferences").screenshot(...)`. `prefs_server()`/`prefs_page(browser, who)` start C136's server and sign a user in; `prefs_reef(..., who="bob")` runs the CLI as another user.
+
+- **The plan bar's switch is dead until hydration too (C194, 2026-12-04):** `page.click(".reef-app-bar [data-pane=code]")` right after `goto` did nothing on a plan with no nodes to wait for, so C194's timing check waited out ten 60 s timeouts and looked hung. Pick a pane with `show_code(page)`'s pattern, clicking again until the pane's element is there, or store the pane in `reef-app-panes:{project}/{plan}` (`{"main":"code"}`) before `goto`. The code graph's own level is kept under `reef-app-code:{project}/{plan}`.
 
 - **Sign out and preferences sit under the bar's name since C184 (2026-12-03):** the bar has no Sign out button any more. `sign_out(page)` opens the menu under the name with `open_user_menu(page)`, which clicks `.reef-app-user-toggle` again until it reads `aria-expanded=true`, since a click before hydration does nothing, then clicks `.reef-app-user-menu [data-act=sign-out]`. Preferences live at `/preferences`, where `prefs_page` signs in, not on `/account`. C136's and C151's checks keep their `..._account_page_...` function names, since their criteria name them. C165's height comparison measures `.reef-app-user-toggle` in Sign out's place.

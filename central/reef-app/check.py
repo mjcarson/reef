@@ -2556,9 +2556,10 @@ PANES_SHOWN = """(view) => {
     const stage = document.querySelector(view + ' > .reef-stage');
     const has = (s) => !!stage?.querySelector(s);
     const main = has(':scope > .reef-svg') ? 'graph' : has(':scope > .reef-app-docs-main') ? 'docs'
-        : has(':scope > .reef-app-activity-main') ? 'timeline' : null;
+        : has(':scope > .reef-app-activity-main') ? 'timeline' : has(':scope > .reef-app-code-main') ? 'code' : null;
     const side = has('.reef-app-side-graph') ? 'graph' : has('.reef-app-side-docs') ? 'docs'
-        : has('.reef-app-side-timeline') ? 'timeline' : has('.reef-side') ? 'node' : null;
+        : has('.reef-app-side-timeline') ? 'timeline' : has('.reef-app-side-code') ? 'code'
+        : has('.reef-side') ? 'node' : null;
     return {main, side};
 }"""
 
@@ -3176,22 +3177,23 @@ def camera_scale(camera):
 
 
 def c181_the_bar_has_no_docs_in_sidebar(page):
-    """C181: the plan bar's switch holds Graph, Docs and Timeline alone, with no Docs in sidebar button."""
+    """C181: the plan bar's switch holds Graph, Docs, Timeline and, since C194, Code, with no Docs in sidebar
+    button."""
     book_plan()
     page.goto(URL + "/plans/check/book")
     wait_plan_drawn(page)
     seen = panes_state(page)
     labels = page.eval_on_selector_all(".reef-app-bar button", "bs => bs.map(b => b.textContent.trim())")
-    check("C181 the plan bar has no Docs in sidebar button, its switch Graph, Docs and Timeline alone",
-          seen["buttons"] == ["graph", "docs", "timeline"] and "Docs in sidebar" not in labels
+    check("C181 the plan bar has no Docs in sidebar button, its switch Graph, Docs, Timeline and Code (C194) alone",
+          seen["buttons"] == ["graph", "docs", "timeline", "code"] and "Docs in sidebar" not in labels
           and not page.query_selector(".reef-app-bar [data-pane=side-docs]"),
           {"seen": seen, "labels": labels})
 
 
 def c181_the_corner_button_moves_each_view(page):
-    """C181: the main area's corner button moves the graph, the docs or the timeline to the sidebar, the main area then
-    showing the next of them, wrapping round, the docs taking their chapter; and picking in the bar the view the
-    sidebar holds swaps the two."""
+    """C181: the main area's corner button moves the graph, the docs, the timeline or, since C194, the code to the
+    sidebar, the main area then showing the next of them, wrapping round, the docs taking their chapter; and picking in
+    the bar the view the sidebar holds swaps the two."""
     book_plan()
     page.goto(URL + "/plans/check/book")
     wait_plan_drawn(page)
@@ -3222,42 +3224,48 @@ def c181_the_corner_button_moves_each_view(page):
     seen["docs moved"] = panes_state(page)
     seen["docs moved"]["chapter"] = pane_heading(page, "side")
     page.screenshot(path=str(SHOTS / "reef-app-c181-docs-side.png"))
-    # the timeline to the sidebar shows the graph, wrapping round
+    # the timeline to the sidebar shows the code (C194)
     to_side(page)
-    wait_panes(page, "graph", "timeline")
+    wait_panes(page, "code", "timeline")
     page.wait_for_selector(".reef-app-side-timeline .reef-app-write", timeout=10000)
-    wait_plan_drawn(page)
-    page.wait_for_timeout(300)
     seen["timeline moved"] = panes_state(page)
-    # the graph back in the main area has what was in the middle of the sidebar in the middle of the part the
-    # sidebar leaves free
-    seen["timeline moved"]["middle"] = page.evaluate("""([svg]) => {
-        const group = document.querySelector(svg + ' .reef-group, ' + svg + ' .reef-node')?.getBoundingClientRect();
-        const stage = document.querySelector(svg).getBoundingClientRect();
-        const side = document.querySelector('.reef-app-side-timeline')?.getBoundingClientRect();
-        return group && side ? [Math.round(group.x + group.width / 2), Math.round((stage.x + side.x) / 2)] : null;
-    }""", [PLAN_SVG])
     page.screenshot(path=str(SHOTS / "reef-app-c181-timeline-side.png"))
     page.emulate_media(color_scheme="dark")
     page.screenshot(path=str(SHOTS / "reef-app-c181-timeline-side-dark.png"))
     page.emulate_media(color_scheme="light")
-    # the timeline picked in the bar swaps with the graph, and the graph picked swaps them back
-    page.click(".reef-app-bar [data-pane=timeline]")
-    wait_panes(page, "timeline", "graph")
+    # and the code to the sidebar shows the graph, wrapping round
+    to_side(page)
+    wait_panes(page, "graph", "code")
+    wait_plan_drawn(page)
+    page.wait_for_timeout(300)
+    seen["code moved"] = panes_state(page)
+    # the graph back in the main area has what was in the middle of the sidebar in the middle of the part the
+    # sidebar leaves free
+    seen["code moved"]["middle"] = page.evaluate("""([svg]) => {
+        const group = document.querySelector(svg + ' .reef-group, ' + svg + ' .reef-node')?.getBoundingClientRect();
+        const stage = document.querySelector(svg).getBoundingClientRect();
+        const side = document.querySelector('.reef-app-side-code')?.getBoundingClientRect();
+        return group && side ? [Math.round(group.x + group.width / 2), Math.round((stage.x + side.x) / 2)] : null;
+    }""", [PLAN_SVG])
+    page.screenshot(path=str(SHOTS / "reef-app-c181-code-side.png"))
+    # the code picked in the bar swaps with the graph, and the graph picked swaps them back
+    page.click(".reef-app-bar [data-pane=code]")
+    wait_panes(page, "code", "graph")
     seen["swapped"] = panes_state(page)
     page.click(".reef-app-bar [data-pane=graph]")
-    wait_panes(page, "graph", "timeline")
+    wait_panes(page, "graph", "code")
     seen["back"] = panes_state(page)
-    # the docs, picked while the sidebar holds the timeline, leave it be
+    # the docs, picked while the sidebar holds the code, leave it be
     page.click(".reef-app-bar [data-pane=docs]")
-    wait_panes(page, "docs", "timeline")
+    wait_panes(page, "docs", "code")
     seen["beside"] = panes_state(page)
     # the sidebar closed and the graph back, for the checks after
     close_side(page)
     page.click(".reef-app-bar [data-pane=graph]")
     wait_panes(page, "graph", None)
     seen["closed"] = panes_state(page)
-    start, graph, docs, timeline = seen["start"], seen["graph moved"], seen["docs moved"], seen["timeline moved"]
+    start, graph, docs = seen["start"], seen["graph moved"], seen["docs moved"]
+    timeline, code = seen["timeline moved"], seen["code moved"]
     check("C181 the corner button moves the graph to the sidebar, and the main area shows the docs",
           start["main"] == "graph" and start["side"] is None and start["corner"] == "graph"
           and graph["main"] == "docs" and graph["side"] == "graph" and graph["pressed"] == ["docs"]
@@ -3267,16 +3275,21 @@ def c181_the_corner_button_moves_each_view(page):
           docs["main"] == "timeline" and docs["side"] == "docs" and docs["chapter"] == "Views"
           and docs["pressed"] == ["timeline"] and docs["held"] == ["docs"] and docs["corner"] == "timeline",
           docs)
-    check("C181 the corner button moves the timeline to the sidebar, and the main area shows the graph, wrapping round",
-          timeline["main"] == "graph" and timeline["side"] == "timeline" and timeline["pressed"] == ["graph"]
-          and timeline["held"] == ["timeline"] and timeline["corner"] == "graph"
-          and timeline["middle"] is not None and abs(timeline["middle"][0] - timeline["middle"][1]) <= 40,
+    check("C181 the corner button moves the timeline to the sidebar, and the main area shows the code (C194)",
+          timeline["main"] == "code" and timeline["side"] == "timeline" and timeline["pressed"] == ["code"]
+          and timeline["held"] == ["timeline"] and timeline["corner"] == "code",
           timeline)
+    check("C181 the corner button moves the code to the sidebar, and the main area shows the graph, wrapping round "
+          "(C194)",
+          code["main"] == "graph" and code["side"] == "code" and code["pressed"] == ["graph"]
+          and code["held"] == ["code"] and code["corner"] == "graph"
+          and code["middle"] is not None and abs(code["middle"][0] - code["middle"][1]) <= 40,
+          code)
     check("C181 picking in the bar the view the sidebar holds swaps the two, and another view leaves the sidebar be",
-          seen["swapped"]["main"] == "timeline" and seen["swapped"]["side"] == "graph"
+          seen["swapped"]["main"] == "code" and seen["swapped"]["side"] == "graph"
           and seen["swapped"]["held"] == ["graph"] and seen["back"]["main"] == "graph"
-          and seen["back"]["side"] == "timeline" and seen["beside"]["main"] == "docs"
-          and seen["beside"]["side"] == "timeline" and seen["closed"]["side"] is None,
+          and seen["back"]["side"] == "code" and seen["beside"]["main"] == "docs"
+          and seen["beside"]["side"] == "code" and seen["closed"]["side"] is None,
           {k: seen[k] for k in ["swapped", "back", "beside", "closed"]})
 
 
@@ -3385,7 +3398,8 @@ def c181_the_graph_in_the_sidebar_pans_zooms_and_selects(page):
 
 
 def c181_the_sidebar_is_kept_across_reloads(page):
-    """C181: the view the sidebar holds, the graph, the docs or the timeline, is kept per plan across a reload."""
+    """C181: the view the sidebar holds, the graph, the docs, the timeline or, since C194, the code, is kept per plan
+    across a reload."""
     book_plan()
     page.goto(URL + "/plans/check/book")
     wait_plan_drawn(page)
@@ -3406,32 +3420,40 @@ def c181_the_sidebar_is_kept_across_reloads(page):
     seen["docs"] = panes_state(page)
     # the timeline in the sidebar
     to_side(page)
-    wait_panes(page, "graph", "timeline")
+    wait_panes(page, "code", "timeline")
     page.reload()
-    wait_panes(page, "graph", "timeline")
+    wait_panes(page, "code", "timeline")
     page.wait_for_selector(".reef-app-side-timeline .reef-app-write", timeout=20000)
     seen["timeline"] = panes_state(page)
+    # and the code in the sidebar (C194)
+    to_side(page)
+    wait_panes(page, "graph", "code")
+    page.reload()
+    wait_panes(page, "graph", "code")
+    page.wait_for_selector(".reef-app-side-code .reef-app-code", timeout=20000)
+    seen["code"] = panes_state(page)
     # another plan of the project keeps its own, nothing in its sidebar
     go_to_plan(page, "first")
     page.wait_for_selector(PLAN_SVG + " .reef-node", timeout=20000)
     page.wait_for_timeout(500)
     seen["other"] = panes_state(page)
-    # and the book switched back to has its timeline in the sidebar again
+    # and the book switched back to has its code in the sidebar again
     go_to_plan(page, "book")
-    wait_panes(page, "graph", "timeline")
+    wait_panes(page, "graph", "code")
     seen["again"] = panes_state(page)
     # the sidebar closed, for the checks after
     close_side(page)
     wait_panes(page, "graph", None)
-    check("C181 the view the sidebar holds is kept across a reload: the graph, the docs and the timeline",
+    check("C181 the view the sidebar holds is kept across a reload: the graph, the docs, the timeline and the code",
           (seen["graph"]["main"], seen["graph"]["side"]) == ("docs", "graph")
           and (seen["docs"]["main"], seen["docs"]["side"]) == ("timeline", "docs")
-          and (seen["timeline"]["main"], seen["timeline"]["side"]) == ("graph", "timeline")
-          and seen["timeline"]["held"] == ["timeline"],
-          {k: seen[k] for k in ["graph", "docs", "timeline"]})
+          and (seen["timeline"]["main"], seen["timeline"]["side"]) == ("code", "timeline")
+          and seen["timeline"]["held"] == ["timeline"]
+          and (seen["code"]["main"], seen["code"]["side"]) == ("graph", "code") and seen["code"]["held"] == ["code"],
+          {k: seen[k] for k in ["graph", "docs", "timeline", "code"]})
     check("C181 what the sidebar holds is kept per plan",
           (seen["other"]["main"], seen["other"]["side"]) == ("graph", None)
-          and (seen["again"]["main"], seen["again"]["side"]) == ("graph", "timeline"),
+          and (seen["again"]["main"], seen["again"]["side"]) == ("graph", "code"),
           {k: seen[k] for k in ["other", "again"]})
 
 
@@ -5087,6 +5109,436 @@ def c191_a_flagged_item_shows_its_diff_and_confirms(page):
           not any(i[1] for i in after) and not any(mark[1] for mark in marks) and kept == "same page"
           and f_line.endswith(f"  at {second[:12]}"),
           {"items": after, "marks": marks, "no reload": kept, "ls": f_line})
+
+
+# C194's project, `graphed`: a repo of its own holding a crate with a test module, a second module and an integration
+# test, its code ingested, its plan `graph`'s page and note tying the crate's items, then a commit that widens `f`, so
+# the page's tie to it is flagged
+GRAPHED_LIB = """pub mod more;
+
+/// Adds one
+pub fn f(x: u32) -> u32 {
+    x + 1
+}
+
+/// Adds one to seven
+pub fn h() -> u32 {
+    f(more::k())
+}
+
+pub struct S {
+    pub n: u32,
+}
+
+impl S {
+    pub fn new() -> S {
+        S { n: h() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn h_is_eight() {
+        assert_eq!(super::h(), 8);
+    }
+}
+"""
+GRAPHED_PAGE = ("# Calls\n\n## Calling f\n\nCall [f](code:src/lib.rs::f) with a number.\n\n"
+                "## Seven\n\n[k](code:src/more.rs::k) is seven.\n")
+GRAPHED_NOTE = ("---\nname: eight\ntype: finding\ndescription: h is eight\nlinks:\n- code:src/lib.rs::h\n---\n"
+                "Always.\n")
+GRAPHED_REPO = WORK / "graphed"
+GRAPHED_MADE = []
+GRAPHED = "/plans/graphed/graph"
+# the plan page's code graph in the main area, and its board (C194)
+CODE_MAIN = PLAN_VIEW + " > .reef-stage > .reef-app-code-main"
+CODE_SVG = CODE_MAIN + " .reef-app-code > .reef-svg"
+# and in the sidebar
+SIDE_CODE = PLAN_VIEW + " > .reef-stage .reef-app-side-code"
+SIDE_CODE_SVG = SIDE_CODE + " .reef-app-code > .reef-svg"
+
+
+def graphed(*args):
+    """Runs the reef CLI from C194's repo, in its project's plan `graph` where a command takes one."""
+    return reef(*args, cwd=GRAPHED_REPO)
+
+
+def graphed_git(*args):
+    """Runs git in C194's repo as the check's own author, returning what it printed."""
+    return run("git", "-C", GRAPHED_REPO, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+               "-c", "init.defaultBranch=main", *args).strip()
+
+
+def graphed_land(files, message):
+    """Writes files into C194's repo, commits them and ingests the commit's code, returning the commit."""
+    for path, text in files.items():
+        (GRAPHED_REPO / path).parent.mkdir(parents=True, exist_ok=True)
+        (GRAPHED_REPO / path).write_text(text)
+    graphed_git("add", "-A")
+    graphed_git("commit", "-q", "-m", message)
+    graphed("code", "ingest")
+    return graphed_git("rev-parse", "HEAD")
+
+
+def graphed_plan():
+    """C194's project and plan, made once: the crate committed and ingested, the page and the note tying it, then `f`
+    widened and ingested; returns the newest commit."""
+    if GRAPHED_MADE:
+        return GRAPHED_MADE[0]
+    if GRAPHED_REPO.exists():
+        shutil.rmtree(GRAPHED_REPO)
+    GRAPHED_REPO.mkdir(parents=True)
+    graphed_git("init", "-q")
+    graphed_git("commit", "-q", "--allow-empty", "-m", "start")
+    graphed("project", "add", "graphed", "--repo", str(GRAPHED_REPO))
+    graphed("plan", "new", "graph")
+    graphed_land({"Cargo.toml": '[package]\nname = "graphed"\n', "src/lib.rs": GRAPHED_LIB,
+                  "src/more.rs": "pub fn k() -> u32 {\n    7\n}\n",
+                  "tests/calls.rs": "#[test]\nfn new_holds_eight() {\n    assert_eq!(graphed::S::new().n, 8);\n}\n"},
+                 "a crate")
+    page = WORK / "graphed-page.md"
+    page.write_text(GRAPHED_PAGE)
+    graphed("page", "put", "design/calls.md", str(page), "--plan", "graph")
+    note = WORK / "graphed-note.md"
+    note.write_text(GRAPHED_NOTE)
+    graphed("note", "put", str(note), "--plan", "graph")
+    head = graphed_land({"src/lib.rs": GRAPHED_LIB.replace("pub fn f(x: u32) -> u32 {", "pub fn f(x: u64) -> u64 {")},
+                        "f widened")
+    GRAPHED_MADE.append(head)
+    return head
+
+
+def code_level(page, svg=CODE_SVG):
+    """What a code graph shows: its trail, the box of its level open, and each box drawn with its classes and text."""
+    return page.evaluate("""(svg) => {
+        const board = document.querySelector(svg)?.closest('.reef-app-code');
+        const head = board?.closest('.reef-app-code-main, .reef-app-side-code');
+        const trail = [...(head?.querySelectorAll('.reef-app-code-crumb') ?? [])].map((c) => c.textContent.trim());
+        const boxes = [...document.querySelectorAll(svg + ' .reef-node, ' + svg + ' .reef-group')].map((b) => [
+            [...b.querySelectorAll(':scope > text tspan, :scope > .reef-label tspan, :scope > g > text tspan')]
+                .map((t) => t.textContent).join(' ') || b.querySelector('text')?.textContent || '',
+            b.getAttribute('class')]);
+        const pills = [...document.querySelectorAll(svg + ' .reef-node')].map((b) => [
+            b.querySelector('tspan')?.textContent ?? '',
+            [...b.querySelectorAll('.reef-code-pill')].map((p) => p.getAttribute('class').split(' ')[1] + ':'
+                + p.querySelector('text').textContent)]);
+        return {trail, boxes, pills, arrows: document.querySelectorAll(svg + ' .reef-edge').length,
+                level: board?.dataset.level ?? null, laid: board?.dataset.layoutMs ?? null,
+                count: board?.dataset.boxes ?? null};
+    }""", svg)
+
+
+def wait_code_trail(page, last, svg=CODE_SVG, timeout=15000):
+    """Waits for a code graph's trail to end at a level of the label given, with boxes drawn."""
+    try:
+        page.wait_for_function("""([svg, last]) => {
+            const head = document.querySelector(svg)?.closest('.reef-app-code-main, .reef-app-side-code');
+            const current = head?.querySelector('.reef-app-code-crumb[aria-current=page]');
+            return current?.textContent.trim() === last && !!document.querySelector(svg + ' .reef-node');
+        }""", arg=[svg, last], timeout=timeout)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(200)
+
+
+def code_box(page, label, svg=CODE_SVG):
+    """A code graph's box whose first line is a label, as a locator."""
+    return page.locator(svg + " .reef-node").filter(
+        has=page.locator("tspan", has_text=re.compile("^" + re.escape(label) + "$"))).first
+
+
+def show_code(page):
+    """Picks Code in the plan bar until the code graph shows in the main area, since a click before the page is live
+    does nothing."""
+    page.wait_for_selector(".reef-app-bar [data-pane=code]", timeout=20000)
+    for _ in range(40):
+        if page.query_selector(CODE_MAIN):
+            return
+        page.click(".reef-app-bar [data-pane=code]")
+        page.wait_for_timeout(250)
+    page.wait_for_selector(CODE_MAIN, timeout=10000)
+
+
+def open_graphed_code(page):
+    """Opens C194's plan on its code graph, in the main area, at every crate."""
+    graphed_plan()
+    page.goto(URL + GRAPHED)
+    show_code(page)
+    # every crate, whatever level the browser kept
+    try:
+        page.wait_for_selector(CODE_MAIN + " .reef-app-code-crumb", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    first = page.locator(CODE_MAIN + " button.reef-app-code-crumb").first
+    if first.count():
+        first.click()
+    wait_code_trail(page, "Crates")
+
+
+def c194_each_level_opens(page):
+    """C194: the plan's code graph opens every crate, then a crate's modules in its box with the crates around them
+    faded, then a module's items, its type holding its members, with their edges and the items outside them faded, in
+    the light theme and the dark, and its trail goes back up."""
+    open_graphed_code(page)
+    seen = {"crates": code_level(page)}
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c194-crates-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # a crate opens its modules
+    code_box(page, "graphed").click()
+    wait_code_trail(page, "graphed")
+    seen["crate"] = code_level(page)
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c194-crate.png"))
+    # and a module its items
+    code_box(page, "graphed").click()
+    try:
+        page.wait_for_function("(svg) => !!document.querySelector(svg + ' .reef-group.kind-struct')", arg=CODE_SVG,
+                               timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+    seen["module"] = code_level(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c194-module-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # the trail's first step goes back to every crate
+    page.locator(CODE_MAIN + " button.reef-app-code-crumb").first.click()
+    wait_code_trail(page, "Crates")
+    seen["back"] = code_level(page)
+    crates, crate, module = seen["crates"], seen["crate"], seen["module"]
+    classes = lambda level, label: next((c for (t, c) in level["boxes"]
+                                         if t.lstrip("\u25be\u25b8 ").split(" ")[0] == label), "")
+    check("C194 the code graph opens every crate, each box a crate, with an arrow between them",
+          crates["trail"] == ["Crates"] and classes(crates, "graphed").startswith("reef-node s-code kind-crate")
+          and classes(crates, "calls") != "" and crates["arrows"] == 1 and crates["level"] == "crates",
+          crates)
+    check("C194 a crate opens its modules in its box, the crate around them faded",
+          crate["trail"] == ["Crates", "graphed"] and "reef-group" in classes(crate, "graphed")
+          and "kind-mod" in classes(crate, "more") and "kind-mod" in classes(crate, "tests")
+          and "ghost" in classes(crate, "calls") and crate["level"] == "crate",
+          crate)
+    check("C194 a module opens its items, its type holding its members, with their edges and the items outside faded",
+          module["trail"] == ["Crates", "graphed", "graphed"] and "reef-group" in classes(module, "S")
+          and "kind-struct" in classes(module, "S") and "kind-field" in classes(module, "n")
+          and "kind-fn" in classes(module, "new") and "ghost" in classes(module, "more::k")
+          and "ghost" in classes(module, "tests::h_is_eight") and module["arrows"] >= 5
+          and module["laid"] is not None and module["level"] == "module",
+          module)
+    check("C194 the code graph's trail goes back up a level", seen["back"]["trail"] == ["Crates"], seen["back"])
+
+
+def c194_items_are_badged_and_open(page):
+    """C194: a module's items are badged by the ties naming them, a flagged one marked, and a test as a test; a click
+    opens an item's source, its sections and the tests that reach it in its panel, in the light theme and the dark; a
+    section opens in the docs beside the graph, and a test opens its module with it selected."""
+    open_graphed_code(page)
+    code_box(page, "graphed").click()
+    wait_code_trail(page, "graphed")
+    code_box(page, "graphed").click()
+    try:
+        page.wait_for_function("(svg) => !!document.querySelector(svg + ' .reef-group.kind-struct')", arg=CODE_SVG,
+                               timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+    level = code_level(page)
+    pills = dict((label, kinds) for label, kinds in level["pills"])
+    f_class = next((c for (t, c) in level["boxes"] if t.split(" ")[0] == "f"), "")
+    # `f` opened in its panel
+    code_box(page, "f").click()
+    item = CODE_MAIN + ' .reef-app-code-item[data-item="src/lib.rs::f"]'
+    try:
+        page.wait_for_selector(item + " .reef-app-tied-source", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    panel = page.evaluate("""(item) => {
+        const el = document.querySelector(item);
+        const rows = (part) => [...(el?.querySelectorAll(`[data-part=${part}] .reef-app-code-row`) ?? [])];
+        return {
+            title: el?.querySelector('.reef-app-code-title')?.textContent ?? null,
+            source: el?.querySelector('.reef-app-tied-source')?.textContent ?? '',
+            highlighted: !!el?.querySelector('.reef-app-tied-source .reef-hl'),
+            sections: rows('sections').map((r) => [r.querySelector('.reef-app-code-name').textContent,
+                                                   r.classList.contains('flagged'), r.dataset.page]),
+            tests: rows('tests').map((r) => r.dataset.test),
+            edges: [...(el?.querySelectorAll('[data-edges]') ?? [])].map((e) => e.dataset.edges),
+        };
+    }""", item)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c194-item-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # its section opens in the docs beside the graph
+    page.click(item + " [data-part=sections] .reef-app-code-open")
+    wait_pane_heading(page, "side", "Calls")
+    docs = {"panes": panes_state(page), "heading": pane_heading(page, "side")}
+    page.screenshot(path=str(SHOTS / "reef-app-c194-section-docs.png"))
+    close_side(page)
+    # and a test opens its module with it selected
+    page.click(item + ' [data-part=tests] .reef-app-code-row[data-test="graphed::tests::h_is_eight"] button')
+    wait_code_trail(page, "graphed::tests")
+    try:
+        page.wait_for_selector(CODE_MAIN + ' .reef-app-code-item[data-item="src/lib.rs::tests::h_is_eight"]',
+                               timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    opened = {"level": code_level(page),
+              "selected": page.evaluate("(s) => document.querySelector(s + ' .reef-node.sel tspan')?.textContent",
+                                        CODE_SVG),
+              "item": page.evaluate("(s) => document.querySelector(s + ' .reef-app-code-item')?.dataset.item",
+                                    CODE_MAIN)}
+    # Escape lets go of it
+    page.locator(CODE_MAIN).press("Escape")
+    page.wait_for_timeout(300)
+    opened["after escape"] = page.query_selector(CODE_MAIN + " .reef-app-code-item") is None
+    check("C194 a module's items are badged by their ties, a flagged one marked, and a test as a test",
+          "k-tied:ties 1" in pills.get("f", []) and "k-flagged:⚑ 1" in pills.get("f", [])
+          and "flagged" in f_class and "k-tied:ties 1" in pills.get("h", [])
+          and not any("k-flagged" in p for p in pills.get("h", []))
+          and "k-test:test" in pills.get("tests::h_is_eight", []),
+          {"pills": pills, "f": f_class})
+    check("C194 a click opens an item's source highlighted, its sections, flagged ones marked, and the tests reaching it",
+          panel["title"] == "graphed::f" and "pub fn f(x: u64) -> u64 {" in panel["source"] and panel["highlighted"]
+          and panel["sections"] == [["Calling f", True, "design/calls.md"]]
+          and panel["tests"] == ["graphed::tests::h_is_eight", "calls::new_holds_eight"]
+          and "called by" in panel["edges"],
+          panel)
+    check("C194 an item's section opens in the docs beside the graph",
+          docs["heading"] == "Calls" and docs["panes"]["main"] == "code" and docs["panes"]["side"] == "docs",
+          docs)
+    check("C194 a test in the panel opens its module with it selected, and Escape lets go of it",
+          opened["level"]["trail"] == ["Crates", "graphed", "graphed::tests"] and opened["selected"] == "h_is_eight"
+          and opened["item"] == "src/lib.rs::tests::h_is_eight" and opened["after escape"],
+          opened)
+
+
+def c194_code_moves_to_the_sidebar(page):
+    """C194: the code graph moves to the sidebar by the corner button as the other views do, the graph showing in the
+    main area, an item selected there splitting the sidebar with its panel below, and the bar's Code swaps it back."""
+    open_graphed_code(page)
+    to_side(page)
+    wait_panes(page, "graph", "code")
+    wait_code_trail(page, "Crates", svg=SIDE_CODE_SVG)
+    moved = panes_state(page)
+    moved["level"] = code_level(page, SIDE_CODE_SVG)
+    # a crate, then a module, then an item, picked there
+    code_box(page, "graphed", SIDE_CODE_SVG).click()
+    wait_code_trail(page, "graphed", svg=SIDE_CODE_SVG)
+    code_box(page, "graphed", SIDE_CODE_SVG).click()
+    try:
+        page.wait_for_function("(svg) => !!document.querySelector(svg + ' .reef-group.kind-struct')",
+                               arg=SIDE_CODE_SVG, timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.locator(SIDE_CODE + " [data-act=code-fit]").click()
+    page.wait_for_timeout(300)
+    code_box(page, "h", SIDE_CODE_SVG).click()
+    try:
+        page.wait_for_selector(SIDE_CODE + ".split > .reef-app-code-item .reef-app-tied-source", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    split = page.evaluate("(s) => [!!document.querySelector(s + '.split'),"
+                          " document.querySelector(s + ' > .reef-app-code-item')?.dataset.item ?? null]", SIDE_CODE)
+    page.screenshot(path=str(SHOTS / "reef-app-c194-side.png"))
+    # the bar's Code swaps it back, at the level and item it had
+    page.click(".reef-app-bar [data-pane=code]")
+    wait_panes(page, "code", "graph")
+    wait_code_trail(page, "graphed")
+    back = panes_state(page)
+    back["level"] = code_level(page)
+    back["item"] = page.evaluate("(s) => document.querySelector(s + ' .reef-app-code-item')?.dataset.item", CODE_MAIN)
+    # the sidebar closed and the graph back, for the checks after
+    close_side(page)
+    page.click(".reef-app-bar [data-pane=graph]")
+    wait_panes(page, "graph", None)
+    check("C194 the corner button moves the code graph to the sidebar, the graph showing in the main area",
+          moved["main"] == "graph" and moved["side"] == "code" and moved["held"] == ["code"]
+          and moved["level"]["trail"] == ["Crates"],
+          moved)
+    check("C194 an item picked on the code graph in the sidebar splits it, its panel below",
+          split == [True, "src/lib.rs::h"], split)
+    check("C194 the bar's Code swaps it back to the main area at the level and the item it had",
+          back["main"] == "code" and back["side"] == "graph" and back["level"]["trail"] == ["Crates", "graphed",
+                                                                                         "graphed"]
+          and back["item"] == "src/lib.rs::h",
+          back)
+
+
+# C194's timing: this repo at HEAD, cloned into the check's work and ingested as project `reefself`, plan `self`
+SELF_REPO = WORK / "reefself"
+SELF = "/plans/reefself/self"
+# how many times the largest module is opened for its layout's figure
+LAYOUT_ROUNDS = 10
+
+
+def c194_the_largest_module_lays_out(page):
+    """C194: the largest module of this repo, by its items, lays out in the code graph, timed as the plan's layout is
+    (`data-layout-ms`) over ten openings, within 100 ms in a release build (code-graph-layout-ms)."""
+    if SELF_REPO.exists():
+        shutil.rmtree(SELF_REPO)
+    run("git", "clone", "-q", "--local", str(REEF), str(SELF_REPO))
+    reef("project", "add", "reefself", "--repo", str(SELF_REPO), cwd=SELF_REPO)
+    reef("plan", "new", "self", cwd=SELF_REPO)
+    started = time.monotonic()
+    reef("code", "ingest", cwd=SELF_REPO)
+    ingested = time.monotonic() - started
+    print(f"C194 ingested this repo in {ingested:.1f} s")
+    page.goto(URL + SELF)
+    page.wait_for_selector(".reef-app-bar [data-pane=code]", timeout=20000)
+    # every crate's modules, read as the app reads them, and the module with the most items
+    largest = page.evaluate("""async () => {
+        const read = async (level, at) => {
+            const answer = await fetch(`/app/code-graph?project=reefself&plan=self&level=${level}&at=${encodeURIComponent(at)}`);
+            return answer.json();
+        };
+        const crates = await read('crates', '');
+        let best = null;
+        let modules = 0;
+        for (const krate of crates.nodes) {
+            const level = await read('crate', krate.id);
+            for (const node of level.nodes) {
+                if (node.kind !== 'module' || node.outside) continue;
+                modules += 1;
+                if (!best || node.items > best.items) best = {id: node.id, path: node.path, items: node.items};
+            }
+        }
+        return {best, crates: crates.nodes.length, modules,
+                items: crates.nodes.reduce((sum, krate) => sum + krate.items, 0)};
+    }""")
+    best = largest["best"]
+    key = "reef-app-code:reefself/self"
+    figures, boxes = [], None
+    for _ in range(LAYOUT_ROUNDS):
+        # the module kept as the level open, and the page opened afresh on it
+        page.evaluate("([key, id]) => localStorage.setItem(key, JSON.stringify({level: {level: 'module', id}}))",
+                      [key, best["id"]])
+        page.goto(URL + SELF)
+        show_code(page)
+        wait_code_trail(page, best["path"], timeout=60000)
+        laid = page.evaluate("(s) => { const b = document.querySelector(s)?.closest('.reef-app-code');"
+                             " return b ? [b.dataset.layoutMs, b.dataset.boxes] : null; }", CODE_SVG)
+        if laid and laid[0] is not None:
+            figures.append(float(laid[0]))
+            boxes = int(laid[1])
+        print(f"C194 {best['path']} laid out: {laid}")
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c194-largest.png"))
+    figures.sort()
+    median = figures[len(figures) // 2] if figures else None
+    timing = {"code-graph-layout-ms": [median, figures[0], figures[-1]] if figures else None,
+              "module": best, "boxes": boxes, "rounds": len(figures), "ingest-s": round(ingested, 1),
+              "crates": largest["crates"], "modules": largest["modules"], "items": largest["items"],
+              "build": "release" if RELEASE else "debug"}
+    print("C194 timing:", json.dumps(timing))
+    in_time = median is not None and median <= 100 if RELEASE else median is not None
+    check("C194 the largest module of this repo lays out in the code graph"
+          + (" within 100 ms" if RELEASE else " (timed in a release build alone)"),
+          in_time and len(figures) == LAYOUT_ROUNDS, timing)
 
 
 def c173_a_nodes_sidebar_lists_its_notes(page):
@@ -9164,6 +9616,10 @@ def main():
                 c173_search_hits_open_and_follow_writes,
                 c191_tied_items_open_highlighted,
                 c191_a_flagged_item_shows_its_diff_and_confirms,
+                c194_each_level_opens,
+                c194_items_are_badged_and_open,
+                c194_code_moves_to_the_sidebar,
+                c194_the_largest_module_lays_out,
                 c182_one_search_field,
                 c174_the_review_panel_promotes_and_leaves,
                 c184_a_menu_under_the_users_name,

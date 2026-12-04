@@ -35,6 +35,7 @@ pub mod calendar;
 pub mod calls;
 pub mod canvas;
 pub mod code;
+pub mod code_graph;
 pub mod docs;
 pub mod explorer;
 pub mod live;

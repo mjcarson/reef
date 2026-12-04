@@ -655,6 +655,71 @@ pub async fn confirm_tie(
         .map_err(failed)
 }
 
+/// One level of the code graph of a plan's newest ingested commit: every crate, a crate's
+/// modules or a module's items, each badged by the ties naming it, or `None` if no commit is
+/// ingested on the branch the plan follows (C194)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `level` - The level: `crates`, `crate` or `module`
+/// * `at` - The crate's or the module's id it opens, empty for `crates`
+#[get("/app/code-graph?project&plan&level&at")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::code_graph", skip_all, err(Debug))
+)]
+pub async fn code_graph(
+    project: String,
+    plan: String,
+    level: String,
+    at: String,
+) -> Result<Option<reef_api::CodeGraph>, ServerFnError> {
+    // a name that breaks the naming rule, or a level none is, is refused before the store is read
+    let name = plan_name(project, plan)?;
+    let level = reef_api::CodeLevel::parse(&level, &at)
+        .ok_or_else(|| ServerFnError::new(format!("no level of the code graph is `{level}`")))?;
+    // read as the caller, whose own notes' ties badge it too
+    let caller = caller();
+    crate::server::service()
+        .code_graph(&name, &level, caller.asker())
+        .await
+        .map_err(failed)
+}
+
+/// One item of an ingested commit opened in the code graph's panel: its source highlighted, the
+/// sections and notes that tie it, the tests that reach it and its edges (C194)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `commit` - The commit the graph was read at
+/// * `file` - The item's file's path from the repo's root
+/// * `name` - The item's name in the file
+#[get("/app/code-item?project&plan&commit&file&name")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::code_item", skip_all, err(Debug))
+)]
+pub async fn code_item(
+    project: String,
+    plan: String,
+    commit: String,
+    file: String,
+    name: String,
+) -> Result<reef_api::CodeItemView, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let plan = plan_name(project, plan)?;
+    // read as the caller, whose own notes' ties are listed too
+    let caller = caller();
+    crate::server::service()
+        .code_item(&plan, &commit, &file, &name, caller.asker())
+        .await
+        .map_err(failed)
+}
+
 /// A node's body as a chapter of its plan's book, as a plan that names no docs opens with its
 /// root node's, or `None` if the plan has no such node
 ///

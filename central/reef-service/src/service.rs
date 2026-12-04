@@ -117,6 +117,7 @@ use knowledge::Touched;
 mod attachments;
 mod branches;
 mod code;
+mod code_graph;
 mod comments;
 mod decisions;
 mod docs;
@@ -207,6 +208,9 @@ pub struct Service<B = ShoalBackend> {
     /// What reading edges keeps between reads: the newest commit read of each project, and its
     /// edges both ways (C192)
     edges_cache: edges::EdgesCache,
+    /// What reading the code graph keeps between reads: the newest commit read of each
+    /// project, its code indexed (C194)
+    code_index_cache: code_graph::IndexCache,
 }
 
 impl Service<ShoalBackend> {
@@ -328,6 +332,7 @@ impl<B: Backend> Service<B> {
             semantic: semantic::Semantic::default(),
             code_cache: judging::CodeCache::default(),
             edges_cache: edges::EdgesCache::default(),
+            code_index_cache: code_graph::IndexCache::default(),
         }
     }
 

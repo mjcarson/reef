@@ -34,6 +34,7 @@ pub mod certs;
 pub mod checks;
 pub mod client;
 pub mod cluster;
+pub mod code_graph;
 pub mod conf;
 pub mod index;
 pub mod memory;

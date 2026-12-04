@@ -651,6 +651,62 @@ p.reef-code-lead .reef-code-mark { font-size: 0.8rem; }
 .reef-app-tied-said { margin: 0.35rem 0 0; font-size: 0.8rem; }
 .reef-app-tied-source pre { margin: 0.3rem 0 0; padding: 0.6rem 0.75rem; overflow-x: auto; border-radius: 4px; background: var(--panel); line-height: 1.4; font-size: 0.8rem; }
 .reef-app-tied-source pre > code { font-size: inherit; }
+.reef-app-code-main { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); outline: none; }
+.reef-has-side .reef-app-code-main { right: var(--reef-side-w); }
+.reef-app-code-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem; padding: 0.45rem 3rem 0.45rem 0.8rem; border-bottom: 1px solid var(--line); font-size: 0.85rem; }
+.reef-app-code-bar.side { padding: 6px 12px 6px 16px; }
+.reef-app-code-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.3rem; min-width: 0; }
+.reef-app-code-crumb { font: inherit; padding: 1px 4px; color: var(--links); background: none; border: 0; border-radius: 3px; cursor: pointer; overflow-wrap: anywhere; }
+button.reef-app-code-crumb:hover, button.reef-app-code-crumb:focus-visible { background: var(--panel); }
+strong.reef-app-code-crumb { color: inherit; cursor: default; }
+.reef-app-code-sep { color: var(--muted); }
+.reef-app-code-at { font-size: 0.78rem; color: var(--muted); }
+.reef-app-code-search { margin-left: auto; width: 11rem; font: inherit; padding: 2px 6px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+.reef-app-code-body-row { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+.reef-app-code { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.reef-app-code > .reef-svg { position: absolute; inset: 0; }
+.reef-app-side-board > .reef-app-code { position: absolute; inset: 0; }
+.reef-app-code-none code { font-size: 0.92em; }
+.reef-app-code-item { flex: 0 0 min(30rem, 45%); display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; color: var(--sidebar-fg, var(--fg)); background: var(--sidebar-bg, var(--bg)); border-left: 1px solid var(--sidebar-spacer, var(--reef-border)); font-size: 0.9rem; }
+.reef-side.reef-app-side-code { display: flex; flex-direction: column; overflow: hidden; padding: 0; outline: none; }
+.reef-app-side-code > .reef-app-side-head { align-items: center; padding: 8px 12px 0 16px; }
+.reef-app-side-code.split > .reef-app-side-board { flex: 0 0 45%; min-height: 160px; }
+.reef-app-side-code > .reef-app-code-item { flex: 1 1 0; border-left: 0; border-top: 1px solid var(--sidebar-spacer, var(--reef-border)); }
+.reef-app-code-where { margin: 0.2rem 0 0.5rem; font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+.reef-app-code-part > h3 { display: flex; align-items: baseline; gap: 0.45rem; margin: 0.9rem 0 0.3rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.reef-app-code-n { font-variant-numeric: tabular-nums; color: var(--fg); letter-spacing: 0; }
+.reef-app-code-edges > h4 { margin: 0.5rem 0 0.15rem; font-size: 0.78rem; font-weight: 600; }
+.reef-app-code-list { list-style: none; margin: 0; padding: 0; }
+.reef-app-code-row { margin: 0; border-bottom: 1px solid var(--line); }
+.reef-app-code-row.flagged { box-shadow: inset 3px 0 0 var(--reef-progress); }
+.reef-app-code-open { width: 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.55rem; padding: 0.3rem 0.5rem; font: inherit; text-align: left; color: inherit; background: none; border: 0; cursor: pointer; }
+.reef-app-code-open:hover, .reef-app-code-open:focus-visible { background: var(--panel); }
+.reef-app-code-name { font-weight: 600; overflow-wrap: anywhere; }
+code.reef-app-code-name { font-family: monospace; }
+.reef-app-code { --reef-kind-crate: #5856c9; --reef-kind-mod: #5b6f86; --reef-kind-fn: #0969da; --reef-kind-type: #1b7c83; --reef-kind-trait: #8250df; --reef-kind-impl: #6e7781; --reef-kind-value: #bc4c00; --reef-kind-macro: #bf3989; --reef-kind-member: #6e7781; }
+.reef-app-code .kind-crate { --reef-kind: var(--reef-kind-crate); }
+.reef-app-code .kind-mod { --reef-kind: var(--reef-kind-mod); }
+.reef-app-code .kind-fn { --reef-kind: var(--reef-kind-fn); }
+.reef-app-code .kind-struct, .reef-app-code .kind-enum, .reef-app-code .kind-union, .reef-app-code .kind-type { --reef-kind: var(--reef-kind-type); }
+.reef-app-code .kind-trait { --reef-kind: var(--reef-kind-trait); }
+.reef-app-code .kind-impl { --reef-kind: var(--reef-kind-impl); }
+.reef-app-code .kind-const, .reef-app-code .kind-static { --reef-kind: var(--reef-kind-value); }
+.reef-app-code .kind-macro { --reef-kind: var(--reef-kind-macro); }
+.reef-app-code .kind-variant, .reef-app-code .kind-field, .reef-app-code .kind-item { --reef-kind: var(--reef-kind-member); }
+.reef-code-pill rect { fill: var(--reef-box); stroke: var(--reef-muted); stroke-width: 1.2px; }
+.reef-code-pill text { fill: var(--reef-muted); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.reef-code-pill.k-tied rect { stroke: var(--reef-ready); }
+.reef-code-pill.k-tied text { fill: var(--reef-ready); }
+.reef-code-pill.k-flagged rect { fill: var(--reef-progress); stroke: var(--reef-progress); }
+.reef-code-pill.k-flagged text { fill: #1f1f23; }
+.reef-code-pill.k-test rect { stroke: #1a7f37; }
+.reef-code-pill.k-test text { fill: #1a7f37; }
+.reef-node.s-code.flagged .reef-box { stroke: var(--reef-progress); stroke-width: 2.4px; }
+@media (prefers-color-scheme: dark) {
+  .reef-app-code { --reef-kind-crate: #6e6cd8; --reef-kind-mod: #6e8299; --reef-kind-fn: #1f6feb; --reef-kind-type: #1d8a91; --reef-kind-trait: #8957e5; --reef-kind-impl: #6e7681; --reef-kind-value: #c4561a; --reef-kind-macro: #c03d8f; --reef-kind-member: #6e7681; }
+  .reef-code-pill.k-test rect { stroke: #56d364; }
+  .reef-code-pill.k-test text { fill: #56d364; }
+}
 .reef-app-note-code { margin-block-start: 2.5em; }
 .reef-app-note-code > h2 { margin-block-start: 0; }
 .reef-app-fence { position: relative; }

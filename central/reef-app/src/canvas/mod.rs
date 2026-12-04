@@ -23,6 +23,7 @@ pub use menu::Menu;
 pub use toolbar::Chip;
 
 use crate::activity::{MainTimeline, SideTimeline};
+use crate::code_graph::{MainCode, SideCode, use_code_view};
 use crate::panes::{DocsSide, Main, MainDocs, Panes, Side, ToSide};
 use crate::queue::{Queue, QueuePlaces, QueueSpots, spots_for};
 use crate::search::{NodeAsk, Search};
@@ -724,6 +725,9 @@ pub fn Canvas(
 ) -> Element {
     let name = format!("{project}/{plan}");
     let mut view = use_view(name.clone(), spec, panes, select);
+    // the code of the plan's branch as a graph, which the plan's page shows in either pane
+    // (C194), read only once it shows
+    use_code_view(project.clone(), plan.clone(), panes);
     // whether the sidebar is docked, and the cursor a floating one's drag shows, as memos so a
     // drag's every move draws only the panel again
     let docked = use_memo(move || view.floating.read().is_none());
@@ -1219,7 +1223,7 @@ fn keyed(view: View, event: KeyboardEvent) {
     }
 }
 
-/// The stage: the diagram, or the plan's docs or timeline in its place, the corner button that
+/// The stage: the diagram, or the plan's docs, timeline or code in its place, the corner button that
 /// moves it to the sidebar, the sidebar, docked with its edge or floating, where a floating one
 /// docks, the legend and the scroll hint
 ///
@@ -1250,6 +1254,9 @@ fn Stage(changes: ReadSignal<u64>, project: String, plan: String) -> Element {
         Some((panes, Main::Docs)) => rsx! {
             MainDocs { panes, project: project.clone(), plan: plan.clone(), changes }
         },
+        Some((_, Main::Code)) => rsx! {
+            MainCode {}
+        },
         _ => rsx! {
             Board {}
         },
@@ -1270,6 +1277,9 @@ fn Stage(changes: ReadSignal<u64>, project: String, plan: String) -> Element {
         },
         (Some((panes, Side::Timeline, false)), _) => rsx! {
             SideTimeline { panes, project: project.clone(), plan: plan.clone(), changes }
+        },
+        (Some((_, Side::Code, false)), _) => rsx! {
+            SideCode {}
         },
         (_, Some(id)) => rsx! {
             Sidebar { id, project: project.clone(), plan: plan.clone(), changes }

@@ -105,11 +105,12 @@ pub use attachment::{
 pub use build::Build;
 pub use change::{Change, FollowedThread, PutNode, PutPage};
 pub use code::{
-    AddCodeBlobs, AddCodeCommit, AddEdgeSets, CODE_VERSION, CodeBlob, CodeBlobsAdded,
-    CodeCommit, CodeCommitAdded, CodeEdge, CodeFile, CodeFileItems, CodeHead, CodeItem,
-    CodeLacking, CodeLacks, CodeSource, CommitEdges, CommitEdgesAdded, EDGES_VERSION, EdgeEnd,
-    EdgeKind, EdgeSet, EdgeSetsAdded, EdgesLacking, EdgesLacks, Fingerprint, ItemEdges,
-    ItemEdgesQuery, StoredCommit, Unread, Unresolved,
+    AddCodeBlobs, AddCodeCommit, AddEdgeSets, CODE_VERSION, CodeArrow, CodeBlob, CodeBlobsAdded,
+    CodeCommit, CodeCommitAdded, CodeCrumb, CodeEdge, CodeFile, CodeFileItems, CodeGraph,
+    CodeHead, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks, CodeLevel, CodeNode,
+    CodeSource, CommitEdges, CommitEdgesAdded, EDGES_VERSION, EdgeEnd, EdgeKind, EdgeSet,
+    EdgeSetsAdded, EdgesLacking, EdgesLacks, Fingerprint, ITEM_TESTS_MAX, ItemEdges,
+    ItemEdgesQuery, ItemSection, ItemTest, StoredCommit, Unread, Unresolved,
 };
 pub use comment::{
     COMMENT_BODY_MAX, Comment, Commented, MarkReview, MarkThread, Marked, NewReply, NewThread,

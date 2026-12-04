@@ -158,9 +158,9 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   docs also have a page of their own, at `/plans/{project}/{plan}/docs/{path}`, which a
   Ctrl-click on a chapter's link opens.
 - **Any view beside another**: the button at the main area's top right moves what it shows,
-  the graph, the docs or the timeline, to the sidebar, and the main area turns to the next of
-  them: the docs after the graph, the timeline after the docs, and the graph after the
-  timeline. The bar marks the view the sidebar holds with a dotted line, and picking it there
+  the graph, the docs, the timeline or the code, to the sidebar, and the main area turns to the
+  next of them: the docs after the graph, the timeline after the docs, the code after the
+  timeline, and the graph after the code. The bar marks the view the sidebar holds with a dotted line, and picking it there
   swaps the two; the sidebar's × closes it. The docs keep their chapter as they move. The graph
   in the sidebar pans, zooms and selects as it does in the main area, with zoom and **Fit** in
   its head, and a node selected shows its tabs below it, where the node's × or Escape closes
@@ -280,6 +280,21 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   and the browser keeps the plan on its timeline over a reload.
 
   ![reef/central's timeline: the activity calendar, then each write, newest first](../../media/shots/app-timeline.png)
+- **A plan's code graph**: **Code** in the plan's bar draws the code of the plan's branch, as
+  its newest ingested commit holds it, one level at a time: every crate, then a crate's modules,
+  then a module's items with the edges between them. A click on a crate or a module opens it, and
+  the trail at the top goes back up. A level's box is drawn open around what it holds, and the
+  crates or items outside it that it calls, uses or implements, or that do so to it, are drawn
+  faded around it; a double-click on a faded item opens its module. A type holds its variants,
+  fields and methods, and its head folds it. Calls are drawn solid, uses and implements dashed.
+  Each box says how many sections and notes tie it, or tie the items it holds, with a flag for
+  those whose item changed since they were stamped; a test fn says so too. A click on an item
+  opens its panel: its source highlighted, the sections and notes that tie it, each opening in
+  the docs beside the graph, the tests that reach it through calls, maybe calls and fns passed
+  as values, nearest first, and its edges both ways, each opening its module with it selected.
+  **Find a box** searches the level shown. The code graph moves to the sidebar as the other
+  views do, its panel below it there, and the browser keeps the level and the item for the plan
+  over a reload. With no code ingested on the branch, it says that `reef code ingest` sends it.
 - **A plan's activity calendar** sits atop its timeline: a cell a day over the last 53 weeks,
   as GitHub's contribution graph draws them, or with **Hours** a cell an hour of each day over
   the last 28 days, so when in the day work happens shows. Each cell is shaded by how many

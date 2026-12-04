@@ -1338,3 +1338,142 @@ fn a_graph_that_isnt_a_plan_draws_as_reef_view_does() {
         );
     }
 }
+
+/// A box of a code graph's level, as the service answers it (C194)
+///
+/// # Arguments
+///
+/// * `id` - Its id
+/// * `label` - What it says
+/// * `kind` - What it is
+/// * `parent` - The group it is drawn in, if any
+/// * `badges` - The ties naming it and those flagged
+fn code_node(
+    id: &str,
+    label: &str,
+    kind: reef_api::CodeKind,
+    parent: Option<usize>,
+    badges: (u32, u32),
+) -> reef_api::CodeNode {
+    reef_api::CodeNode {
+        id: id.to_string(),
+        label: label.to_string(),
+        path: format!("a::{label}"),
+        kind,
+        parent,
+        outside: parent.is_none() && kind != reef_api::CodeKind::Module,
+        file: Some("src/lib.rs".to_string()),
+        name: Some(label.to_string()),
+        module: Some("mod:#a".to_string()),
+        items: 0,
+        tied: badges.0,
+        flagged: badges.1,
+        test: label.ends_with("works"),
+    }
+}
+
+/// A module's level of a code graph lays out with the module as an open frame, its type a group
+/// of its members, and the items outside it faded, and Dioxus draws it as reef-draw's markup
+/// does, each box badged by its ties, its flags and whether it is a test (C194)
+#[test]
+fn a_code_level_draws_its_badges_and_faded_neighbours() {
+    use reef_api::{CodeArrow, CodeGraph, CodeKind, CodeLevel, ItemKind};
+    use reef_app::code_graph::CodeBoxes;
+    // module `a` holding `f`, flagged, and `S` with its field `n`; `works` outside calls `f`,
+    // and `f` uses `S`
+    let item = |kind| CodeKind::Item(kind);
+    let nodes = vec![
+        code_node("mod:#a", "a", CodeKind::Module, None, (2, 1)),
+        code_node("src/lib.rs::f", "f", item(ItemKind::Fn), Some(0), (2, 1)),
+        code_node(
+            "src/lib.rs::S",
+            "S",
+            item(ItemKind::Struct),
+            Some(0),
+            (0, 0),
+        ),
+        code_node(
+            "src/lib.rs::S::n",
+            "n",
+            item(ItemKind::Field),
+            Some(2),
+            (0, 0),
+        ),
+        code_node(
+            "tests/t.rs::works",
+            "t::works",
+            item(ItemKind::Fn),
+            None,
+            (0, 0),
+        ),
+    ];
+    let arrows = vec![
+        CodeArrow {
+            from: 4,
+            to: 1,
+            calls: true,
+        },
+        CodeArrow {
+            from: 1,
+            to: 2,
+            calls: false,
+        },
+    ];
+    let graph = CodeGraph {
+        commit: "c".repeat(40),
+        branch: "main".to_string(),
+        level: CodeLevel::Module("mod:#a".to_string()),
+        focus: Some(0),
+        nodes,
+        arrows,
+        trail: Vec::new(),
+    };
+    let code = Rc::new(CodeBoxes::new(graph));
+    // laid out as the code graph is: its focus open, every group open, its neighbours faded
+    let open = HashSet::from([0, 2]);
+    let pills = |i: usize, deep: bool| code.pills(i, deep);
+    let scene = Scene::of(&*code, Some(0), true, &open, &pills, Dir::TB, &measure);
+    assert_eq!(scene.vis.items.len(), 5);
+    let works = scene.own_item(4).expect("the test outside is drawn");
+    assert!(scene.vis.items[works].ghost);
+    assert!(!scene.vis.items[scene.own_item(1).unwrap()].ghost);
+    let reference = markup::diagram(
+        &*code,
+        &scene.vis,
+        &scene.out,
+        &scene.sizes,
+        Dir::TB,
+        UID,
+        None,
+    );
+    // the flagged fn's state and pills, the test's pill, the field inside its type, and a call
+    // drawn solid and a use dashed
+    for wanted in [
+        r#"class="reef-node s-code flagged kind-fn""#,
+        r#"class="reef-node s-code test kind-fn ghost""#,
+        r#"class="reef-group s-code kind-struct""#,
+        r#"class="reef-group s-code kind-mod""#,
+        ">ties 2</text>",
+        "\u{2691} 1</text>",
+        ">test</text>",
+        "reef-edge needs kind-from-fn kind-to-fn",
+        "reef-edge helps kind-from-fn kind-to-struct",
+    ] {
+        assert!(reference.contains(wanted), "{wanted}: {reference}");
+    }
+    // and Dioxus draws it alike
+    let d = Drawing {
+        graph: code.clone(),
+        scene,
+        dir: Dir::TB,
+        root: Some(0),
+        ms: 0.0,
+        draws: 1,
+    };
+    let drawn = native(Rc::new(d), None);
+    assert_eq!(
+        parse(&drawn),
+        parse(&reference),
+        "--- dioxus\n{drawn}\n--- markup\n{reference}"
+    );
+}

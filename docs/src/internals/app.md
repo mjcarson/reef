@@ -265,6 +265,27 @@ the pages and the JSON API alike.
   code graph as they draw a plan. The queue, comment and run badges are looked up by `id`, and
   are drawn only where a plan's page provides them. `tests/diagram.rs` compares a non-plan
   graph's drawing with reef-draw's markup, as it does the plan's views.
+- **The code graph is a fourth view** (C194, `reef-app/src/code_graph/`,
+  `reef-service/src/code_graph.rs`, `service/code_graph.rs`). `Main::Code` and `Side::Code`
+  join the panes, the code after the timeline in the corner button's turn. The service indexes
+  a commit's code once (`code_graph::Index`), from its blobs, read a shard at a time, and its
+  edges, from the edges' cache, and keeps the newest commit's per project
+  (`IndexCache`, let go of by a put of the commit's edges). A crate is a package's directory
+  (`package_dir`: what comes before `src/`, `tests/`, `benches/`, `examples/` or `build.rs`)
+  and its modules' first segment, since nothing stores crates and names collide across packages;
+  an item's module is its file's plus the inline module its name starts with. `Index::level`
+  answers one level as a `reef_api::CodeGraph`: its focus box first, holding what it opens, then
+  the boxes outside joined to them by a call, a use or an implements, as parentless boxes. The
+  app's `CodeBoxes` implements `Shape` and `Boxes` over it, and `Scene::of` with the focus as
+  root and `ghosts` on draws those outside faded as reef-draw's ghosts, so reef-draw, reef-model
+  and reef-layout are unchanged and reef.js with them. `Service::code_graph` badges each box from
+  the plan's sections, its project's and the reader's notes, each tie mapped to its item today
+  by `Index::tied`; `Service::code_item` gives one item's panel, its tests found by
+  `Index::tests_reaching`, a walk back over calls, maybe calls and uses through fns. The app's
+  `CodeView` holds the level, the answer, the camera and the selection as signals made once in
+  `Canvas` (`use_code_view`), so they carry over as the view moves between the panes, and its
+  own board (`code_graph/board.rs`) draws through `Diagram` with the arrowhead `reef-arrow-code`.
+  The level and the item selected are kept under `reef-app-code:{project}/{plan}`.
 - **A picture expands in a pop-up shared with a book** (C166, `reef_draw::web::zoom`). A
   criterion's thumbnail carries `data-reef-zoom` as `accept::evidence_items` draws it, and still
   links its file with `target="_blank"`. A picture in a node's text is marked as it is mounted

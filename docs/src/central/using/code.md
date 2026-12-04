@@ -240,6 +240,15 @@ reef link ls design/a.md
 #   code:src/lib.rs::g  fn g  sig …  body …  (changed)
 ```
 
+### The code graph
+
+**Code** in a plan's bar draws the code of its branch as a graph, one level at a time: every
+crate, a crate's modules, then a module's items with their edges, the crates or items outside
+what is open drawn faded around it (C194). A crate is a package's directory and a name, so two
+packages' `tests/remote.rs` are two crates. Each box counts the ties naming it, or the items it
+holds, and how many are flagged, and an item's panel lists its source, the sections and notes
+that tie it, the tests that reach it and its edges. See [the app](app.md).
+
 ## At commit
 
 The agent that changed the code knows best whether a section that ties it still holds, so it

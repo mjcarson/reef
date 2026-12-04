@@ -2064,7 +2064,8 @@ nodes:
       details: |
         The order is the bar's: Graph, Docs, Timeline. Moving the graph to the sidebar shows the
         docs in the main area, moving the docs shows the timeline, and moving the timeline shows the
-        graph.
+        graph. Since [C194](overview.md) the code graph is a fourth view after the timeline, so moving
+        the timeline shows the code, and moving the code shows the graph.
 
         Today the bar's `PaneSwitch` (`central/reef-app/src/panes.rs`) holds Graph | Docs |
         Timeline for the main area and the "Docs in sidebar" toggle, and the sidebar's `SidePanes`
@@ -2094,7 +2095,7 @@ nodes:
       test: central/reef-app/check.py::c181_the_bar_has_no_docs_in_sidebar
       evidence:
       - reef-app-c181-graph-side.png
-    - feature: A button on the main area moves the graph, the docs or the timeline to the sidebar, and the main area then shows the next of them, wrapping (graph to docs, docs to timeline, timeline to graph)
+    - feature: A button on the main area moves the graph, the docs, the timeline or, since C194, the code to the sidebar, and the main area then shows the next of them, wrapping (graph to docs, docs to timeline, timeline to code, code to graph)
       status: met
       test: central/reef-app/check.py::c181_the_corner_button_moves_each_view
       evidence:
@@ -2234,6 +2235,9 @@ nodes:
         C184 (2026-12-03) put Sign out in a menu under the user's name, which takes 73 px of the
         bar, not 123. Since then `--only=c165,c184,c48` passes C165 whole, its 900 px bar one row,
         but C184's first full run, with 49 plans, still had it 11 px over at 900 px.
+
+        [C194](overview.md) (2026-12-04) added **Code** to the panes' switch, which is 261 px now,
+        57 more, so C194's full run had the 900 px bar 63 px over, the user's control at 69 px.
     acceptance:
     - feature: '`c165_the_bar_stays_one_row_with_many_plans` in central/reef-app/check.py passes in a full run, the bar one row at 900 px with a dozen plans and a session waiting'
   - id: C200
@@ -2251,6 +2255,23 @@ nodes:
         (C182's commit) and on C183's, and at 61 px in C183's full run. The figures are C199's.
     acceptance:
     - feature: C199 is done, or this node is removed as its duplicate
+  - id: C202
+    kind: issue
+    title: An old cookie now and then signs in again just after signing out
+    docs:
+    - design/architecture.md#design-choices-4
+    description:
+      why: '`check.py`''s C48 check fails now and then: right after Sign out lands on `/sign-in`, a page opened with the cookie kept from before still reaches `/plans/check/first`, so a signed-out token can briefly still sign in.'
+      what: Once Sign out lands on the sign-in page, the cookie it signed out signs nothing in, every time, and C48's check passes in every run.
+      details: |
+        Found on C194 (2026-12-04): C48 failed in a full run and in one of two runs of
+        `check.py --only=c48`, passing in the other, with `'old cookie': '/plans/check/first'`
+        where it wants `/sign-in?next=…`. C193's full run passed it. The check signs out from the
+        menu under the name (`sign_out`), waits for `**/sign-in**`, puts the old cookie back and
+        opens the plan at once, so the token's revocation seems to land after the sign-in page shows
+        rather than before. Nothing C194 changed touches signing in or out.
+    acceptance:
+    - feature: '`c48_a_browser_signs_in_and_reaches_its_plan` in central/reef-app/check.py passes in ten runs in a row, the old cookie landing on sign-in each time'
 - id: M20
   kind: milestone
   title: Docs tied to code
@@ -2755,6 +2776,7 @@ nodes:
   - id: C194
     kind: feature
     title: The code graph
+    status: done
     needs:
     - C192
     - C193
@@ -2763,15 +2785,74 @@ nodes:
     - design/code-ties.md#the-code-graph
     description:
       why: A code base of about 10k items can't be followed file by file, and nothing shows how its items connect.
-      what: A Code view opens crates, then modules, then a module's items with their edges, badged by ties and flags, and a click shows an item's source, sections and tests.
+      what: A Code view, a fourth beside Graph, Docs and Timeline, opens crates, then modules, then a module's items with their edges, the rest faded around them, badged by ties and flags, and a click shows an item's source, sections and the tests that reach it.
       details: |
         The Code view is a `Main` pane variant. It goes one level at a time: crates, then modules,
         then a module's items with their edges and their outside neighbours faded. This repo has
         about 10k items, and the canvas has been tried on up to 366 nodes.
+
+        Settled with the user in this node's plan:
+        - Code joins C181's turn, after the timeline, so it moves to the sidebar as the other views
+          do.
+        - An item's tests are every test fn that reaches it, found live by a walk back over the
+          commit's edges; [C195](overview.md) keeps them per ingest and adds the step from a trait's
+          fn to its impls'.
+
+        As built ([As built](../../../design/code-ties.md#as-built)):
+        - **The service** indexes a commit's code once (`central/reef-service/src/code_graph.rs`,
+          `Index`), a crate being a package's directory and its modules' first segment, and keeps
+          the newest commit's per project. `Service::code_graph` answers one level
+          (`reef_api::CodeGraph`): its focus box, holding what it opens, then the boxes outside
+          joined to them by a call, a use or an implements, each badged by the ties of the plan's
+          pages, its project's and the reader's notes naming it. `Service::code_item` answers an
+          item's panel: its source highlighted, its sections, the tests reaching it
+          (`Index::tests_reaching`) and its edges.
+        - **The app** (`central/reef-app/src/code_graph/`) draws a level with `Scene::of`, its focus
+          the root and its neighbours ghosts, through the canvas's own `Diagram`, so reef-draw,
+          reef-model, reef-layout and reef.js are unchanged. Its state is made once in `Canvas`, so
+          the level, camera and selection carry over between the panes, and the level and the item
+          are kept per plan. A section in the panel opens in the docs beside the graph, and a test or
+          an edge's other end opens its module with it selected.
+    performance:
+      labels:
+      - Before
+      - Code graph
+      metrics:
+      - name: The largest module's layout, ms
+        key: code-graph-layout-ms
+        unit: ms
+        after:
+        - 3.0
+        - 2.8
+        - 5.7
+      note: |
+        `check.py --release --only=c194_the_largest` against a release build of the app on an AMD
+        Ryzen 9 9950X, headless Chromium: this repo at C193 (04a5f0b, 15,712 items, 82 crates, 675
+        modules) cloned and ingested, its largest module by items, `reef::cli` (275 items, drawn with
+        the 331 items around it as 607 boxes and 875 arrows), opened ten times on a fresh page each,
+        each layout's `data-layout-ms` read: `Scene::of`, timed as the plan's layout is. Natively
+        (`cargo run --release -p reef-app --example code_layout`), `reef::cli` takes 0.9 ms and
+        `reef_service::api`, the most arrows at 739 boxes and 1,629, 5.1 ms.
     acceptance:
     - feature: Each level opens
+      status: met
+      test: central/reef-app/check.py::c194_each_level_opens, central/reef-app/check.py::c194_code_moves_to_the_sidebar, central/reef-app/tests/app.rs::the_code_graph_opens_each_level, central/reef-service/src/code_graph.rs::tests::a_modules_items_and_the_items_around_them
+      evidence:
+      - reef-app-c194-crates-light.png
+      - reef-app-c194-crate.png
+      - reef-app-c194-module-light.png
+      - reef-app-c194-module-dark.png
     - feature: Tied and flagged items are badged, and a click shows an item's source, sections and tests in the sidebar
+      status: met
+      test: central/reef-app/check.py::c194_items_are_badged_and_open, central/reef-app/tests/app.rs::an_item_shows_its_source_sections_and_tests, central/reef-app/tests/diagram.rs::a_code_level_draws_its_badges_and_faded_neighbours, central/reef-service/src/code_graph.rs::tests::tests_reaching_an_item
+      evidence:
+      - reef-app-c194-item-light.png
+      - reef-app-c194-item-dark.png
+      - reef-app-c194-section-docs.png
+      - reef-app-c194-side.png
     - perf: The largest module of this repo lays out in at most 100 ms (code-graph-layout-ms)
+      metric: code-graph-layout-ms
+      at-most: 100.0
   - id: C195
     kind: feature
     title: Tests found by reach
@@ -2780,16 +2861,25 @@ nodes:
     docs:
     - design/code-ties.md#tests-and-the-code-they-reach
     description:
-      why: A change can't run only the tests it needs while nothing says which tests reach which items.
-      what: Each test fn's reach through call and maybe edges, and from a trait's own fn to its impls', is kept at every ingest, and an item names the tests that reach it.
+      why: A change can't run only the tests it needs while nothing says which tests reach which items, and C194's walk back misses a test that reaches an impl's method through its trait's own fn.
+      what: Each test fn's reach, through call and maybe edges and from a trait's own fn to its impls', is kept at every ingest, and an item names the tests that reach it from what was kept.
       details: |
-        A generic or `dyn` call's edge goes to the trait's own fn, so reach steps from it to each
-        impl's of it, by the implements edges. X10 found that with the maybe edges
-        ([C192](overview.md)) the parse finds 96-100% of the calls it can see. What no edge sees, an
-        operator's impl, a `Drop`, a `Deref` or the calls a macro writes, is coverage's
-        ([C196](overview.md)).
+        [C194](overview.md) finds the tests that reach an item live, when its panel opens: a walk back
+        over the commit's calls, maybe calls and uses, stepping only through fns
+        (`Index::tests_reaching`, `central/reef-service/src/code_graph.rs`). What is left here is
+        the step it doesn't take and keeping the result:
+
+        - A generic or `dyn` call's edge goes to the trait's own fn, so reach steps from it to each
+          impl's of it, by the implements edges.
+        - Each ingest keeps each test fn's reach, so `reef test --affected` ([C197](overview.md)) and
+          the panel read it rather than walk.
+
+        X10 found that with the maybe edges ([C192](overview.md)) the parse finds 96-100% of the calls
+        it can see. What no edge sees, an operator's impl, a `Drop`, a `Deref` or the calls a macro
+        writes, is coverage's ([C196](overview.md)).
     acceptance:
-    - integration: A test that reaches an item through other items, not only directly, is named
+    - integration: A test that reaches an impl's method only through its trait's own fn is named
+    - integration: Each ingest keeps each test fn's reach, and an item's tests are read from it
   - id: C196
     kind: feature
     title: Tests found by coverage

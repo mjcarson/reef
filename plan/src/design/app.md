@@ -669,7 +669,7 @@ plan names its docs, and reads them as a book beside the graph or in its place
 - **Either pane shows the docs.** The main area flips between Graph and Docs, and the sidebar
   shows the docs beside a node's tabs, with or without a node selected. Each pane's choice and its
   open chapter are kept per plan ([C124](../milestones/m15.md)):
-  - The plan's bar holds **Graph | Docs | Timeline** for the main area, and the main area's
+  - The plan's bar holds **Graph | Docs | Timeline | Code** for the main area, and the main area's
     corner button moves the docs to the sidebar ([Any view in the sidebar](#any-view-in-the-sidebar)).
     The sidebar holding them has a switch from the selected node's tabs to the docs and back.
   - The docs take the diagram's place inside the plan's canvas, so its camera, open groups and
@@ -696,13 +696,15 @@ plan names its docs, and reads them as a book beside the graph or in its place
 
 Only the docs could go to the sidebar, by a **Docs in sidebar** button in the plan's bar, so the
 graph couldn't sit beside the docs or the timeline, nor the timeline beside the graph. Any of the
-three goes there now ([C181](../overview.md)).
+three goes there now ([C181](../overview.md)), and the code graph, a fourth, since
+[C194](../overview.md).
 
 - **A corner button moves what the main area shows.** It sits over the main area's top right,
   left of a docked sidebar, whichever view shows, and moves that view to the sidebar. The main
-  area turns to the next of the three in the bar's order, wrapping round: the docs after the
-  graph, the timeline after the docs, the graph after the timeline. A view the sidebar held
-  before is let go, unless it is that next one. The bar's **Docs in sidebar** is gone.
+  area turns to the next of them in the bar's order, wrapping round: the docs after the graph,
+  the timeline after the docs, the code after the timeline, and the graph after the code. A view
+  the sidebar held before is let go, unless it is that next one. The bar's **Docs in sidebar** is
+  gone.
 - **A view shows in one pane at a time.** The sidebar holds one view, or none, kept per plan with
   the panes' other choices. The bar marks the one it holds, and picking that one **swaps the
   two**: the main area shows it, and the sidebar takes what the main area showed. That is the
