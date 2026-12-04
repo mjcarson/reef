@@ -61,6 +61,11 @@
 //!   turn's end, naming each task, and tells Claude to stop it or wait for it. It blocks only
 //!   then, since Claude Code shows a block as a problem, and only once: `stop_hook_active` is
 //!   true on the turn a block continues, so the next Stop acts on the end whatever still runs.
+//! - **And for the sections tied to code it changed** (C189). At the same end, a section whose
+//!   tie watches an item the node's diff changed, and that wasn't edited or confirmed since
+//!   ([`tie::untended`]), is named with what clears it, beside any background work, in the one
+//!   block. The next Stop moves on whatever is left, which stays flagged for people, and
+//!   sections that can't be read are said, holding nothing.
 //! - **Then it clears between nodes.** With another node next in a zellij or tmux pane, Stop
 //!   starts the injector in the background ([`crate::clear`]), which types `/clear` and the
 //!   next node's kickoff into the pane once Claude is idle and its input box empty. Anywhere
@@ -783,12 +788,15 @@ where
     let dir = stopped.cwd.as_deref().unwrap_or(cwd);
     // sealed first, so the loop moves on only from a node whose changes are kept
     let mut said = Vec::new();
-    if let Some(checkout) = open(dir)
-        && let Some(record) = on_node(client, &checkout).await?
-    {
+    let checkout = open(dir);
+    let record = match &checkout {
+        Some(checkout) => on_node(client, checkout).await?,
+        None => None,
+    };
+    if let (Some(checkout), Some(record)) = (&checkout, &record) {
         // sealed only once it is done, and only what isn't sealed yet
         let mut sealed = Vec::new();
-        seal_if_done(client, &checkout, &record, Report::Line, &mut sealed).await?;
+        seal_if_done(client, checkout, record, Report::Line, &mut sealed).await?;
         prefixed(&sealed, &mut said)?;
     }
     // the plans and questions of the turn, kept with their nodes, a failure said but no stop
@@ -799,9 +807,17 @@ where
             "reef: keeping the session's decisions failed: {error:#}"
         )?;
     }
-    // a node done with background work still running holds its turn open once, so Claude stops
-    // it first, since that work keeps Claude Code busy and the injector waits on it (C155)
-    if let Some(reason) = held_open(client, transcript, pane, stopped.stop_hook_active).await? {
+    // a node done with background work still running, or with sections tied to code it changed
+    // left unedited and unconfirmed, holds its turn open once, so Claude sees to them first
+    // (C155, C189)
+    let worked = checkout.as_ref().zip(record.as_ref());
+    let holding = Holding {
+        transcript,
+        pane,
+        active: stopped.stop_hook_active,
+        worked,
+    };
+    if let Some(reason) = held_open(client, &holding, &mut said).await? {
         // the seal's lines shown the user beside the block, which Claude reads
         let mut held = serde_json::json!({ "decision": "block", "reason": reason });
         if !said.is_empty() {
@@ -852,41 +868,75 @@ where
     Ok(())
 }
 
-/// What Stop tells Claude when it holds a turn open: the background work still running at the
-/// end of the pane's node, once, or `None` to let Claude stop
+/// What Stop reads to judge whether to hold a turn open
+struct Holding<'a> {
+    /// The session's transcript, if Claude Code named one
+    transcript: Option<&'a Path>,
+    /// The pane the session runs in, if it could be found
+    pane: Option<&'a Pane>,
+    /// Whether a Stop hook kept this turn going already
+    active: bool,
+    /// The session's checkout and the record of the node its worktree is on, if it is on one
+    worked: Option<(&'a Checkout, &'a WorkRecord)>,
+}
+
+/// What Stop tells Claude when it holds a turn open at the end of the pane's node, once: the
+/// background work still running, and the sections tied to code the node changed that weren't
+/// edited or confirmed since, or `None` to let Claude stop
 ///
 /// Only a turn no Stop hook kept going is held, since `stop_hook_active` is true on the turn a
-/// block continues (X4), so the next Stop acts on the node's end whatever still runs. Mid-node,
-/// or once the end was acted on, nothing is held.
+/// block continues (X4), so the next Stop acts on the node's end whatever is left. Mid-node,
+/// or once the end was acted on, nothing is held. Sections that can't be read are said in
+/// Stop's lines, and hold nothing.
 ///
 /// # Arguments
 ///
 /// * `client` - The service's client
-/// * `transcript` - The session's transcript, if Claude Code named one
-/// * `pane` - The pane the session runs in, if it could be found
-/// * `active` - Whether a Stop hook kept this turn going already
+/// * `holding` - What Stop reads to judge it
+/// * `said` - Where to say the sections couldn't be read
 async fn held_open(
     client: &Client,
-    transcript: Option<&Path>,
-    pane: Option<&Pane>,
-    active: bool,
+    holding: &Holding<'_>,
+    said: &mut Vec<u8>,
 ) -> anyhow::Result<Option<String>> {
     // held once, only in a pane a loop or a member's session runs in
-    let Some(pane) = pane.filter(|_| !active) else {
+    let Some(pane) = holding.pane.filter(|_| !holding.active) else {
         return Ok(None);
     };
-    // only for background work its transcript shows still running
-    let Some(text) = transcript.and_then(|path| std::fs::read_to_string(path).ok()) else {
-        return Ok(None);
+    // the background work its transcript shows still running
+    let tasks = match holding
+        .transcript
+        .and_then(|path| std::fs::read_to_string(path).ok())
+    {
+        Some(text) => background::running(&text, crate::run::now_ms()),
+        None => Vec::new(),
     };
-    let tasks = background::running(&text, crate::run::now_ms());
-    if tasks.is_empty() {
+    // nothing to hold for asks nothing of the service
+    if tasks.is_empty() && holding.worked.is_none() {
         return Ok(None);
     }
     // and only at the end of the pane's node, before it is acted on
-    Ok(task::due(client, pane)
-        .await?
-        .map(|node| background::held_open(&node, &tasks)))
+    let Some(node) = task::due(client, pane).await? else {
+        return Ok(None);
+    };
+    let mut reasons = Vec::new();
+    if !tasks.is_empty() {
+        reasons.push(background::held_open(&node, &tasks));
+    }
+    // the sections tied to code it changed, where this worktree is on it (C189)
+    if let Some((checkout, record)) = holding.worked
+        && record.node == node
+    {
+        match tie::untended(client, checkout, record).await {
+            Ok(untended) if untended.is_empty() => (),
+            Ok(untended) => reasons.push(tie::held_open(&node, &untended)),
+            Err(error) => writeln!(said, "reef: tied sections: {error:#}")?,
+        }
+    }
+    match reasons.is_empty() {
+        true => Ok(None),
+        false => Ok(Some(reasons.join("\n\n"))),
+    }
 }
 
 /// Makes the worktree `claude -w <name>` asks for, and prints its path alone: a node's own,

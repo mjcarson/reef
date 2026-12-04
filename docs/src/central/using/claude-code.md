@@ -54,6 +54,12 @@ tools and skill:
   stepped aside instead, after ten minutes on a turn or a draft, or for a turn of your own,
   `reef loop ls` and the app's sessions panel say why: `/clear` and `next`, or `! reef start`,
   carry on.
+- **A node ends with the docs that tie its code in step** (C189). next_task's finishing steps
+  have Claude run `reef tie changed` and edit or confirm each note, page section and repo doc
+  section whose `code:` tie watches an item the node changed. If any is left as its turn ends,
+  reef holds the turn open once, naming each with what clears it, beside any background work;
+  the next turn's end moves on, and what is left stays flagged for you
+  ([At commit](code.md#at-commit)).
 - **Every node the loop takes is planned in plan mode,** whatever Claude would choose. As
   next_task hands a node out, reef's hooks put the session in plan mode, with nothing typed, so
   Claude plans it and asks you to approve the plan before anything is written. Until the plan is

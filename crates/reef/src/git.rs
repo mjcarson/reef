@@ -734,15 +734,16 @@ impl Checkout {
         Ok(commit.tree_id()?.detach().to_string())
     }
 
-    /// Every file a commit holds, by its path from the repo's root, with its blob's id: regular
-    /// and executable files alone, so no symlink, directory or submodule (C186)
+    /// Every file a commit or a tree holds, by its path from the repo's root, with its blob's id:
+    /// regular and executable files alone, so no symlink, directory or submodule (C186), a tree
+    /// read as a node's sides are (C189)
     ///
     /// # Arguments
     ///
-    /// * `commit` - The commit's full id
+    /// * `commit` - The commit's or the tree's full id
     pub fn files_at(&self, commit: &str) -> anyhow::Result<Vec<(String, String)>> {
         // every entry of its tree, recursively, then the blobs among them
-        let tree = self.repo.find_commit(id(commit)?)?.tree()?;
+        let tree = self.repo.find_object(id(commit)?)?.peel_to_tree()?;
         let entries = tree.traverse().breadthfirst.files()?;
         Ok(entries
             .into_iter()

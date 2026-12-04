@@ -2465,6 +2465,29 @@ pub fn learned(id: &str) -> String {
     )
 }
 
+/// The step that brings the sections tied to the code a node changed in step with it, which
+/// `reef tie changed` lists, before the node is marked done (C189)
+///
+/// # Arguments
+///
+/// * `id` - The node's id
+///
+/// # Examples
+///
+/// ```
+/// let step = reef::task::tied("C44");
+/// assert!(step.starts_with("Update or confirm each section tied to code `C44` changed"));
+/// assert!(step.contains("`reef tie changed`"));
+/// ```
+pub fn tied(id: &str) -> String {
+    format!(
+        "Update or confirm each section tied to code `{id}` changed: `reef tie changed` lists \
+         each note, page section and repo doc section whose tie watches an item its diff \
+         changed, and that wasn't edited or confirmed since. Edit each that no longer holds, and \
+         confirm each that does with the command it names."
+    )
+}
+
 /// The steps that finish a node taken for the first time, or handed out again mid-node, as
 /// next_task prints them
 ///
@@ -2473,8 +2496,9 @@ pub fn learned(id: &str) -> String {
 /// that wants an answer is answered among them: a reply in each one the work answers, then the
 /// commit's trailer naming it. A node worked in auto mode has no plan, so its first step is the
 /// node's own work. Either way, that step runs the tests through `reef test`, so central reef
-/// follows them even where a plan left that out (C106). Before the commit, what the node taught
-/// is put as a note, so the next session it bears on is handed it (C175).
+/// follows them even where a plan left that out (C106). The sections tied to the code it
+/// changed are edited or confirmed before it is marked done (C189). Before the commit, what the
+/// node taught is put as a note, so the next session it bears on is handed it (C175).
 ///
 /// # Arguments
 ///
@@ -2491,13 +2515,15 @@ pub fn learned(id: &str) -> String {
 /// let steps = reef::task::finish_steps(&node, &[], WorkMode::Plan);
 /// assert!(steps.starts_with("How to finish it:\n1. Do what the approved plan says"));
 /// assert!(steps.contains("Run its tests with `reef test [ARGS]`"));
+/// // the sections tied to the code it changed are seen to before it is done
+/// assert!(steps.contains("2. Update or confirm each section tied to code `C44` changed"));
 /// // what it taught is put as a note before the commit
-/// assert!(steps.contains("3. Put what `C44` taught"));
-/// assert!(steps.contains("4. Commit everything it changed"));
+/// assert!(steps.contains("4. Put what `C44` taught"));
+/// assert!(steps.contains("5. Commit everything it changed"));
 /// // a thread that wants an answer gets a reply, then the commit's trailer
 /// let steps = reef::task::finish_steps(&node, &[7], WorkMode::Plan);
 /// assert!(steps.contains("2. Answer its open comment thread #7."));
-/// assert!(steps.contains("5. Commit everything it changed"));
+/// assert!(steps.contains("6. Commit everything it changed"));
 /// assert!(steps.contains("--trailer 'Reef-Resolves: 7'"));
 /// // and a node worked in auto mode has no plan to follow
 /// let steps = reef::task::finish_steps(&node, &[], WorkMode::Auto);
@@ -2525,6 +2551,8 @@ pub fn finish_steps(node: &NodeName, wanting: &[u32], mode: WorkMode) -> String 
             named.join(", ")
         ));
     }
+    // the sections tied to the code it changed, edited or confirmed (C189)
+    steps.push(tied(id));
     steps.push(format!(
         "Set each of `{id}`'s acceptance criteria met or unmet with reef's accept tool, naming \
          the test that checks it, and mark `{id}` done with the status tool, as the reef skill \
@@ -3256,18 +3284,22 @@ mod tests {
             "How to finish it:\n\
              1. Do what the approved plan says. Run its tests with `reef test [ARGS]` where you \
              would run `cargo test [ARGS]`, so central reef follows the run.\n\
-             2. Set each of `C40`'s acceptance criteria met or unmet with reef's accept tool, \
+             2. Update or confirm each section tied to code `C40` changed: `reef tie changed` \
+             lists each note, page section and repo doc section whose tie watches an item its \
+             diff changed, and that wasn't edited or confirmed since. Edit each that no longer \
+             holds, and confirm each that does with the command it names.\n\
+             3. Set each of `C40`'s acceptance criteria met or unmet with reef's accept tool, \
              naming the test that checks it, and mark `C40` done with the status tool, as the \
              reef skill says.\n\
-             3. Put what `C40` taught that a later session would want, if anything, as a note \
+             4. Put what `C40` taught that a later session would want, if anything, as a note \
              with reef's note tool: a gotcha, recipe or finding, linking `node:C40` and the \
              pages and paths it bears on, with `promote: true` if it holds beyond this plan. \
              Keep what holds only on this machine in Claude's memory, and work found as a node, \
              as the reef skill says.\n\
-             4. Commit everything it changed, with whatever the repo's own instructions put in \
+             5. Commit everything it changed, with whatever the repo's own instructions put in \
              the same change. A seal takes only what is tracked, so a file left untracked is in \
              none of `C40`'s revisions.\n\
-             5. End the turn.\n"
+             6. End the turn.\n"
         );
         assert!(!plain.contains("reply"), "{plain}");
         // with two, each is answered with a reply first, then named in the commit's trailer
@@ -3279,10 +3311,14 @@ mod tests {
             ),
             "{steps}"
         );
-        assert!(steps.contains("3. Set each of `C40`'s"), "{steps}");
-        assert!(steps.contains("4. Put what `C40` taught"), "{steps}");
+        assert!(
+            steps.contains("3. Update or confirm each section tied"),
+            "{steps}"
+        );
+        assert!(steps.contains("4. Set each of `C40`'s"), "{steps}");
+        assert!(steps.contains("5. Put what `C40` taught"), "{steps}");
         let commit = steps
-            .find("5. Commit everything it changed")
+            .find("6. Commit everything it changed")
             .unwrap_or_else(|| panic!("no commit step: {steps}"));
         assert!(
             steps[commit..]
@@ -3293,6 +3329,32 @@ mod tests {
             steps[commit..].contains("reply in any it says has no reply"),
             "{steps}"
         );
-        assert!(steps.ends_with("6. End the turn.\n"), "{steps}");
+        assert!(steps.ends_with("7. End the turn.\n"), "{steps}");
+    }
+
+    /// A node's steps name the sections tied to the code it changed, and the command that lists
+    /// them, to be edited or confirmed before it is marked done and committed, whatever mode it
+    /// is worked in (C189)
+    #[test]
+    fn a_nodes_steps_name_its_tied_sections() {
+        for mode in [WorkMode::Plan, WorkMode::Auto] {
+            for wanting in [&[][..], &[4][..]] {
+                let steps = finish_steps(&named("C40"), wanting, mode);
+                // the step, once, naming the sections and the command that lists them
+                let tied = steps
+                    .find(&super::tied("C40"))
+                    .unwrap_or_else(|| panic!("no step names the tied sections: {steps}"));
+                assert_eq!(steps.matches("reef tie changed").count(), 1, "{steps}");
+                assert!(
+                    steps.contains("each note, page section and repo doc section"),
+                    "{steps}"
+                );
+                // after the work, before the node is marked done and committed
+                let work = steps.find("1. Do what").unwrap();
+                let done = steps.find("mark `C40` done").unwrap();
+                let commit = steps.find("Commit everything it changed").unwrap();
+                assert!(work < tied && tied < done && done < commit, "{steps}");
+            }
+        }
     }
 }

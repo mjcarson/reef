@@ -607,8 +607,8 @@ pub enum Command {
     #[command(subcommand)]
     Code(CodeCommand),
     /// Read the ties of pages' and repo docs' sections to items of code, each stamped with its
-    /// item's fingerprints by the writer's checkout (C187), and confirm a flagged section still
-    /// holds (C188)
+    /// item's fingerprints by the writer's checkout (C187), confirm a flagged section still
+    /// holds (C188), and list the sections a node's change left behind (C189)
     ///
     /// `reef page put` stamps a page's sections' `code:` links, and git's post-commit hook a repo
     /// doc's when a commit changes it. A tie whose item changed, went or moved since it was
@@ -1328,6 +1328,19 @@ pub enum TieCommand {
         /// The plan's pages and docs, else the project's own pages
         #[command(flatten)]
         scope: PageScopeFlag,
+    },
+    /// List the sections tied to code the node this worktree is on changed, in a way their ties
+    /// watch, that weren't edited or confirmed since, each with what clears it (C189)
+    ///
+    /// The node's diff is read here, from its start to the worktree as a seal takes it, so
+    /// nothing waits on an ingest. The sections are the plan's pages' and repo docs', its
+    /// project's pages' and the notes it reads. A change to a fn's body or a comment alone
+    /// leaves a signature tie out. next_task's finishing steps run it before the commit, and the
+    /// Stop hook holds a loop's turn once for any it still lists.
+    Changed {
+        /// The project, if not the one the working directory belongs to
+        #[command(flatten)]
+        pick: Pick,
     },
 }
 
@@ -2703,6 +2716,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             };
             tie::confirm(&client, picked.of(), cwd, &place, out).await
         }
+        Command::Tie(TieCommand::Changed { pick }) => tie::changed(&client, cwd, &pick, out).await,
         Command::Hook(HookCommand::PostToolUse) => {
             let input = stdin()?;
             hook::post_tool_use(&client, cwd, &input, out).await

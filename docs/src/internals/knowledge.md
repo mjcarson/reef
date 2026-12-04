@@ -286,6 +286,34 @@ fingerprints (C187) and judged by the service against the code it keeps (C188).
   confirm` sends a page's or a doc's sections with `TiesPut.confirm` naming those to stamp anew
   though their text is unchanged.
 
+## Ties at commit
+
+A node finishes with the sections that tie its code in step (C189), judged on the client from
+the node's own checkout, so nothing waits on an ingest and the service gains no route.
+
+- **The node's two sides** come from `capture::sides`: the base a capture diffs from (the
+  start's tree, carried over what the base branch brought in, as `capture::take` finds it
+  through the same `based`), and the worktree written as a seal writes it. `Checkout::files_at`
+  reads either tree, and only the paths a grammar reads whose blob differs are candidates. With
+  none, the service is asked nothing.
+- **The stamps** are the plan's sections (`ties` of `PagesOf::Plan`, its pages' and repo docs'),
+  its project's pages' (`PagesOf::Project`) and the notes the plan reads (`notes` of
+  `NotesOf::Plan`, each `written.code`). Each candidate tie is resolved on both sides by a
+  `tie::Resolver` over the tree's blobs, an unread file on either side saying nothing.
+- **`tie::waiting`** is the rule, by `CodeLink::watched`, which `reef_service::tied` judges by
+  too: none for an item the node added, none where the watched print is as the node found it,
+  none where the stamp holds the print it watches now (an edit or a confirm since), else
+  `Changed`, or `Gone` with no item.
+- **`tie::untended`** gathers the sections with any tie waiting, each a `TiedPlace` whose
+  `confirm` is the command that clears it. `reef tie changed` lists them with
+  `tie::listed_untended`.
+- **Stop** (`hook::held_open`) asks `tie::untended` only in a loop's pane, on a turn no Stop
+  hook kept going, once `task::due` names the node the worktree is on. Its reason,
+  `tie::held_open`, joins C155's background work's in the one block; a failure to read the
+  stamps is said in Stop's lines and holds nothing.
+- **`task::tied`** is the finishing step next_task prints, after the work and before the node
+  is marked done.
+
 ## In the loop
 
 `reef::recall` hands the notes to a loop's sessions (C175), on the client's side, from the

@@ -61,6 +61,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Put or remove a note | `mcp__reef__note` | `reef note put <FILE> [--scope project\|mine]`, `reef note rm <NAME>` |
   | Say a stale note still holds | `mcp__reef__note` with `confirm` | `reef note confirm <NAME>` |
   | Say a flagged section still holds | | `reef tie confirm <PATH>[#ANCHOR]` |
+  | List the sections tied to code this node changed | | `reef tie changed` |
   | Search what the project knows | `mcp__reef__search` | `reef search <WORDS> [--all-plans]` |
   | Find an exact name, path or error in it | `mcp__reef__grep` | `reef grep <PATTERN> [-i] [-F] [-w] [-C N]` |
   | See the user's order | | `reef queue ls` |
@@ -260,6 +261,12 @@ In the same change that finishes the work:
   `mcp__reef__reply`, saying what changed and where and answering any question it asks, since
   the trailer writes nothing in it. That goes for a thread left on a node while it is worked as
   much as for a round's.
+- **Sections tied to code the node changed are brought in step before the commit.**
+  `reef tie changed` lists each note, page section and repo doc section whose `code:` tie
+  watches an item the node's diff changed, and that wasn't edited or confirmed since: edit each
+  that no longer holds, and confirm each that does with the command it names. A change to a
+  fn's body or a comment alone lists none, unless a tie watches the body. In a loop, Stop holds
+  the node's turn once, naming any left; what is still left after that stays flagged for people.
 - Each acceptance criterion gets `met` or `unmet` with `accept`, numbered from 1 in the order
   its `acceptance` lists them, and the test that checks it. Leave a performance criterion with
   a `metric` and `at-least`/`at-most` alone: its status is derived from the `after` figure.

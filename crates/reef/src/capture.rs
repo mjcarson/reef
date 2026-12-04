@@ -301,30 +301,12 @@ pub async fn seal_if_done<W: Write>(
 /// * `checkout` - The checkout the node's work happens in
 /// * `start` - What the node's start read there
 pub fn take(checkout: &Checkout, start: &WorkStart) -> anyhow::Result<Taken> {
-    // the start's tree, which only its pin keeps once a rebase has moved past it
-    if !checkout.has_object(&start.start_tree)? {
-        anyhow::bail!(
-            "the start's tree {} is gone from {}, which happens once its pin {} is deleted and git \
-             prunes: `reef take <ID> --restart` starts the node again from here",
-            start.start_tree,
-            checkout.root().display(),
-            start.pin
-        );
-    }
-    // the commit HEAD is at
-    let head = checkout
-        .head()?
-        .ok_or_else(|| anyhow::anyhow!("{} has no commit to capture", checkout.root().display()))?;
-    // where HEAD meets the base branch now, if there is one to meet
-    let merge_base = match &start.base_branch {
-        Some(branch) => match checkout.commit(branch)? {
-            Some(tip) => checkout.merge_base(&head, &tip)?,
-            None => None,
-        },
-        None => None,
-    };
-    // the start, carried over whatever the base branch brought in since
-    let carry = carry(checkout, start, merge_base.as_deref())?;
+    // the commit HEAD is at, where it meets the base branch, and the start carried to there
+    let Based {
+        head,
+        merge_base,
+        carry,
+    } = based(checkout, start)?;
     // the worktree as a seal takes it, and the diff from the base to it
     let tree = checkout.seal_snapshot(&carry.tree)?;
     let mut files = checkout.diff(&carry.tree, &tree)?;
@@ -353,6 +335,69 @@ pub fn take(checkout: &Checkout, start: &WorkStart) -> anyhow::Result<Taken> {
         commits,
         unreadable,
     })
+}
+
+/// Where a capture's diff starts: the commit HEAD is at, where it meets the base branch, and
+/// the start carried over what that branch brought in since
+struct Based {
+    /// The commit HEAD is at
+    head: String,
+    /// Where HEAD meets the base branch now, if there is one to meet
+    merge_base: Option<String>,
+    /// The tree the node's diff starts from
+    carry: Carry,
+}
+
+/// Finds where a node's diff starts in its checkout, refusing a start whose tree git pruned
+///
+/// # Arguments
+///
+/// * `checkout` - The checkout the node's work happens in
+/// * `start` - What the node's start read there
+fn based(checkout: &Checkout, start: &WorkStart) -> anyhow::Result<Based> {
+    // the start's tree, which only its pin keeps once a rebase has moved past it
+    if !checkout.has_object(&start.start_tree)? {
+        anyhow::bail!(
+            "the start's tree {} is gone from {}, which happens once its pin {} is deleted and git \
+             prunes: `reef take <ID> --restart` starts the node again from here",
+            start.start_tree,
+            checkout.root().display(),
+            start.pin
+        );
+    }
+    // the commit HEAD is at
+    let head = checkout
+        .head()?
+        .ok_or_else(|| anyhow::anyhow!("{} has no commit to capture", checkout.root().display()))?;
+    // where HEAD meets the base branch now, if there is one to meet
+    let merge_base = match &start.base_branch {
+        Some(branch) => match checkout.commit(branch)? {
+            Some(tip) => checkout.merge_base(&head, &tip)?,
+            None => None,
+        },
+        None => None,
+    };
+    // the start, carried over whatever the base branch brought in since
+    let carry = carry(checkout, start, merge_base.as_deref())?;
+    Ok(Based {
+        head,
+        merge_base,
+        carry,
+    })
+}
+
+/// The two sides of a node's changes in its checkout, as a capture would diff them: the tree
+/// its diff starts from, and the worktree as a seal takes it (C189)
+///
+/// # Arguments
+///
+/// * `checkout` - The checkout the node's work happens in
+/// * `start` - What the node's start read there
+pub fn sides(checkout: &Checkout, start: &WorkStart) -> anyhow::Result<(String, String)> {
+    // the start, carried forward, then the worktree written as a seal writes it
+    let Based { carry, .. } = based(checkout, start)?;
+    let tree = checkout.seal_snapshot(&carry.tree)?;
+    Ok((carry.tree, tree))
 }
 
 /// The node's own commits on a head, oldest first: those past its start that its base branch

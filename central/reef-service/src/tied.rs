@@ -37,20 +37,6 @@ pub enum Found<'a> {
     Unknown,
 }
 
-/// The print a tie watches of an item: its every token for a `?body` tie, else its signature
-///
-/// # Arguments
-///
-/// * `link` - The tie's link
-/// * `sig` - The item's signature print
-/// * `body` - The item's every token's print
-fn watched(link: &CodeLink, sig: Fingerprint, body: Fingerprint) -> Fingerprint {
-    match link.body {
-        true => body,
-        false => sig,
-    }
-}
-
 /// What a tie watches of what a commit holds at its place: the item's print, `None` for no item,
 /// or `Err(())` where its file is unread and nothing can be said
 ///
@@ -60,7 +46,7 @@ fn watched(link: &CodeLink, sig: Fingerprint, body: Fingerprint) -> Fingerprint 
 /// * `found` - What the commit holds at the tie's place
 fn state(link: &CodeLink, found: Found<'_>) -> Result<Option<Fingerprint>, ()> {
     match found {
-        Found::Item(item) => Ok(Some(watched(link, item.sig, item.body))),
+        Found::Item(item) => Ok(Some(link.watched(item.sig, item.body))),
         Found::Absent => Ok(None),
         Found::Unknown => Err(()),
     }
@@ -79,7 +65,7 @@ fn state(link: &CodeLink, found: Found<'_>) -> Result<Option<Fingerprint>, ()> {
 /// * `now` - What the plan's newest ingested commit holds at its place
 pub fn settled(link: &CodeLink, stamp: &Tie, now: Found<'_>) -> bool {
     match state(link, now) {
-        Ok(held) => held == Some(watched(link, stamp.sig, stamp.body)),
+        Ok(held) => held == Some(link.watched(stamp.sig, stamp.body)),
         Err(()) => true,
     }
 }
@@ -120,7 +106,7 @@ pub fn judge_tie(
     then: Option<Found<'_>>,
 ) -> Option<TieChange> {
     // the same print now is fresh, and an unread file says nothing
-    let stamped = watched(link, stamp.sig, stamp.body);
+    let stamped = link.watched(stamp.sig, stamp.body);
     let held = state(link, now).ok()?;
     if held == Some(stamped) {
         return None;

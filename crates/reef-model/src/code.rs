@@ -304,6 +304,31 @@ impl CodeLink {
             body: self.body,
         }
     }
+
+    /// The print this link's tie watches of an item: its every token's for a `?body` tie, else
+    /// its signature's
+    ///
+    /// # Arguments
+    ///
+    /// * `sig` - The item's signature print
+    /// * `body` - The item's every token's print
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::code::{CodeLink, Fingerprint};
+    ///
+    /// let sig = CodeLink::parse("code:src/lib.rs::f").unwrap();
+    /// let body = CodeLink::parse("code:src/lib.rs::f?body").unwrap();
+    /// assert_eq!(sig.watched(Fingerprint(1), Fingerprint(2)), Fingerprint(1));
+    /// assert_eq!(body.watched(Fingerprint(1), Fingerprint(2)), Fingerprint(2));
+    /// ```
+    pub fn watched(&self, sig: Fingerprint, body: Fingerprint) -> Fingerprint {
+        match self.body {
+            true => body,
+            false => sig,
+        }
+    }
 }
 
 impl fmt::Display for CodeLink {

@@ -1303,6 +1303,16 @@ impl Client {
         self.send(self.http.get(self.url(&path)), &path).await
     }
 
+    /// Lists the stamped sections of a plan's pages and docs, or of a project's pages, or `None`
+    /// from a service older than ties, which keeps no stamps to list (C189)
+    ///
+    /// # Arguments
+    ///
+    /// * `of` - The plan whose pages and docs they are, or the project whose pages
+    pub async fn ties_if_served(&self, of: PagesOf<'_>) -> anyhow::Result<Option<Vec<StoredTies>>> {
+        self.get_if_served(&paths::ties_of(of, None)).await
+    }
+
     /// Gets one file's items at an ingested commit
     ///
     /// # Arguments

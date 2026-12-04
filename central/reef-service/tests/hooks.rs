@@ -1606,6 +1606,170 @@ async fn a_node_done_with_background_work_holds_its_turn_once() -> anyhow::Resul
     Ok(())
 }
 
+/// A doc whose first section ties `S::m`'s signature, and whose second ties the variant
+/// `Edited::Promoted`, of [`TIED_LIB`]
+const TIED_DOC: &str = "# Doc\n\n## One\n\nSee [m](code:src/lib.rs::S::m).\n\n## Two\n\nSee [the variant](code:src/lib.rs::Edited::Promoted?body).\n";
+
+/// Commits [`TIED_LIB`] and [`TIED_DOC`] on the repo's main worktree, which git's post-commit
+/// stamps, then takes the queue's first node with a loop in a pane into a worktree of its own,
+/// returning that worktree (C189)
+///
+/// # Arguments
+///
+/// * `hx` - The case
+/// * `pane` - The loop's pane
+async fn tied_loop(hx: &Hx, pane: &str) -> anyhow::Result<PathBuf> {
+    // a crate and its doc, the doc's ties stamped by post-commit
+    std::fs::create_dir_all(hx.repo.join("src"))?;
+    std::fs::create_dir_all(hx.repo.join("docs"))?;
+    std::fs::write(hx.repo.join("src/lib.rs"), TIED_LIB)?;
+    hooked(&hx.repo, &["add", "src/lib.rs"]).await?;
+    committed(&hx.repo, "docs/a.md", TIED_DOC, "a crate and its doc").await?;
+    let plan = PlanName::new("cli", "docs")?;
+    let of = reef_api::PagesOf::Plan(&plan);
+    let stamped = hx.client()?.ties(of, Some("docs/a.md")).await?;
+    assert_eq!(stamped.len(), 2, "{stamped:?}");
+    // the loop, which takes A into a worktree of its own
+    let a = git::worktree(&hx.repo, &hx.ax.dir.join("cli-a"))?;
+    hx.reef(&a, &["loop", "start", "--pane", pane]).await?;
+    let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
+    assert!(took.starts_with("Took `cli/docs/A`"), "{took}");
+    Ok(a)
+}
+
+/// What Stop held a turn open for, read out of the block it printed
+///
+/// # Arguments
+///
+/// * `said` - What the Stop hook printed
+fn held_for(said: &str) -> String {
+    let held: serde_json::Value = serde_json::from_str(said)
+        .unwrap_or_else(|error| panic!("the Stop hook printed no JSON ({error}): {said}"));
+    assert_eq!(held["decision"], "block", "{said}");
+    held["reason"].as_str().unwrap_or_default().to_string()
+}
+
+/// A node done that changed the signature of an item a doc's section and a note tie holds its
+/// turn open, naming each with what clears it, until each is confirmed, and the turn a block
+/// continues is never held again (C189)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signature_change_holds_stop_once_until_its_sections_are_confirmed() -> anyhow::Result<()>
+{
+    let hx = Hx::new("ties-signature", &["A", "B"]).await?;
+    let pane = "zellij:work:3";
+    // a note tying m, beside the doc's sections, and A taken
+    let note = hx.ax.dir.join("calling-m.md");
+    std::fs::write(
+        &note,
+        "---\nname: calling-m\ntype: finding\ndescription: How m is called\nlinks:\n- \
+         code:src/lib.rs::S::m\n---\nm takes nothing.\n",
+    )?;
+    let a = tied_loop(&hx, pane).await?;
+    let note = note.to_str().expect("the case's dir is utf-8");
+    hx.reef(&a, &["note", "put", note]).await?;
+    // nothing changed, nothing waits
+    let none = "no section tied to code `cli/docs/A` changed waits on an edit or a confirm\n";
+    assert_eq!(hx.reef(&a, &["tie", "changed"]).await?, none);
+    // A changes m's signature, and its turn's end mid-node says nothing
+    let stepped = TIED_LIB.replace("pub fn m(&self) -> u32", "pub fn m(&self, by: u32) -> u32");
+    committed(&a, "src/lib.rs", &stepped, "m takes a step").await?;
+    assert_eq!(hx.stopped_in(&a, Some(pane), false).await?, "");
+    // the doc's section and the note tying m wait, the section tying the variant doesn't
+    let doc = "- doc `docs/a.md#one`: `code:src/lib.rs::S::m` changed. Edit it, or if it still \
+               holds, `reef tie confirm docs/a.md#one`\n";
+    let noted = "- note `calling-m`: `code:src/lib.rs::S::m` changed. Edit it, or if it still \
+                 holds, `reef note confirm calling-m`\n";
+    let lead = "`cli/docs/A` changed code these sections tie, and they weren't edited or \
+                confirmed since:\n";
+    assert_eq!(
+        hx.reef(&a, &["tie", "changed"]).await?,
+        format!("{lead}{doc}{noted}")
+    );
+    // once A is done, its turn is held open, naming both and what clears each
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    let reason = held_for(&hx.stopped_in(&a, Some(pane), false).await?);
+    assert!(
+        reason.starts_with(&format!(
+            "`cli/docs/A` is done, but it changed code these sections tie, and they weren't \
+             edited or confirmed since:\n{doc}{noted}Edit each that no longer holds"
+        )),
+        "{reason}"
+    );
+    assert!(!reason.contains("#two"), "{reason}");
+    // and its end isn't acted on
+    let listed = hx.reef(&a, &["loop", "ls"]).await?;
+    assert!(!listed.contains("acted on"), "{listed}");
+    // the section confirmed, a turn's end names the note alone
+    hx.reef(&a, &["tie", "confirm", "docs/a.md#one"]).await?;
+    let reason = held_for(&hx.stopped_in(&a, Some(pane), false).await?);
+    assert!(reason.contains(noted) && !reason.contains(doc), "{reason}");
+    // and with the note confirmed too, nothing waits, and A's end is acted on
+    hx.reef(&a, &["note", "confirm", "calling-m"]).await?;
+    assert_eq!(hx.reef(&a, &["tie", "changed"]).await?, none);
+    let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
+    assert!(said.contains("`cli/docs/B` is next"), "{said}");
+    // B changes m's signature again, but the turn a block continues is never held: B's end is
+    // acted on, its sections left to their flags
+    let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
+    assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
+    let again = stepped.replace("by: u32", "by: u64");
+    committed(&a, "src/lib.rs", &again, "m takes a wider step").await?;
+    hx.reef(&a, &["status", "B", "done"]).await?;
+    let waiting = hx.reef(&a, &["tie", "changed"]).await?;
+    assert!(
+        waiting.contains(doc) && waiting.contains(noted),
+        "{waiting}"
+    );
+    let said = told(&hx.stopped_in(&a, Some(pane), true).await?);
+    assert!(said.contains("nothing queued is ready"), "{said}");
+    Ok(())
+}
+
+/// A node done that changed only the body of an item a section's signature tie names, and a
+/// comment, holds nothing, while a body change under a `?body` tie holds the turn (C189)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_body_or_comment_change_holds_nothing() -> anyhow::Result<()> {
+    let hx = Hx::new("ties-body", &["A", "B"]).await?;
+    let pane = "zellij:work:3";
+    let a = tied_loop(&hx, pane).await?;
+    // A changes m's body, a comment in it and its doc comment
+    let bodied = TIED_LIB
+        .replace(
+            "        self.f\n",
+            "        // the field, and one more\n        self.f + 1\n",
+        )
+        .replace("impl S {\n", "impl S {\n    /// The field, and one more\n");
+    committed(&a, "src/lib.rs", &bodied, "m adds one").await?;
+    // nothing waits, and A's end is acted on at once
+    let none = "no section tied to code `cli/docs/A` changed waits on an edit or a confirm\n";
+    assert_eq!(hx.reef(&a, &["tie", "changed"]).await?, none);
+    hx.reef(&a, &["status", "A", "done"]).await?;
+    let said = told(&hx.stopped_in(&a, Some(pane), false).await?);
+    assert!(said.contains("`cli/docs/B` is next"), "{said}");
+    // B adds a section watching m's body, stamped by its commit, then changes the body
+    let took = hx.reef(&a, &["loop", "take", "--pane", pane]).await?;
+    assert!(took.starts_with("Took `cli/docs/B`"), "{took}");
+    let watching = format!("{TIED_DOC}\n## Three\n\nm [adds](code:src/lib.rs::S::m?body) one.\n");
+    committed(&a, "docs/a.md", &watching, "how m works").await?;
+    let doubled = bodied.replace("self.f + 1", "self.f + 2");
+    committed(&a, "src/lib.rs", &doubled, "m adds two").await?;
+    // so that section waits, and B's turn is held for it alone
+    hx.reef(&a, &["status", "B", "done"]).await?;
+    let reason = held_for(&hx.stopped_in(&a, Some(pane), false).await?);
+    assert!(
+        reason.contains(
+            "- doc `docs/a.md#three`: `code:src/lib.rs::S::m?body` changed. Edit it, or if it \
+             still holds, `reef tie confirm docs/a.md#three`\n"
+        ),
+        "{reason}"
+    );
+    assert!(
+        !reason.contains("#one") && !reason.contains("#two"),
+        "{reason}"
+    );
+    Ok(())
+}
+
 /// SessionStart tells the follower of the session's Claude Code process where a clear moved it,
 /// whether or not a loop runs in its pane, and writes nothing where no follower's inbox is
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

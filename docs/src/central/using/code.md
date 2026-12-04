@@ -155,3 +155,33 @@ reef tie confirm design/a.md#             # the text before its first heading
 resolves each link in the worktree as it is, stamping at HEAD. A link that names no item any
 more refuses it, naming the closest: a section whose item moved names the new place in its
 text instead.
+
+## At commit
+
+The agent that changed the code knows best whether a section that ties it still holds, so it
+deals with each one as it finishes the node, and people see only what it left (C189).
+
+```sh
+reef tie changed
+# `reef/central/C44` changed code these sections tie, and they weren't edited or confirmed since:
+# - doc `docs/a.md#one`: `code:src/lib.rs::S::m` changed. Edit it, or if it still holds, `reef tie confirm docs/a.md#one`
+# - note `calling-m`: `code:src/lib.rs::S::m` gone. Edit it: a link that names no item can't be confirmed
+```
+
+- **Found from the node's own diff.** `reef tie changed` reads the node this worktree is on
+  from its start, carried over what the base branch brought in, to the worktree as a seal takes
+  it, and resolves each tie whose file changed on both sides, so nothing waits on an ingest. It
+  reads the plan's pages' and repo docs' sections, its project's pages' and the notes the plan
+  reads.
+- **Only what the tie watches.** A tie is listed when the node changed its item's signature,
+  or its every token for a `?body` tie, or took the item away. A change to a fn's body or a
+  comment alone lists nothing under a signature tie, and an item the node added has no older
+  section to be behind.
+- **Until the section is stamped against the change.** An edit of the section, a page or note
+  put, a commit of a repo doc, or a confirm stamps it again from the worktree, and it is listed
+  no more. A tie whose item went needs an edit, since its link no longer resolves.
+- **next_task's finishing steps ask for it,** after the work and before the node is marked done
+  and committed.
+- **Stop holds a loop's turn once** at the node's end, naming each section still listed with
+  what clears it, beside any background work still running. The turn a block continues is never
+  held again, so what is left stays flagged for people, as [Flags](#flags) has it.

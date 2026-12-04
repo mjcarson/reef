@@ -2503,6 +2503,7 @@ nodes:
   - id: C189
     kind: feature
     title: Ties kept current at commit
+    status: done
     needs:
     - C188
     - C175
@@ -2515,10 +2516,39 @@ nodes:
         Finishing a node lists the sections tied to items its diff changed in a way their ties
         watch. next_task's finishing steps say to update or confirm them. Stop holds the turn once,
         naming those still unconfirmed and unchanged, and never twice.
+
+        As built, all on the client, from the node's own checkout. Nothing waits on an ingest, and
+        the service gains no route:
+        - **`reef tie changed`** lists the sections that wait (`reef::tie::untended`). It reads the
+          node's two sides from `capture::sides`: the base a capture diffs from, and the worktree
+          written as a seal writes it. It finds the paths a grammar reads whose blob changed, and
+          resolves each tie on them on both sides with a `Resolver` over the trees' blobs. The ties
+          are the plan's pages' and repo docs' sections, its project's pages' and the notes the plan
+          reads.
+        - **`tie::waiting`** is the rule, by `CodeLink::watched`, which `reef_service::tied` now
+          shares. An item the node added waits on nothing, and neither does one whose watched print
+          is as the node found it, or one whose stamp already holds the print it watches now (an
+          edit, a put or a confirm since). Anything else is `changed`, or `gone`, which needs an edit
+          since its link no longer resolves.
+        - **Each listed section names what clears it:** `reef tie confirm <path>#<anchor>
+          [--scope project]` or `reef note confirm <name> [--scope …]`.
+        - **next_task's steps** carry `task::tied` after the work and before the node is marked
+          done.
+        - **Stop** (`hook::held_open`) holds a loop's turn once, at the node's end, on a turn no Stop
+          hook kept going, and joins this reason to C155's background work in the one block. A
+          failure to read the stamps is said, and holds nothing. A service older than ties keeps no
+          stamps (`Client::ties_if_served`), so nothing waits against it.
+        - A round's steps were left as they were, since Stop's hold covers a round too.
     acceptance:
     - integration: A signature change holds Stop once, and holds it no more once the section is confirmed
+      status: met
+      test: central/reef-service/tests/hooks.rs::a_signature_change_holds_stop_once_until_its_sections_are_confirmed
     - integration: A change to a body or a comment alone holds nothing
+      status: met
+      test: central/reef-service/tests/hooks.rs::a_body_or_comment_change_holds_nothing, crates/reef/src/tie.rs::tests::a_tie_waits_on_what_the_node_changed_of_what_it_watches
     - unit: next_task's finishing steps name the tied sections
+      status: met
+      test: crates/reef/src/task.rs::tests::a_nodes_steps_name_its_tied_sections, crates/reef/tests/skill.rs::the_skill_says_to_keep_tied_sections_in_step
   - id: C190
     kind: feature
     title: Ties suggested

@@ -3,6 +3,8 @@
 //!
 //! ```text
 //! reef tie ls [PATH] [--scope project]   # each stamped section of the plan's pages and docs
+//! reef tie confirm <PATH>[#ANCHOR]       # say a flagged section still holds (C188)
+//! reef tie changed                       # the sections this worktree's node left behind (C189)
 //! ```
 //!
 //! - **Resolved where the writer is.** A tie's item is often one the writer's own change adds or
@@ -14,20 +16,31 @@
 //! - **A section is the text under its nearest heading,** up to the next heading of any level,
 //!   the text before the first heading its own; each of its `code:` links is one of its ties.
 //! - **Outside a checkout nothing is stamped,** and a note or a page is put as it is.
+//! - **A node finishes with its sections in step** (C189). Each tie whose file the node's diff
+//!   changed is resolved on both of the node's sides, its base and its worktree as a seal takes
+//!   it, from the checkout alone, so nothing waits on an ingest. One whose watched print the diff
+//!   changed, and whose section wasn't stamped again against the change since, waits on an edit
+//!   or a confirm ([`untended`]), which `reef tie changed` lists, and Stop holds the loop's turn
+//!   once for.
 
 use reef_api::code::{CODE_TEXT_MAX, CodeItem, Unread, Unresolved, resolve};
-use reef_api::{PagesOf, SectionTies, StoredTies, TieHome, TiesPut};
-use reef_model::{CODE_SCHEME, CodeLink, NoteSpec, PlanName, Tie};
+use reef_api::{
+    NoteScope, NotesOf, PagesOf, SectionTies, StoredTies, TieHome, TiesPut, WorkRecord,
+};
+use reef_model::{CODE_SCHEME, CodeLink, NodeName, NoteSpec, PlanName, Tie, TieChange};
 use reef_render::markdown::sections;
 use reef_render::source::doc_body;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
 use std::io::Write;
 use std::path::Path;
 
-use crate::cli;
+use crate::capture;
+use crate::cli::{self, Pick};
 use crate::client::Client;
 use crate::git::Checkout;
 use crate::outline::{grammar_for, text_print};
+use crate::start::checkout_in;
 use crate::update::short;
 
 /// Where a resolver reads the files a tie's link names from
@@ -73,7 +86,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// A resolver reading a commit's tree
+    /// A resolver reading a commit's tree, or any tree's, such as a node's sides (C189)
     ///
     /// # Arguments
     ///
@@ -649,4 +662,472 @@ pub async fn confirm<W: Write>(
         stamped.dropped
     )?;
     Ok(())
+}
+
+/// Where a section tied to code is kept, as a person names it and confirms it (C189)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TiedPlace {
+    /// A note, whose links tie it
+    Note {
+        /// The note's name
+        name: String,
+        /// The scope it is kept in
+        scope: NoteScope,
+    },
+    /// A section of a page or a repo doc, whose text ties it
+    Section {
+        /// Where its stamps are kept: with a page the service keeps, or for a doc in the repo
+        home: TieHome,
+        /// The page's or the doc's path
+        path: String,
+        /// The section's anchor, `""` for the text before its first heading
+        anchor: String,
+        /// Whether it is a page of the project's own, rather than one of the plan's
+        project: bool,
+    },
+}
+
+impl TiedPlace {
+    /// The command that says it still holds, stamping its ties again at the writer's checkout
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef::tie::TiedPlace;
+    /// use reef_api::{NoteScope, TieHome};
+    ///
+    /// let note = TiedPlace::Note { name: "a-trap".into(), scope: NoteScope::Project };
+    /// assert_eq!(note.confirm(), "reef note confirm a-trap --scope project");
+    /// let section = TiedPlace::Section {
+    ///     home: TieHome::Repo,
+    ///     path: "docs/a.md".into(),
+    ///     anchor: String::new(),
+    ///     project: false,
+    /// };
+    /// assert_eq!(section.confirm(), "reef tie confirm docs/a.md#");
+    /// ```
+    pub fn confirm(&self) -> String {
+        match self {
+            // a note of the plan's own is the default scope
+            TiedPlace::Note { name, scope } => match scope {
+                NoteScope::Plan => format!("reef note confirm {name}"),
+                other => format!("reef note confirm {name} --scope {}", other.as_str()),
+            },
+            // a section by its anchor, `#` alone for the text before the first heading
+            TiedPlace::Section {
+                path,
+                anchor,
+                project,
+                ..
+            } => match project {
+                true => format!("reef tie confirm {path}#{anchor} --scope project"),
+                false => format!("reef tie confirm {path}#{anchor}"),
+            },
+        }
+    }
+}
+
+impl fmt::Display for TiedPlace {
+    /// Writes the place as a person reads it: a note by its name, a section by its page's or
+    /// doc's path and its anchor
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TiedPlace::Note { name, .. } => write!(f, "note `{name}`"),
+            TiedPlace::Section {
+                home, path, anchor, ..
+            } => {
+                // a page or a doc, then its section, if it is past the first heading
+                let what = match home {
+                    TieHome::Page => "page",
+                    TieHome::Repo => "doc",
+                };
+                match anchor.is_empty() {
+                    true => write!(f, "{what} `{path}`"),
+                    false => write!(f, "{what} `{path}#{anchor}`"),
+                }
+            }
+        }
+    }
+}
+
+/// A section tied to code a node changed in a way its ties watch, and that wasn't edited or
+/// confirmed since, so it waits on one (C189)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Untended {
+    /// Where the section is kept
+    pub place: TiedPlace,
+    /// Each of its ties the node changed, by its link as written, and how: changed, or gone
+    pub ties: Vec<(String, TieChange)>,
+}
+
+/// Whether a tie waits on its section's edit or confirm, judged on the two sides of a node's
+/// changes: what its item was at the node's base and what it is now, `None` for no item (C189)
+///
+/// A tie whose item the node added was written against it as it is, and one whose watched print
+/// the node left alone has nothing new to say. One the node changed waits unless its stamp
+/// already holds the print it watches now, as an edit or a confirm since would have stamped it.
+///
+/// # Arguments
+///
+/// * `link` - The tie's link, which says whether it watches the item's body
+/// * `stamp` - What the section's writer stamped it with
+/// * `before` - The item at the node's base, if it had one
+/// * `now` - The item in the node's worktree, if it has one
+///
+/// # Examples
+///
+/// ```
+/// use reef_model::{CodeLink, Fingerprint, ItemKind, Tie, TieChange};
+///
+/// let tie = |sig, body| Tie { name: "f".into(), kind: ItemKind::Fn, sig: Fingerprint(sig), body: Fingerprint(body) };
+/// let link = CodeLink::parse("code:src/lib.rs::f").unwrap();
+/// // a signature changed waits, until the section is stamped against it
+/// assert_eq!(reef::tie::waiting(&link, &tie(1, 2), Some(&tie(1, 2)), Some(&tie(3, 2))), Some(TieChange::Changed));
+/// assert_eq!(reef::tie::waiting(&link, &tie(3, 2), Some(&tie(1, 2)), Some(&tie(3, 2))), None);
+/// ```
+pub fn waiting(
+    link: &CodeLink,
+    stamp: &Tie,
+    before: Option<&Tie>,
+    now: Option<&Tie>,
+) -> Option<TieChange> {
+    // an item the node added has nothing older for its section to be behind
+    let before = before?;
+    let watched = |tie: &Tie| link.watched(tie.sig, tie.body);
+    let held = now.map(watched);
+    // what the tie watches is as the node found it
+    if held == Some(watched(before)) {
+        return None;
+    }
+    // or its section was stamped against the change since, by an edit or a confirm
+    if held == Some(watched(stamp)) {
+        return None;
+    }
+    match held {
+        Some(_) => Some(TieChange::Changed),
+        None => Some(TieChange::Gone),
+    }
+}
+
+/// What a resolver finds at a tie's place: the item's stamp, `Some(None)` for no item, or `None`
+/// where its file is unread, so nothing can be said of it
+///
+/// # Arguments
+///
+/// * `resolver` - Reads one side of a node's changes
+/// * `link` - The tie's link
+fn side(resolver: &mut Resolver<'_>, link: &CodeLink) -> anyhow::Result<Option<Option<Tie>>> {
+    Ok(match resolver.resolve(link)? {
+        Ok(tie) => Some(Some(tie)),
+        // a file too large, not UTF-8 or not parsing has unknown items
+        Err(Unresolved::Unread(..)) => None,
+        Err(_) => Some(None),
+    })
+}
+
+/// Each section the node a checkout worked changed code under, in a way its ties watch, that
+/// wasn't edited or confirmed since: the plan's pages' and repo docs' sections, its project's
+/// pages' and the notes the plan reads (C189)
+///
+/// The node's two sides are read from the checkout alone, so nothing waits on an ingest, and
+/// the service is asked for the stamps only when the node changed a file a grammar reads. A
+/// service older than ties keeps none, so it has nothing waiting.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `checkout` - The checkout the node's work happens in
+/// * `record` - The node's work record
+pub async fn untended(
+    client: &Client,
+    checkout: &Checkout,
+    record: &WorkRecord,
+) -> anyhow::Result<Vec<Untended>> {
+    // the node's two sides, as a capture diffs them, and the files a grammar reads that changed
+    let (base, tree) = capture::sides(checkout, &record.start)?;
+    let before: BTreeMap<String, String> = checkout.files_at(&base)?.into_iter().collect();
+    let now: BTreeMap<String, String> = checkout.files_at(&tree)?.into_iter().collect();
+    let changed: BTreeSet<&String> = before
+        .iter()
+        .filter(|(path, blob)| now.get(*path) != Some(*blob) && grammar_for(path).is_some())
+        .map(|(path, _)| path)
+        .collect();
+    if changed.is_empty() {
+        return Ok(Vec::new());
+    }
+    // every tied section the node's plan reads: its pages' and docs', its project's pages'
+    let plan = &record.node.plan;
+    let mut places: Vec<(TiedPlace, BTreeMap<String, Tie>)> = Vec::new();
+    for (of, project) in [
+        (PagesOf::Plan(plan), false),
+        (PagesOf::Project(&plan.project), true),
+    ] {
+        // a service older than ties keeps no stamps
+        let sections = client.ties_if_served(of).await?.unwrap_or_default();
+        for section in sections {
+            let place = TiedPlace::Section {
+                home: section.home,
+                path: section.path,
+                anchor: section.anchor,
+                project,
+            };
+            places.push((place, section.ties));
+        }
+    }
+    // and its notes, with its project's and the caller's own
+    if let Some(listing) = client.notes(NotesOf::Plan(plan)).await? {
+        for stored in listing.notes {
+            let Some(written) = stored.note.written else {
+                continue;
+            };
+            if written.code.is_empty() {
+                continue;
+            }
+            let place = TiedPlace::Note {
+                name: stored.note.name,
+                scope: stored.scope,
+            };
+            places.push((place, written.code));
+        }
+    }
+    // each tie whose file the node changed, resolved on both sides and judged
+    let mut then = Resolver::commit(checkout, before.clone());
+    let mut held = Resolver::commit(checkout, now.clone());
+    let mut found = Vec::new();
+    for (place, ties) in places {
+        let mut waits = Vec::new();
+        for (written, stamp) in ties {
+            // a link that no longer reads was refused when it was written
+            let Ok(link) = CodeLink::parse(&written) else {
+                continue;
+            };
+            if !changed.contains(&link.path) {
+                continue;
+            }
+            // an unread file on either side says nothing
+            let (Some(was), Some(is)) = (side(&mut then, &link)?, side(&mut held, &link)?) else {
+                continue;
+            };
+            if let Some(change) = waiting(&link, &stamp, was.as_ref(), is.as_ref()) {
+                waits.push((written, change));
+            }
+        }
+        if !waits.is_empty() {
+            found.push(Untended { place, ties: waits });
+        }
+    }
+    Ok(found)
+}
+
+/// Each section waiting on an edit or a confirm, a line each: where it is, each tie the node
+/// changed and how, then what clears it (C189)
+///
+/// # Arguments
+///
+/// * `untended` - The sections
+///
+/// # Examples
+///
+/// ```
+/// use reef::tie::{TiedPlace, Untended, listed_untended};
+/// use reef_api::{NoteScope, TieHome};
+/// use reef_model::TieChange;
+///
+/// let section = Untended {
+///     place: TiedPlace::Section { home: TieHome::Page, path: "design/a.md".into(), anchor: "ties".into(), project: false },
+///     ties: vec![("code:src/lib.rs::f".into(), TieChange::Changed)],
+/// };
+/// let note = Untended {
+///     place: TiedPlace::Note { name: "a-trap".into(), scope: NoteScope::Plan },
+///     ties: vec![("code:src/lib.rs::g".into(), TieChange::Gone)],
+/// };
+/// assert_eq!(
+///     listed_untended(&[section, note]),
+///     "- page `design/a.md#ties`: `code:src/lib.rs::f` changed. Edit it, or if it still holds, \
+///      `reef tie confirm design/a.md#ties`\n\
+///      - note `a-trap`: `code:src/lib.rs::g` gone. Edit it: a link that names no item can't be \
+///      confirmed\n"
+/// );
+/// ```
+pub fn listed_untended(untended: &[Untended]) -> String {
+    let mut out = String::new();
+    for section in untended {
+        // each tie the node changed, and how
+        let changes: Vec<String> = section
+            .ties
+            .iter()
+            .map(|(link, change)| format!("`{link}` {change}"))
+            .collect();
+        // a gone item's link refuses a confirm, so only an edit clears it
+        let gone = section
+            .ties
+            .iter()
+            .any(|(_, change)| *change == TieChange::Gone);
+        let clears = match gone {
+            true => "Edit it: a link that names no item can't be confirmed".to_string(),
+            false => format!(
+                "Edit it, or if it still holds, `{}`",
+                section.place.confirm()
+            ),
+        };
+        out.push_str(&format!(
+            "- {}: {}. {clears}\n",
+            section.place,
+            changes.join(", ")
+        ));
+    }
+    out
+}
+
+/// What Stop tells Claude when a node done left sections tied to the code it changed unedited
+/// and unconfirmed, once (C189)
+///
+/// # Arguments
+///
+/// * `node` - The node done
+/// * `untended` - The sections it left
+///
+/// # Examples
+///
+/// ```
+/// use reef::tie::{TiedPlace, Untended, held_open};
+/// use reef_api::NoteScope;
+/// use reef_model::TieChange;
+///
+/// let node = "reef/central/C44".parse().unwrap();
+/// let note = Untended {
+///     place: TiedPlace::Note { name: "a-trap".into(), scope: NoteScope::Plan },
+///     ties: vec![("code:src/lib.rs::f".into(), TieChange::Changed)],
+/// };
+/// let said = held_open(&node, &[note]);
+/// assert!(said.starts_with("`reef/central/C44` is done, but it changed code these sections tie"));
+/// assert!(said.contains("- note `a-trap`: `code:src/lib.rs::f` changed."));
+/// assert!(said.ends_with("what is left stays flagged for people."));
+/// ```
+pub fn held_open(node: &NodeName, untended: &[Untended]) -> String {
+    format!(
+        "`{node}` is done, but it changed code these sections tie, and they weren't edited or \
+         confirmed since:\n{}Edit each that no longer holds, or confirm each that does, then end \
+         the turn. reef asks this once: what is left stays flagged for people.",
+        listed_untended(untended)
+    )
+}
+
+/// `reef tie changed`: the sections tied to code the node this worktree is on changed, in a way
+/// their ties watch, that weren't edited or confirmed since (C189)
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `cwd` - The working directory, in the node's worktree
+/// * `pick` - The project named, if one was
+/// * `out` - Where to list them
+pub async fn changed<W: Write>(
+    client: &Client,
+    cwd: &Path,
+    pick: &Pick,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the checkout, and the node started last in it
+    let (checkout, project) = checkout_in(client, cwd, pick, "list the ties of").await?;
+    let record = cli::worktree_record(client, &project, checkout.root())
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "no node of `{}` has been started in {}: `reef take <ID> --here` starts one",
+                project.name,
+                checkout.root().display()
+            )
+        })?;
+    // the sections it left, or that none waits
+    let untended = untended(client, &checkout, &record).await?;
+    if untended.is_empty() {
+        writeln!(
+            out,
+            "no section tied to code `{}` changed waits on an edit or a confirm",
+            record.node
+        )?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "`{}` changed code these sections tie, and they weren't edited or confirmed since:",
+        record.node
+    )?;
+    write!(out, "{}", listed_untended(&untended))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::waiting;
+    use reef_model::{CodeLink, Fingerprint, ItemKind, Tie, TieChange};
+
+    /// A stamp of `f`'s, with its signature and body prints
+    ///
+    /// # Arguments
+    ///
+    /// * `sig` - Its signature's print
+    /// * `body` - Its every token's print
+    fn tie(sig: u64, body: u64) -> Tie {
+        Tie {
+            name: "f".to_string(),
+            kind: ItemKind::Fn,
+            sig: Fingerprint(sig),
+            body: Fingerprint(body),
+        }
+    }
+
+    /// A tie waits on its section only where the node changed what it watches, and only until the
+    /// section is stamped against that change
+    #[test]
+    fn a_tie_waits_on_what_the_node_changed_of_what_it_watches() {
+        let sig = CodeLink::parse("code:src/lib.rs::f").unwrap();
+        let body = CodeLink::parse("code:src/lib.rs::f?body").unwrap();
+        let before = tie(1, 2);
+        // a signature changed waits, whichever print the tie watches
+        assert_eq!(
+            waiting(&sig, &before, Some(&before), Some(&tie(3, 4))),
+            Some(TieChange::Changed)
+        );
+        assert_eq!(
+            waiting(&body, &before, Some(&before), Some(&tie(3, 4))),
+            Some(TieChange::Changed)
+        );
+        // a body or a comment changed alone leaves a signature tie be, but not a `?body` tie
+        assert_eq!(
+            waiting(&sig, &before, Some(&before), Some(&tie(1, 4))),
+            None
+        );
+        assert_eq!(
+            waiting(&body, &before, Some(&before), Some(&tie(1, 4))),
+            Some(TieChange::Changed)
+        );
+        // a section stamped against the change since, by an edit or a confirm, waits no more
+        assert_eq!(
+            waiting(&sig, &tie(3, 4), Some(&before), Some(&tie(3, 4))),
+            None
+        );
+        assert_eq!(
+            waiting(&body, &tie(1, 4), Some(&before), Some(&tie(1, 4))),
+            None
+        );
+        // a stamp older than the node's base waits too, once the node changed the item
+        assert_eq!(
+            waiting(&sig, &tie(9, 9), Some(&before), Some(&tie(3, 4))),
+            Some(TieChange::Changed)
+        );
+        // an item gone waits on an edit, whatever the stamp
+        assert_eq!(
+            waiting(&sig, &before, Some(&before), None),
+            Some(TieChange::Gone)
+        );
+        // and an item the node added has no older text to be behind
+        assert_eq!(waiting(&sig, &tie(3, 4), None, Some(&tie(3, 4))), None);
+        assert_eq!(waiting(&sig, &tie(3, 4), None, None), None);
+    }
 }

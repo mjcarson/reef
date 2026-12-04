@@ -323,3 +323,28 @@ fn the_skill_says_where_knowledge_goes() {
     let commit = steps.find("Commit everything it changed").unwrap();
     assert!(asked < commit, "{steps}");
 }
+
+/// The skill says to bring the sections tied to code a node changed in step before the commit,
+/// with the command that lists them, and next_task's finishing steps ask for it before the node
+/// is marked done (C189)
+#[test]
+fn the_skill_says_to_keep_tied_sections_in_step() {
+    // the skill's own text, as `reef skill` writes it
+    let text: String = FILES.iter().map(|(_, text)| *text).collect();
+    for said in [
+        "Sections tied to code the node changed are brought in step before the commit.",
+        "`reef tie changed`",
+        "Stop holds\n  the node's turn once",
+    ] {
+        assert!(text.contains(said), "the skill never says {said:?}");
+    }
+    // and the steps next_task ends a node with name them, before it is done and committed
+    let node = "reef/central/C1".parse().unwrap();
+    let steps = reef::task::finish_steps(&node, &[], reef_api::WorkMode::Plan);
+    let tied = steps
+        .find(&reef::task::tied("C1"))
+        .unwrap_or_else(|| panic!("the steps never name the tied sections: {steps}"));
+    let done = steps.find("mark `C1` done").unwrap();
+    let commit = steps.find("Commit everything it changed").unwrap();
+    assert!(tied < done && done < commit, "{steps}");
+}
