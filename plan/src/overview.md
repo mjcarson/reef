@@ -2589,6 +2589,7 @@ nodes:
   - id: C191
     kind: feature
     title: A section's code in the app
+    status: done
     needs:
     - C188
     - C173
@@ -2600,10 +2601,46 @@ nodes:
       details: |
         Each item opens its source from the store, highlighted with C126's syntect
         (`reef-render/src/highlight.rs`). No repo is read.
+
+        As built:
+        - **The section's sidebar** is a panel at the docs pane's right edge, opened by a mark in
+          each tied heading: how many items it ties, and how many are flagged. A note's page
+          lists its items under **Code** below its text.
+        - **The code comes with the chapter.** `Service::chapter` fills `ChapterText.code`, each
+          tied section's `SectionCode` of `TiedItem`s, and `reef_render::tied::mark_headings`
+          puts the marks in the headings. `service/tied_code.rs` finds where a chapter keeps its
+          ties: the plan's page, its project's, a repo doc, or a note's page's nearest note.
+        - **An item opens through `calls::tied_source`.** Its source is read at the judged head,
+          highlighted by its file's extension. A flagged one's diff runs from its stamp's commit to
+          today with `reef_api::diff::line_hunks`, the CLI's capture differ moved into reef-api
+          behind its `diff` feature, numbered as its file's lines are. It is drawn by the Changes
+          tab's `Diff`, which takes no comment without a node.
+        - **Confirm stamps one tie** (`calls::confirm_tie`) at the commit it showed, refused once a
+          newer one is ingested, and for a gone or moved item. The tie keeps that commit as its
+          own, in a new `Tie.commit`, which judging takes over its section's or note's. So its
+          siblings stay flagged, a later change diffs from it, and `reef link ls` names it.
+          - A section's is one row rewritten by `Store::confirm_tie`.
+          - A note's is a put over the version read, in its own scope.
+
+          A checkout's stamp has no own commit, so `reef link confirm` or an edit resets it.
     acceptance:
     - feature: The tied items are listed, and each opens highlighted
+      status: met
+      test: central/reef-app/check.py::c191_tied_items_open_highlighted, central/reef-app/tests/app.rs::a_chapter_lists_its_tied_code_and_opens_it_highlighted, central/reef-app/tests/code.rs::a_sections_items_are_listed_flagged, crates/reef-render/src/tied.rs::tests::marks_go_in_their_headings
+      evidence:
+      - reef-app-code-light.png
+      - reef-app-code-dark.png
+      - reef-app-code-note.png
     - feature: A flagged item shows its diff since its stamp, and can be confirmed
+      status: met
+      test: central/reef-app/check.py::c191_a_flagged_item_shows_its_diff_and_confirms, central/reef-app/tests/app.rs::a_flagged_item_shows_its_diff_and_confirms, central/reef-app/tests/code.rs::a_changed_item_draws_its_diff_confirm_and_source, central/reef-app/tests/code.rs::a_gone_item_wants_an_edit_and_offers_no_confirm
+      evidence:
+      - reef-app-code-flagged-light.png
+      - reef-app-code-flagged-dark.png
+      - reef-app-code-confirmed.png
     - integration: The code is read from the store alone
+      status: met
+      test: central/reef-app/tests/app.rs::tied_code_is_read_from_the_store_alone
   - id: C192
     kind: feature
     title: Edges between items

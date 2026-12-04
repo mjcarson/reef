@@ -1240,3 +1240,418 @@ fn test_runs_are_served_through_server_functions() -> anyhow::Result<()> {
         anyhow::Ok(())
     })
 }
+
+/// The crate a tied project's repo holds (C191)
+const TIED_LIB: &str = "\
+pub mod more;
+
+/// Adds one
+pub fn f(x: u32) -> u32 {
+    x + 1
+}
+
+pub fn g() -> u32 {
+    7
+}
+
+pub enum E {
+    A,
+    B,
+}
+";
+
+/// Runs git in a repo as the suite's author, returning what it printed
+///
+/// # Arguments
+///
+/// * `repo` - The repo
+/// * `args` - The command line after `git`
+fn git(repo: &Path, args: &[&str]) -> anyhow::Result<String> {
+    // from the directory alone, as the suite's author, with no one's config
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args([
+            "-c",
+            "user.name=reef",
+            "-c",
+            "user.email=reef@example.invalid",
+        ])
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "git {}: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8(output.stdout)?.trim().to_string())
+}
+
+/// Writes files into a repo, commits every change and ingests the commit's code, returning the
+/// commit (C191)
+///
+/// # Arguments
+///
+/// * `fx` - The suite's server
+/// * `repo` - The repo
+/// * `files` - Each file's path and text
+/// * `message` - The commit's message
+async fn land(
+    fx: &Fx,
+    repo: &Path,
+    files: &[(&str, &str)],
+    message: &str,
+) -> anyhow::Result<String> {
+    for (path, text) in files {
+        let file = repo.join(path);
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(file, text)?;
+    }
+    git(repo, &["add", "-A"])?;
+    git(repo, &["commit", "-q", "-m", message])?;
+    fx.reef(repo, &["code", "ingest"]).await?;
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+/// A project of one plan whose repo holds a small crate, its code ingested, with a page and a
+/// note put that tie it, returning the repo and the commit the ties were stamped at (C191)
+///
+/// # Arguments
+///
+/// * `fx` - The suite's server
+/// * `project` - The project's name
+/// * `page` - The text of the plan's page `design/calls.md`
+/// * `note` - The text of a note the plan keeps
+async fn tied(fx: &Fx, project: &str, page: &str, note: &str) -> anyhow::Result<(PathBuf, String)> {
+    let repo = fx.project(project, &["central"]).await?;
+    let first = land(
+        fx,
+        &repo,
+        &[
+            ("Cargo.toml", "[package]\nname = \"tied\"\n"),
+            ("src/lib.rs", TIED_LIB),
+            ("src/more.rs", "pub fn k() {}\n"),
+        ],
+        "a crate",
+    )
+    .await?;
+    // the page and the note, each stamped as the checkout stands
+    for (name, text, kind) in [("calls.md", page, "page"), ("note.md", note, "note")] {
+        let file = fx.dir.join(format!("{project}-{name}"));
+        std::fs::write(&file, text)?;
+        let file = file.to_str().expect("the file is a utf-8 path");
+        match kind {
+            "page" => {
+                fx.reef(
+                    &repo,
+                    &["page", "put", "design/calls.md", file, "--plan", "central"],
+                )
+                .await?
+            }
+            _ => {
+                fx.reef(&repo, &["note", "put", file, "--plan", "central"])
+                    .await?
+            }
+        };
+    }
+    Ok((repo, first))
+}
+
+/// HTML's text: its tags dropped and the entities a highlighter writes read back
+///
+/// # Arguments
+///
+/// * `html` - The HTML
+fn text_of(html: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match (c, in_tag) {
+            ('<', _) => in_tag = true,
+            ('>', true) => in_tag = false,
+            (c, false) => text.push(c),
+            _ => {}
+        }
+    }
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+/// A page's tied sections are listed with their items in page order, each heading marked, a
+/// note's under its name with no mark, and each item opens its source highlighted (C191)
+#[test]
+fn a_chapter_lists_its_tied_code_and_opens_it_highlighted() -> anyhow::Result<()> {
+    use reef_app::calls::{chapter, tied_source};
+    use reef_model::{ItemKind, Run};
+    let fx = fx();
+    fx.runtime.block_on(async {
+        let page = "# Calls\n\nNo tie here.\n\n## Variants\n\n[E::A](code:src/lib.rs::E::A) is the first.\n\n## Calling f\n\nCall [f](code:src/lib.rs::f) with a number, as [k](code:src/more.rs::k?body) does.\n";
+        let note = "---\nname: calling-f\ntype: finding\ndescription: How f is called\nlinks:\n- code:src/lib.rs::f\n---\nWith a number.\n";
+        let (_, first) = tied(fx, "tied-listed", page, note).await?;
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        let (project, plan) = (|| "tied-listed".to_string(), || "central".to_string());
+        // the page's tied sections, in the order the page writes them, each item fresh
+        let text = chapter(project(), plan(), "design/calls.md".into())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("the page wasn't answered"))?;
+        let listed: Vec<(&str, &str, Vec<(&str, &str, ItemKind, bool)>)> = text
+            .code
+            .iter()
+            .map(|section| {
+                let items = section
+                    .items
+                    .iter()
+                    .map(|item| (item.link.as_str(), item.name.as_str(), item.kind, item.change.is_some()))
+                    .collect();
+                (section.anchor.as_str(), section.title.as_str(), items)
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    "variants",
+                    "Variants",
+                    vec![("code:src/lib.rs::E::A", "E::A", ItemKind::Variant, false)]
+                ),
+                (
+                    "calling-f",
+                    "Calling f",
+                    vec![
+                        ("code:src/lib.rs::f", "f", ItemKind::Fn, false),
+                        ("code:src/more.rs::k?body", "k", ItemKind::Fn, false),
+                    ]
+                ),
+            ]
+        );
+        // each tied heading carries its mark, and the untied one none
+        let html: String = text
+            .runs
+            .iter()
+            .filter_map(|run| match run {
+                Run::Html { html } => Some(html.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(html.contains("<h2 id=\"calling-f\">Calling f<button type=\"button\" class=\"reef-code-mark\" data-code=\"calling-f\""), "{html}");
+        assert!(html.contains("<h2 id=\"variants\">Variants<button"), "{html}");
+        assert!(html.contains("<h1 id=\"calls\">Calls</h1>"), "{html}");
+        // an item opens its source at the newest ingested commit, highlighted
+        let source = tied_source(project(), plan(), "design/calls.md".into(), "calling-f".into(), "code:src/lib.rs::f".into())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("f wasn't opened"))?;
+        assert_eq!((source.commit.as_str(), source.stamped.as_str()), (first.as_str(), first.as_str()));
+        assert_eq!((source.file.as_str(), source.change.clone(), source.diff.clone()), ("src/lib.rs", None, None));
+        assert!(source.path.ends_with("::f"), "{source:?}");
+        let span = source.span.ok_or_else(|| anyhow::anyhow!("f has no span: {source:?}"))?;
+        assert_eq!(span.end, 6, "{source:?}");
+        let html = source.html.clone().unwrap_or_default();
+        assert!(html.contains("class=\"language-rs reef-hl\"") && html.contains("hl-"), "{html}");
+        assert!(text_of(&html).contains("pub fn f(x: u32) -> u32 {\n    x + 1\n}"), "{html}");
+        // one in another file too
+        let k = tied_source(project(), plan(), "design/calls.md".into(), "calling-f".into(), "code:src/more.rs::k?body".into())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("k wasn't opened"))?;
+        assert_eq!(k.file, "src/more.rs");
+        assert!(text_of(k.html.as_deref().unwrap_or_default()).contains("pub fn k() {}"), "{k:?}");
+        // a note's page lists its ties under its name, and marks no heading
+        let page = chapter(project(), plan(), "notes/calling-f.md".into())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("the note's page wasn't answered"))?;
+        assert_eq!(page.code.len(), 1, "{:?}", page.code);
+        assert_eq!((page.code[0].anchor.as_str(), page.code[0].title.as_str()), ("", "calling-f"));
+        assert_eq!(page.code[0].items.len(), 1);
+        assert!(!format!("{:?}", page.runs).contains("reef-code-mark"), "{:?}", page.runs);
+        let noted = tied_source(project(), plan(), "notes/calling-f.md".into(), String::new(), "code:src/lib.rs::f".into())
+            .await
+            .map_err(failed)?;
+        assert!(noted.is_some_and(|noted| noted.html.is_some()));
+        // a link its section doesn't tie, and a section that isn't there, open nothing
+        for (anchor, link) in [("calling-f", "code:src/lib.rs::g"), ("nowhere", "code:src/lib.rs::f")] {
+            let none = tied_source(project(), plan(), "design/calls.md".into(), anchor.into(), link.into())
+                .await
+                .map_err(failed)?;
+            assert_eq!(none, None, "{anchor} {link}");
+        }
+        anyhow::Ok(())
+    })
+}
+
+/// A flagged item shows its diff since its stamp, numbered as its file's lines are, and a
+/// confirm stamps it alone at the commit shown, so its sibling stays flagged and a later change
+/// diffs from the confirmed commit; a note's tie confirms the same way, and one whose item went
+/// is refused (C191)
+#[test]
+fn a_flagged_item_shows_its_diff_and_confirms() -> anyhow::Result<()> {
+    use reef_api::{LineKind, TieConfirmed};
+    use reef_app::calls::{chapter, confirm_tie, tied_source};
+    use reef_model::{Run, TieChange};
+    let fx = fx();
+    fx.runtime.block_on(async {
+        let page = "# Calls\n\n## Calling\n\nCall [f](code:src/lib.rs::f), then [g](code:src/lib.rs::g).\n";
+        let note = "---\nname: calling-f\ntype: finding\ndescription: How f is called\nlinks:\n- code:src/lib.rs::f\n---\nWith a number.\n";
+        let (repo, first) = tied(fx, "tied-flagged", page, note).await?;
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        let (project, plan) = (|| "tied-flagged".to_string(), || "central".to_string());
+        let calls = || "design/calls.md".to_string();
+        let (f, g) = (|| "code:src/lib.rs::f".to_string(), || "code:src/lib.rs::g".to_string());
+        // f's parameter and g's return type changed
+        let lib = TIED_LIB
+            .replace("pub fn f(x: u32)", "pub fn f(x: u64)")
+            .replace("pub fn g() -> u32", "pub fn g() -> u64");
+        let second = land(fx, &repo, &[("src/lib.rs", &lib)], "wider numbers").await?;
+        // both flag the section, its mark saying so
+        let text = chapter(project(), plan(), calls()).await.map_err(failed)?.unwrap_or_default();
+        let changes: Vec<Option<TieChange>> = text.code[0].items.iter().map(|item| item.change.clone()).collect();
+        assert_eq!(changes, [Some(TieChange::Changed), Some(TieChange::Changed)]);
+        let Some(Run::Html { html }) = text.runs.first() else {
+            anyhow::bail!("no HTML run: {:?}", text.runs);
+        };
+        assert!(html.contains("class=\"reef-code-mark flagged\" data-code=\"calling\""), "{html}");
+        // f's diff since its stamp: its old line removed and its new one added, each at line 4
+        let source = tied_source(project(), plan(), calls(), "calling".into(), f())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("f wasn't opened"))?;
+        assert_eq!(source.change, Some(TieChange::Changed));
+        assert_eq!((source.commit.as_str(), source.stamped.as_str()), (second.as_str(), first.as_str()));
+        let lines: Vec<(LineKind, Option<u32>, Option<u32>, String)> = source
+            .diff
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|hunk| hunk.lines)
+            .filter(|line| line.kind != LineKind::Context)
+            .map(|line| (line.kind, line.old, line.new, line.text))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (LineKind::Removed, Some(4), None, "pub fn f(x: u32) -> u32 {".to_string()),
+                (LineKind::Added, None, Some(4), "pub fn f(x: u64) -> u32 {".to_string()),
+            ]
+        );
+        // a confirm of code no longer the newest is stale, and of what was shown stamps f alone
+        let stale = confirm_tie(project(), plan(), calls(), "calling".into(), f(), first.clone())
+            .await
+            .map_err(failed)?;
+        assert!(matches!(stale, TieConfirmed::Stale(_)), "{stale:?}");
+        let confirmed = confirm_tie(project(), plan(), calls(), "calling".into(), f(), second.clone())
+            .await
+            .map_err(failed)?;
+        assert_eq!(confirmed, TieConfirmed::Confirmed);
+        let text = chapter(project(), plan(), calls()).await.map_err(failed)?.unwrap_or_default();
+        let changes: Vec<(&str, Option<TieChange>)> = text.code[0]
+            .items
+            .iter()
+            .map(|item| (item.name.as_str(), item.change.clone()))
+            .collect();
+        assert_eq!(changes, [("f", None), ("g", Some(TieChange::Changed))]);
+        let fresh = tied_source(project(), plan(), calls(), "calling".into(), f())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("f wasn't opened"))?;
+        assert_eq!((fresh.change, fresh.diff, fresh.stamped), (None, None, second.clone()));
+        // `reef link ls` names the commit f was confirmed at, its section's staying the first
+        let listed = fx.reef(&repo, &["link", "ls", "design/calls.md", "--plan", "central"]).await?;
+        assert!(listed.starts_with(&format!("design/calls.md#calling  (page) at {}\n", &first[..12])), "{listed}");
+        let f_line = listed.lines().find(|line| line.starts_with("  code:src/lib.rs::f ")).unwrap_or_default();
+        assert!(f_line.ends_with(&format!("  at {}", &second[..12])), "{listed}");
+        // a later change to f diffs from the commit it was confirmed at
+        let lib = lib.replace("pub fn f(x: u64)", "pub fn f(x: i64)");
+        let third = land(fx, &repo, &[("src/lib.rs", &lib)], "a signed number").await?;
+        let again = tied_source(project(), plan(), calls(), "calling".into(), f())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("f wasn't opened"))?;
+        assert_eq!((again.change, again.stamped.as_str()), (Some(TieChange::Changed), second.as_str()));
+        let removed: Vec<String> = again
+            .diff
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|hunk| hunk.lines)
+            .filter(|line| line.kind == LineKind::Removed)
+            .map(|line| line.text)
+            .collect();
+        assert_eq!(removed, ["pub fn f(x: u64) -> u32 {"]);
+        // the note's tie confirms the same way, at the commit it was shown
+        let note_page = || "notes/calling-f.md".to_string();
+        let noted = tied_source(project(), plan(), note_page(), String::new(), f())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("the note's f wasn't opened"))?;
+        assert_eq!(noted.change, Some(TieChange::Changed));
+        let confirmed = confirm_tie(project(), plan(), note_page(), String::new(), f(), third.clone())
+            .await
+            .map_err(failed)?;
+        assert_eq!(confirmed, TieConfirmed::Confirmed);
+        let page = chapter(project(), plan(), note_page()).await.map_err(failed)?.unwrap_or_default();
+        assert_eq!(page.code[0].items[0].change, None, "{:?}", page.code);
+        // g renamed is no item to confirm: its section wants an edit
+        let lib = lib.replace("pub fn g()", "pub fn gg()");
+        let fourth = land(fx, &repo, &[("src/lib.rs", &lib)], "g renamed").await?;
+        let went = tied_source(project(), plan(), calls(), "calling".into(), g())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("g wasn't opened"))?;
+        assert!(matches!(went.change, Some(TieChange::Gone | TieChange::Moved { .. })), "{went:?}");
+        let refused = confirm_tie(project(), plan(), calls(), "calling".into(), g(), fourth)
+            .await
+            .map_err(failed)?;
+        assert!(matches!(&refused, TieConfirmed::Refused(why) if why.contains("names no item")), "{refused:?}");
+        anyhow::Ok(())
+    })
+}
+
+/// A tied item and its section's flags are read from the code central reef keeps, so a
+/// worktree whose files were emptied or deleted since changes nothing they show (C191)
+#[test]
+fn tied_code_is_read_from_the_store_alone() -> anyhow::Result<()> {
+    use reef_app::calls::{chapter, tied_source};
+    let fx = fx();
+    fx.runtime.block_on(async {
+        let page = "# Calls\n\n## Calling\n\nCall [f](code:src/lib.rs::f), as [k](code:src/more.rs::k) does.\n";
+        let note = "---\nname: stored-f\ntype: finding\ndescription: f, kept\nlinks:\n- code:src/lib.rs::f\n---\nKept.\n";
+        let (repo, first) = tied(fx, "tied-stored", page, note).await?;
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        let (project, plan) = (|| "tied-stored".to_string(), || "central".to_string());
+        // the worktree's crate emptied and one of its files deleted, none of it committed
+        std::fs::write(repo.join("src/lib.rs"), "// nothing here\n")?;
+        std::fs::remove_file(repo.join("src/more.rs"))?;
+        // the section still lists both, fresh, and each opens as it was ingested
+        let text = chapter(project(), plan(), "design/calls.md".into()).await.map_err(failed)?.unwrap_or_default();
+        let fresh: Vec<bool> = text.code[0].items.iter().map(|item| item.change.is_none()).collect();
+        assert_eq!(fresh, [true, true]);
+        for (link, holds) in [
+            ("code:src/lib.rs::f", "pub fn f(x: u32) -> u32 {"),
+            ("code:src/more.rs::k", "pub fn k() {}"),
+        ] {
+            let source = tied_source(project(), plan(), "design/calls.md".into(), "calling".into(), link.into())
+                .await
+                .map_err(failed)?
+                .ok_or_else(|| anyhow::anyhow!("{link} wasn't opened"))?;
+            assert_eq!(source.commit, first);
+            assert!(text_of(source.html.as_deref().unwrap_or_default()).contains(holds), "{source:?}");
+        }
+        // as does a note's tie
+        let noted = tied_source(project(), plan(), "notes/stored-f.md".into(), String::new(), "code:src/lib.rs::f".into())
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("the note's f wasn't opened"))?;
+        assert!(text_of(noted.html.as_deref().unwrap_or_default()).contains("x + 1"), "{noted:?}");
+        anyhow::Ok(())
+    })
+}

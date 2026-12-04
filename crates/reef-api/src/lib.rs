@@ -28,6 +28,8 @@
 //!   `reef start` read it from the node's checkout, and the SHAs each capture since read.
 //! - **Revisions** ([`revision`]): each capture of a node's changes, its files, hunks and lines,
 //!   and the anchor a comment names a line by.
+//! - **Diffs** (`diff`, with the `diff` feature): two texts diffed into hunks as `git diff` cuts
+//!   them, for a capture and for a tied item's change since its stamp (C191).
 //! - **Outlines** ([`outline`]): the items of a file's code a revision changed, which item each
 //!   line is, and the groups the app draws them in.
 //! - **Code** ([`code`]): a commit's code as an ingest sends it (C186): each file's items by its
@@ -71,6 +73,8 @@ pub mod code;
 pub mod comment;
 pub mod config;
 pub mod decision;
+#[cfg(feature = "diff")]
+pub mod diff;
 pub mod error;
 pub mod grep;
 pub mod history;
@@ -165,7 +169,9 @@ pub use test_run::{
     Binary, BinaryState, Eta, FailedTest, OpenRun, RunReport, RunState, TestRun, command_line,
     cut_output,
 };
-pub use tie::{SectionTies, StoredTies, TieHome, TiesPut, TiesQuery, TiesStamped};
+pub use tie::{
+    SectionTies, StoredTies, TieConfirmed, TieHome, TiedSource, TiesPut, TiesQuery, TiesStamped,
+};
 pub use user::{
     Author, IssuedToken, Me, NOBODY, NewUser, PasswordChange, PasswordChanged, SignIn, SignedOut,
     TokenInfo, TokenKind, User, UserAdded, UserRemoved, WRITER_HEADER,

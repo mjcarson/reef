@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 # the service's data types, and the JSON API's requests, answers, routes and config location
-reef-api = { path = "../reef-api", features = ["prompt"] }
+reef-api = { path = "../reef-api", features = ["prompt", "diff"] }
 # plan names, and the frontmatter `reef node put` reads and `reef node get` prints
 reef-model = { workspace = true, features = ["parse"] }
 # a book's node files read as mdbook-reef reads them, and the links in them moved for import

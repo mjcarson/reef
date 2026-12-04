@@ -10,8 +10,8 @@ use reef_api::{
     PlanRemoved, PlanSummary, Preferences, Project, ProjectRemoved, QueueEdit, QueueListing,
     Queued, Review, ReviewState, Reviewed, Revision, SearchHit, SearchQuery, Session, SessionAct,
     SessionActed, SetPreference, SignedOut, StoredNote, Target, TestResult, TestRun, Thread,
-    ThreadState, TokenInfo, TokenSet, TokenShown, Transcript, User, UserRemoved, Worked,
-    WorkedQuery,
+    ThreadState, TieConfirmed, TiedSource, TokenInfo, TokenSet, TokenShown, Transcript, User,
+    UserRemoved, Worked, WorkedQuery,
 };
 #[cfg(feature = "server")]
 use reef_api::{Checked, NodePut, NodeWrite, Puts, lift, puts_for};
@@ -583,6 +583,74 @@ pub async fn chapter(
     let user = caller.user.as_ref().map(|user| user.name.as_str());
     crate::server::service()
         .chapter(&name, &path, user)
+        .await
+        .map_err(failed)
+}
+
+/// One item a chapter's section or note ties, opened from the code central reef keeps: its
+/// source today, highlighted, and a flagged one's diff since its stamp, or `None` if the section
+/// or note holds no such tie (C191)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `path` - The chapter's path from the root of the plan's docs
+/// * `anchor` - The section's anchor, or empty for a note's or the text before a first heading
+/// * `link` - The tie's link as written
+#[get("/app/tied-source?project&plan&path&anchor&link")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::tied_source", skip_all, err(Debug))
+)]
+pub async fn tied_source(
+    project: String,
+    plan: String,
+    path: String,
+    anchor: String,
+    link: String,
+) -> Result<Option<TiedSource>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let name = plan_name(project, plan)?;
+    // read as the caller, whose own notes have pages too
+    let caller = caller();
+    let user = caller.user.as_ref().map(|user| user.name.as_str());
+    crate::server::service()
+        .tied_source(&name, &path, &anchor, &link, user)
+        .await
+        .map_err(failed)
+}
+
+/// Confirms one tie of a chapter's section or note still holds, stamping it again at the commit
+/// its reader was shown, its section's or note's other ties left as they were (C191)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `path` - The chapter's path from the root of the plan's docs
+/// * `anchor` - The section's anchor, or empty for a note's or the text before a first heading
+/// * `link` - The tie's link as written
+/// * `commit` - The commit its item was shown at
+#[post("/app/confirm-tie")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::confirm_tie", skip_all, err(Debug))
+)]
+pub async fn confirm_tie(
+    project: String,
+    plan: String,
+    path: String,
+    anchor: String,
+    link: String,
+    commit: String,
+) -> Result<TieConfirmed, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let name = plan_name(project, plan)?;
+    // confirmed as the caller, whose own notes they may be
+    let caller = caller();
+    crate::server::service()
+        .confirm_tie(&name, &path, &anchor, &link, &commit, caller.asker())
         .await
         .map_err(failed)
 }

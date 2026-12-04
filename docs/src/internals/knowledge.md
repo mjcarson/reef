@@ -286,6 +286,34 @@ fingerprints (C187) and judged by the service against the code it keeps (C188).
   confirm` sends a page's or a doc's sections with `TiesPut.confirm` naming those to stamp anew
   though their text is unchanged.
 
+## A section's code in the app
+
+The app opens the items a page's sections or a note tie, from the code central reef keeps
+(C191).
+
+- **A chapter knows where its ties are,** in `service/tied_code.rs`: a note's page is the
+  nearest note of its name the reader reads (`Store::note_under`), and any other chapter is the
+  plan's page at its path, else its project's, else a repo doc, as `Service::chapter` reads it.
+- **`ChapterText.code`** carries each tied section's `SectionCode`, its items as `TiedItem`s in
+  link order and the sections in page order, or a note's under the anchor `""`, judged as
+  `Service::ties` and `flag_note_ties` judge them. `reef_render::tied::mark_headings` puts each
+  page section's mark, a button naming its anchor in `data-code`, inside its heading, which the
+  docs view's click handler opens the section's panel from. A section whose heading is gone is
+  left out, as it is never judged.
+- **`Service::tied_source`** reads one tie's item where its section is judged, at
+  `judged_head`, by its stamp's name, or a moved one's new place by its link. A flagged one's
+  diff runs from the item at its stamp's commit to today's with `reef_api::diff::line_hunks`,
+  the CLI's capture differ moved into reef-api behind its `diff` feature, and `shift` numbers
+  each side from its item's first line. The source is highlighted by `highlight::code_block`
+  with its file's extension as its language.
+- **`Service::confirm_tie`** stamps one tie: its link resolved at the commit the reader was
+  shown, which must still be the judged head, as `Tie::from` its item with `Tie.commit` set to
+  that commit. A section's goes through `Store::confirm_tie`, which rewrites that one row keeping
+  its commit and text; a note's through `edit_note`, or `edit_wide_note` for a project's or the
+  reader's own, over the version read. Judging takes a tie's own commit over its stamp's, so its
+  siblings stand as they were, and `reef link ls` names it after the tie's fingerprints. A
+  checkout's stamp has none, so `reef link confirm` and an edit reset it.
+
 ## Ties at commit
 
 A node finishes with the sections that tie its code in step (C189), judged on the client from

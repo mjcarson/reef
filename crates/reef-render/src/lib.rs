@@ -16,7 +16,8 @@
 //! a central plan names are read as a book of chapters by [`chapters`], from a folder or a
 //! summary in mdbook's format, over any source that lists its folders. A fence naming a kind
 //! draws a register of the plan's nodes of that kind, and a plan's book ends with them
-//! ([`registers`]), then with its notes, a page each ([`note_pages`]).
+//! ([`registers`]), then with its notes, a page each ([`note_pages`]). A section tied to code is
+//! marked beside its heading for the app to open its code from ([`tied`], C191).
 
 pub mod book;
 pub mod chapters;
@@ -30,6 +31,7 @@ pub mod notes;
 pub mod paths;
 pub mod registers;
 pub mod source;
+pub mod tied;
 
 pub use docs::{KnownAttachments, Renderer, Sections};
 pub use markdown::{

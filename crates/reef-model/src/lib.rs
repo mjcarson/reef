@@ -29,7 +29,8 @@ pub use attachment::{
 };
 pub use chapters::{Book, BookFrom, BookItem, Chapter, ChapterText, Run};
 pub use code::{
-    CODE_SCHEME, CodeLink, CodeLinkError, Fingerprint, FlaggedTie, ItemKind, Tie, TieChange,
+    CODE_SCHEME, CodeLink, CodeLinkError, Fingerprint, FlaggedTie, ItemKind, SectionCode, Tie,
+    TieChange, TiedItem,
 };
 pub use graph::{Diagnostic, EdgeKind, Graph, Link, Node, PerfDoc, Unmet};
 pub use kind::{NodeKind, Numbered};

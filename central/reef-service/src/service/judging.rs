@@ -38,7 +38,7 @@ pub(crate) enum TiesAt<'a> {
 
 impl TiesAt<'_> {
     /// The project whose code is read
-    fn project(&self) -> &str {
+    pub(super) fn project(&self) -> &str {
         match self {
             TiesAt::Plan(plan) => &plan.project,
             TiesAt::Project(project) => project,
@@ -174,7 +174,7 @@ impl<B: Backend> Service<B> {
     /// # Arguments
     ///
     /// * `at` - Whose newest commit
-    async fn judged_head(&self, at: TiesAt<'_>) -> anyhow::Result<Option<CodeHead>> {
+    pub(super) async fn judged_head(&self, at: TiesAt<'_>) -> anyhow::Result<Option<CodeHead>> {
         match at {
             // the branch a plan follows
             TiesAt::Plan(plan) => self.plan_code(plan).await,
@@ -375,6 +375,8 @@ impl<B: Backend> Service<B> {
                 if settled(&link, stamp, now.found(&stamp.name)) {
                     continue;
                 }
+                // a tie confirmed alone was stamped at its own commit, else at its stamp's (C191)
+                let commit = stamp.commit.as_deref().unwrap_or(commit);
                 unsettled.push(Unsettled {
                     index,
                     written,

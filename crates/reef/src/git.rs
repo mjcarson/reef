@@ -32,14 +32,14 @@
 
 use anyhow::Context;
 use gix::bstr::{BString, ByteSlice};
-use gix::diff::blob::unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, HunkHeader};
-use gix::diff::blob::{Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics};
 use gix::object::tree::diff::ChangeDetached;
 use gix::objs::tree::EntryMode;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use gix::refs::{FullName, Target};
 use reef_api::ResolvingCommit;
-use reef_api::revision::{FileDiff, FileStatus, Hunk, Line, LineKind};
+/// Two texts diffed into hunks as `git diff` cuts them, shared with the service (C191)
+pub use reef_api::diff::line_hunks;
+use reef_api::revision::{FileDiff, FileStatus, Hunk};
 use reef_model::{NodeName, NoteSpec, NoteWritten};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -1075,86 +1075,6 @@ impl Checkout {
     }
 }
 
-/// Gathers the hunks gix's unified diff hands over, each line numbered on its sides
-#[derive(Default)]
-struct Hunks {
-    /// The hunks so far
-    hunks: Vec<Hunk>,
-}
-
-impl ConsumeHunk for Hunks {
-    type Out = Vec<Hunk>;
-
-    /// Numbers one hunk's lines on each side and keeps it
-    ///
-    /// # Arguments
-    ///
-    /// * `header` - Where the hunk starts and how long it is on each side
-    /// * `lines` - Its lines, each with its kind and its bytes, newline included
-    fn consume_hunk(
-        &mut self,
-        header: HunkHeader,
-        lines: &[(DiffLineKind, &[u8])],
-    ) -> std::io::Result<()> {
-        // git starts an empty side at the line before it
-        let start = |start: u32, len: u32| {
-            if len == 0 {
-                start.saturating_sub(1)
-            } else {
-                start
-            }
-        };
-        let old_start = start(header.before_hunk_start, header.before_hunk_len);
-        let new_start = start(header.after_hunk_start, header.after_hunk_len);
-        // number each line from where its sides start
-        let mut old_no = old_start.max(1);
-        let mut new_no = new_start.max(1);
-        let mut out = Vec::with_capacity(lines.len());
-        for (kind, bytes) in lines {
-            let kind = match kind {
-                DiffLineKind::Context => LineKind::Context,
-                DiffLineKind::Add => LineKind::Added,
-                DiffLineKind::Remove => LineKind::Removed,
-            };
-            // a line is on the sides its kind says, and moves each one's count on
-            let (old, new) = match kind {
-                LineKind::Context => (Some(old_no), Some(new_no)),
-                LineKind::Added => (None, Some(new_no)),
-                LineKind::Removed => (Some(old_no), None),
-            };
-            if old.is_some() {
-                old_no += 1;
-            }
-            if new.is_some() {
-                new_no += 1;
-            }
-            // a token keeps its newline, and the last line of a file may have none
-            let no_newline = !bytes.ends_with(b"\n");
-            let text = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-            out.push(Line {
-                kind,
-                old,
-                new,
-                text: String::from_utf8_lossy(text).into_owned(),
-                no_newline,
-            });
-        }
-        self.hunks.push(Hunk {
-            old_start,
-            old_lines: header.before_hunk_len,
-            new_start,
-            new_lines: header.after_hunk_len,
-            lines: out,
-        });
-        Ok(())
-    }
-
-    /// Hands back every hunk
-    fn finish(self) -> Self::Out {
-        self.hunks
-    }
-}
-
 /// One side of a changed entry: its mode and its blob
 struct Side {
     /// The entry's mode
@@ -1202,20 +1122,6 @@ fn hunks(
         return Ok((false, Vec::new()));
     }
     Ok((false, line_hunks(&before, &after)?))
-}
-
-/// Diffs two texts line by line into hunks, as `git diff` cuts them: Myers with git's slider
-/// heuristics, and three lines of context around each change
-///
-/// # Arguments
-///
-/// * `before` - The base side's bytes
-/// * `after` - The worktree side's bytes
-pub fn line_hunks(before: &[u8], after: &[u8]) -> anyhow::Result<Vec<Hunk>> {
-    // a line diff, with git's slider heuristics, cut into hunks with three lines around each
-    let input = InternedInput::new(before, after);
-    let diff = diff_with_slider_heuristics(Algorithm::Myers, &input);
-    Ok(UnifiedDiff::new(&diff, &input, Hunks::default(), ContextSize::symmetrical(3)).consume()?)
 }
 
 /// Turns one of gix's tree changes into a file's diff, if it is a file at all

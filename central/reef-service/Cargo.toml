@@ -20,7 +20,7 @@ deepsize2.workspace = true
 reef-model.workspace = true
 reef-render = { workspace = true, features = ["highlight"] }
 # with its prompt, which `reef-serve recover` asks a lost admin's new password with
-reef-api = { workspace = true, features = ["prompt"] }
+reef-api = { workspace = true, features = ["prompt", "diff"] }
 # with HTTP/2, which a browser speaks over TLS, carrying all its tabs' streams on one connection
 axum = { workspace = true, features = ["http2"] }
 tokio-stream.workspace = true

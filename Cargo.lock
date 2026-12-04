@@ -2365,6 +2365,7 @@ dependencies = [
 name = "reef-api"
 version = "0.1.0"
 dependencies = [
+ "gix-diff",
  "reef-model",
  "rustix",
  "serde",

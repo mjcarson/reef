@@ -196,7 +196,9 @@ reef test -p reef-service --features embedded --test store -- --include-ignored 
   takes one page's or doc's sections that hold ties and applies one rule to either home: a
   section whose stored text fingerprint matches keeps its row unless the put's `confirm` names
   its anchor (C188), any other is written over, and a stored section of that page and home that
-  wasn't sent is deleted. A page's removal deletes its
+  wasn't sent is deleted. `Store::confirm_tie` rewrites one row for one tie confirmed in the
+  app, its new stamp carrying its own commit, the section's commit, text and other ties kept
+  (C191). A page's removal deletes its
   rows (`Store::drop_page_ties`), and a plan's or a project's removal its partitions'. A
   whole-plan write leaves them: a section whose heading is gone is never judged. No lock is
   taken, since each row is the last writer's stamp.

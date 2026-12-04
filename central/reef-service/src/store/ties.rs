@@ -9,6 +9,8 @@
 //!   unchanged, unless the put confirms it still holds (C188); any other is written anew; and a
 //!   stored section of that page and home that isn't sent is deleted, since it holds no ties any
 //!   more.
+//! - **One tie confirmed alone** from the app is stamped in its section's row, with the commit it
+//!   was confirmed at as its own, and the section's other ties, commit and text kept (C191).
 //! - **Every row read is checked against its full key**, so a partition hash collision is never
 //!   another plan's ties.
 //! - **Removed with what holds them.** A page's removal takes its ties, and a plan's or a
@@ -169,6 +171,55 @@ impl<B: Backend> Store<B> {
         stamped.dropped = dropped.len();
         self.delete_all(dropped).await?;
         Ok(stamped)
+    }
+
+    /// Stamps one tie of one section again, apart from the section's other ties, whose commit
+    /// and text it keeps, returning whether the section holds that tie (C191)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan's name, or `""` for the project's own pages
+    /// * `home` - Where the section's page or doc is
+    /// * `path` - The page's or doc's path
+    /// * `anchor` - The section's anchor
+    /// * `link` - The tie's link as written
+    /// * `tie` - Its new stamp, with the commit it was stamped at
+    /// * `author` - Who confirmed it, from the caller's token
+    #[allow(clippy::too_many_arguments)]
+    #[instrument(name = "Store::confirm_tie", skip_all, err(Debug))]
+    pub async fn confirm_tie(
+        &self,
+        project: &str,
+        plan: &str,
+        home: TieHome,
+        path: &str,
+        anchor: &str,
+        link: &str,
+        tie: Tie,
+        author: Author,
+    ) -> anyhow::Result<bool> {
+        // the section's row, as kept
+        let key = tie_key(home.as_str(), path, anchor);
+        let rows = self.tie_rows(project, plan, Some((home, path))).await?;
+        let Some(row) = rows.into_iter().find(|row| row.key == key) else {
+            return Ok(false);
+        };
+        let mut kept: KeptTies = serde_json::from_str(&row.record)?;
+        // the one tie stamped anew, the rest of the section as it was
+        let Some(stamp) = kept.ties.get_mut(link) else {
+            return Ok(false);
+        };
+        *stamp = tie;
+        kept.at = now_ms();
+        kept.author = author;
+        self.backend
+            .write_ties(vec![TieRow {
+                record: serde_json::to_string(&kept)?,
+                ..row
+            }])
+            .await?;
+        Ok(true)
     }
 
     /// The stamped sections of a plan's pages and repo docs, or of a project's own pages, or of

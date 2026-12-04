@@ -139,8 +139,8 @@ reef search plain        # design/a.md#variant  Variant (stale: code:src/lib.rs:
 reef check               # error: page `design/a.md#variant`: ties `code:src/lib.rs::E::A`, …
 ```
 
-The notes next_task hands a node, a note's page and a node's Notes in the app say so too. A
-page section's flags show in the app with its tied code once C191 lands.
+The notes next_task hands a node, a note's page and a node's Notes in the app say so too, and
+the app shows each section's and each note's tied code with its flags ([In the app](#in-the-app)).
 
 **Clear one by saying it still holds,** or by editing the section, which stamps it again:
 
@@ -155,6 +155,38 @@ reef link confirm design/a.md#            # the text before its first heading
 resolves each link in the worktree as it is, stamping at HEAD. A link that names no item any
 more refuses it, naming the closest: a section whose item moved names the new place in its
 text instead.
+
+## In the app
+
+A reader sees the code a section describes beside it, and what changed in a flagged item (C191).
+Everything here is read from the code central reef keeps, so no repo is read.
+
+- **A tied section's heading has a mark** saying how many items it ties, and how many of them
+  are flagged. The text before a page's first heading, a section of its own, has its mark
+  above the page.
+- **The mark opens the section's code** in a panel at the docs pane's right edge, in the main
+  area, the sidebar or the docs' own page. It lists each item with its kind and its file, a
+  flagged one saying how it changed. Escape or its × closes it.
+- **A note's page lists its tied items** under a **Code** heading below its text.
+- **An item opens its source** at the newest commit ingested where its section is judged,
+  highlighted as a page's code is, naming its path in its crate, its lines in its file and the
+  commit.
+- **A flagged item opens its diff since its stamp first:** from the item at the commit its tie
+  was stamped at to the item today, the item it moved to, or nothing once it went, numbered as
+  its file's lines are.
+- **Confirm, on an item that changed, stamps that tie alone again** at the commit it showed, so
+  the section's other flags stand. The tie keeps that commit as its own, which `reef link ls`
+  names after its fingerprints, and a later change to the item diffs from it. A confirm is
+  refused once a newer commit is ingested, since the code shown has moved on, and an item that
+  went or moved wants its section's link edited instead. `reef link confirm`, or an edit of the
+  section, stamps every tie of it at the checkout again, its own commits with them.
+
+```sh
+reef link ls design/a.md
+# design/a.md#calling  (page) at 1a2b3c4d5e6f
+#   code:src/lib.rs::f  fn f  sig …  body …  at 7f8e9d0c1b2a
+#   code:src/lib.rs::g  fn g  sig …  body …  (changed)
+```
 
 ## At commit
 

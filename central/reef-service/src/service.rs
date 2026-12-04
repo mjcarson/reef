@@ -137,6 +137,7 @@ mod sessions;
 mod summary;
 mod test_runs;
 mod throttle;
+mod tied_code;
 mod ties;
 mod tokens;
 mod users;
@@ -1194,8 +1195,23 @@ impl<B: Backend> Service<B> {
         let Some(text) = text else {
             return Ok(None);
         };
-        // render it with the plan it draws its registers from, if it holds any
-        Ok(Some(self.render_chapter(plan, &text, path).await?))
+        // the code it ties, which a read that fails leaves out, saying why in the log (C191)
+        let code = match self.chapter_code(plan, &path, &text, user).await {
+            Ok(code) => code,
+            Err(error) => {
+                tracing::warn!(error = %error, "the chapter's tied code can't be read");
+                Vec::new()
+            }
+        };
+        let note_page = is_note_page(&path);
+        // render it with the plan it draws its registers from, if it holds any, and a page's
+        // tied sections marked beside their headings, where a note's code is drawn below it
+        let mut chapter = self.render_chapter(plan, &text, path).await?;
+        if !note_page {
+            reef_render::tied::mark_headings(&mut chapter.runs, &code);
+        }
+        chapter.code = code;
+        Ok(Some(chapter))
     }
 
     /// Renders a doc as a chapter of a plan's book, titled by its first heading, else its path,
@@ -1864,7 +1880,11 @@ fn chapter_text(title: String, runs: Vec<Run>, docs: &str, attachments: &str) ->
             run => run,
         })
         .collect();
-    ChapterText { title, runs }
+    ChapterText {
+        title,
+        runs,
+        code: Vec::new(),
+    }
 }
 
 /// A doc rendered as the page at a path, its links starting with `ROOT`, or `None` if no doc

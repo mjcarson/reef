@@ -192,6 +192,14 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   branch, shows with no reload. **Graph** there goes back to the plan's graph.
 
   ![shoal/demo's docs in the graph's place: its chapters on the left, the scans plan's page open](../../media/shots/app-docs.png)
+
+  A section tied to code ([Code](code.md#in-the-app)) has a mark in its heading: how many items
+  it ties, and a ⚑ with how many are flagged. Click it for the section's code, in a panel at the
+  pane's right edge: each item with its kind and file, a flagged one saying how it changed. Click
+  an item for its source as central reef keeps it, highlighted. A flagged one shows its diff
+  since its section was stamped first, and **Confirm**, on one that changed, says the section
+  still holds for it alone. A note's page lists its tied items the same way, under **Code**
+  below its text. Escape or the panel's × closes it.
 - **The bar's search** is the plan page's one search. `/` focuses it from anywhere on the page
   but a text box. It looks through the plan's graph and through what the project knows, as
   [`reef search` and `reef grep`](search.md) do: its nodes, its pages' sections, their design

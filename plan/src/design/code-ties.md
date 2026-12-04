@@ -244,10 +244,20 @@ flagged ([C191](../overview.md)).
 
 - **Listed with its section.** A note's page and a page section's sidebar list the items tied
   to them, each flagged or not.
+  - A tied section's heading has a mark of how many items it ties and how many are flagged.
+    The mark opens the section's sidebar: a panel at the docs pane's right edge.
+  - A note's page lists its items below its text.
 - **Opened from the store,** highlighted with C126's syntect (`reef-render/src/highlight.rs`).
   No repo is read.
 - **A flagged item shows its diff since its stamp,** from the stamp's ingested source to
   today's, with a Confirm button that stamps it again.
+- **Confirm stamps that one tie, at the commit shown.**
+  - The app has no checkout, so the tie is stamped from the store, at the newest ingested
+    commit the reader was shown. It is refused once a newer one is ingested.
+  - The tie keeps that commit as its own, beside its section's or note's. The section's other
+    flags stand, and a later change diffs from it.
+  - A gone or moved item can't be confirmed, since its link no longer names it: the section
+    wants an edit.
 
 ## The code graph
 

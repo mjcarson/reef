@@ -48,6 +48,17 @@ the pages and the JSON API alike.
   block in no language or an unknown one is written as before. The theme colours six kinds,
   after mdbook's light highlight and Tomorrow Night for dark: comments, strings, keywords,
   numbers and types, titles, and keys and variables. mdbook-reef and the CLI build without it.
+- **A tied section opens its code** (C191, `code.rs`). A chapter's `ChapterText.code` lists each
+  tied section's items, and the service marks each such heading with a `button[data-code]`,
+  which `DocsView`'s click handler turns into `code_open`, the chapter and anchor whose
+  `CodeSide` panel shows beside the page; the panel is only drawn while that chapter shows and
+  still ties the section. A note's page draws its items in `ChapterBody` below its runs
+  instead. Both list them with `TiedItems`, each opened as an `ItemView` over
+  `calls::tied_source`, a flagged one's hunks drawn by the Changes tab's `Diff` with no node, so
+  its lines take no comment. **Confirm** calls `calls::confirm_tie` with the head it showed,
+  then reads the item again and bumps `DocsView`'s `confirmed`, which reads the chapter and its
+  marks again, since a stamp sends nothing down the change stream; a note's confirm is a note
+  put, which does.
 - **Either pane of a plan's page shows the docs** (C124, `panes.rs`). `PlanPage` makes the plan's
   `Panes`, what the main area shows (Graph, Docs or Timeline), what the sidebar holds (Node, for
   no view, Graph, Docs or Timeline since C181) and the chapter each has open, kept in local

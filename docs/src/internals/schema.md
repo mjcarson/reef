@@ -31,7 +31,7 @@
 | `CodeBlobRow` | (project, shard): the blob id's first byte, of 256 | `<blob>/<version>`, the walker's version padded to four digits | a file's blob as JSON: its text, unless too large or not UTF-8, its items, each with its name in the file, kind, owner, trait, lines and fingerprints, and why it has none if it has none; its keys alone are read through the `CodeBlobKey` projection (C186) |
 | `CodeCommitRow` | (project, shard): the commit id's first byte, of 256 | the commit's id | the commit's code as JSON: its parents, the walker's version, each Rust file's path, blob and module path, and when it was ingested and by whom; its keys alone are read through the `CodeCommitKey` projection (C186) |
 | `CodeBranchRow` | project | the branch | the branch's newest ingested commit as JSON, and when and by whom (C186) |
-| `TieRow` | (project, plan), the plan empty for a project's own pages | `<home>\n<path>\n<anchor>`, the home `page` or `repo` | one section's stamp as JSON: the commit it was stamped at, its trimmed text's fingerprint, each tie by its link with its item's name, kind and both fingerprints, and when and by whom (C187) |
+| `TieRow` | (project, plan), the plan empty for a project's own pages | `<home>\n<path>\n<anchor>`, the home `page` or `repo` | one section's stamp as JSON: the commit it was stamped at, its trimmed text's fingerprint, each tie by its link with its item's name, kind and both fingerprints, and the commit it was confirmed at alone, if it was (C191), and when and by whom (C187) |
 
 Beside the tables, two buckets, each bound to a pool the in-process pool binds itself and an
 external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)):

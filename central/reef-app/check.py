@@ -4865,6 +4865,230 @@ def c173_the_notes_part_lists_every_scope_and_follows_writes(page):
           {"bar": followed, "no reload": kept})
 
 
+# C191's project, `coded`: a repo of its own holding a small crate, its code ingested, and its plan `tied`'s page and
+# note tying the crate's items
+CODED_LIB = """pub mod more;
+
+/// Adds one
+pub fn f(x: u32) -> u32 {
+    x + 1
+}
+
+pub enum E {
+    A,
+    B,
+}
+"""
+CODED_PAGE = ("# Calls\n\nHow the crate is called.\n\n## Variants\n\n[E::A](code:src/lib.rs::E::A) is the first.\n\n"
+              "## Calling f\n\nCall [f](code:src/lib.rs::f) with a number, as [k](code:src/more.rs::k?body) does.\n")
+CODED_NOTE = ("---\nname: calling-f\ntype: finding\ndescription: How f is called\nlinks:\n- code:src/lib.rs::f\n---\n"
+              "With a number.\n")
+CODED_REPO = WORK / "coded"
+CODED_MADE = []
+
+
+def coded(*args):
+    """Runs the reef CLI from C191's repo, in its project's plan `tied` where a command takes one."""
+    return reef(*args, cwd=CODED_REPO)
+
+
+def coded_git(*args):
+    """Runs git in C191's repo as the check's own author, returning what it printed."""
+    return run("git", "-C", CODED_REPO, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+               "-c", "init.defaultBranch=main", *args).strip()
+
+
+def coded_land(files, message):
+    """Writes files into C191's repo, commits them and ingests the commit's code, returning the commit."""
+    for path, text in files.items():
+        (CODED_REPO / path).parent.mkdir(parents=True, exist_ok=True)
+        (CODED_REPO / path).write_text(text)
+    coded_git("add", "-A")
+    coded_git("commit", "-q", "-m", message)
+    coded("code", "ingest")
+    return coded_git("rev-parse", "HEAD")
+
+
+def coded_plan():
+    """C191's project and plan, made once: the crate committed and ingested, then the page and the note tying it."""
+    if CODED_MADE:
+        return CODED_MADE[0]
+    if CODED_REPO.exists():
+        shutil.rmtree(CODED_REPO)
+    CODED_REPO.mkdir(parents=True)
+    coded_git("init", "-q")
+    coded_git("commit", "-q", "--allow-empty", "-m", "start")
+    coded("project", "add", "coded", "--repo", str(CODED_REPO))
+    coded("plan", "new", "tied")
+    first = coded_land({"Cargo.toml": '[package]\nname = "coded"\n', "src/lib.rs": CODED_LIB,
+                        "src/more.rs": "pub fn k() {}\n"}, "a crate")
+    page = WORK / "coded-page.md"
+    page.write_text(CODED_PAGE)
+    coded("page", "put", "design/calls.md", str(page), "--plan", "tied")
+    note = WORK / "coded-note.md"
+    note.write_text(CODED_NOTE)
+    coded("note", "put", str(note), "--plan", "tied")
+    CODED_MADE.append(first)
+    return first
+
+
+CODED_DOCS = "/plans/coded/tied/docs/"
+CODE_SIDE = ".reef-app-book .reef-app-code-side"
+
+
+def code_marks(page):
+    """Each tied heading's mark in the docs' page: its section's anchor, whether it is flagged, and its text."""
+    return page.evaluate("() => [...document.querySelectorAll('.reef-app-book-main .reef-code-mark')].map((m) =>"
+                         " [m.dataset.code, m.classList.contains('flagged'), m.textContent.trim()])")
+
+
+def code_items(page, root=CODE_SIDE):
+    """Each tied item listed under a root: its link, whether it is flagged, and its head's text."""
+    return page.evaluate("(r) => [...document.querySelectorAll(r + ' .reef-app-tied-item')].map((i) =>"
+                         " [i.dataset.link, i.classList.contains('flagged'),"
+                         " i.querySelector('.reef-app-tied-head').textContent.trim()])", root)
+
+
+def open_code_item(page, link, root=CODE_SIDE):
+    """Opens a listed tied item, and waits for its source or its diff to be read."""
+    item = f'{root} .reef-app-tied-item[data-link="{link}"]'
+    page.click(f"{item} .reef-app-tied-head")
+    try:
+        page.wait_for_selector(f"{item} .reef-app-tied-source, {item} .reef-app-tied-change", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    return item
+
+
+def c191_tied_items_open_highlighted(page):
+    """C191: a page's tied sections are marked beside their headings, a mark opens the section's code in a panel at the
+    docs pane's right edge listing its items, and an item opens its source from central reef, highlighted, in the light
+    theme and the dark; Escape closes the panel; a note's page lists its tied items below it, which open the same way."""
+    first = coded_plan()
+    page.goto(URL + CODED_DOCS + "design/calls.md")
+    wait_docs_heading(page, "Calls")
+    try:
+        page.wait_for_selector(".reef-app-book-main .reef-code-mark", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    marks = code_marks(page)
+    # the section's mark opens its code beside the page, listing each item it ties
+    page.click('.reef-app-book-main .reef-code-mark[data-code="calling-f"]')
+    try:
+        page.wait_for_selector(CODE_SIDE, timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    title = page.evaluate("(s) => document.querySelector(s + ' .reef-app-code-title')?.textContent ?? ''", CODE_SIDE)
+    items = code_items(page)
+    # and an item its source, as ingested, highlighted
+    item = open_code_item(page, "code:src/lib.rs::f")
+    source = page.evaluate("(i) => document.querySelector(i + ' .reef-app-tied-source')?.textContent ?? ''", item)
+    spans = page.evaluate("(i) => document.querySelectorAll(i + ' .reef-app-tied-source .reef-hl [class^=hl-]')"
+                          ".length", item)
+    at = page.evaluate("(i) => document.querySelector(i + ' .reef-app-tied-at')?.textContent ?? ''", item)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(".reef-app-book").screenshot(path=str(SHOTS / f"reef-app-code-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    check("C191 a page's tied sections are marked beside their headings, a mark opens its section's code listing its "
+          "items, and an item opens its source from central reef, highlighted",
+          [mark[0] for mark in marks] == ["variants", "calling-f"] and not any(mark[1] for mark in marks)
+          and title == "Calling f"
+          and [i[0] for i in items] == ["code:src/lib.rs::f", "code:src/more.rs::k?body"]
+          and not any(i[1] for i in items)
+          and "pub fn f(x: u32) -> u32 {" in source and spans > 3 and first[:12] in at,
+          {"marks": marks, "title": title, "items": items, "source": source[:80], "spans": spans, "at": at})
+    # Escape closes the panel, the page staying
+    page.focus(f"{item} .reef-app-tied-head")
+    page.keyboard.press("Escape")
+    try:
+        page.wait_for_selector(CODE_SIDE, state="detached", timeout=5000)
+        closed = True
+    except PlaywrightTimeout:
+        closed = False
+    still = page.evaluate("() => document.querySelector('.reef-app-book-main h1')?.textContent.trim()")
+    check("C191 Escape closes the section's code, the page staying", closed and still == "Calls",
+          {"closed": closed, "heading": still})
+    # a note's page lists its tied items below it, each opening its source
+    page.goto(URL + CODED_DOCS + "notes/calling-f.md")
+    wait_docs_heading(page, "calling-f")
+    note_code = ".reef-app-book-main .reef-app-note-code"
+    try:
+        page.wait_for_selector(f"{note_code} .reef-app-tied-item", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    noted = code_items(page, note_code)
+    item = open_code_item(page, "code:src/lib.rs::f", note_code)
+    noted_source = page.evaluate("(i) => document.querySelector(i + ' .reef-app-tied-source')?.textContent ?? ''",
+                                 item)
+    marks = code_marks(page)
+    page.locator(".reef-app-book").screenshot(path=str(SHOTS / "reef-app-code-note.png"))
+    check("C191 a note's page lists its tied items below it, each opening its source, and marks no heading",
+          [i[0] for i in noted] == ["code:src/lib.rs::f"] and "x + 1" in noted_source and marks == [],
+          {"items": noted, "source": noted_source[:80], "marks": marks})
+
+
+def c191_a_flagged_item_shows_its_diff_and_confirms(page):
+    """C191: once a tied item's signature changes, its section's mark and its row are flagged, the item opens its diff
+    since its stamp with its file's line numbers, in the light theme and the dark, and Confirm stamps it again at the
+    commit shown, clearing its flag and its section's with no reload, as `reef link ls` then says."""
+    coded_plan()
+    second = coded_land({"src/lib.rs": CODED_LIB.replace("pub fn f(x: u32)", "pub fn f(x: u64)")}, "a wider f")
+    page.goto(URL + CODED_DOCS + "design/calls.md")
+    wait_docs_heading(page, "Calls")
+    try:
+        page.wait_for_selector('.reef-app-book-main .reef-code-mark.flagged', timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    marks = code_marks(page)
+    page.click('.reef-app-book-main .reef-code-mark[data-code="calling-f"]')
+    try:
+        page.wait_for_selector(CODE_SIDE, timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    items = code_items(page)
+    item = open_code_item(page, "code:src/lib.rs::f")
+    rows = page.evaluate("(i) => [...document.querySelectorAll(i + ' .reef-app-tied-change tr.reef-app-line')]"
+                         ".filter((r) => !r.classList.contains('context'))"
+                         ".map((r) => [...r.children].map((c) => c.textContent))", item)
+    since = page.evaluate("(i) => document.querySelector(i + ' .reef-app-tied-since')?.textContent ?? ''", item)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(".reef-app-book").screenshot(path=str(SHOTS / f"reef-app-code-flagged-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    check("C191 a changed item flags its section's mark and its row, and opens its diff since its stamp, numbered as "
+          "its file's lines",
+          ["calling-f", True] == marks[1][:2] and marks[0][1] is False
+          and items[0][1] is True and "changed" in items[0][2]
+          and rows == [["4", "", "-pub fn f(x: u32) -> u32 {"], ["", "4", "+pub fn f(x: u64) -> u32 {"]]
+          and "since its stamp at" in since,
+          {"marks": marks, "items": items, "rows": rows, "since": since})
+    # Confirm stamps it again at the commit shown, its flag and its section's gone with no reload
+    page.evaluate("() => { window.__kept = 'same page'; }")
+    page.click(f"{item} .reef-app-confirm")
+    try:
+        page.wait_for_selector(f'{CODE_SIDE} .reef-app-tied-item[data-link="code:src/lib.rs::f"]:not(.flagged)',
+                               timeout=10000)
+        page.wait_for_selector('.reef-app-book-main .reef-code-mark[data-code="calling-f"]:not(.flagged)',
+                               timeout=10000)
+        page.wait_for_selector(f"{item} .reef-app-tied-source", timeout=10000)
+        page.wait_for_selector(f"{item} .reef-app-tied-change", state="detached", timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    after = code_items(page)
+    marks = code_marks(page)
+    kept = page.evaluate("() => window.__kept")
+    page.locator(".reef-app-book").screenshot(path=str(SHOTS / "reef-app-code-confirmed.png"))
+    listed = coded("link", "ls", "design/calls.md", "--plan", "tied")
+    f_line = next((line for line in listed.splitlines() if line.startswith("  code:src/lib.rs::f ")), "")
+    check("C191 Confirm stamps the item again at the commit shown, clearing its flag and its section's with no reload",
+          not any(i[1] for i in after) and not any(mark[1] for mark in marks) and kept == "same page"
+          and f_line.endswith(f"  at {second[:12]}"),
+          {"items": after, "marks": marks, "no reload": kept, "ls": f_line})
+
+
 def c173_a_nodes_sidebar_lists_its_notes(page):
     """C173: a node's Details tab lists the notes whose links name it, by type, name and description, in the light
     theme and the dark, follows a note put from the terminal, and a note's name opens its page in the sidebar's
@@ -8938,6 +9162,8 @@ def main():
                 c173_a_note_link_opens_its_note,
                 c173_an_exported_book_opens_note_links,
                 c173_search_hits_open_and_follow_writes,
+                c191_tied_items_open_highlighted,
+                c191_a_flagged_item_shows_its_diff_and_confirms,
                 c182_one_search_field,
                 c174_the_review_panel_promotes_and_leaves,
                 c184_a_menu_under_the_users_name,

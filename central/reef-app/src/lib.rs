@@ -15,7 +15,8 @@
 //! project's sessions if it is on no node (`test_runs`). The plan bar searches the project's
 //! knowledge, its hits opening beside the plan (`search`), and the plan's notes end its docs, a
 //! page each, which a node's sidebar lists where they link it (`notes`). A merged plan's bar
-//! opens what its merge left to promote or leave (`review`).
+//! opens what its merge left to promote or leave (`review`). A page's tied section, or a note,
+//! opens the code it ties, a flagged item's diff since its stamp with it (`code`).
 //!
 //! dx builds two sides from this crate: the wasm client with `web`, and the server with
 //! `server`, or `embedded` for shoal in-process.
@@ -33,6 +34,7 @@ pub mod app;
 pub mod calendar;
 pub mod calls;
 pub mod canvas;
+pub mod code;
 pub mod docs;
 pub mod explorer;
 pub mod live;

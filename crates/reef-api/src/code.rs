@@ -399,6 +399,7 @@ impl From<&CodeItem> for Tie {
             kind: item.kind,
             sig: item.sig,
             body: item.body,
+            commit: None,
         }
     }
 }

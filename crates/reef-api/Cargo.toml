@@ -13,10 +13,15 @@ serde.workspace = true
 # a password asked for on the terminal with echo off, through the safe termios calls rustix
 # offers, for the CLI and reef-serve alone, never a browser's build
 rustix = { version = "1", features = ["termios"], optional = true }
+# two texts diffed into hunks as git cuts them, at the version gix =0.90.0 uses, for the CLI's
+# captures and the service's tied items (C191), never a browser's build
+gix-diff = { version = "=0.70.0", default-features = false, features = ["blob", "sha1"], optional = true }
 
 [features]
 # asking for a password on the terminal, or reading one from a file
 prompt = ["dep:rustix"]
+# diffing two texts into hunks, as `git diff` cuts them
+diff = ["dep:gix-diff"]
 
 [dev-dependencies]
 serde_json.workspace = true

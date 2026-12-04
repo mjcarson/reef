@@ -17,6 +17,10 @@
 //! from the left and back, as mdbook's does, and each pane keeps whether it is open (C179). In
 //! the sidebar the bar opens within it while the sidebar is at least twice the bar's width, and
 //! past that to the sidebar's left, over the graph, kept inside the stage or the window.
+//!
+//! A section tied to code carries a mark in its heading, which opens the section's code in a
+//! panel at the pane's right edge, and a note's page lists its code below it (C191). A confirm
+//! there reads the chapter again, its marks with it.
 
 use dioxus::prelude::*;
 use reef_model::{Book, BookItem, Chapter, ChapterText, Layout, Run};
@@ -27,8 +31,9 @@ use std::rc::Rc;
 use crate::app::Route;
 use crate::calls;
 use crate::canvas::{Canvas, Keyed, dom};
+use crate::code::TiedItems;
 use crate::live::{use_changes, use_note_changes};
-use crate::notes::note_path;
+use crate::notes::{is_note_path, note_path};
 use crate::panes::{self, Main, Open};
 use crate::sign_in::{CallFailed, SignedInAs};
 
@@ -237,10 +242,14 @@ pub fn DocsView(
             _ => None,
         }
     });
+    // how many ties were confirmed here, each of which reads the chapter again (C191)
+    let mut confirmed = use_signal(|| 0_u64);
+    // the section whose code is open beside the chapter, by its chapter and anchor
+    let mut code_open = use_signal(|| None::<(Target, String)>);
     // its text, read again after each change, a note's page after each to the notes, named for
     // the chapter it is of
     let text = use_resource(move || async move {
-        let _ = (changes(), notes());
+        let _ = (changes(), notes(), confirmed());
         let target = target()?;
         let read = match &target {
             Target::Doc(path) => calls::chapter(project(), plan(), path.clone()).await,
@@ -280,6 +289,16 @@ pub fn DocsView(
             return;
         };
         if dom::closest(&clicked, ".reef-app-fence").is_some() {
+            return;
+        }
+        // a tied section's mark opens its code beside the chapter, or closes it again (C191)
+        if let Some(anchor) =
+            dom::closest(&clicked, "[data-code]").and_then(|mark| dom::attr(&mark, "data-code"))
+        {
+            event.prevent_default();
+            let open = target.peek().clone().map(|chapter| (chapter, anchor));
+            let shown = code_open.peek().clone();
+            code_open.set(if shown == open { None } else { open });
             return;
         }
         if let Some(id) =
@@ -415,8 +434,13 @@ pub fn DocsView(
                                 ChapterBody {
                                     project: project(),
                                     plan: plan(),
+                                    path: match &open {
+                                        Some(Target::Doc(path)) => path.clone(),
+                                        _ => String::new(),
+                                    },
                                     text: text.clone(),
                                     changes,
+                                    on_confirmed: move |_| confirmed += 1,
                                 }
                             },
                             Some(Some((Target::Doc(path), Ok(None)))) => rsx! {
@@ -439,7 +463,7 @@ pub fn DocsView(
                             if let Some(Ok(book)) = &*book.read() {
                                 PrevNext {
                                     book: book.clone(),
-                                    open,
+                                    open: open.clone(),
                                     project: project(),
                                     plan: plan(),
                                     on_open,
@@ -448,6 +472,113 @@ pub fn DocsView(
                         }
                     }
                 }
+                // the open section's code, beside the page, while its chapter shows (C191)
+                if let Some(section) = open_code(&text.read(), code_open().as_ref()) {
+                    CodeSide {
+                        key: "{section.anchor}",
+                        project: project(),
+                        plan: plan(),
+                        path: match &open {
+                            Some(Target::Doc(path)) => path.clone(),
+                            _ => String::new(),
+                        },
+                        section,
+                        on_close: move |_| code_open.set(None),
+                        on_confirmed: move |_| confirmed += 1,
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The tied section whose code is open beside a chapter, if the chapter shown is the one it was
+/// opened in and still ties it
+///
+/// # Arguments
+///
+/// * `text` - The chapter shown, as read
+/// * `open` - The chapter and anchor whose code was opened, if any was
+#[allow(clippy::type_complexity)]
+fn open_code(
+    text: &Option<Option<(Target, Result<Option<ChapterText>, ServerFnError>)>>,
+    open: Option<&(Target, String)>,
+) -> Option<reef_model::SectionCode> {
+    let (chapter, anchor) = open?;
+    match text {
+        Some(Some((shown, Ok(Some(text))))) if shown == chapter => text
+            .code
+            .iter()
+            .find(|section| section.anchor == *anchor)
+            .cloned(),
+        _ => None,
+    }
+}
+
+/// A tied section's code in a panel at the docs pane's right edge: its head, then its items,
+/// each opening its source (C191)
+///
+/// Escape or its × closes it, and its × takes the focus as it opens.
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `path` - The chapter's path from the root of the plan's docs
+/// * `section` - The section's tied items
+/// * `on_close` - What closing it does
+/// * `on_confirmed` - What a confirm that stamped one of its ties does
+#[component]
+fn CodeSide(
+    project: String,
+    plan: String,
+    path: String,
+    section: reef_model::SectionCode,
+    on_close: EventHandler<()>,
+    on_confirmed: EventHandler<()>,
+) -> Element {
+    // the section's heading, or the page's lead for the text before its first heading
+    let title = match section.title.as_str() {
+        "" => "Before the first heading".to_string(),
+        title => title.to_string(),
+    };
+    let flagged = section.flagged();
+    let anchor = section.anchor.clone();
+    rsx! {
+        aside {
+            class: "reef-app-code-side",
+            "aria-label": "The section's code",
+            "data-anchor": "{anchor}",
+            onkeydown: move |event| {
+                // Escape closes it, and nothing past it, such as the sidebar it sits in
+                if event.key() == Key::Escape {
+                    event.prevent_default();
+                    event.stop_propagation();
+                    on_close.call(());
+                }
+            },
+            div { class: "reef-app-code-head",
+                span { class: "reef-app-code-label", "Code" }
+                span { class: "reef-app-code-title", "{title}" }
+                if flagged > 0 {
+                    span { class: "reef-app-code-count", "\u{2691} {flagged} flagged" }
+                }
+                button {
+                    r#type: "button",
+                    class: "reef-close",
+                    title: "Close the section's code",
+                    "aria-label": "Close the section's code",
+                    onmounted: move |event| {
+                        if let Some(el) = dom::mounted(&event.data()) {
+                            dom::focus(&el);
+                        }
+                    },
+                    onclick: move |_| on_close.call(()),
+                    "\u{00d7}"
+                }
+            }
+            div { class: "reef-app-code-body",
+                TiedItems { project, plan, path, section, on_confirmed }
             }
         }
     }
@@ -757,23 +888,45 @@ fn PrevNext(
 ///
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan's name within it
+/// * `path` - The chapter's path from the root of the plan's docs, or empty for a node's body
 /// * `text` - The chapter's text
 /// * `changes` - How many changes to the plan have come
+/// * `on_confirmed` - What a confirm of one of a note's ties does (C191)
 #[component]
 fn ChapterBody(
     project: String,
     plan: String,
+    path: String,
     text: ChapterText,
     changes: ReadSignal<u64>,
+    on_confirmed: EventHandler<()>,
 ) -> Element {
+    // a note's page lists its code below its text, where a page's sections open theirs beside
+    // it (C191)
+    let note_code = match is_note_path(&path) {
+        true => text.code.first().cloned(),
+        false => None,
+    };
     // a chapter with a view of the plan reads its payload, and one with none never does
-    if text.has_views() {
-        return rsx! {
-            Fenced { project, plan, runs: text.runs, changes }
-        };
-    }
+    let body = match text.has_views() {
+        true => rsx! {
+            Fenced { project: project.clone(), plan: plan.clone(), runs: text.runs, changes }
+        },
+        false => rsx! {
+            Runs { project: project.clone(), plan: plan.clone(), runs: text.runs, changes, payload: None }
+        },
+    };
     rsx! {
-        Runs { project, plan, runs: text.runs, changes, payload: None }
+        {body}
+        if let Some(section) = note_code {
+            section { class: "reef-app-note-code",
+                h2 { "Code" }
+                p { class: "reef-app-muted",
+                    "The items this note ties, as central reef keeps them. A flagged one changed since the note was written."
+                }
+                TiedItems { project, plan, path, section, on_confirmed }
+            }
+        }
     }
 }
 

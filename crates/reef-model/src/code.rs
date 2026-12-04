@@ -446,6 +446,87 @@ pub struct Tie {
     pub sig: Fingerprint,
     /// The fingerprint of its every token
     pub body: Fingerprint,
+    /// The commit this tie alone was stamped at, where it was confirmed apart from its section
+    /// or note, else `None` for theirs (C191)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+}
+
+/// One tie as a reader sees it beside its section or its note: the item it names and how that
+/// changed since it was stamped, if it did (C191)
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TiedItem {
+    /// The tie's link as written
+    pub link: String,
+    /// The item's name in its file, as its stamp resolved it
+    pub name: String,
+    /// What kind of item it is
+    pub kind: ItemKind,
+    /// Its file's path from the repo's root
+    pub path: String,
+    /// How its item changed since it was stamped, or `None` where it is fresh
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<TieChange>,
+}
+
+impl TiedItem {
+    /// A tie as a reader sees it, flagged with the change judging found, if any
+    ///
+    /// # Arguments
+    ///
+    /// * `link` - The tie's link as written
+    /// * `stamp` - Its stamp
+    /// * `flagged` - The flags judging found among its section's or note's ties
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::{FlaggedTie, Fingerprint, ItemKind, Tie, TieChange, TiedItem};
+    ///
+    /// let stamp = Tie { name: "S::m".into(), kind: ItemKind::Fn, sig: Fingerprint(1), body: Fingerprint(2), commit: None };
+    /// let flags = [FlaggedTie { link: "code:src/a.rs::S::m".into(), change: TieChange::Changed }];
+    /// let item = TiedItem::new("code:src/a.rs::S::m", &stamp, &flags);
+    /// assert_eq!((item.path.as_str(), item.change), ("src/a.rs", Some(TieChange::Changed)));
+    /// ```
+    pub fn new(link: &str, stamp: &Tie, flagged: &[FlaggedTie]) -> Self {
+        // the file the link names, which a stamp's link always parses to
+        let path = CodeLink::parse(link)
+            .map(|parsed| parsed.path)
+            .unwrap_or_default();
+        let change = flagged
+            .iter()
+            .find(|flag| flag.link == link)
+            .map(|flag| flag.change.clone());
+        TiedItem {
+            link: link.to_string(),
+            name: stamp.name.clone(),
+            kind: stamp.kind,
+            path,
+            change,
+        }
+    }
+}
+
+/// The tied items of one section of a page, or of a note's page under the anchor `""`, as the
+/// app lists them beside it (C191)
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SectionCode {
+    /// The section's anchor, or `""` for the text before a page's first heading or a note
+    pub anchor: String,
+    /// The section's heading, or the note's name
+    pub title: String,
+    /// Each tie, in the order of their links
+    pub items: Vec<TiedItem>,
+}
+
+impl SectionCode {
+    /// How many of its items are flagged
+    pub fn flagged(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.change.is_some())
+            .count()
+    }
 }
 
 /// How a tie's item at a plan's newest ingested commit differs from what its stamp holds (C188)
@@ -590,6 +671,7 @@ mod tests {
             kind: ItemKind::Variant,
             sig: Fingerprint(1),
             body: Fingerprint(2),
+            commit: None,
         };
         let json = serde_json::to_string(&tie).unwrap();
         assert_eq!(
@@ -597,6 +679,17 @@ mod tests {
             r#"{"name":"Edited::Promoted","kind":"variant","sig":"0000000000000001","body":"0000000000000002"}"#
         );
         assert_eq!(serde_json::from_str::<Tie>(&json).unwrap(), tie);
+        // and one confirmed apart from its section keeps its own commit (C191)
+        let confirmed = Tie {
+            commit: Some("a".repeat(40)),
+            ..tie
+        };
+        let json = serde_json::to_string(&confirmed).unwrap();
+        assert!(
+            json.ends_with(&format!(r#","commit":"{}"}}"#, "a".repeat(40))),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<Tie>(&json).unwrap(), confirmed);
     }
 
     /// A flagged tie reads back as written, its change a tag beside its link (C188)

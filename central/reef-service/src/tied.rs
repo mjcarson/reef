@@ -91,7 +91,7 @@ pub fn settled(link: &CodeLink, stamp: &Tie, now: Found<'_>) -> bool {
 /// use reef_service::tied::{Found, judge_tie};
 ///
 /// let item = |sig, body| CodeItem { name: "f".into(), kind: ItemKind::Fn, owner: None, via: None, span: Span { start: 1, end: 1 }, sig: Fingerprint(sig), body: Fingerprint(body) };
-/// let stamp = Tie { name: "f".into(), kind: ItemKind::Fn, sig: Fingerprint(1), body: Fingerprint(2) };
+/// let stamp = Tie { name: "f".into(), kind: ItemKind::Fn, sig: Fingerprint(1), body: Fingerprint(2), commit: None };
 /// let link = CodeLink::parse("code:src/lib.rs::f").unwrap();
 /// // a body changed leaves a signature tie fresh, and a signature changed flags it
 /// assert_eq!(judge_tie(&link, &stamp, Found::Item(&item(1, 3)), Some(Found::Item(&item(1, 2)))), None);
@@ -200,7 +200,7 @@ impl Places {
     ///     ("src/b.rs".into(), vec![item("<B as T>::f", 7)]),
     ///     ("src/c.rs".into(), vec![item("Service::shared", 8), item("g", 9)]),
     /// ]);
-    /// let stamp = |name: &str, body| Tie { name: name.into(), kind: ItemKind::Fn, sig: Fingerprint(0), body: Fingerprint(body) };
+    /// let stamp = |name: &str, body| Tie { name: name.into(), kind: ItemKind::Fn, sig: Fingerprint(0), body: Fingerprint(body), commit: None };
     /// let link = CodeLink::parse("code:src/a.rs::f?body").unwrap();
     /// // found by its tokens, named by its plain name, watching the body still
     /// assert_eq!(places.moved_to(&link, &stamp("f", 7)).unwrap().to_string(), "code:src/b.rs::B::f?body");
@@ -532,6 +532,7 @@ mod tests {
             kind,
             sig: Fingerprint(0),
             body: Fingerprint(body),
+            commit: None,
         };
         let at = link("code:src/old.rs::x");
         let found = |tie: &Tie| places.moved_to(&at, tie).map(|link| link.to_string());

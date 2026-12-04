@@ -35,6 +35,29 @@ pub fn note_path(name: &str) -> String {
     format!("{NOTES_DIR}/{name}.md")
 }
 
+/// Whether a chapter's path is a note's page in its plan's book: a markdown file right in the
+/// notes' folder
+///
+/// # Arguments
+///
+/// * `path` - The chapter's path from the root of the plan's docs
+///
+/// # Examples
+///
+/// ```
+/// use reef_app::notes::is_note_path;
+///
+/// assert!(is_note_path("notes/a-trap.md"));
+/// assert!(!is_note_path("notes/deep/a.md"));
+/// assert!(!is_note_path("design/notes.md"));
+/// ```
+pub fn is_note_path(path: &str) -> bool {
+    // a markdown file right in the notes' folder, as the service reads one
+    path.strip_prefix(NOTES_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|file| file.ends_with(".md") && !file.contains('/'))
+}
+
 /// Opens a note's page in the docs, beside whatever else shows: the sidebar's, unless the main
 /// area shows the docs or the sidebar holds another view (C181)
 ///

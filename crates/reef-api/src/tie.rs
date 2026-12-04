@@ -12,11 +12,15 @@
 //!   unless the put confirms it, which stamps it anew to say it still holds (C188).
 //! - **A section read back is judged** against the plan's newest ingested code, each tie whose
 //!   item changed, went or moved since its stamp flagged (C188).
+//! - **The app opens a tie** as a [`TiedSource`], its source and a flagged one's diff since its
+//!   stamp, and confirms one tie alone at the commit it showed (C191).
 
-use reef_model::code::{Fingerprint, FlaggedTie, Tie};
+use reef_model::code::{Fingerprint, FlaggedTie, Tie, TieChange};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::outline::Span;
+use crate::revision::Hunk;
 use crate::user::Author;
 
 /// Where the sections a put stamps are written
@@ -148,6 +152,53 @@ pub struct StoredTies {
     pub flagged: Vec<FlaggedTie>,
 }
 
+/// One tied item opened beside its section or its note, from the code central reef keeps alone
+/// (C191)
+///
+/// Its source is read at the newest commit ingested where its section is judged, and a flagged
+/// one carries its diff since its stamp: from the item at the commit it was stamped at to the
+/// item today, or to the item it moved to, or to nothing once it went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TiedSource {
+    /// The newest ingested commit it was read at, which a confirm of what it shows names
+    pub commit: String,
+    /// The commit its stamp was taken at: its own where it was confirmed alone, else its
+    /// section's or its note's
+    pub stamped: String,
+    /// The file it is read from, from the repo's root: the moved-to item's file for a moved one
+    pub file: String,
+    /// The item's path within its crate, such as `judged::S::h`, or its name in its file where
+    /// that isn't known
+    pub path: String,
+    /// The lines of its file it spans today, or `None` where it went
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<Span>,
+    /// Its source today, highlighted as HTML, or `None` where it went
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub html: Option<String>,
+    /// How it changed since its stamp, or `None` where it is fresh
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<TieChange>,
+    /// For a flagged one, its source's hunks since its stamp, numbered as its file's lines are
+    /// on each side
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<Vec<Hunk>>,
+}
+
+/// What came of confirming one tie from the app: stamped again at the commit its reader was
+/// shown, or why not (C191)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", content = "why", rename_all = "kebab-case")]
+pub enum TieConfirmed {
+    /// The tie was stamped again, its section's or note's other ties left as they were
+    Confirmed,
+    /// Its note changed since it was read, so nothing was written
+    Stale(String),
+    /// It can't be confirmed as it stands, such as a tie whose item went, which wants its link
+    /// edited instead, so nothing was written
+    Refused(String),
+}
+
 /// The query of a listing of ties: one page's or doc's, or every one
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TiesQuery {
@@ -178,6 +229,7 @@ mod tests {
                         kind: ItemKind::Fn,
                         sig: Fingerprint(1),
                         body: Fingerprint(2),
+                        commit: None,
                     },
                 )]),
             }],

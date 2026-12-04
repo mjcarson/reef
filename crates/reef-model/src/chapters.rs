@@ -10,6 +10,7 @@
 //! ```` ```reef ```` fence a [`Run::View`] between them, so it draws the fence as a live view of
 //! the plan rather than as a page's markup (C123).
 
+use crate::code::SectionCode;
 use crate::view::ViewSpec;
 use serde::{Deserialize, Serialize};
 
@@ -95,6 +96,10 @@ pub struct ChapterText {
     /// Its HTML and its views, in the order the doc writes them
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<Run>,
+    /// The code its sections are tied to, each tied section's items, or a note's under the
+    /// anchor `""`, as the service judged them (C191)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code: Vec<SectionCode>,
 }
 
 /// One run of a chapter's text: HTML, or a fence's view of the plan between two runs of it
@@ -127,10 +132,10 @@ impl ChapterText {
     /// use reef_model::{ChapterText, Run, ViewSpec};
     ///
     /// let html = Run::Html { html: "<p>a</p>".to_string() };
-    /// let text = ChapterText { title: "A".to_string(), runs: vec![html] };
+    /// let text = ChapterText { title: "A".to_string(), runs: vec![html], code: Vec::new() };
     /// assert!(!text.has_views());
     /// let view = Run::View { spec: ViewSpec::default() };
-    /// let text = ChapterText { title: "A".to_string(), runs: vec![view] };
+    /// let text = ChapterText { title: "A".to_string(), runs: vec![view], code: Vec::new() };
     /// assert!(text.has_views());
     /// ```
     pub fn has_views(&self) -> bool {
@@ -253,6 +258,7 @@ mod tests {
                     error: "unknown field".to_string(),
                 },
             ],
+            code: Vec::new(),
         };
         let value = serde_json::to_value(&text).unwrap();
         assert_eq!(

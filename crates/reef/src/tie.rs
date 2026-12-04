@@ -494,7 +494,7 @@ pub async fn stamp_docs<W: Write>(
 /// use reef_model::code::{FlaggedTie, Fingerprint, ItemKind, Tie, TieChange};
 /// use std::collections::BTreeMap;
 ///
-/// let tie = Tie { name: "S::m".into(), kind: ItemKind::Fn, sig: Fingerprint(1), body: Fingerprint(2) };
+/// let tie = Tie { name: "S::m".into(), kind: ItemKind::Fn, sig: Fingerprint(1), body: Fingerprint(2), commit: None };
 /// let stored = StoredTies {
 ///     home: TieHome::Page,
 ///     path: "design/a.md".into(),
@@ -512,8 +512,12 @@ pub async fn stamp_docs<W: Write>(
 /// );
 /// // a tie whose item changed since says so after it
 /// let changed = FlaggedTie { link: "code:src/lib.rs::S::m".into(), change: TieChange::Changed };
-/// let flagged = StoredTies { flagged: vec![changed], ..stored };
+/// let flagged = StoredTies { flagged: vec![changed], ..stored.clone() };
 /// assert!(reef::tie::listed(&[flagged]).ends_with("body 0000000000000002  (changed)\n"));
+/// // and one confirmed alone in the app names the commit it was stamped at
+/// let own = Tie { commit: Some("fedcba9876543210".into()), ..stored.ties["code:src/lib.rs::S::m"].clone() };
+/// let confirmed = StoredTies { ties: BTreeMap::from([("code:src/lib.rs::S::m".to_string(), own)]), ..stored };
+/// assert!(reef::tie::listed(&[confirmed]).ends_with("body 0000000000000002  at fedcba987654\n"));
 /// ```
 pub fn listed(ties: &[StoredTies]) -> String {
     let mut out = String::new();
@@ -536,8 +540,14 @@ pub fn listed(ties: &[StoredTies]) -> String {
                 .find(|flagged| &flagged.link == link)
                 .map(|flagged| format!("  ({})", flagged.change))
                 .unwrap_or_default();
+            // a tie confirmed alone in the app was stamped at its own commit (C191)
+            let own = tie
+                .commit
+                .as_deref()
+                .map(|commit| format!("  at {}", short(commit)))
+                .unwrap_or_default();
             out.push_str(&format!(
-                "  {link}  {} {}  sig {}  body {}{change}\n",
+                "  {link}  {} {}  sig {}  body {}{own}{change}\n",
                 tie.kind.label(),
                 tie.name,
                 tie.sig,
@@ -812,7 +822,7 @@ pub struct Untended {
 /// ```
 /// use reef_model::{CodeLink, Fingerprint, ItemKind, Tie, TieChange};
 ///
-/// let tie = |sig, body| Tie { name: "f".into(), kind: ItemKind::Fn, sig: Fingerprint(sig), body: Fingerprint(body) };
+/// let tie = |sig, body| Tie { name: "f".into(), kind: ItemKind::Fn, sig: Fingerprint(sig), body: Fingerprint(body), commit: None };
 /// let link = CodeLink::parse("code:src/lib.rs::f").unwrap();
 /// // a signature changed waits, until the section is stamped against it
 /// assert_eq!(reef::tie::waiting(&link, &tie(1, 2), Some(&tie(1, 2)), Some(&tie(3, 2))), Some(TieChange::Changed));
@@ -1108,6 +1118,7 @@ mod tests {
             kind: ItemKind::Fn,
             sig: Fingerprint(sig),
             body: Fingerprint(body),
+            commit: None,
         }
     }
 
