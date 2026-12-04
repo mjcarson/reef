@@ -1,11 +1,16 @@
 //! The store suite's code cases (C186), each generic over the backend so it runs against shoal
-//! and the twin: a project's blobs, commits and branches' newest commits, kept, asked about,
-//! read back across a restart, and removed with their project
+//! and the twin: a project's blobs, commits and branches' newest commits, and its edge sets and
+//! commits' edges (C192), kept, asked about, read back across a restart, and removed with their
+//! project
 
-use reef_api::code::{CODE_VERSION, CodeItem, CodeLacks, Fingerprint};
+use reef_api::code::{
+    AddEdgeSets, CODE_VERSION, CodeEdge, CodeItem, CodeLacks, CommitEdges, EDGES_VERSION, EdgeKind,
+    EdgeSet, EdgesLacks, Fingerprint,
+};
 use reef_api::outline::{ItemKind, Span};
 use reef_api::{AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeCommit, CodeFile};
 use reef_service::{Backend, Unkeepable};
+use std::collections::BTreeMap;
 
 use super::{Fx, Reopen};
 
@@ -183,7 +188,145 @@ pub async fn code_is_kept_by_blob_and_commit<B: Reopen>(fx: Fx<B>) -> anyhow::Re
     Ok(())
 }
 
-/// A project's code goes with it: every shard's blobs and commits, and its branches' newest
+/// An edge set of one call, its id 64 hex digits, its first two naming its shard
+///
+/// # Arguments
+///
+/// * `first` - The id's first two digits
+/// * `to` - The fn called
+fn set(first: &str, to: &str) -> EdgeSet {
+    EdgeSet {
+        id: format!("{first}{}", "e".repeat(62)),
+        edges: vec![CodeEdge {
+            from: "a".to_string(),
+            kind: EdgeKind::Calls,
+            path: "src/b.rs".to_string(),
+            to: to.to_string(),
+            lines: vec![1],
+        }],
+    }
+}
+
+/// A project lacks the edge sets it was never sent and keeps those it was, read back across a
+/// restart, and a commit's edges are kept only once the commit and every set they name are
+/// (C192)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn edges_are_kept_by_set_and_commit<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let (a, b) = (id("00", 'a'), id("ff", 'b'));
+    let sha = id("10", '1');
+    let (one, two) = (set("00", "b"), set("ff", "c"));
+    let lacks = |sets: &[&EdgeSet]| EdgesLacks {
+        version: EDGES_VERSION,
+        commit: sha.clone(),
+        sets: sets.iter().map(|set| set.id.clone()).collect(),
+    };
+    // nothing sent is everything lacking
+    let lacking = fx
+        .store
+        .edges_lacking("reef", &lacks(&[&one, &two]))
+        .await?;
+    assert!(!lacking.commit_known);
+    assert_eq!(lacking.sets, vec![one.id.clone(), two.id.clone()]);
+    // a commit's edges before the commit is kept are refused
+    let edges = CommitEdges {
+        version: EDGES_VERSION,
+        files: BTreeMap::from([
+            ("src/a.rs".to_string(), one.id.clone()),
+            ("src/b.rs".to_string(), two.id.clone()),
+        ]),
+    };
+    let refused = fx
+        .store
+        .add_commit_edges("reef", &sha, &edges)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.downcast_ref::<Unkeepable>().is_some(),
+        "{refused:#}"
+    );
+    // as are they once it is, while a set they name isn't
+    let blobs = AddCodeBlobs {
+        version: CODE_VERSION,
+        blobs: vec![blob(&a, "a"), blob(&b, "b")],
+    };
+    fx.store.add_code_blobs("reef", &blobs).await?;
+    let add = AddCodeCommit {
+        commit: commit(&sha, &[], &[("src/a.rs", &a), ("src/b.rs", &b)]),
+        branch: Some("main".to_string()),
+    };
+    fx.store
+        .add_code_commit("reef", add, Author::default())
+        .await?;
+    let sets = AddEdgeSets {
+        version: EDGES_VERSION,
+        sets: vec![one.clone()],
+    };
+    assert_eq!(fx.store.add_edge_sets("reef", &sets).await?, 1);
+    let refused = fx
+        .store
+        .add_commit_edges("reef", &sha, &edges)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("send them first"),
+        "{refused:#}"
+    );
+    // and kept once every set is, at both ends of the shards
+    let sets = AddEdgeSets {
+        version: EDGES_VERSION,
+        sets: vec![two.clone()],
+    };
+    fx.store.add_edge_sets("reef", &sets).await?;
+    let added = fx.store.add_commit_edges("reef", &sha, &edges).await?;
+    assert_eq!(added.files, 2);
+    let lacking = fx
+        .store
+        .edges_lacking("reef", &lacks(&[&one, &two]))
+        .await?;
+    assert!(lacking.commit_known);
+    assert!(lacking.sets.is_empty());
+    // a file the commit lacks is refused
+    let stray = CommitEdges {
+        version: EDGES_VERSION,
+        files: BTreeMap::from([("src/c.rs".to_string(), one.id.clone())]),
+    };
+    assert!(
+        fx.store
+            .add_commit_edges("reef", &sha, &stray)
+            .await
+            .is_err()
+    );
+    // what was kept reads back after a restart, and another resolver's version lacks it
+    let fx = fx.reopen().await?;
+    assert_eq!(fx.store.commit_edges("reef", &sha).await?, Some(edges));
+    let read = fx
+        .store
+        .edge_sets("reef", &[two.id.clone(), one.id.clone()], EDGES_VERSION)
+        .await?;
+    assert_eq!(read.len(), 2);
+    assert!(read.contains(&one) && read.contains(&two));
+    let other = EdgesLacks {
+        version: EDGES_VERSION + 1,
+        ..lacks(&[&one])
+    };
+    let lacking = fx.store.edges_lacking("reef", &other).await?;
+    assert!(!lacking.commit_known);
+    assert_eq!(lacking.sets, vec![one.id.clone()]);
+    // while an id that is no set's is refused
+    let bad = EdgesLacks {
+        version: EDGES_VERSION,
+        commit: sha.clone(),
+        sets: vec!["7a66".to_string()],
+    };
+    assert!(fx.store.edges_lacking("reef", &bad).await.is_err());
+    Ok(())
+}
+
+/// A project's code goes with it: every shard's blobs, commits, edge sets and commits' edges,
+/// and its branches' newest
 ///
 /// # Arguments
 ///
@@ -204,6 +347,18 @@ pub async fn code_is_removed_with_its_project<B: Reopen>(fx: Fx<B>) -> anyhow::R
     fx.store
         .add_code_commit("reef", add, Author::default())
         .await?;
+    // with its edges (C192)
+    let edge_set = set("ff", "b");
+    let sets = AddEdgeSets {
+        version: EDGES_VERSION,
+        sets: vec![edge_set.clone()],
+    };
+    fx.store.add_edge_sets("reef", &sets).await?;
+    let edges = CommitEdges {
+        version: EDGES_VERSION,
+        files: BTreeMap::from([("src/a.rs".to_string(), edge_set.id.clone())]),
+    };
+    fx.store.add_commit_edges("reef", &sha, &edges).await?;
     // gone with its project
     fx.store.remove_project("reef", None).await?;
     let backend = fx.store.backend();
@@ -215,5 +370,17 @@ pub async fn code_is_removed_with_its_project<B: Reopen>(fx: Fx<B>) -> anyhow::R
     );
     assert!(backend.code_commit_keys("reef", 0x42).await?.is_empty());
     assert!(backend.code_branches("reef", None).await?.is_empty());
+    assert!(
+        backend
+            .code_edge_keys("reef", vec![0xff], None)
+            .await?
+            .is_empty()
+    );
+    assert!(
+        backend
+            .code_commit_edge_keys("reef", 0x42)
+            .await?
+            .is_empty()
+    );
     Ok(())
 }

@@ -72,6 +72,7 @@ macro_rules! suite {
 suite!(
     code_is_kept_by_blob_and_commit,
     code_is_removed_with_its_project,
+    edges_are_kept_by_set_and_commit,
     put_then_get,
     get_of_missing_node_is_none,
     list_of_new_plan_is_empty,

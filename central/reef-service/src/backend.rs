@@ -9,11 +9,12 @@ use reef_model::PlanName;
 use std::future::Future;
 
 use crate::schema::{
-    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitKey,
-    CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
-    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
-    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
+    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitEdgesKey,
+    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CommentRow,
+    DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey, NodeRow, NoteRow, PageKey,
+    PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, PromotionRow, QueueRow, RemoteRow,
+    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TieRow, TokenRow,
+    UserRow, VectorRow, WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -206,6 +207,24 @@ pub enum RowKey {
         project: String,
         /// The branch
         branch: String,
+    },
+    /// One edge set of a project's code, at one resolver's version (C192)
+    CodeEdges {
+        /// The project
+        project: String,
+        /// Which of the project's partitions it is in
+        shard: u64,
+        /// `<id>/<version>`
+        key: String,
+    },
+    /// One commit's edges of a project's code (C192)
+    CodeCommitEdges {
+        /// The project
+        project: String,
+        /// Which of the project's partitions it is in
+        shard: u64,
+        /// The commit's id
+        sha: String,
     },
     /// One section's ties, of a plan's page or repo doc or a project's own page (C187)
     Tie {
@@ -1233,6 +1252,85 @@ pub trait Backend: Send + Sync {
     fn write_code_branch(
         &self,
         row: CodeBranchRow,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the keys of a project's edge sets stored in some of its shards, those among the
+    /// keys named if any are, with none of their edges (C192)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shards` - The shards to read
+    /// * `keys` - The keys to read, `<id>/<version>`, or `None` for every one
+    fn code_edge_keys(
+        &self,
+        project: &str,
+        shards: Vec<u64>,
+        keys: Option<Vec<String>>,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeEdgesKey>>> + Send;
+
+    /// Reads the edge set rows of keys in one of a project's shards, those stored (C192)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard the keys are in
+    /// * `keys` - The keys, `<id>/<version>`
+    fn code_edge_sets(
+        &self,
+        project: &str,
+        shard: u64,
+        keys: Vec<String>,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeEdgesRow>>> + Send;
+
+    /// Writes edge set rows over whatever is stored under their keys, in one bundle, every
+    /// answer checked (C192)
+    ///
+    /// The writes are not atomic: one that fails partway leaves the rows before it written.
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    fn write_code_edge_sets(
+        &self,
+        rows: Vec<CodeEdgesRow>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the keys of every commit's edges stored in one of a project's shards (C192)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard to read
+    fn code_commit_edge_keys(
+        &self,
+        project: &str,
+        shard: u64,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeCommitEdgesKey>>> + Send;
+
+    /// Reads one commit's edges of a project's code, if they are stored (C192)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard they are in
+    /// * `sha` - The commit's id
+    fn code_commit_edges(
+        &self,
+        project: &str,
+        shard: u64,
+        sha: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<CodeCommitEdgesRow>>> + Send;
+
+    /// Writes one commit's edges of a project's code over whatever is stored under its key
+    /// (C192)
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    fn write_code_commit_edges(
+        &self,
+        row: CodeCommitEdgesRow,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// Reads the rows of a plan's sections' ties, or a project's own pages', in key order, or

@@ -7440,9 +7440,9 @@ async fn a_second_ingest_sends_only_changed_blobs_and_reads_as_a_whole_one() -> 
     cx.reef(&repo, &["plan", "new", "central"]).await?;
     // the first ingest sends both, and one again sends nothing
     let first = cx.reef(&repo, &["code", "ingest"]).await?;
-    assert!(first.ends_with(" on main: 2 files, 2 sent\n"), "{first}");
+    assert!(first.contains(" on main: 2 files, 2 sent; "), "{first}");
     let again = cx.reef(&repo, &["code", "ingest"]).await?;
-    assert!(again.ends_with(": 2 files, 0 sent\n"), "{again}");
+    assert!(again.contains(": 2 files, 0 sent; "), "{again}");
     // a commit that changes one file sends it alone
     let head = commit_file(
         &repo,
@@ -7450,7 +7450,7 @@ async fn a_second_ingest_sends_only_changed_blobs_and_reads_as_a_whole_one() -> 
         "pub enum E {\n    A,\n    B,\n    C,\n}\n",
     )?;
     let second = cx.reef(&repo, &["code", "ingest"]).await?;
-    assert!(second.ends_with(": 2 files, 1 sent\n"), "{second}");
+    assert!(second.contains(": 2 files, 1 sent; "), "{second}");
     // the plan reads it as its branch's newest, each file with its module
     let listed = cx.reef(&repo, &["code", "ls"]).await?;
     assert_eq!(
@@ -7496,7 +7496,7 @@ async fn a_second_ingest_sends_only_changed_blobs_and_reads_as_a_whole_one() -> 
     let whole = cx
         .reef(&clone, &["code", "ingest", "--project", "code-whole"])
         .await?;
-    assert!(whole.ends_with(": 2 files, 2 sent\n"), "{whole}");
+    assert!(whole.contains(": 2 files, 2 sent; "), "{whole}");
     // and both projects read the same commit, file by file, item by item
     let client = cx.client()?;
     let sent = client.code_commit("code", &head).await?.unwrap();
@@ -7512,6 +7512,150 @@ async fn a_second_ingest_sends_only_changed_blobs_and_reads_as_a_whole_one() -> 
             .await?;
         assert_eq!(source, whole_source, "{}", file.path);
     }
+    Ok(())
+}
+
+/// The counts an ingest's line says of its edges: the sets sent, the references resolved
+/// again, and the references the commit holds (C192)
+///
+/// # Arguments
+///
+/// * `said` - The ingest's line
+fn edge_counts(said: &str) -> (usize, usize, usize) {
+    // `...; N edges, S sets sent, R of T references resolved`
+    let tail = said.rsplit_once("; ").map_or("", |(_, tail)| tail);
+    let numbers: Vec<usize> = tail
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    match numbers.as_slice() {
+        [_, sets, resolved, refs] => (*sets, *resolved, *refs),
+        _ => panic!("no edges said in {said}"),
+    }
+}
+
+/// An item's edges as `kind path::name`, each way, as `code edges` reads them
+///
+/// # Arguments
+///
+/// * `edges` - The item's edges
+fn ends(edges: &reef_api::ItemEdges) -> (Vec<String>, Vec<String>) {
+    let said = |ends: &[reef_api::EdgeEnd]| -> Vec<String> {
+        ends.iter()
+            .map(|end| format!("{:?} {}::{}", end.kind, end.path, end.name))
+            .collect()
+    };
+    (said(&edges.out), said(&edges.into))
+}
+
+/// A commit updates its edges without a whole ingest again: it resolves again only what it
+/// could have changed, sends only the edge sets that changed, and reads as a whole ingest of
+/// the same commit into another project reads it (C192)
+#[tokio::test]
+async fn a_commit_updates_the_edges_without_a_whole_ingest() -> anyhow::Result<()> {
+    let cx = Cx::new("code-edges").await?;
+    // a crate of three files whose fns call each other, in a project with one plan
+    let repo = cx.repo("edges")?;
+    commit_file(&repo, "Cargo.toml", "[package]\nname = \"edges\"\n")?;
+    commit_file(
+        &repo,
+        "src/lib.rs",
+        "pub mod a;\npub mod b;\n\n/// The answer\npub fn answer() -> u32 {\n    a::helper()\n}\n",
+    )?;
+    commit_file(&repo, "src/a.rs", "/// Helps\npub fn helper() -> u32 {\n    1\n}\n")?;
+    let store = "\
+/// A store
+pub struct Store;
+
+impl Store {
+    /// Reads
+    pub fn read(&self) -> u32 {
+        crate::a::helper()
+    }
+}
+";
+    commit_file(&repo, "src/b.rs", store)?;
+    cx.reef(&repo, &["project", "add", "edges"]).await?;
+    cx.reef(&repo, &["plan", "new", "central"]).await?;
+    // the first ingest resolves every reference and sends every set
+    let first = cx.reef(&repo, &["code", "ingest"]).await?;
+    let (sets, resolved, refs) = edge_counts(&first);
+    assert_eq!((sets, resolved), (3, refs), "{first}");
+    // an item's callers and callees are read from the service, by its plain name too
+    let helper = cx.reef(&repo, &["code", "edges", "src/a.rs::helper"]).await?;
+    assert!(helper.starts_with("src/a.rs::helper  edges::a::helper  at "), "{helper}");
+    assert!(
+        helper.contains("called by\n  src/b.rs::Store::read  line 7\n  src/lib.rs::answer  line 6\n"),
+        "{helper}"
+    );
+    assert!(helper.contains("contained in\n  src/a.rs\n"), "{helper}");
+    // a commit adding a method to one file sends that file's set alone, resolving only part
+    let head = commit_file(
+        &repo,
+        "src/b.rs",
+        &store.replace(
+            "        crate::a::helper()\n    }\n",
+            "        crate::a::helper()\n    }\n\n    /// Writes\n    pub fn write(&self) -> u32 {\n        self.read()\n    }\n",
+        ),
+    )?;
+    let second = cx.reef(&repo, &["code", "ingest"]).await?;
+    assert!(second.contains(": 3 files, 1 sent; "), "{second}");
+    let (sets, resolved, refs) = edge_counts(&second);
+    assert_eq!(sets, 1, "{second}");
+    assert!(resolved < refs, "{second}");
+    let read = cx.reef(&repo, &["code", "edges", "src/b.rs::Store::read"]).await?;
+    assert!(
+        read.contains("calls\n  src/a.rs::helper  line 7\n"),
+        "{read}"
+    );
+    assert!(
+        read.contains("called by\n  src/b.rs::Store::write  line 12\n"),
+        "{read}"
+    );
+    // a whole ingest of the same commit into another project, from a clone, reads the same
+    let clone = cx.ax.dir.join("edges-clone");
+    if clone.exists() {
+        std::fs::remove_dir_all(&clone)?;
+    }
+    git::run(
+        &cx.ax.dir,
+        &[
+            "clone",
+            "-q",
+            repo.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    )?;
+    let clone = clone.canonicalize()?;
+    cx.reef(&clone, &["project", "add", "edges-whole", "--repo", "."])
+        .await?;
+    let whole = cx
+        .reef(&clone, &["code", "ingest", "--project", "edges-whole"])
+        .await?;
+    let (sets, resolved, refs) = edge_counts(&whole);
+    assert_eq!((sets, resolved), (3, refs), "{whole}");
+    // item by item, both ways
+    let client = cx.client()?;
+    let stored = client.code_commit("edges", &head).await?.unwrap();
+    for file in &stored.commit.files {
+        let items = client.code_items("edges", &head, &file.path).await?;
+        for item in &items.items {
+            let name = Some(item.name.as_str());
+            let incremental = client.code_edges("edges", &head, &file.path, name).await?;
+            let from_whole = client
+                .code_edges("edges-whole", &head, &file.path, name)
+                .await?;
+            assert_eq!(ends(&incremental), ends(&from_whole), "{}::{}", file.path, item.name);
+        }
+    }
+    // while a commit with no edges kept says how to send them
+    let (_, error) = cx
+        .failing(
+            &repo,
+            &["code", "edges", "src/a.rs::nope"],
+        )
+        .await?;
+    assert!(error.contains("no item named `nope`"), "{error}");
     Ok(())
 }
 

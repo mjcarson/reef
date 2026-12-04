@@ -73,6 +73,7 @@ mod comment;
 mod counts;
 mod decision;
 mod docs;
+mod edges;
 mod everyone;
 mod follow;
 mod history;

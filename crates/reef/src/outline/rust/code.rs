@@ -25,7 +25,7 @@ use reef_api::code::{CodeItem, Fingerprint};
 use reef_api::outline::{ItemKind, Span};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
 
 /// Every item of a Rust file for a commit's code, in the order they are written, each type's
 /// members after it, or `None` if the file holds a syntax error
@@ -34,43 +34,106 @@ use tree_sitter::{Node, Parser};
 ///
 /// * `text` - The file's text
 pub fn code(text: &str) -> Option<Vec<CodeItem>> {
+    // the file parsed, then its items alone
+    let tree = parse(text)?;
+    Some(items_of(tree.root_node(), text, true).items)
+}
+
+/// Parses a Rust file, or `None` if it holds a syntax error
+///
+/// # Arguments
+///
+/// * `text` - The file's text
+pub(super) fn parse(text: &str) -> Option<Tree> {
     // a parser for Rust, which only fails on a grammar whose ABI the runtime can't read
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_rust::LANGUAGE.into())
         .ok()?;
     let tree = parser.parse(text, None)?;
-    let root = tree.root_node();
     // an error anywhere, or a node tree-sitter had to make up, leaves the file unread
-    if root.has_error() {
+    if tree.root_node().has_error() {
         return None;
     }
+    Some(tree)
+}
+
+/// A file's items as the walk finds them, with the id of each one's node in the tree, so a walk
+/// of the same tree for its facts (C192) tells which of its nodes are these items
+pub(super) struct Items {
+    /// The items, in the order they are written, each type's members after it
+    pub items: Vec<CodeItem>,
+    /// Each item's node's id in the tree, the file's own module's being the root's
+    pub ids: Vec<usize>,
+    /// Whether items are fingerprinted, which facts alone never need
+    prints: bool,
+}
+
+impl Items {
+    /// Adds an item, found at a node
+    ///
+    /// # Arguments
+    ///
+    /// * `item` - The item
+    /// * `node` - The node it was found at
+    fn push(&mut self, item: CodeItem, node: Node) {
+        self.items.push(item);
+        self.ids.push(node.id());
+    }
+
+    /// A fingerprint taken, or zero where items aren't fingerprinted
+    ///
+    /// # Arguments
+    ///
+    /// * `take` - Takes the fingerprint
+    fn print(&self, take: impl FnOnce() -> Fingerprint) -> Fingerprint {
+        if self.prints { take() } else { Fingerprint(0) }
+    }
+}
+
+/// Every item of a parsed Rust file, in the order they are written, each type's members after
+/// it, with each one's node's id
+///
+/// # Arguments
+///
+/// * `root` - The file's root node
+/// * `text` - The file's text
+/// * `prints` - Whether to fingerprint them, or leave each fingerprint zero
+pub(super) fn items_of(root: Node, text: &str, prints: bool) -> Items {
     let src = text.as_bytes();
     // the file's own module first, its whole text its lines
-    let mut found = vec![CodeItem {
-        name: String::new(),
-        kind: ItemKind::Mod,
-        owner: None,
-        via: None,
-        span: Span {
-            start: 1,
-            end: text.lines().count().max(1) as u32,
+    let mut found = Items {
+        items: Vec::new(),
+        ids: Vec::new(),
+        prints,
+    };
+    found.push(
+        CodeItem {
+            name: String::new(),
+            kind: ItemKind::Mod,
+            owner: None,
+            via: None,
+            span: Span {
+                start: 1,
+                end: text.lines().count().max(1) as u32,
+            },
+            sig: found.print(|| module_sig(root, src)),
+            body: found.print(|| tokens(root, src, &|_| false)),
         },
-        sig: module_sig(root, src),
-        body: tokens(root, src, &|_| false),
-    }];
+        root,
+    );
     // then every item in it
     walk(root, src, &Scope::default(), &mut found);
     // a name the file repeats is told apart by its place among the items of that name
     let mut seen: HashMap<String, u32> = HashMap::new();
-    for item in &mut found {
+    for item in &mut found.items {
         let count = seen.entry(item.name.clone()).or_default();
         *count += 1;
         if *count > 1 {
             item.name = format!("{}#{count}", item.name);
         }
     }
-    Some(found)
+    found
 }
 
 /// A fingerprint being taken: a SHA-256 of what is fed to it
@@ -341,22 +404,25 @@ impl Scope {
 /// * `node` - The item's node
 /// * `src` - The file's bytes
 fn push(
-    found: &mut Vec<CodeItem>,
+    found: &mut Items,
     kind: ItemKind,
     name: String,
     (owner, via): (Option<String>, Option<String>),
     node: Node,
     src: &[u8],
 ) {
-    found.push(CodeItem {
-        name,
-        kind,
-        owner,
-        via,
-        span: span(node),
-        sig: sig(node, src),
-        body: tokens(node, src, &|_| false),
-    });
+    found.push(
+        CodeItem {
+            name,
+            kind,
+            owner,
+            via,
+            span: span(node),
+            sig: found.print(|| sig(node, src)),
+            body: found.print(|| tokens(node, src, &|_| false)),
+        },
+        node,
+    );
 }
 
 /// The span of a node, what is written above it included, as 1-based lines
@@ -380,7 +446,7 @@ fn span(node: Node) -> Span {
 /// * `owner` - The type's name in its file
 /// * `node` - The type's node
 /// * `src` - The file's bytes
-fn members(found: &mut Vec<CodeItem>, owner: &str, node: Node, src: &[u8]) {
+fn members(found: &mut Items, owner: &str, node: Node, src: &[u8]) {
     // only a body of variants or of named fields holds members
     let Some(body) = node.child_by_field_name("body") else {
         return;
@@ -395,16 +461,19 @@ fn members(found: &mut Vec<CodeItem>, owner: &str, node: Node, src: &[u8]) {
         let Some(name) = field(member, "name", src) else {
             continue;
         };
-        let every = tokens(member, src, &|_| false);
-        found.push(CodeItem {
-            name: format!("{owner}::{name}"),
-            kind,
-            owner: Some(owner.to_string()),
-            via: None,
-            span: span(member),
-            sig: every,
-            body: every,
-        });
+        let every = found.print(|| tokens(member, src, &|_| false));
+        found.push(
+            CodeItem {
+                name: format!("{owner}::{name}"),
+                kind,
+                owner: Some(owner.to_string()),
+                via: None,
+                span: span(member),
+                sig: every,
+                body: every,
+            },
+            member,
+        );
     }
 }
 
@@ -417,7 +486,7 @@ fn members(found: &mut Vec<CodeItem>, owner: &str, node: Node, src: &[u8]) {
 /// * `src` - The file's bytes
 /// * `scope` - Where the items are
 /// * `found` - The items found so far
-fn walk(container: Node, src: &[u8], scope: &Scope, found: &mut Vec<CodeItem>) {
+fn walk(container: Node, src: &[u8], scope: &Scope, found: &mut Items) {
     let mut cursor = container.walk();
     for node in container.named_children(&mut cursor) {
         let name = field(node, "name", src).unwrap_or_default();

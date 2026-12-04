@@ -415,6 +415,16 @@ pub const CODE_SOURCE: &str = "/api/v1/projects/{project}/code/commits/{commit}/
 /// The newest commit ingested on the branch a plan follows, with its files
 pub const PLAN_CODE: &str = "/api/v1/projects/{project}/plans/{plan}/code";
 
+/// Which of the edge sets an ingest names a project's code lacks, asked by `POST` (C192)
+pub const CODE_EDGES_LACKS: &str = "/api/v1/projects/{project}/code/edges/lacks";
+
+/// Edge sets of a project's code, each a file's edges out at a commit, sent by `POST`
+pub const CODE_EDGES: &str = "/api/v1/projects/{project}/code/edges";
+
+/// One ingested commit's edges: its files' edge sets put by `PUT`, and one item's edges both
+/// ways read by `GET`, the item named by the `path` and `name` queries
+pub const CODE_COMMIT_EDGES: &str = "/api/v1/projects/{project}/code/commits/{commit}/edges";
+
 /// The ties of a plan's pages' and its repo docs' sections: one page's or doc's put by `POST`,
 /// and listed by `GET`, narrowed to one by the `path` query (C187)
 pub const PLAN_TIES: &str = "/api/v1/projects/{project}/plans/{plan}/ties";
@@ -1721,6 +1731,65 @@ pub fn plan_code(plan: &PlanName) -> String {
     format!("{}/code", self::plan(plan))
 }
 
+/// The path that asks which edge sets a project's code lacks (C192)
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn code_edges_lacks(project: &str) -> String {
+    format!("{PROJECTS}/{}/code/edges/lacks", encode(project))
+}
+
+/// The path edge sets of a project's code are sent to
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+pub fn code_edges(project: &str) -> String {
+    format!("{PROJECTS}/{}/code/edges", encode(project))
+}
+
+/// The path of an ingested commit's edges, or of one item's there, both ways, if the item is
+/// named
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+/// * `commit` - The commit's id
+/// * `item` - The item's file's path and its name in it, or `None` for the commit's whole map
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+///
+/// assert_eq!(
+///     paths::code_commit_edges("reef", "7a66", None),
+///     "/api/v1/projects/reef/code/commits/7a66/edges"
+/// );
+/// assert_eq!(
+///     paths::code_commit_edges("reef", "7a66", Some(("src/lib.rs", Some("A::b")))),
+///     "/api/v1/projects/reef/code/commits/7a66/edges?path=src%2Flib.rs&name=A%3A%3Ab"
+/// );
+/// ```
+pub fn code_commit_edges(
+    project: &str,
+    commit: &str,
+    item: Option<(&str, Option<&str>)>,
+) -> String {
+    // the commit's edges, then the item asked about if one is
+    let mut built = format!("{}/edges", code_commit(project, commit));
+    if let Some((path, name)) = item {
+        built.push_str("?path=");
+        built.push_str(&encode(path));
+        if let Some(name) = name {
+            built.push_str("&name=");
+            built.push_str(&encode(name));
+        }
+    }
+    built
+}
+
 /// The path of the ties of a plan's pages and repo docs, or of a project's own pages, narrowed
 /// to one page's or doc's if a path is named (C187)
 ///
@@ -2089,6 +2158,16 @@ mod tests {
             format!("{}?path=a.rs", commit(super::CODE_SOURCE))
         );
         assert_eq!(super::plan_code(&plan), filled_note(super::PLAN_CODE));
+        // and a project's edges, and a commit's (C192)
+        assert_eq!(
+            super::code_edges_lacks("reef"),
+            filled_note(super::CODE_EDGES_LACKS)
+        );
+        assert_eq!(super::code_edges("reef"), filled_note(super::CODE_EDGES));
+        assert_eq!(
+            super::code_commit_edges("reef", "7a66", None),
+            commit(super::CODE_COMMIT_EDGES)
+        );
         // and the ties of a plan's pages and docs, and of a project's pages (C187)
         assert_eq!(
             super::ties_of(PagesOf::Plan(&plan), None),

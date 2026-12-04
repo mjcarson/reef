@@ -1216,6 +1216,16 @@ async fn git_hooks_ingest_every_commits_code() -> anyhow::Result<()> {
         .map(|file| (file.path.as_str(), file.module.as_str()))
         .collect();
     assert_eq!(modules, [("src/lib.rs", "cli")]);
+    // with its edges (C192): the file's module contains its fn
+    let edges = client
+        .code_edges("cli", &one, "src/lib.rs", Some("one"))
+        .await?;
+    let into: Vec<(reef_api::EdgeKind, &str, &str)> = edges
+        .into
+        .iter()
+        .map(|end| (end.kind, end.path.as_str(), end.name.as_str()))
+        .collect();
+    assert_eq!(into, [(reef_api::EdgeKind::Contains, "src/lib.rs", "")]);
     // and nothing said of it
     assert!(
         hx.logged()?.iter().all(|(_, said)| said.is_empty()),
@@ -1238,6 +1248,11 @@ async fn git_hooks_ingest_every_commits_code() -> anyhow::Result<()> {
     let stored = client.code_commit("cli", &rebased).await?.unwrap();
     assert_eq!(stored.commit.parents, vec![picked]);
     assert_eq!(stored.commit.files.len(), 4);
+    // its edges with it, though its parent was never ingested to resolve from
+    let edges = client
+        .code_edges("cli", &rebased, "src/b.rs", None)
+        .await?;
+    assert_eq!(edges.out.len(), 1, "{edges:?}");
     // main's newest is still its own
     let head = client.plan_code(&plan).await?.unwrap();
     assert_eq!(head.commit.commit.sha, moved);

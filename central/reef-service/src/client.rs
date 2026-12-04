@@ -25,9 +25,11 @@ use crate::schema::{
     ActivityRow, ActivityRowDelete, ActivityRowGet, AttachmentRow, AttachmentRowDelete,
     AttachmentRowFilter, AttachmentRowGet, Attachments, CodeBlobKey, CodeBlobRow,
     CodeBlobRowDelete, CodeBlobRowGet, CodeBranchRow, CodeBranchRowDelete, CodeBranchRowGet,
-    CodeCommitKey, CodeCommitRow, CodeCommitRowDelete, CodeCommitRowGet, CommentRow,
-    CommentRowDelete, CommentRowFilter, CommentRowGet, DecisionRow, DecisionRowDelete,
-    DecisionRowFilter, DecisionRowGet, EditRow, EditRowDelete, EditRowGet, EveryonePreferencesRow,
+    CodeCommitEdgesKey, CodeCommitEdgesRow, CodeCommitEdgesRowDelete, CodeCommitEdgesRowGet,
+    CodeCommitKey, CodeCommitRow, CodeCommitRowDelete, CodeCommitRowGet, CodeEdgesKey,
+    CodeEdgesRow, CodeEdgesRowDelete, CodeEdgesRowGet, CommentRow, CommentRowDelete,
+    CommentRowFilter, CommentRowGet, DecisionRow, DecisionRowDelete, DecisionRowFilter,
+    DecisionRowGet, EditRow, EditRowDelete, EditRowGet, EveryonePreferencesRow,
     EveryonePreferencesRowDelete, EveryonePreferencesRowFilter, EveryonePreferencesRowGet, LOOPS,
     LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, Models, NodeKey, NodeRow, NodeRowDelete,
     NodeRowFilter, NodeRowGet, NoteRow, NoteRowDelete, NoteRowFilter, NoteRowGet, PROJECTS,
@@ -1164,6 +1166,20 @@ impl Backend for ShoalBackend {
                 RowKey::CodeBranch { project, branch } => {
                     bundle.add_mut(CodeBranchRowDelete::new(project, branch));
                 }
+                RowKey::CodeEdges {
+                    project,
+                    shard,
+                    key,
+                } => {
+                    bundle.add_mut(CodeEdgesRowDelete::new(project, shard, key));
+                }
+                RowKey::CodeCommitEdges {
+                    project,
+                    shard,
+                    sha,
+                } => {
+                    bundle.add_mut(CodeCommitEdgesRowDelete::new(project, shard, sha));
+                }
                 RowKey::Tie { project, plan, key } => {
                     bundle.add_mut(TieRowDelete::new(project, plan, key));
                 }
@@ -2000,6 +2016,142 @@ impl Backend for ShoalBackend {
             .exec(bundle)
             .await
             .map_err(|error| anyhow::anyhow!("writing a code branch failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads the keys of a project's edge sets stored in some of its shards, those among the
+    /// keys named if any are
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shards` - The shards to read
+    /// * `keys` - The keys to read, or `None` for every one
+    #[instrument(name = "ShoalBackend::code_edge_keys", skip_all, err(Debug))]
+    async fn code_edge_keys(
+        &self,
+        project: &str,
+        shards: Vec<u64>,
+        keys: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<CodeEdgesKey>> {
+        // no shard is nothing to ask for
+        if shards.is_empty() {
+            return Ok(Vec::new());
+        }
+        // one get over every shard's partition, naming the keys in each, projected to the keys
+        let partitions = shards
+            .into_iter()
+            .map(|shard| (project.to_string(), shard))
+            .collect();
+        let mut get = CodeEdgesRowGet::new(partitions);
+        if let Some(keys) = keys {
+            get = get.sort_keys(keys);
+        }
+        self.read::<_, CodeEdgesKey>(get.projection::<CodeEdgesKey>())
+            .await
+    }
+
+    /// Reads the edge set rows of keys in one of a project's shards, those stored
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard the keys are in
+    /// * `keys` - The keys
+    #[instrument(name = "ShoalBackend::code_edge_sets", skip_all, err(Debug))]
+    async fn code_edge_sets(
+        &self,
+        project: &str,
+        shard: u64,
+        keys: Vec<String>,
+    ) -> anyhow::Result<Vec<CodeEdgesRow>> {
+        // no key is nothing to ask for
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let get = CodeEdgesRowGet::new(vec![(project.to_string(), shard)]).sort_keys(keys);
+        self.read::<_, CodeEdgesRow>(get).await
+    }
+
+    /// Writes edge set rows over whatever is stored under their keys, in one bundle, every
+    /// answer checked
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    #[instrument(name = "ShoalBackend::write_code_edge_sets", skip_all, err(Debug))]
+    async fn write_code_edge_sets(&self, rows: Vec<CodeEdgesRow>) -> anyhow::Result<()> {
+        // nothing to send is nothing to check
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // one bundle of them all, whose every answer `exec` checks
+        let mut bundle = self.client.query();
+        for row in rows {
+            bundle.add_mut(row);
+        }
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing edge sets failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads the keys of every commit's edges stored in one of a project's shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard to read
+    #[instrument(name = "ShoalBackend::code_commit_edge_keys", skip_all, err(Debug))]
+    async fn code_commit_edge_keys(
+        &self,
+        project: &str,
+        shard: u64,
+    ) -> anyhow::Result<Vec<CodeCommitEdgesKey>> {
+        // the whole partition, projected to its keys
+        let get = CodeCommitEdgesRowGet::new(vec![(project.to_string(), shard)])
+            .projection::<CodeCommitEdgesKey>();
+        self.read::<_, CodeCommitEdgesKey>(get).await
+    }
+
+    /// Reads one commit's edges of a project's code, if they are stored
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard they are in
+    /// * `sha` - The commit's id
+    #[instrument(name = "ShoalBackend::code_commit_edges", skip_all, err(Debug))]
+    async fn code_commit_edges(
+        &self,
+        project: &str,
+        shard: u64,
+        sha: &str,
+    ) -> anyhow::Result<Option<CodeCommitEdgesRow>> {
+        let get = CodeCommitEdgesRowGet::new(vec![(project.to_string(), shard)])
+            .sort_keys(vec![sha.to_string()]);
+        Ok(self
+            .read::<_, CodeCommitEdgesRow>(get)
+            .await?
+            .into_iter()
+            .next())
+    }
+
+    /// Writes one commit's edges of a project's code over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    #[instrument(name = "ShoalBackend::write_code_commit_edges", skip_all, err(Debug))]
+    async fn write_code_commit_edges(&self, row: CodeCommitEdgesRow) -> anyhow::Result<()> {
+        // sent alone, its answer checked
+        let mut bundle = self.client.query();
+        bundle.add_mut(row);
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing a commit's edges failed: {error:?}"))?;
         Ok(())
     }
 

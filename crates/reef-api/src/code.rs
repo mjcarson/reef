@@ -682,6 +682,206 @@ pub struct CodeSource {
     pub text: String,
 }
 
+/// The version of the resolver that finds a commit's edges (C192), which keys each file's edge
+/// set and each commit's map of them, so a resolver that changes sends them again
+pub const EDGES_VERSION: u32 = 1;
+
+/// What an edge from one item to another says (C192)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EdgeKind {
+    /// It holds the other: a module its items, a type its variants and fields, a trait or an
+    /// impl its members, and a file's module the modules of the files below it
+    Contains,
+    /// It calls the other, the one fn its call can be
+    Calls,
+    /// It may call the other, one of the several fns its call can be
+    Maybe,
+    /// It names the other outside a call: a type, a variant, a constant or a fn as a value
+    Uses,
+    /// It implements the other: an impl its trait, and an impl's member the trait's own
+    Implements,
+}
+
+impl EdgeKind {
+    /// Every kind, in the order a listing groups them
+    pub const ALL: [EdgeKind; 5] = [
+        EdgeKind::Calls,
+        EdgeKind::Maybe,
+        EdgeKind::Uses,
+        EdgeKind::Implements,
+        EdgeKind::Contains,
+    ];
+
+    /// How a listing heads the edges of this kind out of an item
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::code::EdgeKind;
+    ///
+    /// assert_eq!(EdgeKind::Calls.out_label(), "calls");
+    /// assert_eq!(EdgeKind::Maybe.out_label(), "maybe calls");
+    /// ```
+    pub fn out_label(self) -> &'static str {
+        match self {
+            EdgeKind::Contains => "contains",
+            EdgeKind::Calls => "calls",
+            EdgeKind::Maybe => "maybe calls",
+            EdgeKind::Uses => "uses",
+            EdgeKind::Implements => "implements",
+        }
+    }
+
+    /// How a listing heads the edges of this kind into an item
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::code::EdgeKind;
+    ///
+    /// assert_eq!(EdgeKind::Calls.into_label(), "called by");
+    /// assert_eq!(EdgeKind::Contains.into_label(), "contained in");
+    /// ```
+    pub fn into_label(self) -> &'static str {
+        match self {
+            EdgeKind::Contains => "contained in",
+            EdgeKind::Calls => "called by",
+            EdgeKind::Maybe => "maybe called by",
+            EdgeKind::Uses => "used by",
+            EdgeKind::Implements => "implemented by",
+        }
+    }
+}
+
+/// One edge out of an item of a file, to an item of the same commit (C192)
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CodeEdge {
+    /// The item it starts at, by its name in the file whose edge set holds it
+    pub from: String,
+    /// What it says
+    pub kind: EdgeKind,
+    /// The file of the item it ends at, by its path from the repo's root
+    pub path: String,
+    /// The item it ends at, by its name in that file
+    pub to: String,
+    /// The 1-based lines of its own file where it is written, for a call or a use
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<u32>,
+}
+
+/// The edges out of one file's items at a commit, kept once by its content's id, as a blob is
+/// (C192)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeSet {
+    /// The hex SHA-256 of its edges' JSON, sorted
+    pub id: String,
+    /// Its edges, sorted
+    pub edges: Vec<CodeEdge>,
+}
+
+/// The edge sets of a commit's files that an ingest asks whether the service lacks
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgesLacks {
+    /// The version of the resolver that found them
+    pub version: u32,
+    /// The commit being ingested
+    pub commit: String,
+    /// Each set's id
+    pub sets: Vec<String>,
+}
+
+/// What the service lacks of a commit's edges
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgesLacking {
+    /// Whether it keeps the commit's map of them already, at the version asked about
+    pub commit_known: bool,
+    /// The sets asked about that it doesn't keep at that version
+    pub sets: Vec<String>,
+}
+
+/// Edge sets an ingest sends
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddEdgeSets {
+    /// The version of the resolver that found them
+    pub version: u32,
+    /// The sets
+    pub sets: Vec<EdgeSet>,
+}
+
+/// What came of a send of edge sets
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeSetsAdded {
+    /// How many were kept
+    pub kept: usize,
+}
+
+/// A commit's edges: each of its files' edge set, put once the service keeps every set and the
+/// commit itself
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitEdges {
+    /// The version of the resolver that found them
+    pub version: u32,
+    /// Each file's edge set's id, by the file's path; a file with no edges out has none
+    pub files: std::collections::BTreeMap<String, String>,
+}
+
+/// What came of a put of a commit's edges
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitEdgesAdded {
+    /// The commit
+    pub commit: String,
+    /// How many of its files have edges out
+    pub files: usize,
+}
+
+/// The query of an item's edges at a commit
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemEdgesQuery {
+    /// The item's file's path from the repo's root
+    pub path: String,
+    /// The item's name in the file, or its plain name; none for the file's own module
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// The other end of one of an item's edges
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct EdgeEnd {
+    /// What the edge says
+    pub kind: EdgeKind,
+    /// The other item's file, by its path from the repo's root
+    pub path: String,
+    /// The other item, by its name in that file
+    pub name: String,
+    /// The other item's path within its crate
+    pub crate_path: String,
+    /// The 1-based lines where the edge is written, in the file it starts in
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<u32>,
+}
+
+/// An item's edges at an ingested commit, both ways (C192)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemEdges {
+    /// The commit
+    pub commit: String,
+    /// The version of the resolver that found the edges
+    pub version: u32,
+    /// The item's file
+    pub file: CodeFile,
+    /// The item
+    pub item: CodeItem,
+    /// Its path within its crate
+    pub path: String,
+    /// The edges out of it, by kind, then by the other end
+    #[serde(default)]
+    pub out: Vec<EdgeEnd>,
+    /// The edges into it, by kind, then by the other end
+    #[serde(default)]
+    pub into: Vec<EdgeEnd>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

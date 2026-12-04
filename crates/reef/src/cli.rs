@@ -1293,6 +1293,24 @@ pub enum CodeCommand {
         #[command(flatten)]
         pick: PlanPick,
     },
+    /// List an item's edges both ways at the newest commit ingested on the plan's branch: what
+    /// it calls, may call, uses, implements and contains, and what calls, uses, implements and
+    /// contains it, each with its lines
+    ///
+    /// A call left with several fns its receiver could be is a maybe call to each.
+    Edges {
+        /// The item, as its file and its name in the file, such as
+        /// `crates/reef/src/code.rs::ingest`, or a file alone for its module
+        #[arg(value_name = "FILE[::NAME]")]
+        item: String,
+        /// Read this commit instead of the plan's newest, any revision this checkout resolves or
+        /// a full commit id
+        #[arg(long, value_name = "REV")]
+        commit: Option<String>,
+        /// The plan whose branch to read, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+    },
 }
 
 /// The ties of pages' and repo docs' sections to items of code (C187)
@@ -2741,6 +2759,10 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
         Command::Code(CodeCommand::Show { item, commit, pick }) => {
             let plan = picked_plan(&client, cwd, &pick).await?;
             code::show(&client, cwd, &plan, &item, commit.as_deref(), out).await
+        }
+        Command::Code(CodeCommand::Edges { item, commit, pick }) => {
+            let plan = picked_plan(&client, cwd, &pick).await?;
+            code::edges(&client, cwd, &plan, &item, commit.as_deref(), out).await
         }
         Command::Link(LinkCommand::Ls { path, pick, scope }) => {
             // the plan's pages and docs, or the project's own pages
@@ -6134,6 +6156,12 @@ mod tests {
         assert!(matches!(
             show.command,
             Command::Code(CodeCommand::Show { item, .. }) if item == "a.rs::A::b"
+        ));
+        // and an item's edges (C192)
+        let edges = Cli::try_parse_from(["reef", "code", "edges", "a.rs::A::b"]).unwrap();
+        assert!(matches!(
+            edges.command,
+            Command::Code(CodeCommand::Edges { item, .. }) if item == "a.rs::A::b"
         ));
         assert!(Cli::try_parse_from(["reef", "code", "show"]).is_err());
         assert!(Cli::try_parse_from(["reef", "code", "ingest", "x"]).is_err());

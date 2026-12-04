@@ -211,6 +211,12 @@ impl Checkout {
         urls
     }
 
+    /// Where an ingest keeps what it parsed and resolved between commits (C192): `reef/code`
+    /// in the repo's common git dir, which every worktree of the repo shares
+    pub fn code_cache(&self) -> PathBuf {
+        self.repo.common_dir().join("reef").join("code")
+    }
+
     /// The root of the repo's main worktree, which a linked worktree is part of
     ///
     /// A non-bare repo's common dir is the main worktree's `.git`, so its parent is the main

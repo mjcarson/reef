@@ -32,6 +32,8 @@
 | `CodeCommitRow` | (project, shard): the commit id's first byte, of 256 | the commit's id | the commit's code as JSON: its parents, the walker's version, each Rust file's path, blob and module path, and when it was ingested and by whom; its keys alone are read through the `CodeCommitKey` projection (C186) |
 | `CodeBranchRow` | project | the branch | the branch's newest ingested commit as JSON, and when and by whom (C186) |
 | `TieRow` | (project, plan), the plan empty for a project's own pages | `<home>\n<path>\n<anchor>`, the home `page` or `repo` | one section's stamp as JSON: the commit it was stamped at, its trimmed text's fingerprint, each tie by its link with its item's name, kind and both fingerprints, and the commit it was confirmed at alone, if it was (C191), and when and by whom (C187) |
+| `CodeEdgesRow` | (project, shard): the set id's first byte, of 256 | `<id>/<version>`, the resolver's version padded to four digits | one file's edges out at a commit as JSON, sorted, its id the hex SHA-256 of them, so a set two commits share is kept once; its keys alone are read through the `CodeEdgesKey` projection (C192) |
+| `CodeCommitEdgesRow` | (project, shard): the commit id's first byte, of 256 | the commit's id | the commit's edges as JSON: the resolver's version and each file's set's id by its path, kept once the commit and every set are; its keys alone are read through the `CodeCommitEdgesKey` projection (C192) |
 
 Beside the tables, two buckets, each bound to a pool the in-process pool binds itself and an
 external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)):

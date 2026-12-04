@@ -2644,6 +2644,7 @@ nodes:
   - id: C192
     kind: feature
     title: Edges between items
+    status: done
     needs:
     - X10
     - C186
@@ -2674,9 +2675,67 @@ nodes:
         The targets, on X10's judged sample (`spikes/x10-edges/judged.toml`, scored by
         `x10-edges score`): call edges at least 95% precise on both repos, finding at least 90% of
         this repo's calls and 80% of shoal's; with the maybe edges, at least 95% of each.
+
+        As built ([As built](../../../design/code-ties.md#as-built)): the facts, the resolver, each crate's
+        reach and the incremental update in `crates/reef/src/outline/rust/` (`facts.rs`,
+        `resolve.rs`, `reach.rs`, `edges.rs`), behind `Grammar::edges`; the ingest sends them and
+        `reef code edges` reads an item's both ways (`crates/reef/src/code.rs`). Each file's edges
+        out are a set kept once by its SHA-256 (`CodeEdgesRow`), and each commit keeps its files'
+        sets' ids (`CodeCommitEdgesRow`), both appended last, so the data directory carries over.
+        X10's rule for what a commit resolves again missed a field's type changed and a re-export
+        moved, so a changed file's names are those of the items it added, removed or reshaped and of
+        its changed `use` and `mod` lines, and a reference resolves again where it writes one or its
+        item reads its types through one. An outcome kept into a changed file moves to its item's
+        new place. On X10's sample: call edges 100% precise on both repos, finding 100% of this
+        repo's calls and 88% of shoal's, and with the maybe edges 100% and 98%
+        (`spikes/x10-edges/runs/c192.md`). Over this repo's last 30 commits, each update read as a
+        whole resolve.
+    performance:
+      labels:
+      - C186
+      - With edges
+      metrics:
+      - name: One commit's ingest, ms
+        key: code-ingest-ms
+        unit: ms
+        before:
+        - 51.1
+        - 18.1
+        - 63.8
+        after:
+        - 120.1
+        - 64.0
+        - 133.3
+      - name: A whole ingest of this repo, ms
+        key: code-ingest-whole-ms
+        unit: ms
+        before:
+        - 1055.2
+        - 1054.4
+        - 1061.9
+        after:
+        - 1513.9
+        - 1512.3
+        - 1521.2
+      note: |
+        One sitting on an AMD Ryzen 9 9950X, as C186 measured, against a release `reef-serve` built
+        with `embedded` on scratch data, shoal in-process on one core, and a release `reef`, each
+        timed from the process's start to its answer, `find-project` and sign-in included. The
+        before figures are C186's. The whole ingest is of this repo at 7a66983 (452 Rust files, all
+        sent, 56,692 edges), three rounds, each into a fresh project of its own clone. A commit's
+        ingest is ten commits that each add a fn to one file of a clone already ingested, `cli.rs`
+        and `api.rs` among them, one blob and one edge set sent each but for those two, which an
+        aborted run had sent already; each resolved 3 to 3,507 of its 154,710 references again.
     acceptance:
     - integration: The edges meet X10's targets on its sample checked by hand
+      status: met
+      test: crates/reef/tests/x10_sample.rs::the_edges_meet_x10s_targets, crates/reef/src/outline/rust/edges.rs::tests::edges_are_resolved_by_names_and_types
     - integration: A commit updates the edges without a whole ingest again
+      status: met
+      test: central/reef-service/tests/cli.rs::a_commit_updates_the_edges_without_a_whole_ingest, crates/reef/src/outline/rust/edges.rs::tests::a_commit_updates_the_edges_as_a_whole_resolve_would, crates/reef/tests/edges_history.rs::incremental_edges_match_a_whole_resolve_over_this_repos_history
+    - perf: One commit's ingest, edges included, takes at most 250 ms (code-ingest-ms)
+      metric: code-ingest-ms
+      at-most: 250.0
   - id: C193
     kind: refactor
     title: C193 The canvas drawn over any graph

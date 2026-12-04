@@ -12,8 +12,8 @@
 //!   so a branch moved back by a reset reads its older commit once it is ingested again.
 //! - **Every row read is checked against its full key**, so a partition hash collision is never
 //!   the wrong project's code.
-//! - **Removed with its project.** Every shard's blobs and commits, and the branches' rows, are
-//!   found from the project's name.
+//! - **Removed with its project.** Every shard's blobs, commits, edge sets and commits' edges
+//!   (C192), and the branches' rows, are found from the project's name.
 
 use reef_api::code::{CodeLacking, CodeLacks, StoredCommit};
 use reef_api::{AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeCommitAdded, CodeHead};
@@ -81,7 +81,7 @@ fn blob_key(blob: &str, version: u32) -> String {
 ///
 /// * `what` - What the id names, for the refusal
 /// * `id` - The id
-fn check_id(what: &str, id: &str) -> anyhow::Result<()> {
+pub(super) fn check_id(what: &str, id: &str) -> anyhow::Result<()> {
     let hex = id
         .bytes()
         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
@@ -428,6 +428,8 @@ impl<B: Backend> Store<B> {
                         sha: key.sha,
                     }),
             );
+            // and its edge sets and commits' edges (C192)
+            keys.extend(self.edges_keys(project, shard).await?);
         }
         // and every branch's newest
         let branches = self.backend.code_branches(project, None).await?;

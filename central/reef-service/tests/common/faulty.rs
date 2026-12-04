@@ -6,11 +6,12 @@
 
 use reef_model::PlanName;
 use reef_service::schema::{
-    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitKey,
-    CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
-    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
-    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
+    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitEdgesKey,
+    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CommentRow,
+    DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey, NodeRow, NoteRow, PageKey,
+    PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, PromotionRow, QueueRow, RemoteRow,
+    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TieRow, TokenRow,
+    UserRow, VectorRow, WorkRow,
 };
 use reef_service::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1305,6 +1306,86 @@ impl<B: Backend> Backend for Faulty<B> {
     /// * `row` - The row to write
     async fn write_code_branch(&self, row: CodeBranchRow) -> anyhow::Result<()> {
         self.inner.write_code_branch(row).await
+    }
+
+    /// Reads the keys of a project's edge sets in some of its shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shards` - The shards to read
+    /// * `keys` - The keys to read, or `None` for every one
+    async fn code_edge_keys(
+        &self,
+        project: &str,
+        shards: Vec<u64>,
+        keys: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<CodeEdgesKey>> {
+        self.inner.code_edge_keys(project, shards, keys).await
+    }
+
+    /// Reads the edge set rows of keys in one of a project's shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard the keys are in
+    /// * `keys` - The keys
+    async fn code_edge_sets(
+        &self,
+        project: &str,
+        shard: u64,
+        keys: Vec<String>,
+    ) -> anyhow::Result<Vec<CodeEdgesRow>> {
+        self.inner.code_edge_sets(project, shard, keys).await
+    }
+
+    /// Writes edge set rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_code_edge_sets(&self, rows: Vec<CodeEdgesRow>) -> anyhow::Result<()> {
+        self.inner.write_code_edge_sets(rows).await
+    }
+
+    /// Reads the keys of every commit's edges in one of a project's shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard to read
+    async fn code_commit_edge_keys(
+        &self,
+        project: &str,
+        shard: u64,
+    ) -> anyhow::Result<Vec<CodeCommitEdgesKey>> {
+        self.inner.code_commit_edge_keys(project, shard).await
+    }
+
+    /// Reads one commit's edges of a project's code
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard they are in
+    /// * `sha` - The commit's id
+    async fn code_commit_edges(
+        &self,
+        project: &str,
+        shard: u64,
+        sha: &str,
+    ) -> anyhow::Result<Option<CodeCommitEdgesRow>> {
+        self.inner.code_commit_edges(project, shard, sha).await
+    }
+
+    /// Writes one commit's edges of a project's code
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_code_commit_edges(&self, row: CodeCommitEdgesRow) -> anyhow::Result<()> {
+        self.inner.write_code_commit_edges(row).await
     }
 
     /// Reads a plan's sections' ties, or a project's own pages', or one page's or doc's

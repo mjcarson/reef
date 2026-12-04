@@ -19,10 +19,15 @@
 //! ([`modules`]).
 
 mod code;
+pub mod edges;
+pub mod facts;
 mod modules;
+mod reach;
+pub mod resolve;
 
-use super::{Found, Grammar};
+use super::{EdgeInputs, Edges, Found, Grammar};
 use reef_api::code::CodeItem;
+use std::path::Path;
 use reef_api::outline::{ItemKind, Span};
 use std::collections::BTreeMap;
 use tree_sitter::{Node, Parser};
@@ -98,6 +103,32 @@ impl Grammar for Rust {
     ) -> BTreeMap<String, String> {
         modules::modules(paths, read)
     }
+
+    /// The edges between a commit's Rust items, its blobs' facts and its resolution kept in
+    /// the cache's `rust` directory
+    ///
+    /// # Arguments
+    ///
+    /// * `inputs` - The commit, its files, its tree and how to read its blobs
+    /// * `cache` - Where the grammars keep what they parsed and resolved, if anywhere
+    fn edges(&self, inputs: EdgeInputs<'_>, cache: Option<&Path>) -> anyhow::Result<Edges> {
+        let dir = cache.map(|cache| cache.join("rust"));
+        edges::edges(inputs, dir.as_deref())
+    }
+}
+
+/// A Rust file's facts for resolving its edges (C192), read from the tree its items are found
+/// in, or `None` if it holds a syntax error
+///
+/// # Arguments
+///
+/// * `text` - The file's text
+pub fn facts_of(text: &str) -> Option<facts::Facts> {
+    // one parse, its items found, then its facts over the same tree
+    let tree = code::parse(text)?;
+    let root = tree.root_node();
+    let items = code::items_of(root, text, false);
+    Some(facts::read(root, text, &items))
 }
 
 /// Where in a file the items being walked are

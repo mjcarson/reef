@@ -1040,6 +1040,88 @@ pub fn tie_range(home: &str, path: &str) -> (String, String) {
     (format!("{home}\n{path}\n"), format!("{home}\n{path}\u{b}"))
 }
 
+/// One file's edges out of its items at a commit, kept once by its content's id, at one
+/// resolver's version (C192)
+///
+/// A project's edge sets are spread over [`CODE_SHARDS`] partitions by their id's first byte,
+/// sorted by `<id>/<version>`, the resolver's version padded to four digits, as its blobs are. A
+/// set's content never changes, so a row is written over whatever is stored under its key and
+/// has no version. Its record is one JSON field: the set's edges.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct CodeEdgesRow {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// Which of the project's partitions it is in, by its id's first byte
+    #[shoal(partition)]
+    pub shard: u64,
+    /// `<id>/<version>`
+    #[shoal(sort)]
+    pub key: String,
+    /// The set as JSON
+    pub record: String,
+}
+
+/// An edge set row's keys alone, for asking which sets a project lacks without reading their
+/// edges (C192)
+#[derive(Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalProjection)]
+#[rkyv(derive(Debug))]
+#[shoal_projection(table = "CodeEdgesRow")]
+pub struct CodeEdgesKey {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// Which of the project's partitions it is in
+    #[shoal(partition)]
+    pub shard: u64,
+    /// `<id>/<version>`
+    pub key: String,
+}
+
+/// One commit's edges: each of its files' edge set's id, by the file's path (C192)
+///
+/// A project's commits' edges are spread over [`CODE_SHARDS`] partitions by the commit's id's
+/// first byte, sorted by id, as its commits are. A commit's edges put again, by a newer resolver,
+/// are written over those stored. Its record is one JSON field: the resolver's version and each
+/// file's set.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct CodeCommitEdgesRow {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// Which of the project's partitions it is in, by its commit's id's first byte
+    #[shoal(partition)]
+    pub shard: u64,
+    /// The commit's id
+    #[shoal(sort)]
+    pub sha: String,
+    /// The commit's edges as JSON
+    pub record: String,
+}
+
+/// A commit's edges row's keys alone, for listing a project's without reading them (C192)
+#[derive(Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalProjection)]
+#[rkyv(derive(Debug))]
+#[shoal_projection(table = "CodeCommitEdgesRow")]
+pub struct CodeCommitEdgesKey {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// Which of the project's partitions it is in
+    #[shoal(partition)]
+    pub shard: u64,
+    /// The commit's id
+    pub sha: String,
+}
+
 /// One section's ties, as the writer's checkout stamped them: a section of one of a plan's pages
 /// or repo docs, or of a project's own pages (C187)
 ///
@@ -1142,6 +1224,13 @@ pub struct Reef {
     /// Each plan's pages' and repo docs' sections' ties, and each project's own pages', by home,
     /// path and anchor (C187)
     pub ties: PersistentSortedTable<TieRow, FileSystem>,
+    /// Each project's code's edge sets, by id and resolver version, spread over its shards
+    /// (C192)
+    #[shoal(projections(CodeEdgesKey))]
+    pub code_edges: PersistentSortedTable<CodeEdgesRow, FileSystem>,
+    /// Each project's code commits' edges, by id, spread over its shards
+    #[shoal(projections(CodeCommitEdgesKey))]
+    pub code_commit_edges: PersistentSortedTable<CodeCommitEdgesRow, FileSystem>,
 }
 
 #[cfg(test)]
@@ -1150,7 +1239,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 5220957868799718220;
+    const SCHEMA_ID: u64 = 4660966433297350613;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -1188,6 +1277,8 @@ mod tests {
         ("CodeCommitRow", 8146536155264794391),
         ("CodeBranchRow", 10922462576129420938),
         ("TieRow", 9080711189678791193),
+        ("CodeEdgesRow", 1460001078317712829),
+        ("CodeCommitEdgesRow", 534292377801980033),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

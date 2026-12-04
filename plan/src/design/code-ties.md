@@ -357,6 +357,43 @@ hybrid. [C192](../overview.md)'s targets, on X10's sample: call edges at least 9
 repos, finding at least 90% of this repo's calls and 80% of shoal's, and with the maybe edges at
 least 95% of each.
 
+### As built
+
+[C192](../overview.md) built the typed parse into the Rust grammar (`crates/reef/src/outline/rust/`:
+`facts.rs`, `resolve.rs`, `reach.rs`, `edges.rs`), behind `Grammar::edges`.
+
+- **One tree names both.** A file's facts are read from the tree the ingest's walk names its
+  items in, so an edge's ends are named exactly as [C186](../overview.md)'s items are. An item
+  declared in a fn's body, such as a test's own struct, is resolved, and an edge to it lands on
+  the item around it.
+- **X10's faults fixed:** a `let`'s name in scope from its statement's end to its block's, a
+  closure's params as locals, each name of a tuple or tuple-struct pattern given its element's
+  type (`State(serves): State<S>`), the names `for`, `if let`, `while let` and match arms bind,
+  and every lookup, not only the last resort, limited to the crates its caller's manifest depends
+  on, a crate being a package's directory and a name.
+- **On X10's sample** (`crates/reef/tests/x10_sample.rs`, `spikes/x10-edges/runs/c192.md`):
+  call edges 100% precise on both repos, finding 100% of this repo's calls and 88% of shoal's,
+  and with the maybe edges 100% and 98%.
+- **Kept by content, as blobs are.** Each file's edges out are a set named by its SHA-256
+  (`CodeEdgesRow`), and a commit keeps each file's set's id (`CodeCommitEdgesRow`), so a commit
+  sends only the sets that changed. The service builds an item's edges both ways from the
+  commit's sets, once a commit.
+- **What a commit resolves again.** X10's rule, a callee's name an item of the changed files
+  has, misses a field's type changed and a re-export moved, and naming every item of a changed
+  file resolved 60% to 90% of this repo's references again. So a changed file's names are those
+  of the items it added, removed or reshaped (their signature, fields, impl or bounds), and those
+  its changed `use` and `mod` lines bring in. A reference resolves again where its file changed,
+  where it writes one of those names, or where its item reads its types through one: its owner,
+  trait, bounds, signature or locals. An outcome kept into a changed file moves to its item's
+  new place, by kind, module, owner, name and place among those. Replayed over this repo's last
+  30 commits (`crates/reef/tests/edges_history.rs`), each update read exactly as a whole resolve.
+- **Kept in the repo's git dir**, `reef/code/rust` in its common dir: each blob's facts and each
+  commit's resolution, read and parsed on a few threads. A changed manifest, no parent's
+  resolution, or 32 updates in a row resolve everything again.
+- **Within the hook's 250 ms.** Timed as C186's were, a commit that adds a fn to one file is
+  ingested, edges and all, in 64 to 133 ms, 120 ms the median, against C186's 51 ms without
+  edges; a whole ingest of this repo takes 1.5 s, against 1.06 s.
+
 ## Tests and the code they reach
 
 A change to one fn reruns the whole suite today. A map from tests to the items they run lets a

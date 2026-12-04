@@ -22,13 +22,14 @@
 //!   then the kept ones' lines are counted again with [`attribute`] over the kept ones alone, the
 //!   function the app draws them by, so the capture and the app agree.
 
-mod rust;
+pub mod rust;
 
 use crate::git::Checkout;
-use reef_api::code::{CodeItem, Fingerprint};
+use reef_api::code::{CodeEdge, CodeFile, CodeItem, EdgeSet, Fingerprint};
 use reef_api::outline::{Item, ItemChange, ItemKind, Outline, Owner, Span, attribute};
 use reef_api::revision::{FileDiff, Hunk, LineKind};
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 /// The largest side of a file that is outlined, in bytes, since git's post-commit hook captures
 /// while the commit waits
@@ -101,6 +102,99 @@ pub trait Grammar {
         paths: &[String],
         read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     ) -> BTreeMap<String, String>;
+
+    /// The edges between the items of a commit's files the grammar reads (C192), each file's
+    /// edges out of its items, or none for a grammar that resolves none
+    ///
+    /// # Arguments
+    ///
+    /// * `inputs` - The commit, its files, its tree and how to read its blobs
+    /// * `cache` - Where the grammar keeps what it parsed and resolved between ingests, if
+    ///   anywhere
+    fn edges(&self, inputs: EdgeInputs<'_>, cache: Option<&Path>) -> anyhow::Result<Edges> {
+        let _ = (inputs, cache);
+        Ok(Edges::default())
+    }
+}
+
+/// What a grammar resolves a commit's edges from (C192)
+pub struct EdgeInputs<'a> {
+    /// The commit's id
+    pub commit: &'a str,
+    /// Its parents' ids, the first first
+    pub parents: &'a [String],
+    /// Its files the grammar reads, each with its blob and the module it names
+    pub files: &'a [CodeFile],
+    /// Every file of its tree, its blob by its path, for what the grammar reads beside them,
+    /// such as Rust's manifests
+    pub tree: &'a BTreeMap<String, String>,
+    /// Reads a blob by its id
+    pub read: &'a mut dyn FnMut(&str) -> Option<Vec<u8>>,
+}
+
+/// One file's edges out of its items, as its edge set
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEdges {
+    /// The file's path from the repo's root
+    pub path: String,
+    /// Its edge set's id
+    pub id: String,
+    /// How many edges its set holds
+    pub count: usize,
+    /// Its edges, sorted, or none where its set is the commit before's, which needn't be built
+    /// again
+    pub edges: Option<Vec<CodeEdge>>,
+}
+
+/// A commit's edges, as a grammar resolved them
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Edges {
+    /// Each file's edges out of its items, for the files that have any
+    pub files: Vec<FileEdges>,
+    /// How many references its files hold
+    pub refs: usize,
+    /// How many of them were resolved again, the rest kept from the commit before
+    pub resolved: usize,
+    /// How many blobs were parsed, rather than read from the cache
+    pub parsed: usize,
+    /// Whether everything was resolved again, with no resolution of the commit before kept
+    pub whole: bool,
+}
+
+/// A file's edges as a set, sorted and named by the hex SHA-256 of their JSON, so two commits
+/// whose file has the same edges keep them once (C192)
+///
+/// # Arguments
+///
+/// * `edges` - The edges
+///
+/// # Examples
+///
+/// ```
+/// use reef::outline::edge_set;
+/// use reef_api::code::{CodeEdge, EdgeKind};
+///
+/// let edge = |to: &str| CodeEdge {
+///     from: "a".to_string(),
+///     kind: EdgeKind::Calls,
+///     path: "src/lib.rs".to_string(),
+///     to: to.to_string(),
+///     lines: vec![3],
+/// };
+/// // the same edges in another order are the same set
+/// let one = edge_set(vec![edge("b"), edge("c")]);
+/// assert_eq!(one, edge_set(vec![edge("c"), edge("b")]));
+/// assert_eq!(one.id.len(), 64);
+/// assert_ne!(one.id, edge_set(vec![edge("b")]).id);
+/// ```
+pub fn edge_set(mut edges: Vec<CodeEdge>) -> EdgeSet {
+    use sha2::{Digest, Sha256};
+    // sorted, so the id is the content's alone
+    edges.sort();
+    let json = serde_json::to_vec(&edges).unwrap_or_default();
+    let digest = Sha256::digest(&json);
+    let id = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    EdgeSet { id, edges }
 }
 
 /// A fingerprint of text as it is written, such as a page section's: the first 8 bytes of its

@@ -44,6 +44,9 @@ gix = { version = "=0.90.0", default-features = false, features = ["blob-diff", 
 # through cc, as ring already does here
 tree-sitter = "=0.27.2"
 tree-sitter-rust = "=0.24.2"
+# each blob's facts and each commit's resolution kept in the repo's git dir between ingests
+# (C192), read back faster than JSON, at the version the lockfile already resolves
+bincode = "1.3"
 # `reef test`'s pty, sized as the terminal and passing cargo's bytes as written, and the signals
 # it passes on to cargo, at the version the lockfile already resolves
 rustix = { version = "1", features = ["pty", "termios", "process"] }

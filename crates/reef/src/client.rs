@@ -32,8 +32,9 @@ use reef_api::{
     UserAdded, UserRemoved, WRITER_HEADER, WorkRecord, Writer, paths,
 };
 use reef_api::{
-    AddCodeBlobs, AddCodeCommit, CodeBlobsAdded, CodeCommitAdded, CodeFileItems, CodeHead,
-    CodeLacking, CodeLacks, CodeSource, StoredCommit, StoredTies, TiesPut, TiesStamped,
+    AddCodeBlobs, AddCodeCommit, AddEdgeSets, CodeBlobsAdded, CodeCommitAdded, CodeFileItems,
+    CodeHead, CodeLacking, CodeLacks, CodeSource, CommitEdges, CommitEdgesAdded, EdgeSetsAdded,
+    EdgesLacking, EdgesLacks, ItemEdges, StoredCommit, StoredTies, TiesPut, TiesStamped,
 };
 use reef_api::{Attached, AttachmentKind, AttachmentListing, Detached, PagesOf};
 use reef_api::{
@@ -710,7 +711,23 @@ impl Client {
     ///
     /// * `path` - The route's path
     async fn get_if_served<T: DeserializeOwned>(&self, path: &str) -> anyhow::Result<Option<T>> {
-        let (request, token) = self.signed(self.http.get(self.url(path)))?;
+        self.send_if_served(self.http.get(self.url(path)), path)
+            .await
+    }
+
+    /// Sends a request and reads its answer, or `None` from a service older than the route,
+    /// which has no route for it, serves the app's page in its place, or takes no such method
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - The request, ready to send
+    /// * `path` - The route's path
+    async fn send_if_served<T: DeserializeOwned>(
+        &self,
+        request: reqwest::RequestBuilder,
+        path: &str,
+    ) -> anyhow::Result<Option<T>> {
+        let (request, token) = self.signed(request)?;
         let response = request
             .send()
             .await
@@ -729,7 +746,7 @@ impl Client {
             // an answer, or the app's page that a service older than the route serves for it
             200 => Ok(serde_json::from_str(&text).ok()),
             // no route at all, which says nothing, or the app's page for one
-            404 if serde_json::from_str::<ApiError>(&text).is_err() => Ok(None),
+            404 | 405 if serde_json::from_str::<ApiError>(&text).is_err() => Ok(None),
             _ => decode::<T>(status, path, &text).map(Some),
         }
     }
@@ -1311,6 +1328,76 @@ impl Client {
     /// * `of` - The plan whose pages and docs they are, or the project whose pages
     pub async fn ties_if_served(&self, of: PagesOf<'_>) -> anyhow::Result<Option<Vec<StoredTies>>> {
         self.get_if_served(&paths::ties_of(of, None)).await
+    }
+
+    /// Asks which of a commit's edge sets a project's code lacks, and whether it keeps the
+    /// commit's map of them already, or `None` from a service older than edges (C192)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `lacks` - The resolver's version, the commit and its edge sets' ids
+    pub async fn code_edges_lacks(
+        &self,
+        project: &str,
+        lacks: &EdgesLacks,
+    ) -> anyhow::Result<Option<EdgesLacking>> {
+        let path = paths::code_edges_lacks(project);
+        let request = self.http.post(self.url(&path)).json(lacks);
+        self.send_if_served(request, &path).await
+    }
+
+    /// Sends edge sets of a project's code, each one file's edges out at a commit
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `add` - The resolver's version and the sets
+    pub async fn add_edge_sets(
+        &self,
+        project: &str,
+        add: &AddEdgeSets,
+    ) -> anyhow::Result<EdgeSetsAdded> {
+        let path = paths::code_edges(project);
+        let request = self.http.post(self.url(&path)).json(add);
+        self.send(request, &path).await
+    }
+
+    /// Puts an ingested commit's edges: each of its files' edge set, once every set is kept
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit's full id
+    /// * `edges` - The resolver's version and each file's set's id
+    pub async fn put_commit_edges(
+        &self,
+        project: &str,
+        commit: &str,
+        edges: &CommitEdges,
+    ) -> anyhow::Result<CommitEdgesAdded> {
+        let path = paths::code_commit_edges(project, commit, None);
+        let request = self.http.put(self.url(&path)).json(edges);
+        self.send(request, &path).await
+    }
+
+    /// Gets an item's edges both ways at an ingested commit, or its file's module's
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit's full id
+    /// * `file` - The item's file's path from the repo's root
+    /// * `name` - The item's name in the file, or `None` for the file's own module
+    pub async fn code_edges(
+        &self,
+        project: &str,
+        commit: &str,
+        file: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<ItemEdges> {
+        let path = paths::code_commit_edges(project, commit, Some((file, name)));
+        self.send(self.http.get(self.url(&path)), &path).await
     }
 
     /// Gets one file's items at an ingested commit

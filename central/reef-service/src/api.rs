@@ -101,6 +101,10 @@
 //! | `GET /api/v1/projects/{project}/code/commits/{commit}/items?path=` | `code_items` | [`CodeFileItems`]: one file's items; 404 if the commit or the file isn't kept |
 //! | `GET /api/v1/projects/{project}/code/commits/{commit}/source?path=&name=` | `code_source` | [`CodeSource`]: an item's source, or its whole file's; 404 if the commit, the file or the item isn't kept, 400 for a name that finds several |
 //! | `GET /api/v1/projects/{project}/plans/{plan}/code` | `plan_code` | the [`CodeHead`] of the branch the plan follows, or `null` if nothing is ingested on it |
+//! | `POST /api/v1/projects/{project}/code/edges/lacks` | `code_edges_lacks` | [`EdgesLacking`]: which of an [`EdgesLacks`]'s edge sets the project doesn't keep, and whether it keeps the commit's edges; 400 for an id that is no commit's or set's, 404 if the project isn't registered (C192) |
+//! | `POST /api/v1/projects/{project}/code/edges` | `add_edge_sets` | [`EdgeSetsAdded`] once an [`AddEdgeSets`]'s sets are kept; 400 for an id that is no set's |
+//! | `PUT /api/v1/projects/{project}/code/commits/{commit}/edges` | `put_commit_edges` | [`CommitEdgesAdded`] once a [`CommitEdges`] is kept; 400 while the commit isn't kept, it names a file the commit lacks, or a set not kept |
+//! | `GET /api/v1/projects/{project}/code/commits/{commit}/edges?path=&name=` | `item_edges` | [`ItemEdges`]: an item's edges both ways, or its file's module's; 404 if the commit, the file, the item or the commit's edges aren't kept, 400 for a name that finds several |
 //! | `POST /api/v1/projects/{project}/plans/{plan}/ties` | `put_plan_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the plan's pages or repo docs are kept, those unchanged keeping their stamps; 404 for a page the plan doesn't keep, 400 for a commit id, a path or anchors no checkout sends (C187) |
 //! | `GET /api/v1/projects/{project}/plans/{plan}/ties?path=` | `plan_ties` | every [`StoredTies`] of the plan's pages and repo docs, or of one |
 //! | `POST /api/v1/projects/{project}/ties` | `put_project_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the project's own pages are kept; 404 for a page it doesn't keep, 400 for a repo doc |
@@ -198,8 +202,9 @@ use reef_api::{
     Transcript, User, UserAdded, WRITE_BODY_MAX, WorkRecord, paths,
 };
 use reef_api::{
-    AddCodeBlobs, AddCodeCommit, CodeBlobsAdded, CodeCommitAdded, CodeFileItems, CodeHead,
-    CodeLacking, CodeLacks, CodeSource, StoredCommit,
+    AddCodeBlobs, AddCodeCommit, AddEdgeSets, CodeBlobsAdded, CodeCommitAdded, CodeFileItems,
+    CodeHead, CodeLacking, CodeLacks, CodeSource, CommitEdges, CommitEdgesAdded, EdgeSetsAdded,
+    EdgesLacking, EdgesLacks, ItemEdges, ItemEdgesQuery, StoredCommit,
 };
 use reef_api::{GrepMatches, GrepQuery};
 use reef_api::{
@@ -465,6 +470,20 @@ pub fn router<S: Serves>(serves: S) -> Router {
         .route(paths::CODE_ITEMS, get(code_items::<S>))
         .route(paths::CODE_SOURCE, get(code_source::<S>))
         .route(paths::PLAN_CODE, get(plan_code::<S>))
+        .route(
+            paths::CODE_EDGES_LACKS,
+            axum::routing::post(code_edges_lacks::<S>),
+        )
+        .route(
+            paths::CODE_EDGES,
+            axum::routing::post(add_edge_sets::<S>).layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(
+            paths::CODE_COMMIT_EDGES,
+            get(item_edges::<S>)
+                .put(put_commit_edges::<S>)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
         .route(
             paths::PLAN_TIES,
             get(plan_ties::<S>)
@@ -4016,6 +4035,91 @@ async fn code_source<S: Serves>(
         )
         .await?;
     Ok(Json(source))
+}
+
+/// Which of a commit's edge sets a project lacks, and whether it keeps the commit's edges (C192)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+/// * `lacks` - The resolver's version, the commit and its sets' ids
+#[instrument(name = "api::code_edges_lacks", skip_all, err(Debug))]
+async fn code_edges_lacks<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(lacks): Body<EdgesLacks>,
+) -> Result<Json<EdgesLacking>, Failure> {
+    let lacking = serves
+        .service()
+        .code_edges_lacks(&segments.project, &lacks)
+        .await?;
+    Ok(Json(lacking))
+}
+
+/// Keeps edge sets of a project's code, each one file's edges out at a commit (C192)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+/// * `add` - The resolver's version and the sets
+#[instrument(name = "api::add_edge_sets", skip_all, err(Debug))]
+async fn add_edge_sets<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(add): Body<AddEdgeSets>,
+) -> Result<Json<EdgeSetsAdded>, Failure> {
+    let added = serves
+        .service()
+        .add_edge_sets(&segments.project, &add)
+        .await?;
+    Ok(Json(added))
+}
+
+/// Keeps an ingested commit's edges, once every set they name is kept (C192)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name and the commit's id
+/// * `edges` - The resolver's version and each file's set
+#[instrument(name = "api::put_commit_edges", skip_all, err(Debug))]
+async fn put_commit_edges<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<CommitSegments>,
+    Body(edges): Body<CommitEdges>,
+) -> Result<Json<CommitEdgesAdded>, Failure> {
+    let added = serves
+        .service()
+        .put_commit_edges(&segments.project, &segments.commit, &edges)
+        .await?;
+    Ok(Json(added))
+}
+
+/// An item's edges both ways at an ingested commit, or its file's module's (C192)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name and the commit's id
+/// * `query` - The item's file's path, and its name if one is asked for
+#[instrument(name = "api::item_edges", skip_all, err(Debug))]
+async fn item_edges<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<CommitSegments>,
+    Params(query): Params<ItemEdgesQuery>,
+) -> Result<Json<ItemEdges>, Failure> {
+    let edges = serves
+        .service()
+        .item_edges(
+            &segments.project,
+            &segments.commit,
+            &query.path,
+            query.name.as_deref(),
+        )
+        .await?;
+    Ok(Json(edges))
 }
 
 /// The newest commit ingested on the branch a plan follows, or `null` if none is

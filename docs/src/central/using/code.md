@@ -1,7 +1,8 @@
 # Code
 
 central reef keeps each commit's Rust code, sent from your checkout, so it can show, judge and
-graph code with no repo of its own (C186). Ties from notes and pages to the items they describe
+graph code with no repo of its own (C186), with the edges between its items
+([Edges](#edges)). Ties from notes and pages to the items they describe
 build on it ([Ties](#ties)), all kept with `reef link`.
 
 - **Every commit is sent by git's hooks,** which `reef claude install` writes
@@ -43,6 +44,57 @@ build on it ([Ties](#ties)), all kept with `reef link`.
   alone, so they work from anywhere, with `--project` naming the project.
 - **Only Rust, for now.** A file over 1 MiB, or not UTF-8, is kept with no text, and one that
   doesn't parse with its text alone. A module mounted by `#[path]` is named where its file sits.
+
+## Edges
+
+Each ingest also keeps the edges between the commit's items, resolved in your checkout from
+the parse, with no build and no toolchain (C192). They are what the code graph draws and what
+finds the tests a change needs.
+
+```sh
+reef code ingest
+# ingested 7a66983b75fe on main: 452 files, 1 sent; 61234 edges, 3 sets sent, 812 of 162919 references resolved
+reef code edges crates/reef/src/code.rs::ingest
+# crates/reef/src/code.rs::ingest  reef::code::ingest  at 7a66983b75fe
+# calls
+#   crates/reef/src/code.rs::read_commit_tree  line 133
+#   crates/reef/src/client.rs::Client::code_lacks  line 141
+# called by
+#   crates/reef/src/code.rs::ingest_checkout  line 112
+#   crates/reef/src/code.rs::ingest_here  line 86
+# contained in
+#   crates/reef/src/code.rs
+```
+
+- **Five kinds**, listed out of the item and then into it:
+  - **calls**: a call that leaves one fn, and **maybe calls**: one that leaves several, an
+    edge to each. A method is narrowed by its receiver's type, read from `self`, params,
+    fields, `let`s, closures' params, tuple and tuple-struct patterns, what a call returns, `?`
+    and `unwrap`. A call on a receiver whose type can't be read, whose method std names, is
+    std's and has no edge.
+  - **uses**: a type, a variant, a constant or a fn passed as a value, named outside a call: in
+    a signature, a field, an impl's head, a `let`, a struct built or a pattern.
+  - **implements**: an impl its trait, and each of its members the trait's own.
+  - **contains**: a module its items, a type its variants and fields, a trait or an impl its
+    members, and a file's module those of the files below it.
+- **Names are resolved as Rust resolves them, as far as the parse can tell:** by `crate`,
+  `self`, `super` and the file's `use` lines, `pub use` lines followed through the modules on
+  the way, then by the item's own module and its globs. A path no `use` places is any item
+  whose path ends with it, of the crates its caller's crate depends on alone, from the commit's
+  own manifests. A call in a macro's arguments counts. Calls a macro writes, operators, `Drop`
+  and `Deref` have no edge.
+- **A commit resolves again only what it could have changed.** Each blob's parse is kept in the
+  repo's git dir (`reef/code` in its common dir, which its worktrees share), with each commit's
+  resolution, so the next commit parses only its changed files. It resolves again the
+  references in them, those reading an item it added, removed or changed the signature, fields
+  or impl of, or a name a `use` or `mod` line it changed brings in, and those an item of theirs
+  reads its types through. A changed manifest, no parent's resolution kept, or 32 commits in a
+  row resolve everything again.
+- **Kept by file, as blobs are.** Each file's edges out are a set kept once by its content's
+  id, so a commit sends only the sets that changed. A service older than edges keeps none,
+  and the ingest sends it none, saying nothing.
+- **`reef code edges` reads the service alone,** at the plan's newest commit or the one
+  `--commit` names, its file's own module with the file alone, from anywhere with `--project`.
 
 ## Ties
 

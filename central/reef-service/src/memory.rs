@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::schema::{
-    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitKey,
-    CodeCommitRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
-    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
-    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
+    ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitEdgesKey,
+    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CommentRow,
+    DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey, NodeRow, NoteRow, PageKey,
+    PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, PromotionRow, QueueRow, RemoteRow,
+    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TieRow, TokenRow,
+    UserRow, VectorRow, WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
@@ -98,6 +99,10 @@ struct Tables {
     code_branches: BTreeMap<String, BTreeMap<String, CodeBranchRow>>,
     /// Each plan's sections' ties, and each project's own pages' under `""`, by key (C187)
     ties: BTreeMap<PlanPartition, BTreeMap<String, TieRow>>,
+    /// Each project's edge sets, by key, in its shard (C192)
+    code_edges: BTreeMap<CodePartition, BTreeMap<String, CodeEdgesRow>>,
+    /// Each project's commits' edges, by id, in its shard (C192)
+    code_commit_edges: BTreeMap<CodePartition, BTreeMap<String, CodeCommitEdgesRow>>,
 }
 
 /// A code row's partition: its project and its shard
@@ -1279,6 +1284,20 @@ impl Backend for MemoryBackend {
                 RowKey::CodeBranch { project, branch } => {
                     remove_from(&mut tables.code_branches, &project, &branch);
                 }
+                RowKey::CodeEdges {
+                    project,
+                    shard,
+                    key,
+                } => {
+                    remove_from(&mut tables.code_edges, &(project, shard), &key);
+                }
+                RowKey::CodeCommitEdges {
+                    project,
+                    shard,
+                    sha,
+                } => {
+                    remove_from(&mut tables.code_commit_edges, &(project, shard), &sha);
+                }
                 RowKey::Tie { project, plan, key } => {
                     remove_from(&mut tables.ties, &(project, plan), &key);
                 }
@@ -2178,6 +2197,147 @@ impl Backend for MemoryBackend {
             .entry(row.project.clone())
             .or_default()
             .insert(row.branch.clone(), row);
+        Ok(())
+    }
+
+    /// Reads the keys of a project's edge sets stored in some of its shards, those among the
+    /// keys named if any are
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shards` - The shards to read
+    /// * `keys` - The keys to read, or `None` for every one
+    async fn code_edge_keys(
+        &self,
+        project: &str,
+        shards: Vec<u64>,
+        keys: Option<Vec<String>>,
+    ) -> anyhow::Result<Vec<CodeEdgesKey>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let mut found = Vec::new();
+        // each shard's rows, those named if any are, as their keys alone
+        for shard in shards {
+            let Some(partition) = tables.code_edges.get(&(project.to_string(), shard)) else {
+                continue;
+            };
+            let named = |key: &String| keys.as_ref().is_none_or(|keys| keys.contains(key));
+            found.extend(partition.values().filter(|row| named(&row.key)).map(|row| {
+                CodeEdgesKey {
+                    project: row.project.clone(),
+                    shard: row.shard,
+                    key: row.key.clone(),
+                }
+            }));
+        }
+        Ok(found)
+    }
+
+    /// Reads the edge set rows of keys in one of a project's shards, those stored
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard the keys are in
+    /// * `keys` - The keys
+    async fn code_edge_sets(
+        &self,
+        project: &str,
+        shard: u64,
+        keys: Vec<String>,
+    ) -> anyhow::Result<Vec<CodeEdgesRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_edges.get(&(project.to_string(), shard)) else {
+            return Ok(Vec::new());
+        };
+        Ok(keys
+            .iter()
+            .filter_map(|key| partition.get(key).cloned())
+            .collect())
+    }
+
+    /// Writes edge set rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_code_edge_sets(&self, rows: Vec<CodeEdgesRow>) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // each into its own shard's partition
+        for row in rows {
+            let partition = (row.project.clone(), row.shard);
+            tables
+                .code_edges
+                .entry(partition)
+                .or_default()
+                .insert(row.key.clone(), row);
+        }
+        Ok(())
+    }
+
+    /// Reads the keys of every commit's edges stored in one of a project's shards
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard to read
+    async fn code_commit_edge_keys(
+        &self,
+        project: &str,
+        shard: u64,
+    ) -> anyhow::Result<Vec<CodeCommitEdgesKey>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_commit_edges.get(&(project.to_string(), shard)) else {
+            return Ok(Vec::new());
+        };
+        Ok(partition
+            .values()
+            .map(|row| CodeCommitEdgesKey {
+                project: row.project.clone(),
+                shard: row.shard,
+                sha: row.sha.clone(),
+            })
+            .collect())
+    }
+
+    /// Reads one commit's edges of a project's code, if they are stored
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `shard` - The shard they are in
+    /// * `sha` - The commit's id
+    async fn code_commit_edges(
+        &self,
+        project: &str,
+        shard: u64,
+        sha: &str,
+    ) -> anyhow::Result<Option<CodeCommitEdgesRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        Ok(tables
+            .code_commit_edges
+            .get(&(project.to_string(), shard))
+            .and_then(|partition| partition.get(sha))
+            .cloned())
+    }
+
+    /// Writes one commit's edges of a project's code over whatever is stored under its key
+    ///
+    /// # Arguments
+    ///
+    /// * `row` - The row to write
+    async fn write_code_commit_edges(&self, row: CodeCommitEdgesRow) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        let partition = (row.project.clone(), row.shard);
+        tables
+            .code_commit_edges
+            .entry(partition)
+            .or_default()
+            .insert(row.sha.clone(), row);
         Ok(())
     }
 

@@ -120,6 +120,7 @@ mod code;
 mod comments;
 mod decisions;
 mod docs;
+mod edges;
 mod history;
 mod judging;
 mod knowledge;
@@ -203,6 +204,9 @@ pub struct Service<B = ShoalBackend> {
     /// What judging ties against ingested code keeps between reads: each commit's parents, and
     /// the places of the newest commit's items (C188)
     code_cache: judging::CodeCache,
+    /// What reading edges keeps between reads: the newest commit read of each project, and its
+    /// edges both ways (C192)
+    edges_cache: edges::EdgesCache,
 }
 
 impl Service<ShoalBackend> {
@@ -323,6 +327,7 @@ impl<B: Backend> Service<B> {
             knowledge: knowledge::Knowledge::default(),
             semantic: semantic::Semantic::default(),
             code_cache: judging::CodeCache::default(),
+            edges_cache: edges::EdgesCache::default(),
         }
     }
 
