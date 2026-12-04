@@ -60,6 +60,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Read the plan's notes, its project's and yours | `mcp__reef__notes` | `reef note ls`, `reef note get <NAME>` |
   | Put or remove a note | `mcp__reef__note` | `reef note put <FILE> [--scope project\|mine]`, `reef note rm <NAME>` |
   | Say a stale note still holds | `mcp__reef__note` with `confirm` | `reef note confirm <NAME>` |
+  | Say a flagged section still holds | | `reef tie confirm <PATH>[#ANCHOR]` |
   | Search what the project knows | `mcp__reef__search` | `reef search <WORDS> [--all-plans]` |
   | Find an exact name, path or error in it | `mcp__reef__grep` | `reef grep <PATTERN> [-i] [-F] [-w] [-C N]` |
   | See the user's order | | `reef queue ls` |
@@ -297,9 +298,13 @@ session that needs it.
   (`mcp__reef__search`), and update that one, read with `mcp__reef__notes` and put back with its
   `# version:` line, rather than add a twin. A note found wrong is put right or taken out.
 - **A note marked stale may no longer hold.** A repo path it links changed or went since it was
-  written, as its `stale` mark or `# stale:` lines say. Check what it says against the path
-  before relying on it, then confirm it (`mcp__reef__note` with `confirm`) if it holds, or put it
-  right, which stamps it anew either way.
+  written, or the code a `code:` tie names changed, went or moved, as its `stale` mark or
+  `# stale:` lines say. Check what it says against the path or the item before relying on it,
+  then confirm it (`mcp__reef__note` with `confirm`) if it holds, or put it right, which stamps
+  it anew either way. A tie whose item moved names its new place: link that instead.
+- **A section flagged in `reef tie ls` or `check`** ties code that changed since it was stamped.
+  Read it against the item, then `reef tie confirm <path>#<anchor>` if it holds, or edit the
+  section, which stamps it again.
 - **Per-machine facts stay in Claude's memory.** What holds only on this machine, such as its
   paths, ports, tunnels, disk, the binaries installed on it or where its credentials live,
   belongs in Claude Code's auto-memory, not in reef, where other machines would read it as true.

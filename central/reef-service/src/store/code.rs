@@ -18,7 +18,7 @@
 use reef_api::code::{CodeLacking, CodeLacks, StoredCommit};
 use reef_api::{AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeCommitAdded, CodeHead};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tracing::instrument;
 
 use super::work::now_ms;
@@ -355,6 +355,42 @@ impl<B: Backend> Store<B> {
             .find(|row| row.project == project && row.key == key);
         row.map(|row| Ok(serde_json::from_str(&row.record)?))
             .transpose()
+    }
+
+    /// Many blobs of a project's code at a walker's version, those kept, each shard read once
+    /// (C188)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `blobs` - The blobs' ids
+    /// * `version` - The walker's version
+    #[instrument(name = "Store::code_blobs", skip_all, err(Debug))]
+    pub async fn code_blobs(
+        &self,
+        project: &str,
+        blobs: &[String],
+        version: u32,
+    ) -> anyhow::Result<Vec<CodeBlob>> {
+        // each blob's key, by the shard it is in
+        let mut shards: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+        for blob in blobs {
+            shards
+                .entry(code_shard(blob))
+                .or_default()
+                .push(blob_key(blob, version));
+        }
+        // each shard read once, each row checked against its full key
+        let mut found = Vec::with_capacity(blobs.len());
+        for (shard, keys) in shards {
+            let wanted: BTreeSet<String> = keys.iter().cloned().collect();
+            for row in self.backend.code_blobs(project, shard, keys).await? {
+                if row.project == project && wanted.contains(&row.key) {
+                    found.push(serde_json::from_str(&row.record)?);
+                }
+            }
+        }
+        Ok(found)
     }
 
     /// The keys of every row of a project's code: each shard's blobs and commits, and its

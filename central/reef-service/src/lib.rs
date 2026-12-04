@@ -50,6 +50,7 @@ pub mod semantic;
 pub mod served;
 pub mod service;
 pub mod store;
+pub mod tied;
 pub mod tls;
 pub mod tree;
 pub mod written;

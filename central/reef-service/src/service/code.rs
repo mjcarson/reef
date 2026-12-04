@@ -140,7 +140,7 @@ impl<B: Backend> Service<B> {
     /// # Arguments
     ///
     /// * `project` - The project
-    async fn own_branch(&self, project: &Project) -> anyhow::Result<Option<String>> {
+    pub(super) async fn own_branch(&self, project: &Project) -> anyhow::Result<Option<String>> {
         match &project.remote {
             // a remote project's is the branch it was registered by
             Some(remote) => Ok(Some(remote.branch.clone())),

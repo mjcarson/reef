@@ -550,6 +550,7 @@ mod tests {
             version: 1,
             scope: Default::default(),
             stale: Vec::new(),
+            flagged: Vec::new(),
         };
         let doc = note(&Scope::User("ada".to_string()), &stored);
         assert_eq!(doc.link, "note:schema-pins");

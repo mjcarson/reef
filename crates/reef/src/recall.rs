@@ -222,12 +222,16 @@ fn cut(text: &str, cap: usize) -> String {
 /// use reef_model::NoteSpec;
 ///
 /// let note = NoteSpec { name: "schema-pins".into(), note_type: "gotcha".into(), description: "A new table moves the pins".into(), ..NoteSpec::default() };
-/// let stored = StoredNote { note, version: 1, scope: NoteScope::Project, stale: Vec::new() };
+/// let stored = StoredNote { note, version: 1, scope: NoteScope::Project, stale: Vec::new(), flagged: Vec::new() };
 /// assert_eq!(line(&stored), "- schema-pins (gotcha, project): A new table moves the pins");
 /// // one whose linked paths changed since it was written may no longer hold (C177)
 /// let changed = reef_model::StaleLink { path: "src/schema.rs".into(), change: reef_model::LinkChange::Changed };
 /// let stale = StoredNote { scope: NoteScope::Plan, stale: vec![changed], ..stored };
 /// assert_eq!(line(&stale), "- schema-pins (gotcha, stale): A new table moves the pins");
+/// // and so may one whose tied code changed since (C188)
+/// let gone = reef_model::FlaggedTie { link: "code:src/schema.rs::TABLES".into(), change: reef_model::TieChange::Gone };
+/// let flagged = StoredNote { stale: Vec::new(), flagged: vec![gone], ..stale };
+/// assert_eq!(line(&flagged), "- schema-pins (gotcha, stale): A new table moves the pins");
 /// ```
 pub fn line(stored: &StoredNote) -> String {
     // a note kept wider than its plan says where
@@ -235,8 +239,9 @@ pub fn line(stored: &StoredNote) -> String {
         NoteScope::Plan => String::new(),
         scope => format!(", {scope}"),
     };
-    // and one whose linked paths changed or went since it was written may no longer hold
-    let scope = match stored.stale.is_empty() {
+    // and one whose linked paths or tied code changed or went since it was written may no
+    // longer hold (C177, C188)
+    let scope = match stored.stale.is_empty() && stored.flagged.is_empty() {
         true => scope,
         false => format!("{scope}, stale"),
     };
@@ -270,8 +275,9 @@ pub fn line(stored: &StoredNote) -> String {
 ///     version: 1,
 ///     scope: NoteScope::Plan,
 ///     stale: Vec::new(),
+///     flagged: Vec::new(),
 /// };
-/// let hit = |name: &str| SearchHit { link: format!("note:{name}"), kind: HitKind::Note, title: name.into(), scope: NoteScope::Plan, plan: None, score: 1.0, snippet: Snippet::default(), node_kind: None, status: None, note_type: None, stale: Vec::new() };
+/// let hit = |name: &str| SearchHit { link: format!("note:{name}"), kind: HitKind::Note, title: name.into(), scope: NoteScope::Plan, plan: None, score: 1.0, snippet: Snippet::default(), node_kind: None, status: None, note_type: None, stale: Vec::new(), flagged: Vec::new() };
 /// let listing = NoteListing { notes: vec![note("a", &["node:C1"]), note("b", &[]), note("c", &[])] };
 /// let node = StoredNode { spec: NodeSpec { id: "C1".into(), ..NodeSpec::default() }, body: String::new(), order: 0, version: 1 };
 /// // the note linking it first, then what the search found, less what is listed already
@@ -415,6 +421,7 @@ fn type_rank(note_type: &str) -> usize {
 ///     version: 1,
 ///     scope: NoteScope::Plan,
 ///     stale: Vec::new(),
+///     flagged: Vec::new(),
 /// };
 /// // gotchas before recipes, whatever their names
 /// let text = index(&[note("a-run", "recipe"), note("b-trap", "gotcha")], "you");

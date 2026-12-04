@@ -325,6 +325,7 @@ mod tests {
             version: 1,
             scope: Default::default(),
             stale: Vec::new(),
+            flagged: Vec::new(),
         };
         documents::note(&scope, &stored)
     }

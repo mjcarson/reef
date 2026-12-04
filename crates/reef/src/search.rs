@@ -110,6 +110,7 @@ pub async fn search<W: Write>(
 ///     status: None,
 ///     note_type: None,
 ///     stale: Vec::new(),
+///     flagged: Vec::new(),
 /// };
 /// let mut node = hit("node:C12", "Feature 12 Rows in batches", NoteScope::Plan, Some("central"));
 /// node.status = Some(Status::Done);
@@ -126,6 +127,10 @@ pub async fn search<W: Write>(
 /// let mut stale = hits.clone();
 /// stale.hits[1].stale = vec![reef_model::StaleLink { path: "src/a.rs".into(), change: reef_model::LinkChange::Gone }];
 /// assert!(reef::search::printed(&stale, "rows", false).contains("note:a-trap (gotcha, mine, stale: src/a.rs gone)\n"));
+/// // and a note or a section whose tied code changed since it was stamped, which (C188)
+/// let mut flagged = hits.clone();
+/// flagged.hits[0].flagged = vec![reef_model::FlaggedTie { link: "code:src/a.rs::f".into(), change: reef_model::TieChange::Gone }];
+/// assert!(reef::search::printed(&flagged, "rows", false).starts_with("node:C12  Feature 12 Rows in batches (done, stale: code:src/a.rs::f gone)\n"));
 /// assert_eq!(reef::search::printed(&SearchHits::default(), "zebra", false), "nothing matches `zebra`\n");
 /// ```
 pub fn printed(hits: &SearchHits, q: &str, every: bool) -> String {
@@ -154,9 +159,13 @@ pub fn printed(hits: &SearchHits, q: &str, every: bool) -> String {
             (NoteScope::Plan, _) => (),
             (scope, _) => about.push(scope.to_string()),
         }
-        // and a note whose linked paths changed or went since it was written, which (C177)
-        if !hit.stale.is_empty() {
-            about.push(format!("stale: {}", crate::note::stale_paths(&hit.stale)));
+        // and a note whose linked paths changed or went since it was written, or a note or a
+        // section whose tied code did since it was stamped, which (C177, C188)
+        if !hit.stale.is_empty() || !hit.flagged.is_empty() {
+            about.push(format!(
+                "stale: {}",
+                crate::note::stale_paths(&hit.stale, &hit.flagged)
+            ));
         }
         if !about.is_empty() {
             text.push_str(&format!(" ({})", about.join(", ")));

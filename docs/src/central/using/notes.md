@@ -156,14 +156,20 @@ with, the note's page and a node's Notes in the app.
   from the root or a home folder, or one with `..`, is never judged. A note written before
   stamps were kept, or from outside a git repo, isn't judged until it is put again.
 - **A flag never refuses a write.** Only `reef check` lists stale notes as problems.
+- **Code it ties is judged too.** A `code:` link names an item of Rust rather than a file, and
+  its stamp keeps the item's fingerprints, so it is flagged only when what it watches of the
+  item changes, never for another edit of its file. It is judged from the code central reef
+  keeps, at the newest commit ingested on the plan's branch, and listed beside the paths:
+  `(stale: src/lib.rs::f changed, code:src/lib.rs::g moved to code:src/b.rs::g)`
+  ([Flags](code.md#flags)). `reef note confirm` and a put clear it the same way.
 
 ## In the app
 
 A plan's docs end with a **Notes** part, after its registers: a section for each type, and a
 page for each note the plan reads, its own, its project's and yours. A note's page shows its
 name, its type, whose it is, its description, its body and the links it names. A note that may
-be stale is marked so, naming each path that changed since it was written, and so is its line
-in a node's panel. A node's panel
+be stale is marked so, naming each path and each tie that changed since it was written, and so
+is its line in a node's panel. A node's panel
 lists the notes whose `links` name it, and a `note:<name>` link in a node's or a page's text
 opens the note's page. Each follows a note put or taken out anywhere, with no reload
 ([The app](app.md)).

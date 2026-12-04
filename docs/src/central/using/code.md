@@ -105,4 +105,53 @@ the item can be told from what the text was written against.
   #   code:crates/reef/src/outline/rust.rs::Rust::items  fn <Rust as Grammar>::items  sig 9c1e…  body 04d2…
   ```
 
-  Judging a stamp against the plan's newest code is C188's.
+  A tie whose item changed since ends its line with how, as [Flags](#flags) says.
+
+## Flags
+
+Each tie is judged against its item at the newest commit ingested on the plan's branch, from
+the code central reef keeps, so no repo is read (C188). What it watches of the item, its
+signature or, with `?body`, its every token, is compared with its stamp:
+
+- **The same print is fresh,** so a change to a fn's body, a comment, its format or a sibling
+  variant never flags a signature tie.
+- **Another print has changed.**
+- **No item at the tie's path is gone,** unless one is found elsewhere, which is offered as its
+  new place: **moved to** the one item of its kind with its every token under another name or
+  path, or failing that the one item of its kind and its own name, as `Store::shared` finds
+  `Service::shared`.
+
+A flag says nothing before its section's own work lands:
+
+- **A stamp isn't judged until its commit is ingested on the plan's branch,** the newest
+  commit or one it reaches through the commits' parents. A stamp whose commit a rebase
+  rewrote is never reached, so it isn't judged until it is stamped again.
+- **A writer's uncommitted edits aren't flagged.** An item as it was at the stamp's commit is
+  fresh, since the edit the section was written against hasn't landed yet.
+
+A flagged tie is shown wherever its section is read, and never refuses a write:
+
+```sh
+reef note ls             # a-trap: A trap (stale: code:src/lib.rs::f changed)
+reef note get a-trap     # # stale: code:src/lib.rs::f changed since 3398854
+reef tie ls              #   code:src/lib.rs::E::A  variant E::A  sig …  body …  (changed)
+reef search plain        # design/a.md#variant  Variant (stale: code:src/lib.rs::E::A changed)
+reef check               # error: page `design/a.md#variant`: ties `code:src/lib.rs::E::A`, …
+```
+
+The notes next_task hands a node, a note's page and a node's Notes in the app say so too. A
+page section's flags show in the app with its tied code once C191 lands.
+
+**Clear one by saying it still holds,** or by editing the section, which stamps it again:
+
+```sh
+reef note confirm a-trap                  # a note's ties and paths, at this checkout
+reef tie confirm design/a.md#variant      # one section of a page or a repo doc
+reef tie confirm design/a.md              # every section of it
+reef tie confirm design/a.md#             # the text before its first heading
+```
+
+`reef tie confirm` reads a page as the service keeps it and a repo doc from the worktree, and
+resolves each link in the worktree as it is, stamping at HEAD. A link that names no item any
+more refuses it, naming the closest: a section whose item moved names the new place in its
+text instead.

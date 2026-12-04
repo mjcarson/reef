@@ -1235,6 +1235,7 @@ fn note_of(row: &NoteRow, scope: NoteScope) -> anyhow::Result<StoredNote> {
         version: row.version,
         scope,
         stale: Vec::new(),
+        flagged: Vec::new(),
     })
 }
 

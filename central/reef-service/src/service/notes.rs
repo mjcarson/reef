@@ -23,6 +23,9 @@
 //!   changed or went since it was written, judged at the commit the plan's docs are read at, or
 //!   for a project's notes read alone at its own branch's. A user's own, read alone, name no repo
 //!   to judge them in. A repo that can't be read flags nothing, so a read never fails on it.
+//! - **Each read flags the ties whose code changed** (C188): each `code:` tie whose item changed,
+//!   went or moved since the note was written, judged at the newest commit ingested on the same
+//!   branch, from the store alone, so a note with no code ingested is flagged for nothing.
 
 use reef_api::{
     Author, Change, HistoryPage, HistoryQuery, NoteEdit, NoteEdited, NotesEdited, StoredNote,
@@ -31,6 +34,7 @@ use reef_model::{Diagnostic, NoteSpec, PlanName};
 use std::collections::BTreeMap;
 use tracing::{instrument, warn};
 
+use super::judging::TiesAt;
 use super::knowledge::Touched;
 use super::users::signed_in_user;
 use super::{Asker, Service, added_at};
@@ -93,9 +97,11 @@ impl<B: Backend> Service<B> {
         self.listed(plan).await?;
         let user = asker.user.map(|user| user.name.as_str());
         let mut notes = self.store.notes_under(plan, user).await?;
-        // each flagged if its paths changed since it was written, at the plan's commit (C177)
+        // each flagged if its paths changed since it was written, at the plan's commit (C177),
+        // or its ties' code, at the plan's newest ingested commit (C188)
         let docs = self.docs(plan).await;
         self.judge_notes(docs, &mut notes).await;
+        self.flag_note_ties(TiesAt::Plan(plan), &mut notes).await;
         Ok(notes)
     }
 
@@ -120,10 +126,12 @@ impl<B: Backend> Service<B> {
         let Some(note) = self.store.note_under(plan, name, user).await? else {
             return Ok(None);
         };
-        // flagged if its paths changed since it was written, at the plan's commit (C177)
+        // flagged if its paths changed since it was written, at the plan's commit (C177), or its
+        // ties' code, at the plan's newest ingested commit (C188)
         let mut notes = [note];
         let docs = self.docs(plan).await;
         self.judge_notes(docs, &mut notes).await;
+        self.flag_note_ties(TiesAt::Plan(plan), &mut notes).await;
         let [note] = notes;
         Ok(Some(note))
     }
@@ -232,9 +240,14 @@ impl<B: Backend> Service<B> {
         // only the user signed in has notes of their own to read
         let wide = wide(of, asker, "read your own notes")?;
         let mut notes = self.store.wide_notes(wide).await?;
-        // a project's flagged at its own branch's commit (C177)
+        // a project's flagged at its own branch's commit (C177), and at its newest ingested
+        // commit (C188)
         if let Some(docs) = self.wide_docs(of).await {
             self.judge_notes(docs, &mut notes).await;
+        }
+        if let WideOf::Project(project) = of {
+            self.flag_note_ties(TiesAt::Project(project), &mut notes)
+                .await;
         }
         Ok(notes)
     }
@@ -259,10 +272,15 @@ impl<B: Backend> Service<B> {
         let Some(note) = self.store.wide_note(wide, name).await? else {
             return Ok(None);
         };
-        // a project's flagged at its own branch's commit (C177)
+        // a project's flagged at its own branch's commit (C177), and at its newest ingested
+        // commit (C188)
         let mut notes = [note];
         if let Some(docs) = self.wide_docs(of).await {
             self.judge_notes(docs, &mut notes).await;
+        }
+        if let WideOf::Project(project) = of {
+            self.flag_note_ties(TiesAt::Project(project), &mut notes)
+                .await;
         }
         let [note] = notes;
         Ok(Some(note))

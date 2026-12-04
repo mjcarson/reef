@@ -254,6 +254,38 @@ A note linking a repo path is stamped by its writer's checkout and judged by the
   per path that a put passes over, a search hit `stale: …` beside its type, and `recall::line`,
   which next_task and SessionStart print, `stale` beside its type.
 
+## Ties whose code changed
+
+A note's `code:` links and a page's or a repo doc's sections' are stamped with their items'
+fingerprints (C187) and judged by the service against the code it keeps (C188).
+
+- **Judged from the store alone,** in `reef_service::tied` and `service/judging.rs`, at the
+  newest commit ingested on the plan's branch (`Service::plan_code`), or a project's own for
+  its pages and notes read apart from a plan. No repo is read, so a project registered by its
+  URL is judged as a local one is.
+  - A tie's watched print, its item's `sig`, or `body` for `?body`, is compared with the item
+    of the stamp's name in the tie's file at that commit. The same print is fresh, reached or
+    not, and a file kept unread is never judged.
+  - A stamp's commit is reached by a walk back over the ingested commits' parents, stopping
+    once each is found, or after 200,000 commits. A commit not ingested ends the walk on its
+    line, so a stamp a rebase rewrote is never reached. One not reached isn't judged.
+  - An item as it was at the stamp's commit is fresh: the writer's uncommitted edits haven't
+    landed.
+  - Anything else is `TieChange::Changed`, or `Gone` with no item, unless `Places::moved_to`
+    finds the one item of its kind with its body print, else the one of its kind and own name,
+    which makes it `Moved { to }`, a link that watches what the tie does.
+- **Kept in memory** (`CodeCache`): each ingested commit's parents, which never change once it
+  is kept, so a walk reads each commit once per process, and the places of the newest commit's
+  items, read whole only when a tie's item is gone.
+- **Where it shows:** `StoredNote.flagged`, `SearchHit.flagged`, `StoredTies.flagged` and
+  `BookNote.flagged`, filled beside C177's `stale` by `Service::flag_note_ties` and
+  `Service::flag_sections` in the same reads, and for a section hit by `flag_section_hits`.
+  `Service::check` adds a problem for each flagged tie of the plan's own notes and of its
+  pages' and repo docs' sections. Code that can't be read logs a warning and flags nothing.
+- **Cleared by a stamp:** a note's `confirm` or put stamps its ties again, and `reef tie
+  confirm` sends a page's or a doc's sections with `TiesPut.confirm` naming those to stamp anew
+  though their text is unchanged.
+
 ## In the loop
 
 `reef::recall` hands the notes to a loop's sessions (C175), on the client's side, from the

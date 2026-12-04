@@ -6,8 +6,9 @@
 //!   sections are one range of the partition.
 //! - **One rule for both homes.** A put names one page's or doc's sections that hold ties. A sent
 //!   section whose stored row has the same text fingerprint keeps its stamp, since its text is
-//!   unchanged; any other is written anew; and a stored section of that page and home that isn't
-//!   sent is deleted, since it holds no ties any more.
+//!   unchanged, unless the put confirms it still holds (C188); any other is written anew; and a
+//!   stored section of that page and home that isn't sent is deleted, since it holds no ties any
+//!   more.
 //! - **Every row read is checked against its full key**, so a partition hash collision is never
 //!   another plan's ties.
 //! - **Removed with what holds them.** A page's removal takes its ties, and a plan's or a
@@ -66,6 +67,7 @@ fn stored(row: &TieRow) -> anyhow::Result<Option<StoredTies>> {
         ties: kept.ties,
         at: kept.at,
         author: kept.author,
+        flagged: Vec::new(),
     }))
 }
 
@@ -95,7 +97,8 @@ impl<B: Backend> Store<B> {
     }
 
     /// Puts one page's or doc's sections' ties: a section whose text is unchanged keeps its
-    /// stamp, any other sent is stamped anew, and a stored one not sent is dropped
+    /// stamp unless the put confirms it, any other sent is stamped anew, and a stored one not
+    /// sent is dropped
     ///
     /// # Arguments
     ///
@@ -125,14 +128,15 @@ impl<B: Backend> Store<B> {
                 held.insert(section.anchor, section.text);
             }
         }
-        // each section sent, kept where its text is unchanged, else stamped anew
+        // each section sent, kept where its text is unchanged and it isn't confirmed, else
+        // stamped anew
         let at = now_ms();
         let mut stamped = TiesStamped::default();
         let mut sent: BTreeSet<&str> = BTreeSet::new();
         let mut writes = Vec::new();
         for SectionTies { anchor, text, ties } in &put.sections {
             sent.insert(anchor);
-            if held.get(anchor) == Some(text) {
+            if held.get(anchor) == Some(text) && !put.confirm.contains(anchor) {
                 stamped.kept += 1;
                 continue;
             }

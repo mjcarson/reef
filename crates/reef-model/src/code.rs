@@ -423,6 +423,71 @@ pub struct Tie {
     pub body: Fingerprint,
 }
 
+/// How a tie's item at a plan's newest ingested commit differs from what its stamp holds (C188)
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "change", rename_all = "kebab-case")]
+pub enum TieChange {
+    /// The item is there, but what the tie watches of it isn't what was stamped
+    Changed,
+    /// No item is at the tie's path any more, and none was found in its place
+    Gone,
+    /// No item is at the tie's path any more, but one found elsewhere is offered as its place
+    Moved {
+        /// The link to the item found, watching what the tie does
+        to: String,
+    },
+}
+
+impl fmt::Display for TieChange {
+    /// Writes the change as a listing says it after the link: `changed`, `gone` or
+    /// `moved to <link>`
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TieChange::Changed => f.write_str("changed"),
+            TieChange::Gone => f.write_str("gone"),
+            TieChange::Moved { to } => write!(f, "moved to {to}"),
+        }
+    }
+}
+
+/// A tie whose item changed, went or moved since it was stamped, so its section may no longer
+/// hold (C188)
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FlaggedTie {
+    /// The tie's link as written
+    pub link: String,
+    /// How its item differs from its stamp
+    #[serde(flatten)]
+    pub change: TieChange,
+}
+
+impl fmt::Display for FlaggedTie {
+    /// Writes the link and how its item changed, as `code:src/a.rs::f changed`
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - The formatter to write to
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_model::code::{FlaggedTie, TieChange};
+    ///
+    /// let moved = FlaggedTie {
+    ///     link: "code:src/a.rs::f".into(),
+    ///     change: TieChange::Moved { to: "code:src/b.rs::f".into() },
+    /// };
+    /// assert_eq!(moved.to_string(), "code:src/a.rs::f moved to code:src/b.rs::f");
+    /// ```
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.link, self.change)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,5 +572,32 @@ mod tests {
             r#"{"name":"Edited::Promoted","kind":"variant","sig":"0000000000000001","body":"0000000000000002"}"#
         );
         assert_eq!(serde_json::from_str::<Tie>(&json).unwrap(), tie);
+    }
+
+    /// A flagged tie reads back as written, its change a tag beside its link (C188)
+    #[test]
+    fn a_flagged_tie_reads_back() {
+        let flags = [
+            FlaggedTie {
+                link: "code:src/a.rs::f".to_string(),
+                change: TieChange::Changed,
+            },
+            FlaggedTie {
+                link: "code:src/a.rs::g".to_string(),
+                change: TieChange::Moved {
+                    to: "code:src/b.rs::g".to_string(),
+                },
+            },
+        ];
+        let json = serde_json::to_string(&flags).unwrap();
+        assert_eq!(
+            json,
+            r#"[{"link":"code:src/a.rs::f","change":"changed"},{"link":"code:src/a.rs::g","change":"moved","to":"code:src/b.rs::g"}]"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Vec<FlaggedTie>>(&json).unwrap(),
+            flags
+        );
+        assert_eq!(flags[0].to_string(), "code:src/a.rs::f changed");
     }
 }

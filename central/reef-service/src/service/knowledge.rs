@@ -32,7 +32,9 @@
 
 use futures_util::future::{BoxFuture, FutureExt};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
-use reef_api::{GrepMatches, GrepQuery, HitKind, NoteScope, SearchHit, SearchQuery, StoredNote};
+use reef_api::{
+    GrepMatches, GrepQuery, HitKind, NoteScope, SearchHit, SearchQuery, StoredNote, TieHome,
+};
 use reef_model::{NOTE_SCHEME, NodeName, PlanName};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,6 +42,7 @@ use tokio::sync::RwLock;
 use tracing::{instrument, warn};
 
 use super::Service;
+use super::judging::TiesAt;
 use crate::backend::Backend;
 use crate::index::documents::{self, Document, Scope, Source, is_indexed_page};
 use crate::index::{Bm25, Filter, Index, grep, query};
@@ -256,13 +259,16 @@ impl<B: Backend> Service<B> {
                 _ => query::hits(index.bm25(), &query.q, &filter),
             })
             .await?;
-        // each note hit flagged if its paths changed since it was written (C177)
+        // each note hit flagged if its paths changed since it was written (C177), and each note's
+        // or section's if its ties' code did (C188)
         self.judge_hits(project, plan, user, &mut hits).await;
+        self.flag_section_hits(project, plan, &mut hits).await;
         Ok(hits)
     }
 
     /// Flags each note hit whose linked repo paths changed or went since it was written, or
-    /// leaves one unflagged whose note or repo can't be read (C177)
+    /// whose ties' items changed, went or moved, or leaves one unflagged whose note or repo
+    /// can't be read (C177, C188)
     ///
     /// A plan's own note is judged at its plan's commit, and a project's or the asker's own at
     /// the searched plan's, or with none searched at the project's own branch.
@@ -307,8 +313,68 @@ impl<B: Backend> Service<B> {
             };
             let mut notes = [note];
             self.judge_notes(docs, &mut notes).await;
+            match at.map(|at| PlanName::new(project, at)) {
+                Some(Ok(at)) => self.flag_note_ties(TiesAt::Plan(&at), &mut notes).await,
+                Some(Err(_)) => (),
+                None => {
+                    self.flag_note_ties(TiesAt::Project(project), &mut notes)
+                        .await
+                }
+            }
             let [note] = notes;
             hit.stale = note.stale;
+            hit.flagged = note.flagged;
+        }
+    }
+
+    /// Flags each section hit whose ties' items changed, went or moved since it was stamped, or
+    /// leaves one unflagged whose ties can't be read (C188)
+    ///
+    /// A plan's own page or repo doc is judged at its plan's newest ingested commit, and a
+    /// project's page at the searched plan's, or with none searched at the project's own
+    /// branch's. A page the plan keeps hides the repo's doc at its path, as it does when read.
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `plan` - The plan searched, within the project, or `None` for every plan
+    /// * `hits` - The hits, each section's given what it is judged to have
+    #[instrument(name = "Service::flag_section_hits", skip_all)]
+    async fn flag_section_hits(&self, project: &str, plan: Option<&str>, hits: &mut [SearchHit]) {
+        for hit in hits.iter_mut().filter(|hit| hit.kind == HitKind::Section) {
+            // its page's path and its heading's anchor, `""` for the text before the first
+            let (path, anchor) = hit.link.split_once('#').unwrap_or((hit.link.as_str(), ""));
+            // kept in its plan's ties, or a project's page in the project's
+            let kept_in = match (hit.scope, hit.plan.as_deref()) {
+                (NoteScope::Plan, Some(kept_in)) => kept_in,
+                (NoteScope::Project, _) => "",
+                _ => continue,
+            };
+            let mut sections = match self.store.ties(project, kept_in, Some(path)).await {
+                Ok(sections) => sections,
+                Err(error) => {
+                    warn!(error = %error, link = %hit.link, "a section hit's ties can't be read");
+                    continue;
+                }
+            };
+            // its own section, a page's over a repo doc's at the same path
+            sections.retain(|section| section.anchor == anchor);
+            sections.sort_by_key(|section| section.home != TieHome::Page);
+            sections.truncate(1);
+            if sections.is_empty() {
+                continue;
+            }
+            // judged in the plan it is kept in, or searched, else at the project's own branch
+            let at = hit.plan.as_deref().or(plan);
+            match at.map(|at| PlanName::new(project, at)) {
+                Some(Ok(at)) => self.flag_sections(TiesAt::Plan(&at), &mut sections).await,
+                Some(Err(_)) => continue,
+                None => {
+                    self.flag_sections(TiesAt::Project(project), &mut sections)
+                        .await
+                }
+            }
+            hit.flagged = std::mem::take(&mut sections[0].flagged);
         }
     }
 

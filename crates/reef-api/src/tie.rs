@@ -8,9 +8,12 @@
 //!   doc's by the post-commit hook of a commit that changes it, so a plan page and a repo file at
 //!   one path never share a stamp.
 //! - **A section whose text is unchanged keeps its stamp,** so a put that changes one section of
-//!   a page restamps that section alone, and a section left out of a put has lost its ties.
+//!   a page restamps that section alone, and a section left out of a put has lost its ties,
+//!   unless the put confirms it, which stamps it anew to say it still holds (C188).
+//! - **A section read back is judged** against the plan's newest ingested code, each tie whose
+//!   item changed, went or moved since its stamp flagged (C188).
 
-use reef_model::code::{Fingerprint, Tie};
+use reef_model::code::{Fingerprint, FlaggedTie, Tie};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -102,6 +105,10 @@ pub struct TiesPut {
     /// has lost its ties
     #[serde(default)]
     pub sections: Vec<SectionTies>,
+    /// The anchors of the sections sent that are stamped anew though their text is unchanged,
+    /// since their writer confirms they still hold (C188)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub confirm: Vec<String>,
 }
 
 /// What came of a put of ties
@@ -135,6 +142,10 @@ pub struct StoredTies {
     /// Who stamped it
     #[serde(default, skip_serializing_if = "Author::is_unknown")]
     pub author: Author,
+    /// Each tie whose item changed, went or moved since it was stamped, judged at the reader's
+    /// plan's newest ingested commit, so the section may no longer hold, or none (C188)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flagged: Vec<FlaggedTie>,
 }
 
 /// The query of a listing of ties: one page's or doc's, or every one
@@ -170,6 +181,7 @@ mod tests {
                     },
                 )]),
             }],
+            confirm: vec![String::new()],
         };
         let json = serde_json::to_string(&put).unwrap();
         assert!(json.contains("\"home\":\"repo\""), "{json}");

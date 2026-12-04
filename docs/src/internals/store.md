@@ -194,8 +194,9 @@ reef test -p reef-service --features embedded --test store -- --include-ignored 
   own pages' under the empty plan's name, keyed by its home, its page's or doc's path and its
   anchor, so one page's sections are one range, read by `Store::tie_rows`. `Store::put_ties`
   takes one page's or doc's sections that hold ties and applies one rule to either home: a
-  section whose stored text fingerprint matches keeps its row, any other is written over, and a
-  stored section of that page and home that wasn't sent is deleted. A page's removal deletes its
+  section whose stored text fingerprint matches keeps its row unless the put's `confirm` names
+  its anchor (C188), any other is written over, and a stored section of that page and home that
+  wasn't sent is deleted. A page's removal deletes its
   rows (`Store::drop_page_ties`), and a plan's or a project's removal its partitions'. A
   whole-plan write leaves them: a section whose heading is gone is never judged. No lock is
   taken, since each row is the last writer's stamp.

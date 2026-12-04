@@ -65,7 +65,7 @@ pub fn open_note(panes: Panes, name: &str) {
 /// use reef_model::NoteSpec;
 ///
 /// let note = NoteSpec { name: "a".into(), links: vec!["node:C12#why".into(), "note:b".into()], ..NoteSpec::default() };
-/// let stored = StoredNote { note, version: 1, scope: NoteScope::Plan, stale: Vec::new() };
+/// let stored = StoredNote { note, version: 1, scope: NoteScope::Plan, stale: Vec::new(), flagged: Vec::new() };
 /// assert!(links_node(&stored, "C12"));
 /// assert!(!links_node(&stored, "C1"));
 /// ```
@@ -77,8 +77,8 @@ pub fn links_node(note: &StoredNote, id: &str) -> bool {
         .any(|link| matches!(NoteLink::of(link), NoteLink::Node { id: linked, .. } if linked == id))
 }
 
-/// The title of a note's stale badge: each path that changed or went since the commit it was
-/// written at (C177)
+/// The title of a note's stale badge: each path and each tie that changed or went since the
+/// commit it was written at (C177, C188)
 ///
 /// # Arguments
 ///
@@ -89,12 +89,16 @@ pub fn links_node(note: &StoredNote, id: &str) -> bool {
 /// ```
 /// use reef_app::notes::stale_title;
 /// use reef_api::{NoteScope, StoredNote};
-/// use reef_model::{LinkChange, NoteSpec, NoteWritten, StaleLink};
+/// use reef_model::{FlaggedTie, LinkChange, NoteSpec, NoteWritten, StaleLink, TieChange};
 ///
 /// let note = NoteSpec { written: Some(NoteWritten { commit: "0123456789".into(), ..NoteWritten::default() }), ..NoteSpec::default() };
 /// let gone = StaleLink { path: "src/a.rs".into(), change: LinkChange::Gone };
-/// let stored = StoredNote { note, version: 1, scope: NoteScope::Plan, stale: vec![gone] };
+/// let stored = StoredNote { note, version: 1, scope: NoteScope::Plan, stale: vec![gone], flagged: Vec::new() };
 /// assert_eq!(stale_title(&stored), "Since it was written at 0123456: src/a.rs gone");
+/// // a tie whose item changed is named after the paths
+/// let changed = FlaggedTie { link: "code:src/a.rs::f".into(), change: TieChange::Changed };
+/// let stored = StoredNote { flagged: vec![changed], ..stored };
+/// assert_eq!(stale_title(&stored), "Since it was written at 0123456: src/a.rs gone, code:src/a.rs::f changed");
 /// ```
 pub fn stale_title(stored: &StoredNote) -> String {
     // the commit it was written at, as git shows it
@@ -102,8 +106,13 @@ pub fn stale_title(stored: &StoredNote) -> String {
         Some(written) => format!("Since it was written at {}: ", written.short()),
         None => "Since it was written: ".to_string(),
     };
-    // then each path and how it changed
-    let paths: Vec<String> = stored.stale.iter().map(ToString::to_string).collect();
+    // then each path and each tie, and how it changed
+    let paths: Vec<String> = stored
+        .stale
+        .iter()
+        .map(ToString::to_string)
+        .chain(stored.flagged.iter().map(ToString::to_string))
+        .collect();
     format!("{since}{}", paths.join(", "))
 }
 
@@ -160,8 +169,9 @@ pub fn NodeNotes(project: ReadSignal<String>, plan: ReadSignal<String>, id: Stri
                         if stored.scope != reef_api::NoteScope::Plan {
                             span { class: "reef-app-note-scope", "{stored.scope}" }
                         }
-                        // one whose linked paths changed since it was written may be stale (C177)
-                        if !stored.stale.is_empty() {
+                        // one whose linked paths or tied code changed since it was written may
+                        // be stale (C177, C188)
+                        if !stored.stale.is_empty() || !stored.flagged.is_empty() {
                             span {
                                 class: "reef-app-note-stale",
                                 title: stale_title(&stored),

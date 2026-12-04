@@ -7830,3 +7830,521 @@ async fn a_put_stamps_its_ties() -> anyhow::Result<()> {
     assert_eq!(listed, "no section holds a tie in `reef/central`\n");
     Ok(())
 }
+
+/// A crate's library whose items the judging tests change one way or another: a fn, an enum's
+/// variants, a struct's fields and method, a type a method can move to, and a fn a file can
+/// move to (C188)
+const JUDGED_LIB: &str = "\
+pub mod more;
+
+/// Adds one
+pub fn f(x: u32) -> u32 {
+    x + 1
+}
+
+pub fn g() -> u32 {
+    7
+}
+
+pub enum E {
+    A,
+    B,
+}
+
+pub struct S {
+    pub a: u32,
+    pub b: u32,
+}
+
+impl S {
+    pub fn h(&self) -> u32 {
+        self.a + self.b
+    }
+}
+
+pub struct Q;
+";
+
+/// Commits a crate whose library is [`JUDGED_LIB`] in the `reef` project's repo and ingests
+/// its code, returning the commit (C188)
+///
+/// # Arguments
+///
+/// * `cx` - The case
+async fn judged_crate(cx: &Cx) -> anyhow::Result<String> {
+    write_files(
+        &cx.ax.repo,
+        &[
+            ("Cargo.toml", "[package]\nname = \"judged\"\n"),
+            ("src/lib.rs", JUDGED_LIB),
+            ("src/more.rs", "pub fn k() {}\n"),
+        ],
+    )?;
+    let head = commit_all(&cx.ax.repo, "a crate")?;
+    cx.reef(&cx.ax.repo, &["code", "ingest"]).await?;
+    Ok(head)
+}
+
+/// Writes files into the `reef` project's repo, commits them and ingests the commit's code,
+/// returning the commit (C188)
+///
+/// # Arguments
+///
+/// * `cx` - The case
+/// * `files` - Each file's path and text
+/// * `message` - The commit's message
+async fn land(cx: &Cx, files: &[(&str, &str)], message: &str) -> anyhow::Result<String> {
+    write_files(&cx.ax.repo, files)?;
+    let head = commit_all(&cx.ax.repo, message)?;
+    cx.reef(&cx.ax.repo, &["code", "ingest"]).await?;
+    Ok(head)
+}
+
+/// Each line of `reef tie ls` for a tie flagged since it was stamped, which ends saying how its
+/// item changed (C188)
+///
+/// # Arguments
+///
+/// * `listed` - What `reef tie ls` printed
+fn flagged_ties(listed: &str) -> Vec<&str> {
+    listed
+        .lines()
+        .filter(|line| line.starts_with("  code:") && line.ends_with(')'))
+        .collect()
+}
+
+/// A tie that watches its item's signature is flagged once a parameter changes, in the note's
+/// listing, its get, a search hit, check and its page, and not by a change to its body, a
+/// comment or its format (C188)
+#[tokio::test]
+async fn a_signature_tie_flags_on_a_changed_parameter_alone() -> anyhow::Result<()> {
+    let cx = Cx::new("judged-signature").await?;
+    let repo = cx.ax.repo.clone();
+    let first = judged_crate(&cx).await?;
+    // a note tying f's signature, put as the code stands
+    let note = cx.yaml(
+        "calls.md",
+        "---\nname: calling-f\ntype: finding\ndescription: How f is called\nlinks:\n- code:src/lib.rs::f\n---\nf takes one number.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &note]).await?;
+    // its body, its doc comment, a comment in it and its format changed, each landed alone
+    let mut lib = JUDGED_LIB.to_string();
+    for (from, to, what) in [
+        ("x + 1", "x + 2", "f adds two"),
+        ("/// Adds one", "/// Adds two", "f's doc says so"),
+        (
+            "    x + 2\n",
+            "    // two, not one\n    x + 2\n",
+            "a comment in f",
+        ),
+        (
+            "pub fn f(x: u32) -> u32 {\n    // two, not one\n    x + 2\n}",
+            "pub fn f( x : u32 )\n    -> u32 { x + 2 }",
+            "f on two lines",
+        ),
+    ] {
+        lib = lib.replace(from, to);
+        land(&cx, &[("src/lib.rs", &lib)], what).await?;
+        // none flags it
+        let ls = cx.reef(&repo, &["note", "ls"]).await?;
+        assert_eq!(ls, "finding\n  calling-f: How f is called\n", "{what}");
+    }
+    cx.reef(&repo, &["check"]).await?;
+    // a parameter added flags it in its listing
+    lib = lib.replace("pub fn f( x : u32 )", "pub fn f(x: u32, y: u32)");
+    land(&cx, &[("src/lib.rs", &lib)], "f takes two").await?;
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "finding\n  calling-f: How f is called (stale: code:src/lib.rs::f changed)\n"
+    );
+    // its get, since the commit it was written at
+    let short = &first[..7];
+    let got = cx.reef(&repo, &["note", "get", "calling-f"]).await?;
+    assert!(
+        got.starts_with(&format!(
+            "---\n# version: 1\n# stale: code:src/lib.rs::f changed since {short}\nname: \
+             calling-f\n"
+        )),
+        "{got}"
+    );
+    // a search hit
+    let found = cx.reef(&repo, &["search", "number"]).await?;
+    assert!(
+        found.contains("note:calling-f (finding, stale: code:src/lib.rs::f changed)\n"),
+        "{found}"
+    );
+    // check, naming how to clear it, though it refuses no write
+    let (printed, error) = cx.failing(&repo, &["check"]).await?;
+    assert_eq!(
+        printed,
+        format!(
+            "error: note `calling-f`: ties `code:src/lib.rs::f`, changed since the note was \
+             written at {short}: check it still holds, then `reef note confirm calling-f` or put \
+             it again\n"
+        )
+    );
+    assert_eq!(error, "`reef/central` has 1 problem");
+    // and the note's page in the plan's book
+    let page = cx
+        .ax
+        .service
+        .chapter(&cx.ax.plan, "notes/calling-f.md", None)
+        .await?
+        .expect("the note's page");
+    let html: String = page
+        .runs
+        .iter()
+        .filter_map(|run| match run {
+            reef_model::Run::Html { html } => Some(html.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        html.contains(r#"<span class="reef-note-stale">may be stale</span>"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "Since it was written at <code>{short}</code>: <code>code:src/lib.rs::f</code> \
+             changed."
+        )),
+        "{html}"
+    );
+    // and the service judged it with no repo of its own: the note reads the same through the
+    // client
+    let client = cx.client()?;
+    let stored = client
+        .note(reef_api::NotesOf::Plan(&cx.ax.plan), "calling-f")
+        .await?;
+    assert_eq!(
+        stored.flagged,
+        [reef_model::FlaggedTie {
+            link: "code:src/lib.rs::f".to_string(),
+            change: reef_model::TieChange::Changed,
+        }]
+    );
+    Ok(())
+}
+
+/// A tie that watches its item's body is flagged once a token of it changes, and not by a
+/// comment or its format (C188)
+#[tokio::test]
+async fn a_body_tie_flags_on_a_token_change_alone() -> anyhow::Result<()> {
+    let cx = Cx::new("judged-body").await?;
+    let repo = cx.ax.repo.clone();
+    judged_crate(&cx).await?;
+    // a note tying f's body
+    let note = cx.yaml(
+        "body.md",
+        "---\nname: how-f-works\ntype: finding\ndescription: How f works\nlinks:\n- code:src/lib.rs::f?body\n---\nIt adds one.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &note]).await?;
+    // a doc comment, a comment in it and its format changed flag nothing
+    let mut lib = JUDGED_LIB.to_string();
+    for (from, to, what) in [
+        ("/// Adds one", "/// Adds one to x", "f's doc"),
+        (
+            "    x + 1\n",
+            "    // one more\n    x + 1\n",
+            "a comment in f",
+        ),
+        (
+            "    // one more\n    x + 1\n",
+            "    // one more\n    x\n        + 1\n",
+            "f's sum on two lines",
+        ),
+    ] {
+        lib = lib.replace(from, to);
+        land(&cx, &[("src/lib.rs", &lib)], what).await?;
+        let ls = cx.reef(&repo, &["note", "ls"]).await?;
+        assert_eq!(ls, "finding\n  how-f-works: How f works\n", "{what}");
+    }
+    // a token of its body changed flags it
+    lib = lib.replace("        + 1\n", "        + 2\n");
+    land(&cx, &[("src/lib.rs", &lib)], "f adds two").await?;
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "finding\n  how-f-works: How f works (stale: code:src/lib.rs::f?body changed)\n"
+    );
+    Ok(())
+}
+
+/// A tie naming a variant or a field is flagged by a change to that member alone, never by its
+/// siblings, in `reef tie ls`, a search hit and check (C188)
+#[tokio::test]
+async fn a_member_tie_flags_on_its_member_alone() -> anyhow::Result<()> {
+    let cx = Cx::new("judged-members").await?;
+    let repo = cx.ax.repo.clone();
+    let first = judged_crate(&cx).await?;
+    // a page whose sections tie a variant and a field
+    let text = "# Members\n\n## Variant\n\nThe [first variant](code:src/lib.rs::E::A) is plain.\n\n## Field\n\nThe [first field](code:src/lib.rs::S::a) is a number.\n";
+    let page = cx.yaml("members.md", text)?;
+    cx.reef(&repo, &["page", "put", "design/members.md", &page])
+        .await?;
+    let listed = cx.reef(&repo, &["tie", "ls", "design/members.md"]).await?;
+    assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
+    // each one's sibling changed flags neither
+    let mut lib = JUDGED_LIB
+        .replace("    B,\n", "    B(u8),\n")
+        .replace("pub b: u32", "pub b: u64");
+    land(&cx, &[("src/lib.rs", &lib)], "the siblings change").await?;
+    let listed = cx.reef(&repo, &["tie", "ls", "design/members.md"]).await?;
+    assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
+    cx.reef(&repo, &["check"]).await?;
+    // the variant itself changed flags its section alone
+    lib = lib.replace("    A,\n", "    A(u16),\n");
+    land(
+        &cx,
+        &[("src/lib.rs", &lib)],
+        "the first variant holds a number",
+    )
+    .await?;
+    let listed = cx.reef(&repo, &["tie", "ls", "design/members.md"]).await?;
+    let flagged = flagged_ties(&listed);
+    assert_eq!(flagged.len(), 1, "{listed}");
+    assert!(
+        flagged[0].starts_with("  code:src/lib.rs::E::A  variant E::A  sig ")
+            && flagged[0].ends_with("  (changed)"),
+        "{listed}"
+    );
+    // a search hit on its section says so, and the field's doesn't
+    let found = cx.reef(&repo, &["search", "plain"]).await?;
+    assert!(
+        found
+            .lines()
+            .any(|line| line.starts_with("design/members.md#variant")
+                && line.ends_with("(stale: code:src/lib.rs::E::A changed)")),
+        "{found}"
+    );
+    let found = cx.reef(&repo, &["search", "number"]).await?;
+    assert!(
+        found
+            .lines()
+            .any(|line| line.starts_with("design/members.md#field") && !line.contains("stale")),
+        "{found}"
+    );
+    // and check lists it as the section's problem
+    let (printed, _) = cx.failing(&repo, &["check"]).await?;
+    assert_eq!(
+        printed,
+        format!(
+            "error: page `design/members.md#variant`: ties `code:src/lib.rs::E::A`, changed \
+             since the section was stamped at {}: check it still holds, then `reef tie confirm \
+             design/members.md#variant` or edit it\n",
+            &first[..7]
+        )
+    );
+    Ok(())
+}
+
+/// A tie whose item went is offered the item found elsewhere: the one with its every token
+/// under another path, else the one of its kind and own name, and is gone where none is found
+/// (C188)
+#[tokio::test]
+async fn a_moved_item_is_offered_as_its_ties_new_place() -> anyhow::Result<()> {
+    let cx = Cx::new("judged-moves").await?;
+    let repo = cx.ax.repo.clone();
+    let first = judged_crate(&cx).await?;
+    // a note tying a fn, a method and a variant
+    let note = cx.yaml(
+        "moves.md",
+        "---\nname: moving\ntype: finding\ndescription: What moves\nlinks:\n- code:src/lib.rs::g\n- code:src/lib.rs::S::h\n- code:src/lib.rs::E::B\n---\nThey move.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &note]).await?;
+    // g moved to another file as it was, h to another type with a new body, and B taken out
+    let lib = JUDGED_LIB
+        .replace("pub fn g() -> u32 {\n    7\n}\n\n", "")
+        .replace(
+            "impl S {\n    pub fn h(&self) -> u32 {\n        self.a + self.b\n    }\n}\n",
+            "",
+        )
+        .replace("    B,\n", "")
+        .replace(
+            "pub struct Q;\n",
+            "pub struct Q;\n\nimpl Q {\n    pub fn h(&self) -> u32 {\n        0\n    }\n}\n",
+        );
+    land(
+        &cx,
+        &[
+            ("src/lib.rs", &lib),
+            (
+                "src/more.rs",
+                "pub fn k() {}\n\npub fn g() -> u32 {\n    7\n}\n",
+            ),
+        ],
+        "things move",
+    )
+    .await?;
+    // each offered where it went, or said gone
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "finding\n  moving: What moves (stale: code:src/lib.rs::E::B gone, code:src/lib.rs::S::h \
+         moved to code:src/lib.rs::Q::h, code:src/lib.rs::g moved to code:src/more.rs::g)\n"
+    );
+    // and check offers each move as the link to write
+    let (printed, _) = cx.failing(&repo, &["check"]).await?;
+    let short = &first[..7];
+    assert!(
+        printed.contains(&format!(
+            "error: note `moving`: ties `code:src/lib.rs::g`, moved to `code:src/more.rs::g` since \
+             the note was written at {short}: link that instead, if it is the same item\n"
+        )),
+        "{printed}"
+    );
+    assert!(
+        printed.contains(&format!(
+            "error: note `moving`: ties `code:src/lib.rs::E::B`, gone since the note was written \
+             at {short}: check it still holds"
+        )),
+        "{printed}"
+    );
+    Ok(())
+}
+
+/// A flagged section is cleared by `reef tie confirm`, which stamps it again at the checkout's
+/// commit, and a flagged note by `reef note confirm`; a section holding no tie, or a link that
+/// no longer resolves, has nothing to confirm (C188)
+#[tokio::test]
+async fn confirming_a_section_clears_its_flag() -> anyhow::Result<()> {
+    let cx = Cx::new("judged-confirm").await?;
+    let repo = cx.ax.repo.clone();
+    judged_crate(&cx).await?;
+    // a page section and a note, each tying f
+    let text =
+        "# Calls\n\nNo tie here.\n\n## Calling f\n\nCall [f](code:src/lib.rs::f) with a number.\n";
+    let page = cx.yaml("calls.md", text)?;
+    cx.reef(&repo, &["page", "put", "design/calls.md", &page])
+        .await?;
+    let note = cx.yaml(
+        "calls-note.md",
+        "---\nname: calling-f\ntype: finding\ndescription: How f is called\nlinks:\n- code:src/lib.rs::f\n---\nWith a number.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &note]).await?;
+    // and a repo doc's, stamped by git's post-commit as it is committed
+    write_files(
+        &repo,
+        &[(
+            "docs/calling.md",
+            "# Calling
+
+Call [f](code:src/lib.rs::f).
+",
+        )],
+    )?;
+    commit_all(&repo, "a doc")?;
+    cx.reef(&repo, &["hook", "post-commit"]).await?;
+    // f's parameter changed flags all three
+    let lib = JUDGED_LIB.replace("pub fn f(x: u32)", "pub fn f(x: u64)");
+    let second = land(&cx, &[("src/lib.rs", &lib)], "f takes a wider number").await?;
+    let listed = cx.reef(&repo, &["tie", "ls"]).await?;
+    assert_eq!(flagged_ties(&listed).len(), 2, "{listed}");
+    let (printed, _) = cx.failing(&repo, &["check"]).await?;
+    assert_eq!(printed.lines().count(), 3, "{printed}");
+    assert!(
+        printed.contains("error: doc `docs/calling.md#calling`: ties `code:src/lib.rs::f`"),
+        "{printed}"
+    );
+    // a section holding no tie has nothing to confirm
+    let (_, error) = cx
+        .failing(&repo, &["tie", "confirm", "design/calls.md#calls"])
+        .await?;
+    assert_eq!(
+        error,
+        "section `#calls` of `design/calls.md` holds no tie, so there is nothing to confirm"
+    );
+    // the section confirmed is stamped again at the commit the checkout is at
+    let confirmed = cx
+        .reef(&repo, &["tie", "confirm", "design/calls.md#calling-f"])
+        .await?;
+    assert_eq!(
+        confirmed,
+        format!(
+            "confirmed `design/calls.md#calling-f` at {}: 1 stamped, 0 kept, 0 dropped\n",
+            &second[..12]
+        )
+    );
+    let listed = cx.reef(&repo, &["tie", "ls", "design/calls.md"]).await?;
+    assert!(
+        listed.starts_with(&format!(
+            "design/calls.md#calling-f  (page) at {}\n",
+            &second[..12]
+        )),
+        "{listed}"
+    );
+    assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
+    // the doc's, from the worktree's file
+    let confirmed = cx
+        .reef(&repo, &["tie", "confirm", "docs/calling.md"])
+        .await?;
+    assert_eq!(
+        confirmed,
+        format!(
+            "confirmed `docs/calling.md#calling` at {}: 1 stamped, 0 kept, 0 dropped\n",
+            &second[..12]
+        )
+    );
+    // and the note confirmed too, check is clean again
+    cx.reef(&repo, &["note", "confirm", "calling-f"]).await?;
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(ls, "finding\n  calling-f: How f is called\n");
+    cx.reef(&repo, &["check"]).await?;
+    // a whole page confirmed at once, once f went, is refused, naming the closest
+    let gone = lib.replace("pub fn f(x: u64)", "pub fn ff(x: u64)");
+    land(&cx, &[("src/lib.rs", &gone)], "f is renamed").await?;
+    let (_, error) = cx
+        .failing(&repo, &["tie", "confirm", "design/calls.md"])
+        .await?;
+    assert!(
+        error.contains("so nothing was confirmed")
+            && error.contains("`code:src/lib.rs::f` names no item of `src/lib.rs`"),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// A section stamped at a commit the plan's newest ingested commit hasn't reached isn't judged,
+/// though that code differs from its stamp, and one written beside its writer's own
+/// uncommitted edit isn't flagged before or after the edit lands (C188)
+#[tokio::test]
+async fn a_section_isnt_judged_before_its_writers_commit_is_ingested() -> anyhow::Result<()> {
+    let cx = Cx::new("judged-reach").await?;
+    let repo = cx.ax.repo.clone();
+    judged_crate(&cx).await?;
+    // f's parameter changed and committed, but not ingested
+    let wider = JUDGED_LIB.replace("pub fn f(x: u32)", "pub fn f(x: u64)");
+    write_files(&repo, &[("src/lib.rs", &wider)])?;
+    commit_all(&repo, "f takes a wider number")?;
+    // a page section tying f, stamped at that commit
+    let text = "# Calls\n\nCall [f](code:src/lib.rs::f) with a wide number.\n";
+    let page = cx.yaml("ahead.md", text)?;
+    cx.reef(&repo, &["page", "put", "design/ahead.md", &page])
+        .await?;
+    // the newest ingested commit differs, but hasn't reached it, so it isn't judged
+    let listed = cx.reef(&repo, &["tie", "ls", "design/ahead.md"]).await?;
+    assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
+    cx.reef(&repo, &["check"]).await?;
+    // once ingested, it is as stamped
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    let listed = cx.reef(&repo, &["tie", "ls", "design/ahead.md"]).await?;
+    assert_eq!(flagged_ties(&listed), Vec::<&str>::new(), "{listed}");
+    // a note put beside an uncommitted edit to f isn't flagged while the edit is uncommitted
+    let wider_still = wider.replace("pub fn f(x: u64)", "pub fn f(x: u128)");
+    std::fs::write(repo.join("src/lib.rs"), &wider_still)?;
+    let note = cx.yaml(
+        "own.md",
+        "---\nname: own-edit\ntype: finding\ndescription: Its own edit\nlinks:\n- code:src/lib.rs::f\n---\nf takes a u128.\n",
+    )?;
+    cx.reef(&repo, &["note", "put", &note]).await?;
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(ls, "finding\n  own-edit: Its own edit\n");
+    // nor once it lands, while the section, written before it, is flagged
+    land(&cx, &[], "f takes a wider number still").await?;
+    let ls = cx.reef(&repo, &["note", "ls"]).await?;
+    assert_eq!(ls, "finding\n  own-edit: Its own edit\n");
+    let listed = cx.reef(&repo, &["tie", "ls", "design/ahead.md"]).await?;
+    assert!(listed.ends_with("  (changed)\n"), "{listed}");
+    Ok(())
+}

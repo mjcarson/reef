@@ -293,6 +293,7 @@ pub fn page_ties(cwd: &Path, path: &str, text: &str) -> anyhow::Result<Option<Ti
         path: path.to_string(),
         commit,
         sections,
+        confirm: Vec::new(),
     }))
 }
 
@@ -429,6 +430,7 @@ pub async fn stamp_docs<W: Write>(
             path,
             commit: head.clone(),
             sections,
+            confirm: Vec::new(),
         };
         client.put_ties(PagesOf::Plan(&plan), &put).await?;
     }
@@ -436,7 +438,8 @@ pub async fn stamp_docs<W: Write>(
 }
 
 /// Each stamped section, as `reef tie ls` lists it: its path and anchor, its home and the commit
-/// it was stamped at, then each tie with its item, kind and fingerprints
+/// it was stamped at, then each tie with its item, kind and fingerprints, and how its item
+/// changed since, if it did (C188)
 ///
 /// # Arguments
 ///
@@ -446,7 +449,7 @@ pub async fn stamp_docs<W: Write>(
 ///
 /// ```
 /// use reef_api::{StoredTies, TieHome};
-/// use reef_model::code::{Fingerprint, ItemKind, Tie};
+/// use reef_model::code::{FlaggedTie, Fingerprint, ItemKind, Tie, TieChange};
 /// use std::collections::BTreeMap;
 ///
 /// let tie = Tie { name: "S::m".into(), kind: ItemKind::Fn, sig: Fingerprint(1), body: Fingerprint(2) };
@@ -459,11 +462,16 @@ pub async fn stamp_docs<W: Write>(
 ///     ties: BTreeMap::from([("code:src/lib.rs::S::m".to_string(), tie)]),
 ///     at: 0,
 ///     author: Default::default(),
+///     flagged: Vec::new(),
 /// };
 /// assert_eq!(
-///     reef::tie::listed(&[stored]),
+///     reef::tie::listed(&[stored.clone()]),
 ///     "design/a.md#ties  (page) at 0123456789ab\n  code:src/lib.rs::S::m  fn S::m  sig 0000000000000001  body 0000000000000002\n"
 /// );
+/// // a tie whose item changed since says so after it
+/// let changed = FlaggedTie { link: "code:src/lib.rs::S::m".into(), change: TieChange::Changed };
+/// let flagged = StoredTies { flagged: vec![changed], ..stored };
+/// assert!(reef::tie::listed(&[flagged]).ends_with("body 0000000000000002  (changed)\n"));
 /// ```
 pub fn listed(ties: &[StoredTies]) -> String {
     let mut out = String::new();
@@ -478,10 +486,16 @@ pub fn listed(ties: &[StoredTies]) -> String {
             section.home,
             short(&section.commit)
         ));
-        // then each of its ties
+        // then each of its ties, and how its item changed since, if it did
         for (link, tie) in &section.ties {
+            let change = section
+                .flagged
+                .iter()
+                .find(|flagged| &flagged.link == link)
+                .map(|flagged| format!("  ({})", flagged.change))
+                .unwrap_or_default();
             out.push_str(&format!(
-                "  {link}  {} {}  sig {}  body {}\n",
+                "  {link}  {} {}  sig {}  body {}{change}\n",
                 tie.kind.label(),
                 tie.name,
                 tie.sig,
@@ -517,5 +531,122 @@ pub async fn ls<W: Write>(
         return Ok(());
     }
     write!(out, "{}", listed(&ties))?;
+    Ok(())
+}
+
+/// `reef tie confirm`: says a page's or a repo doc's sections still hold, though code they tie
+/// changed since they were stamped, by stamping their ties again at the writer's checkout, so
+/// they are flagged no more (C188)
+///
+/// A page's text is read as the service keeps it, and a repo doc's as the worktree has it, and
+/// each of its sections' links resolved in the worktree as it is, as a put of either does. A
+/// link that resolves to no item refuses the confirm, naming the closest, since its section no
+/// longer names what it did: edit it instead. Every section is sent, so none is dropped, while
+/// only the one named, or every one where none is, is stamped anew.
+///
+/// # Arguments
+///
+/// * `client` - The service's client
+/// * `of` - Whose pages: the plan's, its repo docs among them, or the project's own
+/// * `cwd` - A directory in the writer's checkout
+/// * `place` - The page's or doc's path, then `#` and one section's anchor, if one is named
+/// * `out` - Where to say what was confirmed
+pub async fn confirm<W: Write>(
+    client: &Client,
+    of: PagesOf<'_>,
+    cwd: &Path,
+    place: &str,
+    out: &mut W,
+) -> anyhow::Result<()> {
+    // the page's or doc's path, and the one section named, `""` for the text before the first
+    // heading
+    let (path, anchor) = match place.split_once('#') {
+        Some((path, anchor)) => (path, Some(anchor)),
+        None => (place, None),
+    };
+    // where its stamps are kept: a page the service keeps hides the repo's doc at its path
+    let stored = client.ties(of, Some(path)).await?;
+    let home = match (
+        stored.iter().any(|section| section.home == TieHome::Page),
+        stored.iter().any(|section| section.home == TieHome::Repo),
+    ) {
+        (true, _) => TieHome::Page,
+        (false, true) => TieHome::Repo,
+        (false, false) => anyhow::bail!(
+            "no section of `{path}` holds a tie in {of}, so there is nothing to confirm"
+        ),
+    };
+    // the writer's checkout, at the commit its stamps are made at
+    let checkout = Checkout::open(cwd)?;
+    let Some(commit) = checkout.head()? else {
+        anyhow::bail!(
+            "{} has no commit yet, so nothing can be stamped at one",
+            checkout.root().display()
+        );
+    };
+    // its text, a page's as the service keeps it and a doc's as the worktree has it
+    let text = match home {
+        TieHome::Page => client.page(of, path).await?.text,
+        TieHome::Repo => std::fs::read_to_string(checkout.root().join(path)).map_err(|error| {
+            anyhow::anyhow!(
+                "`{path}` can't be read in {}: {error}",
+                checkout.root().display()
+            )
+        })?,
+    };
+    // each section's ties, from the worktree as it is
+    let mut resolver = Resolver::worktree(&checkout);
+    let (sections, problems) = section_ties(&mut resolver, &text)?;
+    if !problems.is_empty() {
+        anyhow::bail!(
+            "`{path}` ties code that doesn't resolve in {}, so nothing was confirmed: edit the \
+             links that no longer name what they did\n{}",
+            checkout.root().display(),
+            problems.join("\n")
+        );
+    }
+    // the one section named, which must hold a tie, else every one
+    let confirm: Vec<String> = match anchor {
+        Some(anchor) => {
+            if !sections.iter().any(|section| section.anchor == anchor) {
+                let which = match anchor.is_empty() {
+                    true => format!("the text before `{path}`'s first heading"),
+                    false => format!("section `#{anchor}` of `{path}`"),
+                };
+                anyhow::bail!("{which} holds no tie, so there is nothing to confirm");
+            }
+            vec![anchor.to_string()]
+        }
+        None => sections
+            .iter()
+            .map(|section| section.anchor.clone())
+            .collect(),
+    };
+    let put = TiesPut {
+        home,
+        path: path.to_string(),
+        commit,
+        sections,
+        confirm,
+    };
+    let stamped = client.put_ties(of, &put).await?;
+    // said with the commit it was stamped at, and any other section a text edit stamped too
+    let places = put
+        .confirm
+        .iter()
+        .map(|anchor| match anchor.is_empty() {
+            true => format!("`{path}`"),
+            false => format!("`{path}#{anchor}`"),
+        })
+        .collect::<Vec<String>>()
+        .join(", ");
+    writeln!(
+        out,
+        "confirmed {places} at {}: {} stamped, {} kept, {} dropped",
+        short(&put.commit),
+        stamped.stamped,
+        stamped.kept,
+        stamped.dropped
+    )?;
     Ok(())
 }

@@ -2445,6 +2445,7 @@ nodes:
   - id: C188
     kind: feature
     title: Sections flagged when their code changes
+    status: done
     needs:
     - C187
     docs:
@@ -2465,13 +2466,40 @@ nodes:
 
         A stamp whose commit a rebase rewrote is never reached by the branch's newest commit, so it
         isn't judged until it is stamped again; C177's notes have the same gap.
+
+        As built: the rules are `reef_service::tied` (`judge_tie`, `Places::moved_to` and check's
+        messages), and the store reads are `service/judging.rs`. Those reads find the newest commit
+        through `plan_code`, or the project's own branch, and walk back over the ingested commits'
+        parents. A `CodeCache` keeps the parents in memory, and the places of the newest commit's
+        items, which are read only when a tie's item is gone. As with C177, an item as it was at the
+        stamp's commit is fresh, so a writer's uncommitted edit isn't flagged. A flag is a
+        `FlaggedTie` (`reef_model::code`). It is carried by `StoredNote.flagged`,
+        `SearchHit.flagged`, `StoredTies.flagged` and `BookNote.flagged`. It is said beside C177's
+        stale paths in `note ls` and `get`, search hits, `recall::line` and a note's page and badge
+        in the app, and at the end of its tie's line in `reef tie ls`. `check` lists each as a
+        note's, page's or doc's problem. A page section's flags reach the app with C191's sidebar.
+        `reef tie confirm <PATH>[#ANCHOR]` resolves a page's or a repo doc's sections in the
+        worktree and sends `TiesPut.confirm`, which stamps the named sections anew even where their
+        text is unchanged.
     acceptance:
     - integration: A signature tie flags on a changed parameter, and not on a changed body, comment or format
+      status: met
+      test: central/reef-service/tests/cli.rs::a_signature_tie_flags_on_a_changed_parameter_alone, central/reef-service/src/tied.rs::tests::a_tie_flags_what_it_watches
     - integration: A body tie flags on a token change only
+      status: met
+      test: central/reef-service/tests/cli.rs::a_body_tie_flags_on_a_token_change_alone
     - integration: A tie naming a variant or field flags on that member alone, not its siblings
+      status: met
+      test: central/reef-service/tests/cli.rs::a_member_tie_flags_on_its_member_alone
     - integration: A moved or renamed item is offered as the tie's new place
+      status: met
+      test: central/reef-service/tests/cli.rs::a_moved_item_is_offered_as_its_ties_new_place, central/reef-service/src/tied.rs::tests::a_gone_item_is_found_where_it_alone_matches
     - integration: Confirming a section clears its flag
+      status: met
+      test: central/reef-service/tests/cli.rs::confirming_a_section_clears_its_flag
     - integration: A section isn't judged before its writer's commit is ingested
+      status: met
+      test: central/reef-service/tests/cli.rs::a_section_isnt_judged_before_its_writers_commit_is_ingested, central/reef-service/src/tied.rs::tests::what_cant_be_told_yet_flags_nothing
   - id: C189
     kind: feature
     title: Ties kept current at commit

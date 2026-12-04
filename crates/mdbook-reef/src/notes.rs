@@ -71,7 +71,12 @@ impl Notes {
     /// * `chapters` - The book's chapter files, which have pages of their own
     pub fn page(&self, note: &BookNote, graph: &Graph, chapters: &HashSet<String>) -> String {
         // drawn as the app draws it, then its links led from its page
-        let md = note_pages::page(&note.note, note.wider.as_deref(), &note.stale);
+        let md = note_pages::page(
+            &note.note,
+            note.wider.as_deref(),
+            &note.stale,
+            &note.flagged,
+        );
         self.linked(&md, &note_path(&note.note.name), Some((graph, chapters)))
     }
 

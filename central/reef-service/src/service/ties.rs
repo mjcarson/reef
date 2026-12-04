@@ -8,6 +8,11 @@
 //!   under the project, which holds no repo docs of its own.
 //! - **A page's ties need the page.** A put naming a page the plan or the project doesn't keep is
 //!   refused as not found, while a repo doc, which the service can't see, is taken as named.
+//! - **A listing is judged** against the newest commit ingested on the plan's branch, or the
+//!   project's own for its pages, each tie whose item changed, went or moved since its stamp
+//!   flagged (C188).
+//! - **A put may confirm sections,** stamping them anew though their text is unchanged, so a
+//!   flagged section said to hold is flagged no more (C188).
 
 use reef_api::{Author, PagesOf, StoredTies, TieHome, TiesPut, TiesStamped, check_page_path};
 use reef_model::repo_path;
@@ -15,6 +20,7 @@ use std::collections::BTreeSet;
 use tracing::instrument;
 
 use super::Service;
+use super::judging::TiesAt;
 use crate::backend::Backend;
 use crate::store::{NoPage, Unkeepable};
 
@@ -61,12 +67,24 @@ fn check_put(put: &TiesPut) -> anyhow::Result<()> {
             ));
         }
     }
+    // and each section confirmed one that is sent
+    if let Some(anchor) = put
+        .confirm
+        .iter()
+        .find(|anchor| !anchors.contains(anchor.as_str()))
+    {
+        return refuse(format!(
+            "section `#{anchor}` of `{}` is confirmed but not sent, so it holds no tie to confirm",
+            put.path
+        ));
+    }
     Ok(())
 }
 
 impl<B: Backend> Service<B> {
     /// Puts one page's or repo doc's sections' ties: a section whose text is unchanged keeps its
-    /// stamp, any other sent is stamped anew, and a stored one not sent is dropped
+    /// stamp unless the put confirms it, any other sent is stamped anew, and a stored one not
+    /// sent is dropped
     ///
     /// # Arguments
     ///
@@ -120,7 +138,8 @@ impl<B: Backend> Service<B> {
     }
 
     /// The stamped sections of a plan's pages and repo docs, or of a project's own pages, or of
-    /// one page or doc
+    /// one page or doc, each tie whose item changed, went or moved since its stamp flagged
+    /// (C188)
     ///
     /// # Arguments
     ///
@@ -133,15 +152,21 @@ impl<B: Backend> Service<B> {
         path: Option<&str>,
     ) -> anyhow::Result<Vec<StoredTies>> {
         // refused if the plan or the project isn't known
-        match of {
+        let sections = match of {
             PagesOf::Plan(plan) => {
                 self.docs(plan).await?;
-                self.store.ties(&plan.project, &plan.plan, path).await
+                let mut sections = self.store.ties(&plan.project, &plan.plan, path).await?;
+                self.flag_sections(TiesAt::Plan(plan), &mut sections).await;
+                sections
             }
             PagesOf::Project(project) => {
                 self.project_named(project).await?;
-                self.store.ties(project, "", path).await
+                let mut sections = self.store.ties(project, "", path).await?;
+                self.flag_sections(TiesAt::Project(project), &mut sections)
+                    .await;
+                sections
             }
-        }
+        };
+        Ok(sections)
     }
 }

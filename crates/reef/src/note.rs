@@ -43,7 +43,7 @@
 use anyhow::Context;
 use reef_api::{NoteEdit, NoteEdited, NoteListing, NoteScope, NotesOf, Refusal, StoredNote};
 use reef_model::{
-    NOTE_TYPES, NoteSpec, NoteType, NoteWritten, PlanName, StaleLink, check_note_name,
+    FlaggedTie, NOTE_TYPES, NoteSpec, NoteType, NoteWritten, PlanName, StaleLink, check_note_name,
     parse_note_file,
 };
 use std::io::Write;
@@ -223,6 +223,7 @@ pub(crate) async fn listing(client: &Client, of: NotesOf<'_>) -> anyhow::Result<
 ///     version: 1,
 ///     scope,
 ///     stale: Vec::new(),
+///     flagged: Vec::new(),
 /// };
 /// let listing = NoteListing { notes: vec![note("b-run", "recipe", NoteScope::Project), note("a-trap", "gotcha", NoteScope::Plan)] };
 /// assert_eq!(listed(&listing, None, "the plan keeps"), "gotcha\n  a-trap: About a-trap\nrecipe\n  b-run: About b-run (project)\n");
@@ -233,6 +234,9 @@ pub(crate) async fn listing(client: &Client, of: NotesOf<'_>) -> anyhow::Result<
 ///     StaleLink { path: "src/b.rs".into(), change: LinkChange::Gone },
 /// ];
 /// assert!(listed(&stale, Some("gotcha"), "").contains("  a-trap: About a-trap (stale: src/a.rs changed, src/b.rs gone)\n"));
+/// // and one whose tied code changed since, which (C188)
+/// stale.notes[1].flagged = vec![reef_model::FlaggedTie { link: "code:src/a.rs::f".into(), change: reef_model::TieChange::Changed }];
+/// assert!(listed(&stale, Some("gotcha"), "").contains("(stale: src/a.rs changed, src/b.rs gone, code:src/a.rs::f changed)\n"));
 /// assert_eq!(listed(&listing, Some("recipe"), "the plan keeps"), "recipe\n  b-run: About b-run (project)\n");
 /// assert_eq!(listed(&NoteListing::default(), None, "you keep"), "you keep no notes\n");
 /// ```
@@ -266,10 +270,10 @@ pub fn listed(listing: &NoteListing, only: Option<&str>, keeps: &str) -> String 
                 NoteScope::Plan => String::new(),
                 scope => format!(" ({scope})"),
             };
-            // and one whose paths changed or went since it was written says which
-            let stale = match stored.stale.is_empty() {
+            // and one whose paths or tied code changed or went since it was written says which
+            let stale = match stored.stale.is_empty() && stored.flagged.is_empty() {
                 true => String::new(),
-                false => format!(" (stale: {})", stale_paths(&stored.stale)),
+                false => format!(" (stale: {})", stale_paths(&stored.stale, &stored.flagged)),
             };
             text.push_str(&format!(
                 "  {}: {}{scope}{stale}\n",
@@ -333,24 +337,26 @@ async fn read(client: &Client, whose: Whose<'_>, name: &str) -> anyhow::Result<S
     Ok(stored)
 }
 
-/// Each path a note links that changed or went since it was written, as a listing says them:
-/// `src/a.rs changed, src/b.rs gone`
+/// Each path a note links and each tie it holds that changed or went since it was written, as
+/// a listing says them: `src/a.rs changed, code:src/b.rs::f gone`
 ///
 /// # Arguments
 ///
 /// * `stale` - The paths, as the service judged them
-pub fn stale_paths(stale: &[StaleLink]) -> String {
-    // each path and how it changed, in the order judged
+/// * `flagged` - The ties, as the service judged them (C188)
+pub fn stale_paths(stale: &[StaleLink], flagged: &[FlaggedTie]) -> String {
+    // each path and how it changed, in the order judged, then each tie
     stale
         .iter()
         .map(StaleLink::to_string)
+        .chain(flagged.iter().map(FlaggedTie::to_string))
         .collect::<Vec<String>>()
         .join(", ")
 }
 
 /// A note as `get` prints it: its frontmatter, the version it was read at first, then the scope
-/// of a wider one, then a line for each path that changed or went since it was written, then its
-/// body
+/// of a wider one, then a line for each path and tie that changed or went since it was written,
+/// then its body
 ///
 /// # Arguments
 ///
@@ -364,7 +370,7 @@ pub fn stale_paths(stale: &[StaleLink]) -> String {
 /// use reef_model::NoteSpec;
 ///
 /// let note = NoteSpec { name: "a-trap".into(), note_type: "gotcha".into(), description: "A trap".into(), body: "It bites.\n".into(), ..NoteSpec::default() };
-/// let stored = StoredNote { note, version: 3, scope: NoteScope::Plan, stale: Vec::new() };
+/// let stored = StoredNote { note, version: 3, scope: NoteScope::Plan, stale: Vec::new(), flagged: Vec::new() };
 /// assert_eq!(printed(&stored), "---\n# version: 3\nname: a-trap\ntype: gotcha\ndescription: A trap\n---\nIt bites.\n");
 /// let wider = StoredNote { scope: NoteScope::Project, ..stored.clone() };
 /// assert!(printed(&wider).starts_with("---\n# version: 3\n# scope: project\nname: a-trap\n"));
@@ -373,6 +379,9 @@ pub fn stale_paths(stale: &[StaleLink]) -> String {
 /// stale.note.written = Some(reef_model::NoteWritten { commit: "33988542355d".into(), ..Default::default() });
 /// stale.stale = vec![reef_model::StaleLink { path: "src/a.rs".into(), change: reef_model::LinkChange::Gone }];
 /// assert!(printed(&stale).starts_with("---\n# version: 3\n# stale: src/a.rs gone since 3398854\nname: a-trap\n"));
+/// // and so does one whose tied code changed (C188)
+/// stale.flagged = vec![reef_model::FlaggedTie { link: "code:src/a.rs::f".into(), change: reef_model::TieChange::Changed }];
+/// assert!(printed(&stale).contains("# stale: src/a.rs gone since 3398854\n# stale: code:src/a.rs::f changed since 3398854\nname:"));
 /// ```
 pub fn printed(stored: &StoredNote) -> String {
     // the note as a file, the version's comment opening its frontmatter
@@ -393,6 +402,8 @@ pub fn printed(stored: &StoredNote) -> String {
     let stale: String = stored
         .stale
         .iter()
+        .map(StaleLink::to_string)
+        .chain(stored.flagged.iter().map(FlaggedTie::to_string))
         .map(|link| format!("{STALE_LINE} {link}{since}\n"))
         .collect();
     format!(
@@ -770,6 +781,7 @@ mod tests {
             version: 4,
             scope: NoteScope::Plan,
             stale: Vec::new(),
+            flagged: Vec::new(),
         });
         assert_eq!(read_version(&text).unwrap(), Some(4));
         assert_eq!(read_scope(&text).unwrap(), None);
@@ -780,6 +792,7 @@ mod tests {
             version: 2,
             scope: NoteScope::Project,
             stale: Vec::new(),
+            flagged: Vec::new(),
         });
         assert_eq!(read_version(&text).unwrap(), Some(2));
         assert_eq!(read_scope(&text).unwrap(), Some(NoteScope::Project));
@@ -812,11 +825,19 @@ mod tests {
                     change: LinkChange::Gone,
                 },
             ],
+            flagged: vec![reef_model::FlaggedTie {
+                link: "code:src/a.rs::f".to_string(),
+                change: reef_model::TieChange::Moved {
+                    to: "code:src/c.rs::f".to_string(),
+                },
+            }],
         });
         assert!(
             text.starts_with(
                 "---\n# version: 3\n# scope: project\n# stale: src/a.rs changed since 0123456\n\
-                 # stale: src/b.rs gone since 0123456\nname: rustfmt-scope\n"
+                 # stale: src/b.rs gone since 0123456\n\
+                 # stale: code:src/a.rs::f moved to code:src/c.rs::f since 0123456\n\
+                 name: rustfmt-scope\n"
             ),
             "{text}"
         );

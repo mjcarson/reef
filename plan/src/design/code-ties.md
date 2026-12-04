@@ -192,10 +192,14 @@ A tied section is judged against its item at the plan's newest ingested commit
     place. X9 found 2 of 16 moves by name alone.
 - **Not judged before the writer's commit is ingested.** A stamp's commit that the newest
   ingested commit on the branch doesn't reach is not judged, so a section isn't flagged before
-  its own work lands.
-- **Shown wherever a section is read:** `reef note ls` and `get`, search hits, the notes
-  next_task hands a node, the app and `reef check`. As with C177, a flag is a problem check
-  lists, never one a write is refused for.
+  its own work lands. The walk back follows the ingested commits' parents, kept in memory once
+  read, since a kept commit's parents never change.
+- **Nor for the writer's own edits.** An item as it was at the stamp's commit is fresh, as a
+  path is for C177: the uncommitted edit the section was written against hasn't landed yet.
+- **Shown wherever a section is read:** `reef note ls` and `get`, `reef tie ls`, search
+  hits, the notes next_task hands a node, a note's page and a node's notes in the app, and
+  `reef check`. A page section's flags show in the app with its code ([C191](../overview.md)). As
+  with C177, a flag is a problem check lists, never one a write is refused for.
 - **Cleared by saying it still holds.** `reef tie confirm`, or the note tool's `confirm`,
   stamps a section again at the writer's checkout, and so does editing its text.
 

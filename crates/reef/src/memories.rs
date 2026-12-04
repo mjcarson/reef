@@ -853,6 +853,7 @@ Related: [[central-tests-from-central]], [[Rustfmt Scope|formatting]] and [[left
             version: 2,
             scope: NoteScope::Plan,
             stale: Vec::new(),
+            flagged: Vec::new(),
         };
         assert_eq!(landing(&mut note, Some(&stored)), Landing::Same);
         assert!(note.promote);

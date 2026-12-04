@@ -192,6 +192,7 @@ fn hit(index: &Bm25, doc: &Document, score: f32, terms: &[String]) -> SearchHit 
         status: doc.facets.status,
         note_type: doc.facets.note_type.clone(),
         stale: Vec::new(),
+        flagged: Vec::new(),
     }
 }
 

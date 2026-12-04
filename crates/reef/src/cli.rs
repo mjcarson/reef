@@ -607,10 +607,13 @@ pub enum Command {
     #[command(subcommand)]
     Code(CodeCommand),
     /// Read the ties of pages' and repo docs' sections to items of code, each stamped with its
-    /// item's fingerprints by the writer's checkout (C187)
+    /// item's fingerprints by the writer's checkout (C187), and confirm a flagged section still
+    /// holds (C188)
     ///
     /// `reef page put` stamps a page's sections' `code:` links, and git's post-commit hook a repo
-    /// doc's when a commit changes it.
+    /// doc's when a commit changes it. A tie whose item changed, went or moved since it was
+    /// stamped, at the newest commit ingested on the plan's branch, is flagged until its section
+    /// is edited or confirmed.
     #[command(subcommand)]
     Tie(TieCommand),
     /// Serve get, check, next, next_task, put, status, accept, comments, reply and resolve as
@@ -1296,12 +1299,30 @@ pub enum CodeCommand {
 pub enum TieCommand {
     /// List each stamped section of the plan's pages and repo docs, or of the project's pages:
     /// its path and anchor, where it is kept and the commit it was stamped at, then each tie with
-    /// its item, kind and fingerprints
+    /// its item, kind and fingerprints, and how its item changed since, if it did (C188)
     Ls {
         /// The one page's or doc's path, from the repo's root
         #[arg(value_name = "PATH")]
         path: Option<String>,
         /// The plan whose pages and docs to read, if not the project's only plan
+        #[command(flatten)]
+        pick: PlanPick,
+        /// The plan's pages and docs, else the project's own pages
+        #[command(flatten)]
+        scope: PageScopeFlag,
+    },
+    /// Say a page's or a repo doc's sections still hold, though code they tie changed: stamp
+    /// their ties again at this checkout, so they are flagged no more (C188)
+    ///
+    /// A page's text is read as the service keeps it, a repo doc's as the worktree has it, and
+    /// each link resolved in the worktree as it is. A link that names no item any more refuses
+    /// it: edit the section instead.
+    Confirm {
+        /// The page's or doc's path, from the repo's root, then `#` and one section's anchor
+        /// (`#` alone for the text before the first heading), else every section
+        #[arg(value_name = "PATH[#ANCHOR]")]
+        place: String,
+        /// The plan whose pages and docs to stamp, if not the project's only plan
         #[command(flatten)]
         pick: PlanPick,
         /// The plan's pages and docs, else the project's own pages
@@ -2671,6 +2692,16 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
                 }
             };
             tie::ls(&client, picked.of(), path.as_deref(), out).await
+        }
+        Command::Tie(TieCommand::Confirm { place, pick, scope }) => {
+            // the plan's pages and docs, or the project's own pages
+            let picked = match scope.scope.unwrap_or_default() {
+                PageScope::Plan => page::Picked::Plan(picked_plan(&client, cwd, &pick).await?),
+                PageScope::Project => {
+                    page::Picked::Project(picked(&client, cwd, &pick.project).await?.name)
+                }
+            };
+            tie::confirm(&client, picked.of(), cwd, &place, out).await
         }
         Command::Hook(HookCommand::PostToolUse) => {
             let input = stdin()?;

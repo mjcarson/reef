@@ -78,7 +78,7 @@
 
 use reef_api::{
     Author, Change, Edited, HistoryQuery, Listed, NoteScope, Placed, PutNode, PutPage,
-    QueueListing, check_page_path, paths,
+    QueueListing, StoredNote, StoredTies, check_page_path, paths,
 };
 use reef_model::{
     Book, ChapterText, Diagnostic, Graph, Next, NodeKind, NodeName, NoteSpec, Payload, PlanGraph,
@@ -121,6 +121,7 @@ mod comments;
 mod decisions;
 mod docs;
 mod history;
+mod judging;
 mod knowledge;
 mod loops;
 mod moving;
@@ -198,6 +199,9 @@ pub struct Service<B = ShoalBackend> {
     /// The model a search by meaning embeds with, once loaded, and the bell that wakes the
     /// worker embedding each project's documents (C178)
     semantic: semantic::Semantic,
+    /// What judging ties against ingested code keeps between reads: each commit's parents, and
+    /// the places of the newest commit's items (C188)
+    code_cache: judging::CodeCache,
 }
 
 impl Service<ShoalBackend> {
@@ -317,6 +321,7 @@ impl<B: Backend> Service<B> {
             )),
             knowledge: knowledge::Knowledge::default(),
             semantic: semantic::Semantic::default(),
+            code_cache: judging::CodeCache::default(),
         }
     }
 
@@ -776,13 +781,17 @@ impl<B: Backend> Service<B> {
         }
         // and its own notes, whose links and the links to them are checked (C167), beside its
         // project's, which they may name too (C168)
-        let notes: Vec<NoteSpec> = self
-            .store
-            .notes(plan)
-            .await?
-            .into_iter()
-            .map(|stored| stored.note)
-            .collect();
+        let mut stored = self.store.notes(plan).await?;
+        // each tie of its own notes and of its pages' and repo docs' sections whose code changed,
+        // went or moved since it was stamped, judged at its newest ingested commit (C188)
+        self.flag_note_ties(judging::TiesAt::Plan(plan), &mut stored)
+            .await;
+        let mut flagged = flagged_notes(&stored);
+        let mut sections = self.store.ties(&plan.project, &plan.plan, None).await?;
+        self.flag_sections(judging::TiesAt::Plan(plan), &mut sections)
+            .await;
+        flagged.extend(flagged_sections(&sections));
+        let notes: Vec<NoteSpec> = stored.into_iter().map(|stored| stored.note).collect();
         let wider = self.store.project_note_names(&plan.project).await?;
         let sections = self.sections.clone();
         // build it off the async threads, since its docs are files or git's objects
@@ -795,8 +804,9 @@ impl<B: Backend> Service<B> {
             let mut problems =
                 checked(&renderer, records, &own, Some(plan_notes), named.as_deref()).1;
             // then each of its own notes whose linked paths changed since it was written, which
-            // a repo that can't be read leaves unsaid (C177)
+            // a repo that can't be read leaves unsaid (C177), and each tie whose code did (C188)
             problems.extend(stale_notes(&docs, &notes));
+            problems.extend(flagged);
             anyhow::Ok(problems)
         })
         .await??;
@@ -1454,8 +1464,8 @@ impl<B: Backend> Service<B> {
     }
 
     /// The notes a plan reads, as its book lists them: its own, its project's and the reader's,
-    /// the nearest of each name, each with the wider scope it is kept in (C173) and each linked
-    /// path that changed since it was written (C177)
+    /// the nearest of each name, each with the wider scope it is kept in (C173), each linked
+    /// path that changed since it was written (C177) and each tie whose code did (C188)
     ///
     /// # Arguments
     ///
@@ -1469,15 +1479,19 @@ impl<B: Backend> Service<B> {
     ) -> anyhow::Result<Vec<BookNote>> {
         // the notes it reads, a plan's own named by no scope of its own
         let mut notes = self.store.notes_under(plan, user).await?;
-        // each flagged if its paths changed since it was written, at the plan's commit (C177)
+        // each flagged if its paths changed since it was written, at the plan's commit (C177),
+        // or its ties' code, at the plan's newest ingested commit (C188)
         let docs = self.docs(plan).await;
         self.judge_notes(docs, &mut notes).await;
+        self.flag_note_ties(judging::TiesAt::Plan(plan), &mut notes)
+            .await;
         Ok(notes
             .into_iter()
             .map(|stored| {
                 let wider = (stored.scope != NoteScope::Plan).then(|| stored.scope.as_str());
                 BookNote {
                     stale: stored.stale,
+                    flagged: stored.flagged,
                     ..BookNote::new(stored.note, wider)
                 }
             })
@@ -1564,6 +1578,45 @@ fn stale_notes(docs: &Docs, notes: &[NoteSpec]) -> Vec<Diagnostic> {
                 source: format!("note `{}`", note.name),
                 line: None,
                 message: crate::written::stale_message(note, &link),
+            })
+        })
+        .collect()
+}
+
+/// The problem of each tie of a plan's notes whose item changed, went or moved since the note
+/// was written, as their judging flagged them, in name order (C188)
+///
+/// # Arguments
+///
+/// * `notes` - The plan's own notes, each flagged
+fn flagged_notes(notes: &[StoredNote]) -> Vec<Diagnostic> {
+    notes
+        .iter()
+        .flat_map(|stored| {
+            stored.flagged.iter().map(move |flag| Diagnostic {
+                source: format!("note `{}`", stored.note.name),
+                line: None,
+                message: crate::tied::note_message(&stored.note, flag),
+            })
+        })
+        .collect()
+}
+
+/// The problem of each tie of a plan's pages' and repo docs' sections whose item changed, went
+/// or moved since the section was stamped, as their judging flagged them, in path and anchor
+/// order (C188)
+///
+/// # Arguments
+///
+/// * `sections` - The plan's stamped sections, each flagged
+fn flagged_sections(sections: &[StoredTies]) -> Vec<Diagnostic> {
+    sections
+        .iter()
+        .flat_map(|section| {
+            section.flagged.iter().map(move |flag| Diagnostic {
+                source: crate::tied::section_source(section),
+                line: None,
+                message: crate::tied::section_message(section, flag),
             })
         })
         .collect()
