@@ -132,6 +132,7 @@ mod pages;
 mod preferences;
 mod promotion;
 mod pushes;
+mod reach;
 mod remotes;
 mod removing;
 mod semantic;
@@ -149,6 +150,7 @@ pub use history::Filled;
 pub use knowledge::BadSearch;
 pub use notes::WideOf;
 pub use pushes::Unsigned;
+pub use reach::{PendingReach, ReachKept};
 pub use sessions::{KEPT_ENTRIES, NoSession, ORDERS_WAIT_MAX};
 pub use test_runs::{KEPT_COMMANDS, KEPT_RUNS, NoTestRun};
 pub use throttle::TooManyTries;
@@ -211,6 +213,9 @@ pub struct Service<B = ShoalBackend> {
     /// What reading the code graph keeps between reads: the newest commit read of each
     /// project, its code indexed (C194)
     code_index_cache: code_graph::IndexCache,
+    /// What keeping each test fn's reach holds between ingests: each project's lock, and the
+    /// keeps still pending (C195)
+    reach: reach::ReachKeeping,
 }
 
 impl Service<ShoalBackend> {
@@ -333,6 +338,7 @@ impl<B: Backend> Service<B> {
             code_cache: judging::CodeCache::default(),
             edges_cache: edges::EdgesCache::default(),
             code_index_cache: code_graph::IndexCache::default(),
+            reach: reach::ReachKeeping::default(),
         }
     }
 

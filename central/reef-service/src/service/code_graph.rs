@@ -10,8 +10,9 @@
 //! - **Badged as they are judged.** Each tie of the plan's pages and repo docs, of its project's
 //!   pages and of the notes its reader reads names its item today, a moved one the item it moved
 //!   to, and a gone one none. Ties that can't be read badge nothing, saying why in the log.
-//! - **The tests that reach an item** are found when it is opened, by a walk back over the
-//!   commit's edges into it ([`Index::tests_reaching`]).
+//! - **The tests that reach an item** are read from each test fn's reach (C195): kept by the
+//!   ingest that made the commit a branch's newest, at this walk's and its edges' versions, or
+//!   else walked as the commit is indexed ([`Index::tests_reaching`]).
 
 use reef_api::PagesOf;
 use reef_api::code::{
@@ -29,7 +30,7 @@ use super::Service;
 use super::tied_code::highlighted;
 use super::users::Asker;
 use crate::backend::Backend;
-use crate::code_graph::{Badges, Index};
+use crate::code_graph::{Badges, Index, REACH_VERSION, Reach};
 use crate::store::NoCode;
 
 /// What reading the code graph keeps in memory between reads: each project's newest commit
@@ -88,16 +89,20 @@ struct Tied {
 
 impl<B: Backend> Service<B> {
     /// A commit's code indexed: kept in memory if it was read last, else read whole from the
-    /// store
+    /// store, with each test fn's reach kept by its ingest, or walked where none is (C195)
     ///
-    /// A commit whose edges were never sent is indexed with none.
+    /// A commit whose edges were never sent is indexed with none, its tests reaching nothing.
     ///
     /// # Arguments
     ///
     /// * `project` - The project's name
     /// * `commit` - The commit
     #[instrument(name = "Service::code_index", skip_all, err(Debug))]
-    async fn code_index(&self, project: &str, commit: &StoredCommit) -> anyhow::Result<Arc<Index>> {
+    pub(super) async fn code_index(
+        &self,
+        project: &str,
+        commit: &StoredCommit,
+    ) -> anyhow::Result<Arc<Index>> {
         let sha = &commit.commit.sha;
         if let Some(index) = self.code_index_cache.index(project, sha) {
             return Ok(index);
@@ -132,7 +137,34 @@ impl<B: Backend> Service<B> {
                 (path, from, end.kind, end.path.as_str(), end.name.as_str())
             })
         });
-        let index = Arc::new(Index::build(files, &blobs, edges));
+        let index = Index::build(files, &blobs, edges);
+        // each test fn's reach, as its ingest kept it at this walk's and these edges' versions
+        let kept = match &graph {
+            Some(graph) => match self.store.commit_reach(project, sha).await {
+                Ok(kept) => kept
+                    .filter(|kept| kept.version == REACH_VERSION && kept.edges == graph.version()),
+                Err(error) => {
+                    warn!(error = %error, "a commit's kept reach can't be read, so it is walked");
+                    None
+                }
+            },
+            None => None,
+        };
+        // else walked off the async threads
+        let index = match kept {
+            Some(kept) => {
+                let reach = Reach::from_kept(&index, &kept);
+                index.with_reach(reach)
+            }
+            None => {
+                tokio::task::spawn_blocking(move || {
+                    let reach = index.walk_reach();
+                    index.with_reach(reach)
+                })
+                .await?
+            }
+        };
+        let index = Arc::new(index);
         self.code_index_cache.keep(project, sha, index.clone());
         Ok(index)
     }
@@ -372,9 +404,9 @@ impl<B: Backend> Service<B> {
         let reached = index.tests_reaching(at);
         let tests_found = reached.len();
         let tests = reached
-            .into_iter()
+            .iter()
             .take(ITEM_TESTS_MAX)
-            .map(|(test, steps)| ItemTest {
+            .map(|&(test, steps)| ItemTest {
                 file: index.items[test].file.clone(),
                 name: index.items[test].item.name.clone(),
                 path: index.path_of(test),

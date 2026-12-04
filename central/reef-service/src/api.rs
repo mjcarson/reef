@@ -103,7 +103,7 @@
 //! | `GET /api/v1/projects/{project}/plans/{plan}/code` | `plan_code` | the [`CodeHead`] of the branch the plan follows, or `null` if nothing is ingested on it |
 //! | `POST /api/v1/projects/{project}/code/edges/lacks` | `code_edges_lacks` | [`EdgesLacking`]: which of an [`EdgesLacks`]'s edge sets the project doesn't keep, and whether it keeps the commit's edges; 400 for an id that is no commit's or set's, 404 if the project isn't registered (C192) |
 //! | `POST /api/v1/projects/{project}/code/edges` | `add_edge_sets` | [`EdgeSetsAdded`] once an [`AddEdgeSets`]'s sets are kept; 400 for an id that is no set's |
-//! | `PUT /api/v1/projects/{project}/code/commits/{commit}/edges` | `put_commit_edges` | [`CommitEdgesAdded`] once a [`CommitEdges`] is kept; 400 while the commit isn't kept, it names a file the commit lacks, or a set not kept |
+//! | `PUT /api/v1/projects/{project}/code/commits/{commit}/edges` | `put_commit_edges` | [`CommitEdgesAdded`] once a [`CommitEdges`] is kept, its tests' reach kept after it answers (C195); 400 while the commit isn't kept, it names a file the commit lacks, or a set not kept |
 //! | `GET /api/v1/projects/{project}/code/commits/{commit}/edges?path=&name=` | `item_edges` | [`ItemEdges`]: an item's edges both ways, or its file's module's; 404 if the commit, the file, the item or the commit's edges aren't kept, 400 for a name that finds several |
 //! | `POST /api/v1/projects/{project}/plans/{plan}/ties` | `put_plan_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the plan's pages or repo docs are kept, those unchanged keeping their stamps; 404 for a page the plan doesn't keep, 400 for a commit id, a path or anchors no checkout sends (C187) |
 //! | `GET /api/v1/projects/{project}/plans/{plan}/ties?path=` | `plan_ties` | every [`StoredTies`] of the plan's pages and repo docs, or of one |
@@ -4077,7 +4077,8 @@ async fn add_edge_sets<S: Serves>(
     Ok(Json(added))
 }
 
-/// Keeps an ingested commit's edges, once every set they name is kept (C192)
+/// Keeps an ingested commit's edges, once every set they name is kept (C192), then its tests'
+/// reach in a task of its own, after it answers (C195)
 ///
 /// # Arguments
 ///
@@ -4094,6 +4095,18 @@ async fn put_commit_edges<S: Serves>(
         .service()
         .put_commit_edges(&segments.project, &segments.commit, &edges)
         .await?;
+    // its tests' reach kept in a task of its own, counted pending before this answers, so the
+    // ingest waits on none of it (C195)
+    let pending = serves.service().reach_pending();
+    let keeping = async move {
+        let _pending = pending;
+        // a failure is in the keep's own span, and the reach is walked again as it is read
+        let _ = serves
+            .service()
+            .keep_reach(&segments.project, &segments.commit)
+            .await;
+    };
+    tokio::spawn(keeping.in_current_span());
     Ok(Json(added))
 }
 

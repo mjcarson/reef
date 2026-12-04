@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::schema::{
     ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitEdgesKey,
-    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CommentRow,
-    DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey, NodeRow, NoteRow, PageKey,
-    PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, PromotionRow, QueueRow, RemoteRow,
-    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TieRow, TokenRow,
-    UserRow, VectorRow, WorkRow,
+    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CodeReachKey,
+    CodeReachRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
+    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
+    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
+    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
@@ -103,6 +103,8 @@ struct Tables {
     code_edges: BTreeMap<CodePartition, BTreeMap<String, CodeEdgesRow>>,
     /// Each project's commits' edges, by id, in its shard (C192)
     code_commit_edges: BTreeMap<CodePartition, BTreeMap<String, CodeCommitEdgesRow>>,
+    /// Each project's branches' newest commits' tests' reach, by key (C195)
+    code_reach: BTreeMap<String, BTreeMap<String, CodeReachRow>>,
 }
 
 /// A code row's partition: its project and its shard
@@ -1298,6 +1300,9 @@ impl Backend for MemoryBackend {
                 } => {
                     remove_from(&mut tables.code_commit_edges, &(project, shard), &sha);
                 }
+                RowKey::CodeReach { project, key } => {
+                    remove_from(&mut tables.code_reach, &project, &key);
+                }
                 RowKey::Tie { project, plan, key } => {
                     remove_from(&mut tables.ties, &(project, plan), &key);
                 }
@@ -2338,6 +2343,67 @@ impl Backend for MemoryBackend {
             .entry(partition)
             .or_default()
             .insert(row.sha.clone(), row);
+        Ok(())
+    }
+
+    /// Reads the keys of every reach row a project keeps
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    async fn code_reach_keys(&self, project: &str) -> anyhow::Result<Vec<CodeReachKey>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_reach.get(project) else {
+            return Ok(Vec::new());
+        };
+        Ok(partition
+            .values()
+            .map(|row| CodeReachKey {
+                project: row.project.clone(),
+                key: row.key.clone(),
+            })
+            .collect())
+    }
+
+    /// Reads the reach rows of a project in a range of keys, in key order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `range` - The range of keys, from the first to before the last
+    async fn code_reach(
+        &self,
+        project: &str,
+        range: (String, String),
+    ) -> anyhow::Result<Vec<CodeReachRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_reach.get(project) else {
+            return Ok(Vec::new());
+        };
+        let (start, end) = range;
+        Ok(partition
+            .range((Bound::Included(start), Bound::Excluded(end)))
+            .map(|(_, row)| row.clone())
+            .collect())
+    }
+
+    /// Writes reach rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_code_reach(&self, rows: Vec<CodeReachRow>) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // each into its project's partition
+        for row in rows {
+            tables
+                .code_reach
+                .entry(row.project.clone())
+                .or_default()
+                .insert(row.key.clone(), row);
+        }
         Ok(())
     }
 

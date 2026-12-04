@@ -2009,6 +2009,11 @@ nodes:
         mdbook-reef draws a book's note link under its `src`, or the test's `serve_all`
         (`central/reef-service/tests/cli.rs`) doesn't serve a book's note links as the service
         serves them.
+
+        Found on C195 (2026-12-04, at ba936c9 with C195's change stashed, and with it): both now
+        stop earlier, at the import, which is refused since note `ingest-timing` links
+        `docs/src/central/deploy/config.md`, a repo doc the test's twin repo lacks ("doc ... not
+        found"). The note came with C192's export (273e07d).
     acceptance:
     - integration: The CLI suite's two book tests pass, with a node that links a note in the book
 - id: M19
@@ -2856,13 +2861,14 @@ nodes:
   - id: C195
     kind: feature
     title: Tests found by reach
+    status: done
     needs:
     - C192
     docs:
     - design/code-ties.md#tests-and-the-code-they-reach
     description:
       why: A change can't run only the tests it needs while nothing says which tests reach which items, and C194's walk back misses a test that reaches an impl's method through its trait's own fn.
-      what: Each test fn's reach, through call and maybe edges and from a trait's own fn to its impls', is kept at every ingest, and an item names the tests that reach it from what was kept.
+      what: Each test fn's reach, through call, maybe and use edges and from a trait's own fn to its impls', is kept for each branch's newest commit as its ingest lands, and an item names the tests that reach it from what was kept.
       details: |
         [C194](overview.md) finds the tests that reach an item live, when its panel opens: a walk back
         over the commit's calls, maybe calls and uses, stepping only through fns
@@ -2877,9 +2883,37 @@ nodes:
         X10 found that with the maybe edges ([C192](overview.md)) the parse finds 96-100% of the calls
         it can see. What no edge sees, an operator's impl, a `Drop`, a `Deref` or the calls a macro
         writes, is coverage's ([C196](overview.md)).
+
+        Settled with the user in this node's plan: reach is kept in the store for each branch's
+        newest ingested commit, written over as the branch moves on, and any other commit's is walked
+        as it is read. Sized from X10's call sites first (about 7 MB for this repo, 86% of it in 165
+        broad tests sharing one core), so keeping every commit's would store most of it again on
+        most commits.
+
+        As built ([Reach as built](../../../design/code-ties.md#reach-as-built)):
+        - **The walk** goes forward from each test fn (`Index::reach_of`,
+          `central/reef-service/src/code_graph/reach.rs`), and C194's walk back is gone:
+          `Index::tests_reaching` reads the index's reach.
+        - **The store** keeps a commit's reach as one range of its project's partition in a new
+          table, `CodeReachRow` (`central/reef-service/src/store/reach.rs`), added after every other
+          table, so europa's upgrade reads it as added. Its own row, written last, says how many
+          test rows it has, and the walk's and edges' versions.
+        - **The service** keeps it in a task the edges' route starts once it has answered
+          (`Service::keep_reach`, `central/reef-service/src/service/reach.rs`), one at a time for
+          each project, letting go of every commit's that is no branch's newest;
+          `Service::reach_settled` waits for the keeps pending, for tests and for C197.
+        - **This repo at C194** (`this_repos_reach_is_kept_timed`, release): 1,161 test fns,
+          686,367 items reached in all (median 32, p90 3,462), 14.9 MB a kept commit, twice X10's
+          estimate, since the uses edges and the trait step widen the broad tests. The keep takes
+          241 ms after the ingest answers, and the kept reach reads back in 32 ms. C197's broad tests
+          reach about 3,500 items each, so they will run on most changes.
     acceptance:
     - integration: A test that reaches an impl's method only through its trait's own fn is named
+      status: met
+      test: central/reef-service/tests/cli.rs::an_impls_method_is_reached_through_its_traits_fn, central/reef-service/src/code_graph/reach.rs::tests::an_impls_method_is_reached_through_its_traits_fn
     - integration: Each ingest keeps each test fn's reach, and an item's tests are read from it
+      status: met
+      test: central/reef-service/tests/cli.rs::each_ingest_keeps_its_tests_reach, central/reef-service/tests/common/code_cases.rs::reach_is_kept_for_a_commit_and_let_go
   - id: C196
     kind: feature
     title: Tests found by coverage

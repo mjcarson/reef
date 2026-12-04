@@ -8492,3 +8492,285 @@ async fn a_section_isnt_judged_before_its_writers_commit_is_ingested() -> anyhow
     assert!(listed.ends_with("  (changed)\n"), "{listed}");
     Ok(())
 }
+
+/// The text of a lib whose generic fn calls a trait's own fn, which an impl's method implements,
+/// calling a helper, and a test calling the generic fn with the impl's type (C195)
+const SPEAK_LIB: &str = "\
+/// Speaks
+pub trait Speak {
+    /// Says how loud
+    fn speak(&self) -> u32;
+}
+
+/// A dog
+pub struct Dog;
+
+impl Speak for Dog {
+    fn speak(&self) -> u32 {
+        bark()
+    }
+}
+
+/// How loud a bark is
+fn bark() -> u32 {
+    3
+}
+
+/// Speaks twice as loud
+pub fn loud<S: Speak>(s: &S) -> u32 {
+    s.speak() * 2
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn loud_doubles() {
+        assert_eq!(super::loud(&super::Dog), 6);
+    }
+}
+";
+
+/// A project of one plan whose repo holds [`SPEAK_LIB`] and an integration test calling it,
+/// its code ingested and its tests' reach kept, returning the repo and the commit (C195)
+///
+/// # Arguments
+///
+/// * `cx` - The served service and its config
+/// * `project` - The project's name, which names its repo
+async fn speaking(cx: &Cx, project: &str) -> anyhow::Result<(PathBuf, String)> {
+    let repo = cx.repo(project)?;
+    commit_file(&repo, "Cargo.toml", "[package]\nname = \"speak\"\n")?;
+    commit_file(&repo, "src/lib.rs", SPEAK_LIB)?;
+    let head = commit_file(
+        &repo,
+        "tests/calls.rs",
+        "#[test]\nfn dog_speaks() {\n    assert_eq!(speak::loud(&speak::Dog), 6);\n}\n",
+    )?;
+    cx.reef(&repo, &["project", "add", project]).await?;
+    cx.reef(&repo, &["plan", "new", "central"]).await?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    // its reach is kept after the ingest has its answer
+    cx.ax.service.reach_settled().await;
+    Ok((repo, head))
+}
+
+/// The tests an item of `src/lib.rs` opened in the code graph's panel names, by path, each with
+/// its steps (C195)
+///
+/// # Arguments
+///
+/// * `service` - The service the panel reads
+/// * `project` - The project's name
+/// * `sha` - The commit
+/// * `name` - The item's name in `src/lib.rs`
+async fn panel_tests<B: reef_service::Backend>(
+    service: &reef_service::Service<B>,
+    project: &str,
+    sha: &str,
+    name: &str,
+) -> anyhow::Result<Vec<(String, u32)>> {
+    let plan = PlanName::new(project, "central")?;
+    let item = service
+        .code_item(
+            &plan,
+            sha,
+            "src/lib.rs",
+            name,
+            reef_service::Asker::default(),
+        )
+        .await?;
+    Ok(item
+        .tests
+        .into_iter()
+        .map(|test| (test.path, test.steps))
+        .collect())
+}
+
+/// A test that reaches an impl's method only through the trait's own fn its generic fn calls is
+/// named in the method's panel, a step past the trait's fn, and in the panels of what the method
+/// calls (C195)
+#[tokio::test]
+async fn an_impls_method_is_reached_through_its_traits_fn() -> anyhow::Result<()> {
+    let cx = Cx::new("reach-trait").await?;
+    let (repo, head) = speaking(&cx, "speak").await?;
+    // `loud` calls the trait's own fn, and nothing calls the impl's method
+    let loud = cx
+        .reef(&repo, &["code", "edges", "src/lib.rs::loud"])
+        .await?;
+    assert!(
+        loud.contains("calls\n  src/lib.rs::Speak::speak  line "),
+        "{loud}"
+    );
+    let method = cx
+        .reef(
+            &repo,
+            &["code", "edges", "src/lib.rs::<Dog as Speak>::speak"],
+        )
+        .await?;
+    assert!(!method.contains("called by"), "{method}");
+    // yet both tests are named in the method's panel, a step past the trait's fn
+    let service = &cx.ax.service;
+    let both = |steps: u32| {
+        vec![
+            ("calls::dog_speaks".to_string(), steps),
+            ("speak::tests::loud_doubles".to_string(), steps),
+        ]
+    };
+    assert_eq!(panel_tests(service, "speak", &head, "loud").await?, both(1));
+    assert_eq!(
+        panel_tests(service, "speak", &head, "Speak::speak").await?,
+        both(2)
+    );
+    assert_eq!(
+        panel_tests(service, "speak", &head, "<Dog as Speak>::speak").await?,
+        both(3)
+    );
+    // and in the panel of what the method calls
+    assert_eq!(panel_tests(service, "speak", &head, "bark").await?, both(4));
+    Ok(())
+}
+
+/// Each ingest keeps each test fn's reach for the commit it makes its branch's newest, letting
+/// go of the commit's before, and an item's tests are read from what was kept (C195)
+#[tokio::test]
+async fn each_ingest_keeps_its_tests_reach() -> anyhow::Result<()> {
+    let cx = Cx::new("reach-kept").await?;
+    let (repo, first) = speaking(&cx, "kept").await?;
+    let store = cx.ax.service.store();
+    // the ingest kept each test fn's reach, the impl's method through the trait's fn
+    let kept = store
+        .commit_reach("kept", &first)
+        .await?
+        .expect("the ingest kept its tests' reach");
+    let tests: Vec<(&str, &str)> = kept
+        .tests
+        .iter()
+        .map(|test| (test.file.as_str(), test.name.as_str()))
+        .collect();
+    assert_eq!(
+        tests,
+        [
+            ("src/lib.rs", "tests::loud_doubles"),
+            ("tests/calls.rs", "dog_speaks")
+        ]
+    );
+    for test in &kept.tests {
+        let reached = &test.reached["src/lib.rs"];
+        for item in [("<Dog as Speak>::speak", 3), ("bark", 4), ("loud", 1)] {
+            assert!(
+                reached.contains(&(item.0.to_string(), item.1)),
+                "{}: {reached:?}",
+                test.name
+            );
+        }
+    }
+    // a second commit keeps its own, a third test's among them, and lets the first's go
+    let quiet = "#[test]\nfn dog_speaks() {\n    assert_eq!(speak::loud(&speak::Dog), 6);\n}\n\n#[test]\nfn dog_is_a_dog() {\n    let _ = speak::Dog;\n}\n";
+    let second = commit_file(&repo, "tests/calls.rs", quiet)?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    cx.ax.service.reach_settled().await;
+    assert_eq!(store.commit_reach("kept", &first).await?, None);
+    let kept = store
+        .commit_reach("kept", &second)
+        .await?
+        .expect("the second ingest kept its tests' reach");
+    assert_eq!(kept.tests.len(), 3);
+    let dog = kept
+        .tests
+        .iter()
+        .find(|test| test.name == "dog_is_a_dog")
+        .unwrap();
+    assert_eq!(dog.reached["src/lib.rs"], [("Dog".to_string(), 1)]);
+    // the reach kept, with `dog_speaks` doctored to reach `bark` no more, is what a service
+    // restarted over the same rows names in `bark`'s panel
+    let mut doctored = kept.clone();
+    for test in doctored
+        .tests
+        .iter_mut()
+        .filter(|test| test.name == "dog_speaks")
+    {
+        for items in test.reached.values_mut() {
+            items.retain(|(name, _)| name != "bark");
+        }
+    }
+    store.keep_reach("kept", &second, &doctored).await?;
+    let restarted =
+        reef_service::Service::new(reef_service::Store::new(store.backend().inner().clone()));
+    assert_eq!(
+        panel_tests(&restarted, "kept", &second, "bark").await?,
+        [("speak::tests::loud_doubles".to_string(), 4)]
+    );
+    // while the walk, which the service that kept it holds in memory still, names both
+    assert_eq!(
+        panel_tests(&cx.ax.service, "kept", &second, "bark").await?,
+        [
+            ("calls::dog_speaks".to_string(), 4),
+            ("speak::tests::loud_doubles".to_string(), 4)
+        ]
+    );
+    Ok(())
+}
+
+/// Keeping this repo's tests' reach, timed and sized: the repo cloned at HEAD and ingested
+/// whole, its reach kept after the ingest answers, then read back as a restarted service would
+/// (C195); run it with `--ignored --nocapture`
+#[tokio::test]
+#[ignore = "ingests this whole repo: run with --ignored --nocapture"]
+async fn this_repos_reach_is_kept_timed() -> anyhow::Result<()> {
+    let cx = Cx::new("reach-self").await?;
+    // this repo at HEAD, cloned, so its ingest's cache stays out of the checkout's git dir
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize()?;
+    let clone = cx.ax.dir.join("self");
+    if clone.exists() {
+        std::fs::remove_dir_all(&clone)?;
+    }
+    let (root, into) = (root.to_str().unwrap(), clone.to_str().unwrap());
+    git::run(&cx.ax.dir, &["clone", "-q", "--local", root, into])?;
+    let clone = clone.canonicalize()?;
+    let head = git::run(&clone, &["rev-parse", "HEAD"])?.trim().to_string();
+    cx.reef(&clone, &["project", "add", "self", "--repo", "."])
+        .await?;
+    // ingested whole, then its reach kept after the ingest has its answer
+    let started = std::time::Instant::now();
+    cx.reef(&clone, &["code", "ingest"]).await?;
+    let ingested = started.elapsed();
+    cx.ax.service.reach_settled().await;
+    let kept = started.elapsed() - ingested;
+    // what it kept, read back whole, and its rows' bytes
+    let store = cx.ax.service.store();
+    let reading = std::time::Instant::now();
+    let reach = store.commit_reach("self", &head).await?.expect("kept");
+    let read = reading.elapsed();
+    let pairs: usize = reach
+        .tests
+        .iter()
+        .map(|test| test.reached.values().map(Vec::len).sum::<usize>())
+        .sum();
+    let range = reef_service::schema::reach_range(&head);
+    let rows = reef_service::Backend::code_reach(store.backend(), "self", range).await?;
+    let bytes: usize = rows
+        .iter()
+        .map(|row| row.key.len() + row.record.len())
+        .sum();
+    let mut sizes: Vec<usize> = reach
+        .tests
+        .iter()
+        .map(|test| test.reached.values().map(Vec::len).sum::<usize>())
+        .collect();
+    sizes.sort();
+    let at = |share: f64| sizes[((sizes.len() - 1) as f64 * share) as usize];
+    println!(
+        "C195 reach: {} tests, {pairs} items reached in all (median {}, p90 {}, max {}), {} rows \
+         of {bytes} bytes; ingest {} ms, keep after it {} ms, read back {} ms",
+        reach.tests.len(),
+        at(0.5),
+        at(0.9),
+        at(1.0),
+        rows.len(),
+        ingested.as_millis(),
+        kept.as_millis(),
+        read.as_millis()
+    );
+    assert!(!reach.tests.is_empty());
+    Ok(())
+}

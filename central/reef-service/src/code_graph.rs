@@ -15,16 +15,20 @@
 //!   contains are the groups.
 //! - **Badged by ties.** Each box counts the ties naming it, or naming the items it holds, and
 //!   how many of them are flagged.
-//! - **The tests that reach an item** are found by a walk back over the edges into it: calls,
-//!   maybe calls and uses, stepping only through fns, so a fn passed as a value, such as a
-//!   route's handler, is reached through what passes it.
+//! - **The tests that reach an item** are read from each test fn's reach (C195,
+//!   [`reach`]): kept by the ingest that made the commit a branch's newest, or walked as the
+//!   commit is indexed where none is kept.
 
 use reef_api::code::{
     CodeArrow, CodeBlob, CodeCrumb, CodeFile, CodeGraph, CodeItem, CodeKind, CodeLevel, CodeNode,
     EdgeKind, plain,
 };
 use reef_model::code::{CodeLink, FlaggedTie, ItemKind, Tie, TieChange};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+pub mod reach;
+
+pub use reach::{KeptReach, REACH_VERSION, Reach, TestReach};
 
 /// The directories a package keeps its targets' sources in, below its own
 const TARGET_DIRS: [&str; 4] = ["src", "tests", "benches", "examples"];
@@ -161,6 +165,8 @@ pub struct Index {
     out: Vec<Vec<(usize, EdgeKind)>>,
     /// The edges into each item: the item each starts at, and what it says
     into: Vec<Vec<(usize, EdgeKind)>>,
+    /// Each test fn's reach, and each item's tests from it, none until it is given one (C195)
+    reach: Reach,
 }
 
 /// A package's directory, from the path of one of its files: what comes before its first
@@ -508,36 +514,29 @@ impl Index {
         }
     }
 
-    /// The test fns that reach an item back over the edges into it, each with how many edges it
-    /// is from the item, nearest first
+    /// The index with each test fn's reach, kept or walked (C195)
     ///
-    /// The walk follows calls, maybe calls and uses, stepping only through fns, so a type is
-    /// reached by the fns that use it and a fn passed as a value by what passes it.
+    /// # Arguments
+    ///
+    /// * `reach` - Its test fns' reach
+    pub fn with_reach(mut self, reach: Reach) -> Index {
+        self.reach = reach;
+        self
+    }
+
+    /// Each test fn's reach, and each item's tests from it (C195)
+    pub fn reach(&self) -> &Reach {
+        &self.reach
+    }
+
+    /// The test fns that reach an item, each with how many edges it is from them, nearest
+    /// first, read from the index's reach
     ///
     /// # Arguments
     ///
     /// * `item` - The item, by its index
-    pub fn tests_reaching(&self, item: usize) -> Vec<(usize, u32)> {
-        // a walk back from the item, a step at a time
-        let mut seen: HashSet<usize> = HashSet::from([item]);
-        let mut queue: VecDeque<(usize, u32)> = VecDeque::from([(item, 0)]);
-        let mut found = Vec::new();
-        while let Some((at, steps)) = queue.pop_front() {
-            for &(from, kind) in &self.into[at] {
-                // only what runs code reaches it, and only by what runs it or names it
-                let stepped = matches!(kind, EdgeKind::Calls | EdgeKind::Maybe | EdgeKind::Uses);
-                if !stepped || self.items[from].item.kind != ItemKind::Fn || !seen.insert(from) {
-                    continue;
-                }
-                if self.items[from].test {
-                    found.push((from, steps + 1));
-                }
-                queue.push_back((from, steps + 1));
-            }
-        }
-        // nearest first, then by path
-        found.sort_by_key(|&(test, steps)| (steps, self.path_of(test)));
-        found
+    pub fn tests_reaching(&self, item: usize) -> &[(usize, u32)] {
+        self.reach.tests_of(item)
     }
 
     /// The edges out of an item: each item it ends at, and what it says
@@ -1087,7 +1086,12 @@ mod tests {
     /// * `kind` - Its kind
     /// * `owner` - What it is a member of
     /// * `lines` - The lines it spans
-    fn item(name: &str, kind: ItemKind, owner: Option<&str>, lines: (u32, u32)) -> CodeItem {
+    pub(super) fn item(
+        name: &str,
+        kind: ItemKind,
+        owner: Option<&str>,
+        lines: (u32, u32),
+    ) -> CodeItem {
         CodeItem {
             name: name.to_string(),
             kind,
@@ -1107,7 +1111,7 @@ mod tests {
     /// # Arguments
     ///
     /// * `files` - Each file's path, module, text and items
-    fn commit(
+    pub(super) fn commit(
         files: Vec<(&str, &str, &str, Vec<CodeItem>)>,
     ) -> (Vec<CodeFile>, HashMap<String, CodeBlob>) {
         let mut listed = Vec::new();
@@ -1254,7 +1258,9 @@ mod tests {
                 "g",
             ),
         ];
-        Index::build(&files, &blobs, edges)
+        let index = Index::build(&files, &blobs, edges);
+        let reach = index.walk_reach();
+        index.with_reach(reach)
     }
 
     /// The labels of a level's boxes, each with the label of the group it is in
@@ -1443,8 +1449,9 @@ mod tests {
         );
     }
 
-    /// The tests that reach an item are found back through calls and maybe calls, through two
-    /// fns, and through a fn used as a value, nearest first
+    /// The tests that reach an item are read from the reach walked out from each test fn:
+    /// through calls and maybe calls, through two fns, and through a fn used as a value,
+    /// nearest first
     #[test]
     fn tests_reaching_an_item() {
         let index = two_packages();
@@ -1452,8 +1459,8 @@ mod tests {
         let reached = |file: &str, name: &str| -> Vec<(String, u32)> {
             index
                 .tests_reaching(named(file, name))
-                .into_iter()
-                .map(|(test, steps)| (index.path_of(test), steps))
+                .iter()
+                .map(|&(test, steps)| (index.path_of(test), steps))
                 .collect()
         };
         // `S::new` is called by `f`, which `tests::works` calls

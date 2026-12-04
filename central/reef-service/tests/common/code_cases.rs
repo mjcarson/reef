@@ -1,7 +1,7 @@
 //! The store suite's code cases (C186), each generic over the backend so it runs against shoal
-//! and the twin: a project's blobs, commits and branches' newest commits, and its edge sets and
-//! commits' edges (C192), kept, asked about, read back across a restart, and removed with their
-//! project
+//! and the twin: a project's blobs, commits and branches' newest commits, its edge sets and
+//! commits' edges (C192), and its tests' reach (C195), kept, asked about, read back across a
+//! restart, and removed with their project
 
 use reef_api::code::{
     AddEdgeSets, CODE_VERSION, CodeEdge, CodeItem, CodeLacks, CommitEdges, EDGES_VERSION, EdgeKind,
@@ -9,8 +9,9 @@ use reef_api::code::{
 };
 use reef_api::outline::{ItemKind, Span};
 use reef_api::{AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeCommit, CodeFile};
-use reef_service::{Backend, Unkeepable};
-use std::collections::BTreeMap;
+use reef_service::code_graph::{KeptReach, REACH_VERSION, TestReach};
+use reef_service::{Backend, RowKey, Unkeepable};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Fx, Reopen};
 
@@ -359,6 +360,11 @@ pub async fn code_is_removed_with_its_project<B: Reopen>(fx: Fx<B>) -> anyhow::R
         files: BTreeMap::from([("src/a.rs".to_string(), edge_set.id.clone())]),
     };
     fx.store.add_commit_edges("reef", &sha, &edges).await?;
+    // and its tests' reach (C195)
+    fx.store
+        .keep_reach("reef", &sha, &reach(EDGES_VERSION, &["works"]))
+        .await?;
+    assert!(!fx.store.backend().code_reach_keys("reef").await?.is_empty());
     // gone with its project
     fx.store.remove_project("reef", None).await?;
     let backend = fx.store.backend();
@@ -382,5 +388,94 @@ pub async fn code_is_removed_with_its_project<B: Reopen>(fx: Fx<B>) -> anyhow::R
             .await?
             .is_empty()
     );
+    assert!(backend.code_reach_keys("reef").await?.is_empty());
+    Ok(())
+}
+
+/// A commit's reach of test fns in `src/lib.rs` and `tests/b.rs`, each reaching `f` a step away
+/// and `S` two
+///
+/// # Arguments
+///
+/// * `edges` - The resolver's version of the edges it was walked over
+/// * `tests` - The test fns' names, the first in `tests/b.rs` and the rest in `src/lib.rs`
+fn reach(edges: u32, tests: &[&str]) -> KeptReach {
+    let tests = tests
+        .iter()
+        .enumerate()
+        .map(|(at, name)| TestReach {
+            file: match at {
+                0 => "tests/b.rs".to_string(),
+                _ => "src/lib.rs".to_string(),
+            },
+            name: name.to_string(),
+            reached: BTreeMap::from([(
+                "src/lib.rs".to_string(),
+                vec![("S".to_string(), 2), ("f".to_string(), 1)],
+            )]),
+        })
+        .collect();
+    KeptReach {
+        version: REACH_VERSION,
+        edges,
+        tests,
+    }
+}
+
+/// A commit's tests' reach reads back whole across a restart, in its tests' key order; one
+/// written again drops the tests it no longer has; one cut short reads as none; and letting go
+/// keeps only the commits named (C195)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn reach_is_kept_for_a_commit_and_let_go<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let (first, second) = (id("10", '1'), id("20", '2'));
+    // none is kept before it is written
+    assert_eq!(fx.store.commit_reach("reef", &first).await?, None);
+    // three tests' reach, read back by file then name, across a restart
+    let kept = reach(EDGES_VERSION, &["b_works", "tests::works", "tests::also"]);
+    fx.store.keep_reach("reef", &first, &kept).await?;
+    let fx = fx.reopen().await?;
+    let read = fx.store.commit_reach("reef", &first).await?.unwrap();
+    assert_eq!((read.version, read.edges), (REACH_VERSION, EDGES_VERSION));
+    let names: Vec<(&str, &str)> = read
+        .tests
+        .iter()
+        .map(|test| (test.file.as_str(), test.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("src/lib.rs", "tests::also"),
+            ("src/lib.rs", "tests::works"),
+            ("tests/b.rs", "b_works")
+        ]
+    );
+    assert_eq!(read.tests[2], kept.tests[0]);
+    // written again over newer edges, a test it no longer has is dropped
+    let again = reach(EDGES_VERSION + 1, &["b_works", "tests::works"]);
+    fx.store.keep_reach("reef", &first, &again).await?;
+    let read = fx.store.commit_reach("reef", &first).await?.unwrap();
+    assert_eq!(read.edges, EDGES_VERSION + 1);
+    assert_eq!(read.tests.len(), 2);
+    // a reach missing a test's row reads as none, as it would if cut short
+    fx.store.keep_reach("reef", &second, &kept).await?;
+    let row = RowKey::CodeReach {
+        project: "reef".to_string(),
+        key: format!("{second}\ntests/b.rs\nb_works"),
+    };
+    fx.store.backend().delete_rows(vec![row]).await?;
+    assert_eq!(fx.store.commit_reach("reef", &second).await?, None);
+    // and letting go keeps only the commits named
+    let keep = BTreeSet::from([first.clone()]);
+    let gone = fx.store.let_go_reach("reef", &keep).await?;
+    assert_eq!(gone, BTreeSet::from([second.clone()]));
+    let keys = fx.store.backend().code_reach_keys("reef").await?;
+    assert_eq!(keys.len(), 3);
+    assert!(keys.iter().all(|key| key.key.starts_with(&first)));
+    assert!(fx.store.commit_reach("reef", &first).await?.is_some());
+    // while an id that is no commit's is refused
+    assert!(fx.store.keep_reach("reef", "7a66", &kept).await.is_err());
     Ok(())
 }

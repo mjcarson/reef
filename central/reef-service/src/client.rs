@@ -27,24 +27,25 @@ use crate::schema::{
     CodeBlobRowDelete, CodeBlobRowGet, CodeBranchRow, CodeBranchRowDelete, CodeBranchRowGet,
     CodeCommitEdgesKey, CodeCommitEdgesRow, CodeCommitEdgesRowDelete, CodeCommitEdgesRowGet,
     CodeCommitKey, CodeCommitRow, CodeCommitRowDelete, CodeCommitRowGet, CodeEdgesKey,
-    CodeEdgesRow, CodeEdgesRowDelete, CodeEdgesRowGet, CommentRow, CommentRowDelete,
-    CommentRowFilter, CommentRowGet, DecisionRow, DecisionRowDelete, DecisionRowFilter,
-    DecisionRowGet, EditRow, EditRowDelete, EditRowGet, EveryonePreferencesRow,
-    EveryonePreferencesRowDelete, EveryonePreferencesRowFilter, EveryonePreferencesRowGet, LOOPS,
-    LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, Models, NodeKey, NodeRow, NodeRowDelete,
-    NodeRowFilter, NodeRowGet, NoteRow, NoteRowDelete, NoteRowFilter, NoteRowGet, PROJECTS,
-    PageKey, PageRow, PageRowDelete, PageRowFilter, PageRowGet, PlanBranchRow, PlanBranchRowDelete,
-    PlanBranchRowFilter, PlanBranchRowGet, PlanDocsRow, PlanDocsRowDelete, PlanDocsRowFilter,
-    PlanDocsRowGet, PlanRow, PlanRowDelete, PlanRowFilter, PlanRowGet, PlanRowUpdate, ProjectRow,
-    ProjectRowDelete, ProjectRowGet, PromotionRow, PromotionRowDelete, PromotionRowFilter,
-    PromotionRowGet, QueueRow, QueueRowDelete, QueueRowFilter, QueueRowGet, REMOTES, ReefClient,
-    ReefQueryKinds, RemoteRow, RemoteRowDelete, RemoteRowFilter, RemoteRowGet, RevisionFileRow,
-    RevisionFileRowDelete, RevisionFileRowGet, RevisionRow, RevisionRowDelete, RevisionRowFilter,
-    RevisionRowGet, TOKENS, TestCommandRow, TestCommandRowDelete, TestCommandRowGet, TestResultRow,
-    TestResultRowDelete, TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TieRow,
-    TieRowDelete, TieRowGet, TokenRow, TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow,
-    UserRowDelete, UserRowFilter, UserRowGet, VectorRow, VectorRowDelete, VectorRowGet, WorkRow,
-    WorkRowDelete, WorkRowFilter, WorkRowGet, test_leaf_range,
+    CodeEdgesRow, CodeEdgesRowDelete, CodeEdgesRowGet, CodeReachKey, CodeReachRow,
+    CodeReachRowDelete, CodeReachRowGet, CommentRow, CommentRowDelete, CommentRowFilter,
+    CommentRowGet, DecisionRow, DecisionRowDelete, DecisionRowFilter, DecisionRowGet, EditRow,
+    EditRowDelete, EditRowGet, EveryonePreferencesRow, EveryonePreferencesRowDelete,
+    EveryonePreferencesRowFilter, EveryonePreferencesRowGet, LOOPS, LoopRow, LoopRowDelete,
+    LoopRowFilter, LoopRowGet, Models, NodeKey, NodeRow, NodeRowDelete, NodeRowFilter, NodeRowGet,
+    NoteRow, NoteRowDelete, NoteRowFilter, NoteRowGet, PROJECTS, PageKey, PageRow, PageRowDelete,
+    PageRowFilter, PageRowGet, PlanBranchRow, PlanBranchRowDelete, PlanBranchRowFilter,
+    PlanBranchRowGet, PlanDocsRow, PlanDocsRowDelete, PlanDocsRowFilter, PlanDocsRowGet, PlanRow,
+    PlanRowDelete, PlanRowFilter, PlanRowGet, PlanRowUpdate, ProjectRow, ProjectRowDelete,
+    ProjectRowGet, PromotionRow, PromotionRowDelete, PromotionRowFilter, PromotionRowGet, QueueRow,
+    QueueRowDelete, QueueRowFilter, QueueRowGet, REMOTES, ReefClient, ReefQueryKinds, RemoteRow,
+    RemoteRowDelete, RemoteRowFilter, RemoteRowGet, RevisionFileRow, RevisionFileRowDelete,
+    RevisionFileRowGet, RevisionRow, RevisionRowDelete, RevisionRowFilter, RevisionRowGet, TOKENS,
+    TestCommandRow, TestCommandRowDelete, TestCommandRowGet, TestResultRow, TestResultRowDelete,
+    TestResultRowGet, TestRunRow, TestRunRowDelete, TestRunRowGet, TieRow, TieRowDelete, TieRowGet,
+    TokenRow, TokenRowDelete, TokenRowFilter, TokenRowGet, USERS, UserRow, UserRowDelete,
+    UserRowFilter, UserRowGet, VectorRow, VectorRowDelete, VectorRowGet, WorkRow, WorkRowDelete,
+    WorkRowFilter, WorkRowGet, test_leaf_range,
 };
 
 #[cfg(feature = "embedded")]
@@ -1180,6 +1181,9 @@ impl Backend for ShoalBackend {
                 } => {
                     bundle.add_mut(CodeCommitEdgesRowDelete::new(project, shard, sha));
                 }
+                RowKey::CodeReach { project, key } => {
+                    bundle.add_mut(CodeReachRowDelete::new(project, key));
+                }
                 RowKey::Tie { project, plan, key } => {
                     bundle.add_mut(TieRowDelete::new(project, plan, key));
                 }
@@ -2152,6 +2156,61 @@ impl Backend for ShoalBackend {
             .exec(bundle)
             .await
             .map_err(|error| anyhow::anyhow!("writing a commit's edges failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads the keys of every reach row a project keeps
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    #[instrument(name = "ShoalBackend::code_reach_keys", skip_all, err(Debug))]
+    async fn code_reach_keys(&self, project: &str) -> anyhow::Result<Vec<CodeReachKey>> {
+        // the whole partition, projected to its keys
+        let get = CodeReachRowGet::new(vec![project.to_string()]).projection::<CodeReachKey>();
+        self.read::<_, CodeReachKey>(get).await
+    }
+
+    /// Reads the reach rows of a project in a range of keys, in key order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `range` - The range of keys, from the first to before the last
+    #[instrument(name = "ShoalBackend::code_reach", skip_all, err(Debug))]
+    async fn code_reach(
+        &self,
+        project: &str,
+        range: (String, String),
+    ) -> anyhow::Result<Vec<CodeReachRow>> {
+        // the range of the project's partition one commit's rows sit in
+        let (start, end) = range;
+        let get = CodeReachRowGet::new(vec![project.to_string()])
+            .sort_range(SortRange::new(Bound::Included(start), Bound::Excluded(end)));
+        self.read::<_, CodeReachRow>(get).await
+    }
+
+    /// Writes reach rows over whatever is stored under their keys, in one bundle, every answer
+    /// checked
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    #[instrument(name = "ShoalBackend::write_code_reach", skip_all, err(Debug))]
+    async fn write_code_reach(&self, rows: Vec<CodeReachRow>) -> anyhow::Result<()> {
+        // nothing to send is nothing to check
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // one bundle of them all, whose every answer `exec` checks
+        let mut bundle = self.client.query();
+        for row in rows {
+            bundle.add_mut(row);
+        }
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing reach failed: {error:?}"))?;
         Ok(())
     }
 

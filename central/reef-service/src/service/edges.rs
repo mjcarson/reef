@@ -34,6 +34,11 @@ pub(crate) struct Graph {
 }
 
 impl Graph {
+    /// The resolver's version that found them (C195)
+    pub(super) fn version(&self) -> u32 {
+        self.version
+    }
+
     /// Each edge: the file and the item it starts at, and its other end (C194)
     pub(super) fn each(&self) -> impl Iterator<Item = (&str, &str, &EdgeEnd)> {
         self.out.iter().flat_map(|((path, from), ends)| {

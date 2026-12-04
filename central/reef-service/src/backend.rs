@@ -10,11 +10,11 @@ use std::future::Future;
 
 use crate::schema::{
     ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitEdgesKey,
-    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CommentRow,
-    DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey, NodeRow, NoteRow, PageKey,
-    PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow, PromotionRow, QueueRow, RemoteRow,
-    RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TieRow, TokenRow,
-    UserRow, VectorRow, WorkRow,
+    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CodeReachKey,
+    CodeReachRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
+    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
+    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
+    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -225,6 +225,13 @@ pub enum RowKey {
         shard: u64,
         /// The commit's id
         sha: String,
+    },
+    /// One row of a commit's tests' reach: the commit's own or one test fn's (C195)
+    CodeReach {
+        /// The project
+        project: String,
+        /// `<sha>` or `<sha>\n<file>\n<name>`
+        key: String,
     },
     /// One section's ties, of a plan's page or repo doc or a project's own page (C187)
     Tie {
@@ -1331,6 +1338,41 @@ pub trait Backend: Send + Sync {
     fn write_code_commit_edges(
         &self,
         row: CodeCommitEdgesRow,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the keys of every reach row a project keeps (C195)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    fn code_reach_keys(
+        &self,
+        project: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeReachKey>>> + Send;
+
+    /// Reads the reach rows of a project in a range of keys, one commit's, in key order (C195)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `range` - The range of keys, from the first to before the last
+    fn code_reach(
+        &self,
+        project: &str,
+        range: (String, String),
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeReachRow>>> + Send;
+
+    /// Writes reach rows over whatever is stored under their keys, in one bundle, every answer
+    /// checked (C195)
+    ///
+    /// The writes are not atomic: one that fails partway leaves the rows before it written.
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    fn write_code_reach(
+        &self,
+        rows: Vec<CodeReachRow>,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// Reads the rows of a plan's sections' ties, or a project's own pages', in key order, or

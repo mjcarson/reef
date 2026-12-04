@@ -396,11 +396,11 @@ least 95% of each.
 
 [C193](../overview.md) made the canvas draw any graph, ready for the code graph:
 
-- **Two traits, the plan implementing both.** [`reef_model::Shape`](../../../design/code:crates/reef-model/src/view.rs::Shape) is the structure: `roots`,
+- **Two traits, the plan implementing both.** [`reef_model::Shape`](code:crates/reef-model/src/view.rs::Shape) is the structure: `roots`,
   `children`, `parent`, and `arrows_to` a box, solid or dashed, with `visible` laying out what a
   view shows. `reef_draw::Boxes` is each box's look: its `id`, `label`, `kind`, `badge`, `state`
-  class and `count`. A code graph implements them, and [`Scene::of`](../../../design/code:crates/reef-draw/src/view.rs::Scene::of), [`markup::diagram`](../../../design/code:crates/reef-draw/src/markup.rs::diagram), `search`
-  and the app's [`Diagram`](../../../design/code:central/reef-app/src/canvas/diagram.rs::Diagram) draw it, with the plan's layout, camera, groups and search.
+  class and `count`. A code graph implements them, and [`Scene::of`](code:crates/reef-draw/src/view.rs::Scene::of), [`markup::diagram`](code:crates/reef-draw/src/markup.rs::diagram), `search`
+  and the app's [`Diagram`](code:central/reef-app/src/canvas/diagram.rs::Diagram) draw it, with the plan's layout, camera, groups and search.
 - **Pills come apart from the graph,** as a closure from a box and whether it is drawn collapsed,
   each `Pill` carrying its whole class, so a code graph's ties and flags draw as the plan's
   acceptance pills do. The plan draws as before: reef-view's markup and the app's canvas are
@@ -413,13 +413,13 @@ least 95% of each.
   carried over ([Any view in the sidebar](app.md#any-view-in-the-sidebar)).
 - **A crate is a package's directory and a name.** No manifest is kept, so a file's package is
   its path before its `src/`, `tests/`, `benches/` or `examples/`, or its `build.rs`
-  ([`package_dir`](../../../design/code:central/reef-service/src/code_graph.rs::package_dir)), and its crate
+  ([`package_dir`](code:central/reef-service/src/code_graph.rs::package_dir)), and its crate
   that and its module path's first segment, so each integration test is a crate of its own and
   two packages' `tests/remote.rs` are two. An item's module is its file's, and the inline module
   its name starts with. This repo at C193 is 82 crates and 675 modules.
 - **Indexed once a commit.** The service indexes a commit's items, modules and crates, and its
   edges both ways, from the store alone
-  ([`Index::build`](../../../design/code:central/reef-service/src/code_graph.rs::Index::build)), and keeps the
+  ([`Index::build`](code:central/reef-service/src/code_graph.rs::Index::build)), and keeps the
   newest commit's per project, as the edges are kept.
 - **One level at a time, its neighbours as ghosts.** A level is answered as its focus box,
   holding what it opens, then each box outside joined to one of them by a call, a use or an
@@ -432,17 +432,19 @@ least 95% of each.
   groups. An arrow stands for every edge between its two boxes.
 - **Badged by ties.** Each tie of the plan's pages and repo docs, its project's pages and the
   notes its reader reads names its item today
-  ([`Index::tied`](../../../design/code:central/reef-service/src/code_graph.rs::Index::tied)): a moved one the
+  ([`Index::tied`](code:central/reef-service/src/code_graph.rs::Index::tied)): a moved one the
   item it moved to, a gone one none. A box's pills count the ties naming it, or the items it
   holds, and those flagged, and a test fn says so.
 - **An item's panel** shows its source highlighted, the sections and notes that tie it, each
   opening in the docs beside the graph, the tests that reach it and its edges both ways, each
   opening its module with it selected.
-- **Tests found live.** The tests that reach an item are found as its panel opens, by a walk
-  back over calls, maybe calls and uses, stepping only through fns
-  ([`Index::tests_reaching`](../../../design/code:central/reef-service/src/code_graph.rs::Index::tests_reaching)),
-  so a test that passes a fn as a value, as a route does its handler, reaches it.
-  [C195](../overview.md) adds the step from a trait's own fn to its impls' and keeps it per ingest.
+- **Tests found live.** The tests that reach an item were found as its panel opened, by a walk
+  back over calls, maybe calls and uses, stepping only through fns, so a test that passes a fn
+  as a value, as a route does its handler, reaches it. [C195](../overview.md) turned the walk
+  forward from each test fn, added the step from a trait's own fn to its impls', and keeps what
+  it finds per ingest ([Reach as built](#reach-as-built)), which
+  [`Index::tests_reaching`](code:central/reef-service/src/code_graph.rs::Index::tests_reaching)
+  reads.
 - **Far inside 100 ms.** This repo's largest module by its items, `reef::cli`, is 275 items,
   drawn with the 331 items around it as 607 boxes and 875 arrows. Opened ten times in a release
   build of the app, it lays out in 3.0 ms, 2.8 to 5.7 (`check.py`'s
@@ -478,6 +480,40 @@ change run only the tests it needs, as long as it never leaves out one that woul
 - **It says which map it used and how old it is.**
 - **Safety measured by replay.** The last 100 commits replayed must leave out no test that
   failed on a whole run.
+
+### Reach as built
+
+[C195](../overview.md) walks and keeps each test fn's reach (`central/reef-service/src/code_graph/reach.rs`,
+`store/reach.rs`, `service/reach.rs`):
+
+- **A walk forward from each test fn** over calls, maybe calls and uses, stepping on only from
+  fns, and from a trait's own fn on to each impl's by the implements edges into it, so a generic
+  or `dyn` call reaches every impl's method, a step past the trait's fn
+  ([`Index::reach_of`](code:central/reef-service/src/code_graph/reach.rs::Index::reach_of)).
+  Each item it reaches keeps its steps, the fewest, and the panel lists an item's tests nearest
+  first, as C194's walk back did.
+- **Kept for each branch's newest commit,** settled with the user over keeping every commit's,
+  whose broad tests' reach most commits change whole. A commit's rows are one range of its
+  project's partition ([`CodeReachRow`](code:central/reef-service/src/schema.rs::CodeReachRow)): a row per test fn, its items by file and name, and the
+  commit's own, written last, saying the walk's and the edges' versions and how many test rows
+  there are, so a reach cut short reads as none
+  ([`Store::keep_reach`](code:central/reef-service/src/store/reach.rs::Store::keep_reach)).
+  Keeping one lets go of the reach of every commit that is no branch's newest any more.
+- **Kept after the ingest answers.** The route that puts a commit's edges keeps its reach in a
+  task of its own
+  ([`Service::keep_reach`](code:central/reef-service/src/service/reach.rs::Service::keep_reach)),
+  one at a time for each project, so the post-commit hook waits on none of it, and
+  `Service::reach_settled` waits for the keeps still pending.
+- **Read as the commit is indexed.** The code graph's index reads its commit's kept reach when
+  this walk's version kept it over these edges', and else walks it, as for a commit no branch
+  has as its newest or one ingested before C195.
+- **This repo at C194,** cloned and ingested whole into the twin
+  (`central/reef-service/tests/cli.rs`'s [`this_repos_reach_is_kept_timed`](code:central/reef-service/tests/cli.rs::this_repos_reach_is_kept_timed), a release build):
+  1,161 test fns reaching 686,367 items in all, median 32, p90 3,462 and at most 3,725, kept as
+  1,162 rows of 14.9 MB. X10's call sites alone had made it half that; the uses edges and the
+  trait step widen the broad tests, whose reach shares one core of about 3,500 items. The keep
+  took 241 ms after the whole ingest's 1.9 s answered (1.9 s in a debug build), and the kept
+  reach read back in 32 ms.
 
 ## Open questions
 

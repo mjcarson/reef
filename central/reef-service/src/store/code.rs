@@ -300,6 +300,25 @@ impl<B: Backend> Store<B> {
             .transpose()
     }
 
+    /// The commits that are the newest ingested on one or more of a project's branches (C195)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    #[instrument(name = "Store::code_heads", skip_all, err(Debug))]
+    pub async fn code_heads(&self, project: &str) -> anyhow::Result<BTreeSet<String>> {
+        // every branch's row, checked against its project, each naming its newest commit
+        let mut heads = BTreeSet::new();
+        for row in self.backend.code_branches(project, None).await? {
+            if row.project != project {
+                continue;
+            }
+            let kept: KeptBranch = serde_json::from_str(&row.record)?;
+            heads.insert(kept.commit);
+        }
+        Ok(heads)
+    }
+
     /// The newest commit ingested on one of a project's branches, if one is
     ///
     /// # Arguments
@@ -431,6 +450,8 @@ impl<B: Backend> Store<B> {
             // and its edge sets and commits' edges (C192)
             keys.extend(self.edges_keys(project, shard).await?);
         }
+        // and its branches' newest commits' tests' reach (C195)
+        keys.extend(self.reach_keys(project).await?);
         // and every branch's newest
         let branches = self.backend.code_branches(project, None).await?;
         keys.extend(
