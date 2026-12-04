@@ -228,6 +228,10 @@ pub struct TestRun {
     pub host: String,
     /// The checkout it runs in
     pub cwd: PathBuf,
+    /// The commit its checkout's HEAD was at as it started, if it has one: none for a run kept
+    /// before runs recorded it (C196)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     /// The command it runs, its program first, such as `["cargo", "test", "--workspace"]`
     pub command: Vec<String>,
     /// When it started, in milliseconds since the epoch by the service's clock
@@ -305,6 +309,7 @@ impl TestRun {
     ///     node: None,
     ///     host: "box".to_string(),
     ///     cwd: "/src/reef".into(),
+    ///     commit: None,
     ///     command: vec!["cargo".to_string(), "test".to_string()],
     ///     started_at: 0,
     ///     seen_at: 0,
@@ -469,6 +474,9 @@ pub struct OpenRun {
     pub host: String,
     /// The checkout it runs in
     pub cwd: PathBuf,
+    /// The commit its checkout's HEAD is at, if it has one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
     /// The command it runs, its program first
     pub command: Vec<String>,
     /// How long it has gone, in milliseconds: 0 on its first open
@@ -606,6 +614,7 @@ mod tests {
             node: Some("C102".to_string()),
             host: "box".to_string(),
             cwd: "/src/reef".into(),
+            commit: Some("25005a6b622ab3416e7a9c4e24b807d577624cf0".to_string()),
             command: vec!["cargo".to_string(), "test".to_string()],
             started_at: 0,
             seen_at,
@@ -784,6 +793,21 @@ mod tests {
         assert_eq!(wire["state"], "failed");
         assert_eq!(wire["binaries"][2]["state"], "not-run");
         assert_eq!(serde_json::from_value::<TestRun>(wire).unwrap(), listed);
+    }
+
+    /// A run kept before runs recorded their commit reads back with none, and one kept since
+    /// with its own
+    #[test]
+    fn a_run_kept_before_commits_reads_with_none() {
+        // the run as the wire took it, its commit left out as a run kept before C196 has it
+        let mut wire = serde_json::to_value(run(0, RunState::Passed)).unwrap();
+        assert_eq!(wire["commit"], "25005a6b622ab3416e7a9c4e24b807d577624cf0");
+        wire.as_object_mut().unwrap().remove("commit");
+        let old: TestRun = serde_json::from_value(wire).unwrap();
+        assert_eq!(old.commit, None);
+        // and none is left out of what is written
+        let written = serde_json::to_value(&old).unwrap();
+        assert!(written.get("commit").is_none(), "{written}");
     }
 
     /// A run of a command run before is estimated from that run's binaries' times: the waiting

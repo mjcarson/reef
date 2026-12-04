@@ -13,6 +13,7 @@
 mod common;
 
 use reef::test_run::{Mode, Tests};
+use reef_api::code::KeptCoverage;
 use reef_api::paths;
 use reef_api::test_result::{TestOutcome, summed};
 use reef_api::test_run::{BinaryState, RunState, TestRun};
@@ -185,6 +186,7 @@ impl Tx {
             cwd: self.ax.repo.clone(),
             args,
             mode,
+            llvm: None,
         }
     }
 
@@ -206,7 +208,57 @@ impl Tx {
             cwd: self.ax.repo.clone(),
             args,
             mode,
+            llvm: None,
         }
+    }
+
+    /// What `reef test --map` is asked: `cargo nextest run` under coverage from the repo, its
+    /// build beside the case's target dir, the llvm tools looked for where asked
+    ///
+    /// # Arguments
+    ///
+    /// * `mode` - How nextest's output reaches reef's
+    /// * `llvm` - Where llvm-profdata and llvm-cov are looked for, else the toolchain's
+    fn map(&self, mode: Mode, llvm: Option<PathBuf>) -> Tests {
+        let target = self.target.to_string_lossy().into_owned();
+        let args = ["--map", "--target-dir", target.as_str()]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        Tests {
+            conf: Some(self.conf.clone()),
+            credentials: Some(self.credentials.clone()),
+            cwd: self.ax.repo.clone(),
+            args,
+            mode,
+            llvm,
+        }
+    }
+
+    /// Commits everything in the repo, returning the commit
+    ///
+    /// # Arguments
+    ///
+    /// * `message` - The commit's message
+    fn commit_all(&self, message: &str) -> anyhow::Result<String> {
+        common::git::run(&self.ax.repo, &["add", "-A"])?;
+        common::git::run(&self.ax.repo, &["commit", "-q", "-m", message])?;
+        common::git::run(&self.ax.repo, &["rev-parse", "HEAD"])
+    }
+
+    /// The coverage map kept at a commit, if one is
+    ///
+    /// # Arguments
+    ///
+    /// * `commit` - The commit
+    async fn coverage(&self, commit: &str) -> anyhow::Result<Option<KeptCoverage>> {
+        let path = paths::code_commit_coverage("reef", commit);
+        let (status, kept) = self.ax.client.get(&path).await?;
+        anyhow::ensure!(
+            status.is_success(),
+            "reading the map at {commit} answered {status}"
+        );
+        Ok(kept)
     }
 
     /// One test run, read whole, each failure with its output
@@ -576,6 +628,232 @@ async fn nextest_runs_report_their_total_and_failures() -> anyhow::Result<()> {
     let output = &failed.failures[0].output;
     assert!(output.contains("asked to fail?"), "{output}");
     assert!(output.contains("panicked"), "{output}");
+    Ok(())
+}
+
+/// A run records the commit its checkout's HEAD is at as it starts (C196)
+#[tokio::test]
+async fn test_runs_record_their_commit() -> anyhow::Result<()> {
+    let tx = Tx::new("commit").await?;
+    // the crate committed, so HEAD is the commit its tests run at
+    let head = tx.commit_all("the crate")?;
+    let tests = tx.tests(&["--test-threads=1", "adds"], Mode::Pipes);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    reef::test_run::run(tests, &mut out, &mut err)
+        .await
+        .map_err(|error| anyhow::anyhow!("{error:#}: {}", String::from_utf8_lossy(&err)))?;
+    // the run names it, listed and read whole alike
+    let listed = tx.runs().await?.remove(0);
+    assert_eq!(listed.state, RunState::Passed);
+    assert_eq!(listed.commit.as_deref(), Some(head.as_str()));
+    assert_eq!(tx.run(&listed.id).await?.commit, Some(head.clone()));
+    // and a run after another commit names that one
+    std::fs::write(tx.ax.repo.join("notes.txt"), "more\n")?;
+    let next = tx.commit_all("a note")?;
+    assert_ne!(next, head);
+    let tests = tx.tests(&["--test-threads=1", "adds"], Mode::Pipes);
+    reef::test_run::run(tests, &mut Vec::new(), &mut Vec::new()).await?;
+    assert_eq!(tx.runs().await?.remove(0).commit, Some(next));
+    Ok(())
+}
+
+/// The crate a map is made of: a fn, a trait's impl called through a trait object, which reach
+/// never follows, and an operator's impl, which no call names
+const MAP_LIB: &str = r#"//! A crate whose tests a case maps
+
+use std::ops::Add;
+
+/// Adds two numbers
+pub fn add(a: u64, b: u64) -> u64 {
+    a + b
+}
+
+/// Something that speaks
+pub trait Speak {
+    /// What it says
+    fn speak(&self) -> String;
+}
+
+/// A dog
+pub struct Dog;
+
+impl Speak for Dog {
+    fn speak(&self) -> String {
+        "woof".to_string()
+    }
+}
+
+/// What a speaker says, asked through a trait object
+pub fn say(speaker: &dyn Speak) -> String {
+    speaker.speak()
+}
+
+/// An amount of money
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Money(pub u64);
+
+impl Add for Money {
+    type Output = Money;
+
+    fn add(self, other: Money) -> Money {
+        Money(self.0 + other.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Dog, Money, add, say};
+
+    #[test]
+    fn adds() {
+        assert_eq!(add(1, 2), 3);
+    }
+
+    #[test]
+    fn speaks() {
+        assert_eq!(say(&Dog), "woof");
+    }
+
+    #[test]
+    fn sums() {
+        assert_eq!(Money(1) + Money(2), Money(3));
+    }
+}
+"#;
+
+/// The map's crate's integration test, which runs the lib's fn from a binary of its own
+const MAP_MORE: &str = r#"#[test]
+fn more_adds() {
+    assert_eq!(fixture::add(2, 2), 4);
+}
+"#;
+
+/// An item a map names, as its file and its name
+type Named = (String, String);
+
+/// The items one test of a kept map ran, each as its file and name, in order, and its own fn
+///
+/// # Arguments
+///
+/// * `kept` - The map
+/// * `binary` - The test's binary's id
+/// * `test` - The test's name
+fn ran_by(kept: &KeptCoverage, binary: &str, test: &str) -> (Option<Named>, Vec<Named>) {
+    let found = kept
+        .map
+        .tests
+        .iter()
+        .find(|found| found.binary == binary && found.test == test)
+        .unwrap_or_else(|| panic!("no test `{binary} {test}` in {kept:#?}"));
+    let (test_fn, ran) = kept.map.items_of(found);
+    let named = |item: &reef_api::code::CoveredItem| (item.file.clone(), item.name.clone());
+    let mut ran: Vec<Named> = ran.into_iter().map(named).collect();
+    ran.sort();
+    (test_fn.map(named), ran)
+}
+
+/// `reef test --map` runs the suite under nextest with coverage, and keeps the items each test
+/// ran at HEAD's commit: an impl's method called through a trait object, and an operator's,
+/// each with the test that ran it alone, and each test's own fn; a dirty worktree's map is kept
+/// at the same commit, marked so
+#[tokio::test]
+#[ignore = "needs cargo-nextest and llvm-tools: cargo install --locked cargo-nextest; rustup component add llvm-tools"]
+async fn the_map_is_kept() -> anyhow::Result<()> {
+    let tx = Tx::new("map").await?;
+    // the map's crate, committed
+    std::fs::write(tx.ax.repo.join("src/lib.rs"), MAP_LIB)?;
+    std::fs::write(tx.ax.repo.join("tests/more.rs"), MAP_MORE)?;
+    let head = tx.commit_all("the crate to map")?;
+    // mapped through pipes, the run told and the map kept
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let ran = reef::test_run::run(tx.map(Mode::Pipes, None), &mut out, &mut err).await;
+    let said = String::from_utf8_lossy(&out).into_owned() + &String::from_utf8_lossy(&err);
+    ran.map_err(|error| anyhow::anyhow!("{error:#}: {said}"))?;
+    let short: String = head.chars().take(7).collect();
+    assert!(
+        said.contains(&format!("reef: kept the coverage of 4 tests at {short}:")),
+        "{said}"
+    );
+    // the run was nextest's, marked as a map's, at HEAD
+    let run = tx.runs().await?.remove(0);
+    assert_eq!(run.state, RunState::Passed);
+    assert_eq!(run.command[..4], ["cargo", "nextest", "run", "--map"]);
+    assert_eq!(run.commit.as_deref(), Some(head.as_str()));
+    // the map, at HEAD, made by that run, its worktree clean
+    let kept = tx.coverage(&head).await?.expect("a map is kept at HEAD");
+    assert_eq!(kept.commit, head);
+    assert_eq!(kept.map.run.as_deref(), Some(run.id.as_str()));
+    assert_eq!(kept.map.branch.as_deref(), Some("main"));
+    assert!(!kept.map.dirty);
+    assert_eq!(kept.map.tests.len(), 4, "{kept:#?}");
+    let lib = |name: &str| ("src/lib.rs".to_string(), name.to_string());
+    // a trait object's call reaches the impl's method, and only the test that made it does
+    let (own, speaks) = ran_by(&kept, "fixture", "tests::speaks");
+    assert_eq!(own, Some(lib("tests::speaks")));
+    for item in ["say", "<Dog as Speak>::speak", "tests::speaks"] {
+        assert!(speaks.contains(&lib(item)), "{item} not in {speaks:?}");
+    }
+    assert!(!speaks.contains(&lib("add")), "{speaks:?}");
+    // an operator's impl, which no call names
+    let (own, sums) = ran_by(&kept, "fixture", "tests::sums");
+    assert_eq!(own, Some(lib("tests::sums")));
+    assert!(sums.contains(&lib("<Money as Add>::add")), "{sums:?}");
+    assert!(!sums.contains(&lib("<Dog as Speak>::speak")), "{sums:?}");
+    // a plain call, and none of the others
+    let (own, adds) = ran_by(&kept, "fixture", "tests::adds");
+    assert_eq!(own, Some(lib("tests::adds")));
+    assert_eq!(adds, vec![lib("add"), lib("tests::adds")]);
+    // the integration test's binary ran the lib's fn too, its own fn in its own file
+    let (own, more) = ran_by(&kept, "fixture::more", "more_adds");
+    let more_adds = ("tests/more.rs".to_string(), "more_adds".to_string());
+    assert_eq!(own, Some(more_adds.clone()), "{more:?} in {kept:#?}");
+    assert_eq!(more, vec![lib("add"), more_adds]);
+    // a worktree changed since, mapped again, is kept at the same commit, marked dirty
+    let edited = MAP_LIB.replace(
+        "    a + b
+",
+        "    // the sum
+    a + b
+",
+    );
+    std::fs::write(tx.ax.repo.join("src/lib.rs"), edited)?;
+    let mut err = Vec::new();
+    let ran = reef::test_run::run(tx.map(Mode::Pipes, None), &mut Vec::new(), &mut err).await;
+    let said = String::from_utf8_lossy(&err).into_owned();
+    ran.map_err(|error| anyhow::anyhow!("{error:#}: {said}"))?;
+    assert!(said.contains("its worktree dirty"), "{said}");
+    let again = tx.coverage(&head).await?.expect("the map is kept again");
+    assert!(again.map.dirty);
+    assert_ne!(again.map.run, kept.map.run);
+    // its items read from the worktree that was built, the edited fn still named
+    let (_, adds) = ran_by(&again, "fixture", "tests::adds");
+    assert_eq!(adds, vec![lib("add"), lib("tests::adds")]);
+    // and no profile is left behind
+    let profiles = tx.target.join("reef-map/profiles");
+    assert_eq!(std::fs::read_dir(&profiles)?.count(), 0, "{profiles:?}");
+    Ok(())
+}
+
+/// With no llvm tools where they are looked for, `reef test --map` says what to install and
+/// runs nothing: nothing is built, and no run is told
+#[tokio::test]
+async fn with_no_llvm_tools_the_map_runs_nothing() -> anyhow::Result<()> {
+    let tx = Tx::new("no-llvm").await?;
+    let empty = tx.ax.dir.join("no-llvm");
+    std::fs::create_dir_all(&empty)?;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let ran = reef::test_run::run(tx.map(Mode::Pipes, Some(empty)), &mut out, &mut err).await;
+    let error = ran.expect_err("a map with no llvm tools fails");
+    let said = format!("{error:#}");
+    assert!(said.contains("`rustup component add llvm-tools`"), "{said}");
+    assert!(said.contains("llvm-profdata or llvm-cov"), "{said}");
+    // nothing ran or was built, and nothing reached the twin
+    assert!(out.is_empty() && err.is_empty(), "{out:?} {err:?}");
+    assert!(!tx.target.exists(), "{:?} was built", tx.target);
+    assert!(tx.runs().await?.is_empty());
     Ok(())
 }
 

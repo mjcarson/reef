@@ -209,6 +209,7 @@ fn run(id: &str, state: RunState, elapsed_ms: u64) -> TestRun {
         node: Some("C1".to_string()),
         host: "box".to_string(),
         cwd: "/src/reef".into(),
+        commit: None,
         command: ["cargo", "test", "-p", "reef"].map(String::from).to_vec(),
         started_at: 0,
         seen_at: elapsed_ms,

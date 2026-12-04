@@ -26,18 +26,19 @@ use crate::schema::{
     AttachmentRowFilter, AttachmentRowGet, Attachments, CodeBlobKey, CodeBlobRow,
     CodeBlobRowDelete, CodeBlobRowGet, CodeBranchRow, CodeBranchRowDelete, CodeBranchRowGet,
     CodeCommitEdgesKey, CodeCommitEdgesRow, CodeCommitEdgesRowDelete, CodeCommitEdgesRowGet,
-    CodeCommitKey, CodeCommitRow, CodeCommitRowDelete, CodeCommitRowGet, CodeEdgesKey,
-    CodeEdgesRow, CodeEdgesRowDelete, CodeEdgesRowGet, CodeReachKey, CodeReachRow,
-    CodeReachRowDelete, CodeReachRowGet, CommentRow, CommentRowDelete, CommentRowFilter,
-    CommentRowGet, DecisionRow, DecisionRowDelete, DecisionRowFilter, DecisionRowGet, EditRow,
-    EditRowDelete, EditRowGet, EveryonePreferencesRow, EveryonePreferencesRowDelete,
-    EveryonePreferencesRowFilter, EveryonePreferencesRowGet, LOOPS, LoopRow, LoopRowDelete,
-    LoopRowFilter, LoopRowGet, Models, NodeKey, NodeRow, NodeRowDelete, NodeRowFilter, NodeRowGet,
-    NoteRow, NoteRowDelete, NoteRowFilter, NoteRowGet, PROJECTS, PageKey, PageRow, PageRowDelete,
-    PageRowFilter, PageRowGet, PlanBranchRow, PlanBranchRowDelete, PlanBranchRowFilter,
-    PlanBranchRowGet, PlanDocsRow, PlanDocsRowDelete, PlanDocsRowFilter, PlanDocsRowGet, PlanRow,
-    PlanRowDelete, PlanRowFilter, PlanRowGet, PlanRowUpdate, ProjectRow, ProjectRowDelete,
-    ProjectRowGet, PromotionRow, PromotionRowDelete, PromotionRowFilter, PromotionRowGet, QueueRow,
+    CodeCommitKey, CodeCommitRow, CodeCommitRowDelete, CodeCommitRowGet, CodeCoverageKey,
+    CodeCoverageRow, CodeCoverageRowDelete, CodeCoverageRowGet, CodeEdgesKey, CodeEdgesRow,
+    CodeEdgesRowDelete, CodeEdgesRowGet, CodeReachKey, CodeReachRow, CodeReachRowDelete,
+    CodeReachRowGet, CommentRow, CommentRowDelete, CommentRowFilter, CommentRowGet, DecisionRow,
+    DecisionRowDelete, DecisionRowFilter, DecisionRowGet, EditRow, EditRowDelete, EditRowGet,
+    EveryonePreferencesRow, EveryonePreferencesRowDelete, EveryonePreferencesRowFilter,
+    EveryonePreferencesRowGet, LOOPS, LoopRow, LoopRowDelete, LoopRowFilter, LoopRowGet, Models,
+    NodeKey, NodeRow, NodeRowDelete, NodeRowFilter, NodeRowGet, NoteRow, NoteRowDelete,
+    NoteRowFilter, NoteRowGet, PROJECTS, PageKey, PageRow, PageRowDelete, PageRowFilter,
+    PageRowGet, PlanBranchRow, PlanBranchRowDelete, PlanBranchRowFilter, PlanBranchRowGet,
+    PlanDocsRow, PlanDocsRowDelete, PlanDocsRowFilter, PlanDocsRowGet, PlanRow, PlanRowDelete,
+    PlanRowFilter, PlanRowGet, PlanRowUpdate, ProjectRow, ProjectRowDelete, ProjectRowGet,
+    PromotionRow, PromotionRowDelete, PromotionRowFilter, PromotionRowGet, QueueRow,
     QueueRowDelete, QueueRowFilter, QueueRowGet, REMOTES, ReefClient, ReefQueryKinds, RemoteRow,
     RemoteRowDelete, RemoteRowFilter, RemoteRowGet, RevisionFileRow, RevisionFileRowDelete,
     RevisionFileRowGet, RevisionRow, RevisionRowDelete, RevisionRowFilter, RevisionRowGet, TOKENS,
@@ -1184,6 +1185,9 @@ impl Backend for ShoalBackend {
                 RowKey::CodeReach { project, key } => {
                     bundle.add_mut(CodeReachRowDelete::new(project, key));
                 }
+                RowKey::CodeCoverage { project, key } => {
+                    bundle.add_mut(CodeCoverageRowDelete::new(project, key));
+                }
                 RowKey::Tie { project, plan, key } => {
                     bundle.add_mut(TieRowDelete::new(project, plan, key));
                 }
@@ -2211,6 +2215,62 @@ impl Backend for ShoalBackend {
             .exec(bundle)
             .await
             .map_err(|error| anyhow::anyhow!("writing reach failed: {error:?}"))?;
+        Ok(())
+    }
+
+    /// Reads the keys of every coverage row a project keeps
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    #[instrument(name = "ShoalBackend::code_coverage_keys", skip_all, err(Debug))]
+    async fn code_coverage_keys(&self, project: &str) -> anyhow::Result<Vec<CodeCoverageKey>> {
+        // the whole partition, projected to its keys
+        let get =
+            CodeCoverageRowGet::new(vec![project.to_string()]).projection::<CodeCoverageKey>();
+        self.read::<_, CodeCoverageKey>(get).await
+    }
+
+    /// Reads the coverage rows of a project in a range of keys, in key order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `range` - The range of keys, from the first to before the last
+    #[instrument(name = "ShoalBackend::code_coverage", skip_all, err(Debug))]
+    async fn code_coverage(
+        &self,
+        project: &str,
+        range: (String, String),
+    ) -> anyhow::Result<Vec<CodeCoverageRow>> {
+        // the range of the project's partition one commit's rows sit in
+        let (start, end) = range;
+        let get = CodeCoverageRowGet::new(vec![project.to_string()])
+            .sort_range(SortRange::new(Bound::Included(start), Bound::Excluded(end)));
+        self.read::<_, CodeCoverageRow>(get).await
+    }
+
+    /// Writes coverage rows over whatever is stored under their keys, in one bundle, every
+    /// answer checked
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    #[instrument(name = "ShoalBackend::write_code_coverage", skip_all, err(Debug))]
+    async fn write_code_coverage(&self, rows: Vec<CodeCoverageRow>) -> anyhow::Result<()> {
+        // nothing to send is nothing to check
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // one bundle of them all, whose every answer `exec` checks
+        let mut bundle = self.client.query();
+        for row in rows {
+            bundle.add_mut(row);
+        }
+        self.client
+            .exec(bundle)
+            .await
+            .map_err(|error| anyhow::anyhow!("writing coverage failed: {error:?}"))?;
         Ok(())
     }
 

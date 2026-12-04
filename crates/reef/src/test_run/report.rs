@@ -22,7 +22,7 @@ use crate::cli;
 use crate::client::Client;
 use crate::conf::Conf;
 use crate::git::Checkout;
-use crate::run::{host_name, runner_id};
+use crate::run::host_name;
 
 /// The shortest time between two reports, so a run of many quick tests sends few
 const GAP: Duration = Duration::from_millis(500);
@@ -33,6 +33,8 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 /// What a run tells central reef, and how to reach it
 #[derive(Debug, Clone)]
 pub struct Telling<'a> {
+    /// The run's id, which its client names
+    pub id: &'a str,
     /// The config named on the command line, if one was
     pub conf: Option<&'a Path>,
     /// The credentials file named, if one was
@@ -140,14 +142,17 @@ async fn open(telling: &Telling<'_>, shared: &Shared, started: Instant) -> anyho
             telling.cwd.display()
         )
     })?;
-    // the node `reef work` finds here, if any
-    let node = match Checkout::open(telling.cwd) {
-        Ok(checkout) => cli::worktree_record(&client, &project, checkout.root())
-            .await
-            .ok()
-            .flatten()
-            .map(|record| record.node),
-        Err(_) => None,
+    // the node `reef work` finds here, if any, and the commit its HEAD is at (C196)
+    let (node, commit) = match Checkout::open(telling.cwd) {
+        Ok(checkout) => {
+            let node = cli::worktree_record(&client, &project, checkout.root())
+                .await
+                .ok()
+                .flatten()
+                .map(|record| record.node);
+            (node, checkout.head().ok().flatten())
+        }
+        Err(_) => (None, None),
     };
     // each package's doc tests in the command's last run, guessed to still be as many, where
     // the run has doc tests to guess
@@ -158,12 +163,13 @@ async fn open(telling: &Telling<'_>, shared: &Shared, started: Instant) -> anyho
     }
     // opened with whatever the run has found so far
     let mut open = OpenRun {
-        id: runner_id(),
+        id: telling.id.to_string(),
         project: project.name.clone(),
         plan: node.as_ref().map(|node| node.plan.plan.clone()),
         node: node.map(|node| node.id),
         host: host_name(),
         cwd: telling.cwd.to_path_buf(),
+        commit,
         command,
         elapsed_ms: 0,
         state: shared.tally().state(),

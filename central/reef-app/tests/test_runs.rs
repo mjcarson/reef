@@ -64,6 +64,7 @@ fn halfway() -> TestRun {
         node: Some("C105".to_string()),
         host: "box".to_string(),
         cwd: "/src/reef".into(),
+        commit: None,
         command: ["cargo", "test", "--workspace"].map(String::from).to_vec(),
         started_at: 0,
         seen_at: 0,

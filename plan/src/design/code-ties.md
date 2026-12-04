@@ -515,6 +515,41 @@ change run only the tests it needs, as long as it never leaves out one that woul
   took 241 ms after the whole ingest's 1.9 s answered (1.9 s in a debug build), and the kept
   reach read back in 32 ms.
 
+### Coverage as built
+
+[C196](../overview.md) runs the suite under coverage and keeps what each test ran
+(`crates/reef/src/test_run/map.rs`, `central/reef-service/src/store/coverage.rs`), and every
+test run records the commit its checkout's HEAD was at:
+
+- **Only the checkout's own crates are instrumented,** by a rustc wrapper that adds
+  `-C instrument-coverage` where a crate's `CARGO_MANIFEST_DIR` is in the checkout, never to a
+  build script or a proc-macro. `RUSTFLAGS` would have replaced central's `-Ctarget-cpu=native`,
+  which gxhash needs, and instrumented every registry crate as well. The build goes to
+  `<target>/reef-map/target`, apart from plain builds, since cargo's fingerprint never sees a
+  wrapper.
+- **A profile for each test,** by a target runner that points `LLVM_PROFILE_FILE` at a directory
+  of the test's own, from the `NEXTEST_BINARY_ID` and `NEXTEST_TEST_NAME` nextest gives each
+  test's process, so every process the test starts writes there, one file a binary.
+- **Merged as each test ends, placed once a binary.** Each test's raw profiles are merged into a
+  sparse text profile, which names only the functions that ran. One `llvm-cov export` of each
+  binary places each function by its first code region, in the innermost item whose span holds
+  that line as the worktree's file reads
+  ([`Items::place`](code:crates/reef/src/test_run/map.rs::Items::place)). A test's items are the
+  functions its profile names. So an impl's method called through a trait object, and an
+  operator's, are held by the tests that ran them, which reach never sees.
+- **Innermost items only.** A method is kept, not its impl nor its module, so `--affected`
+  ([C197](../overview.md)) widens a changed item to the items it holds.
+- **Kept at HEAD, newest per branch**
+  ([`Store::keep_coverage`](code:central/reef-service/src/store/coverage.rs::Store::keep_coverage)),
+  settled with the user: a row a test, keyed by its binary's id and its name, holding its own
+  fn, found as a criterion's test is, and its items by file, then the commit's own row, saying
+  its branch, its run and whether its worktree was dirty. A dirty worktree is mapped anyway,
+  marked so. Keeping a map lets go of the one its branch kept before.
+- **This repo at C196,** live, with a debug `reef`: `-p reef-api` mapped 102 tests to 419 items
+  in 9.2 s, its instrumented build included, and in 1.2 s again; the CLI crate's lib mapped
+  223 tests to 1,057 items in 27.5 s, and in 9.8 s again, 7.2 s of it the tests themselves. Its
+  instrumented build took 2.4 GB under `target/reef-map`.
+
 ## Open questions
 
 - **Other languages.** Which comes next through `Grammar`, and whether its items have paths as

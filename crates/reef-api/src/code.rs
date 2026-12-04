@@ -1138,6 +1138,104 @@ pub struct CodeItemView {
 /// The most tests an item's panel lists (C194)
 pub const ITEM_TESTS_MAX: usize = 100;
 
+/// The version of how `reef test --map` finds the items each test ran, kept with each map, so a
+/// map found another way reads as such (C196)
+pub const COVERAGE_VERSION: u32 = 1;
+
+/// One item a coverage map names: its file and its name in the file
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct CoveredItem {
+    /// Its file, by its path from the repo's root
+    pub file: String,
+    /// Its name in its file, as [`CodeItem::name`] gives it
+    pub name: String,
+}
+
+/// One test's coverage: the test as nextest names it, its own fn, and the items it ran
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestCoverage {
+    /// Its binary's id, as nextest names it, such as `fixture` or `reef-service::cli`
+    pub binary: String,
+    /// Its name in its binary, such as `tests::adds`
+    pub test: String,
+    /// Its own fn, by its place in the map's items, where it is among the items it ran
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_fn: Option<u32>,
+    /// The items it ran, each by its place in the map's items, the innermost holding the code
+    /// that ran
+    #[serde(default)]
+    pub ran: Vec<u32>,
+}
+
+/// A coverage map: the items each test ran at a commit, as `reef test --map` found them by
+/// running the tests under coverage (C196)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverageMap {
+    /// The version of how it was found ([`COVERAGE_VERSION`])
+    pub version: u32,
+    /// The branch it was made on, or none on a detached HEAD
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Whether its worktree had changes its commit lacks, so its items are the worktree's
+    #[serde(default)]
+    pub dirty: bool,
+    /// The test run that made it, where the run was told to central reef
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// Every item a test ran or is, each once
+    #[serde(default)]
+    pub items: Vec<CoveredItem>,
+    /// Each test's coverage
+    #[serde(default)]
+    pub tests: Vec<TestCoverage>,
+}
+
+impl CoverageMap {
+    /// A test's coverage as items: its own fn, if found, and the items it ran
+    ///
+    /// # Arguments
+    ///
+    /// * `test` - The test's coverage, one of this map's
+    pub fn items_of<'a>(
+        &'a self,
+        test: &TestCoverage,
+    ) -> (Option<&'a CoveredItem>, Vec<&'a CoveredItem>) {
+        // each place looked up in the map's items, any out of its range left out
+        let at = |place: &u32| self.items.get(*place as usize);
+        (
+            test.test_fn.as_ref().and_then(at),
+            test.ran.iter().filter_map(at).collect(),
+        )
+    }
+}
+
+/// A coverage map as central reef keeps it at a commit: the map, and when and by whom it was
+/// kept
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptCoverage {
+    /// The commit it was made at
+    pub commit: String,
+    /// When it was kept, in milliseconds since the epoch by the service's clock
+    pub at: u64,
+    /// Who kept it
+    #[serde(default, skip_serializing_if = "Author::is_unknown")]
+    pub author: Author,
+    /// The map
+    #[serde(flatten)]
+    pub map: CoverageMap,
+}
+
+/// What came of a put of a coverage map
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverageKept {
+    /// The commit it was kept at
+    pub commit: String,
+    /// How many tests it holds
+    pub tests: usize,
+    /// How many items its tests ran in all
+    pub items: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

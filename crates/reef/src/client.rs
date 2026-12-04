@@ -20,6 +20,7 @@
 //! newer one than this stamped build starts its updater in the background
 //! ([`update`](crate::update)).
 
+use reef_api::code::{CoverageKept, CoverageMap, KeptCoverage};
 use reef_api::{ActivityPage, HistoryPage};
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Checked, Commented,
@@ -1379,6 +1380,41 @@ impl Client {
         let path = paths::code_commit_edges(project, commit, None);
         let request = self.http.put(self.url(&path)).json(edges);
         self.send(request, &path).await
+    }
+
+    /// Puts the coverage map `reef test --map` made at a commit, letting go of the map its
+    /// branch kept before, or `None` from a service older than maps, which has no route for it
+    /// (C196)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit's full id
+    /// * `map` - The map
+    pub async fn put_coverage(
+        &self,
+        project: &str,
+        commit: &str,
+        map: &CoverageMap,
+    ) -> anyhow::Result<Option<CoverageKept>> {
+        let path = paths::code_commit_coverage(project, commit);
+        let request = self.http.put(self.url(&path)).json(map);
+        self.send_if_served(request, &path).await
+    }
+
+    /// Gets the coverage map kept at a commit, or `None` if none is (C196)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit's full id
+    pub async fn coverage(
+        &self,
+        project: &str,
+        commit: &str,
+    ) -> anyhow::Result<Option<KeptCoverage>> {
+        let path = paths::code_commit_coverage(project, commit);
+        self.send(self.http.get(self.url(&path)), &path).await
     }
 
     /// Gets an item's edges both ways at an ingested commit, or its file's module's

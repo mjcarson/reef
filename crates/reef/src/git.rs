@@ -277,6 +277,14 @@ impl Checkout {
             .map(|name| name.shorten().to_string()))
     }
 
+    /// Whether the worktree or the index holds changes to tracked files that HEAD lacks, as
+    /// git's status sees them; files git doesn't track count for nothing
+    pub fn dirty(&self) -> anyhow::Result<bool> {
+        // a status of tracked files alone, which says nothing where they are as HEAD has them
+        let status = self.git(&["status", "--porcelain", "--untracked-files=no"])?;
+        Ok(!status.is_empty())
+    }
+
     /// The commit a revision names, such as a branch, a ref or an id, if it names one here
     ///
     /// # Arguments

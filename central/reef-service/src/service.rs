@@ -119,6 +119,7 @@ mod branches;
 mod code;
 mod code_graph;
 mod comments;
+mod coverage;
 mod decisions;
 mod docs;
 mod edges;

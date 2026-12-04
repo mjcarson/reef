@@ -18,9 +18,13 @@
 //! - **`reef test --nextest` runs `cargo nextest run` instead,** as typed, with nothing built
 //!   first, read from nextest's own lines: the run is one binary of the total nextest says it
 //!   starts, since nextest runs every binary's tests at once ([`nextest`]).
+//! - **`reef test --map` runs it under coverage,** and keeps the items each test ran in central
+//!   reef at the commit HEAD is at ([`map`]).
+//! - **Each run records its commit,** the one its checkout's HEAD is at as it starts (C196).
 
 pub mod cargo;
 pub mod libtest;
+pub mod map;
 pub mod nextest;
 pub mod pty;
 pub mod report;
@@ -43,8 +47,10 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
+use crate::run::runner_id;
 use cargo::{Args, Built, Manifests, Quieted, Runner};
 use libtest::{Ending, Lines, Listed, Planned, Stream, Tally, visible};
+use map::Mapping;
 use nextest::Rows;
 use pty::Pty;
 use report::{Telling, elapsed_ms};
@@ -144,6 +150,9 @@ pub struct Tests {
     pub args: Vec<OsString>,
     /// How cargo's output reaches `reef test`'s
     pub mode: Mode,
+    /// Where `reef test --map` looks for llvm-profdata and llvm-cov, else in the toolchain's
+    /// llvm-tools
+    pub llvm: Option<PathBuf>,
 }
 
 /// What reads a run's output: libtest's lines as `cargo test` runs them, or nextest's
@@ -323,6 +332,7 @@ impl Shared {
 ///     cwd: std::env::current_dir()?,
 ///     args: vec!["--workspace".into()],
 ///     mode: Mode::detect(),
+///     llvm: None,
 /// };
 /// reef::test_run::run(tests, &mut std::io::stdout(), &mut std::io::stderr()).await?;
 /// # Ok(())
@@ -330,6 +340,15 @@ impl Shared {
 /// ```
 pub async fn run<W: Write, E: Write>(tests: Tests, out: &mut W, err: &mut E) -> anyhow::Result<()> {
     let args = Args::parse(tests.args.clone());
+    let id = runner_id();
+    // a map's tools found and its files laid out first, so one that can't be made runs nothing
+    let (mapping, args) = match args.map {
+        true => {
+            let (mapping, args) = Mapping::prepare(&tests, args, &id).await?;
+            (Some(mapping), args)
+        }
+        false => (None, args),
+    };
     let started = Instant::now();
     let shared = Shared {
         tally: Mutex::new(Reader::new(&args)),
@@ -339,17 +358,36 @@ pub async fn run<W: Write, E: Write>(tests: Tests, out: &mut W, err: &mut E) -> 
     };
     // the tests, and the reports beside them on this task
     let telling = Telling {
+        id: &id,
         conf: tests.conf.as_deref(),
         credentials: tests.credentials.as_deref(),
         cwd: &tests.cwd,
         args: &args,
     };
     let reports = report::report(telling, &shared, started);
-    let work = work(&tests, &args, &shared, started, out, err);
-    let code = beside(work, reports).await;
+    let env = mapping.as_ref().map(Mapping::env).unwrap_or_default();
+    let work = work(&tests, &args, env, &shared, started, out, err);
+    // a map's profiles merged as each test ends, beside the tests and their reports
+    let mut collector = mapping.as_ref().map(Mapping::collector);
+    let code = match collector.as_mut() {
+        Some(collector) => {
+            let both = beside(work, reports);
+            tokio::pin!(both);
+            tokio::select! {
+                code = &mut both => code,
+                never = collector.watch(&shared) => match never {},
+            }
+        }
+        None => beside(work, reports).await,
+    };
     // anything the reports said after the tests ended
     if let Some(notice) = shared.take_notice() {
         let _ = writeln!(err, "{notice}");
+    }
+    // then the map made from what the tests ran, and kept, unless the tests never started
+    if let (Some(mapping), Some(collector), Ok(_)) = (&mapping, collector, &code) {
+        let said = mapping.keep(collector, &shared, &tests, &id).await;
+        let _ = writeln!(err, "{said}");
     }
     ended(code?)
 }
@@ -470,15 +508,21 @@ impl Cargo {
     /// * `program` - cargo's program
     /// * `cwd` - The directory it runs in
     /// * `args` - Its arguments
+    /// * `env` - What it runs with beside reef's own environment, as a map's coverage
     /// * `wiring` - Where its streams go
     fn spawn(
         program: &OsStr,
         cwd: &Path,
         args: &[OsString],
+        env: &[(OsString, OsString)],
         wiring: Wiring,
     ) -> anyhow::Result<Cargo> {
         let mut command = tokio::process::Command::new(program);
-        command.args(args).current_dir(cwd).stdin(Stdio::inherit());
+        command
+            .args(args)
+            .envs(env.iter().map(|(name, value)| (name, value)))
+            .current_dir(cwd)
+            .stdin(Stdio::inherit());
         // a pty for the streams that go to one, a pipe for the rest
         let pty = match wiring {
             Wiring::Pty => {
@@ -675,6 +719,7 @@ fn ended(status: ExitStatus) -> anyhow::Result<()> {
 ///
 /// * `tests` - What was asked
 /// * `args` - The command line, split
+/// * `env` - What cargo runs with beside reef's own environment
 /// * `shared` - The run's tally
 /// * `started` - When the run started
 /// * `out` - Where cargo's standard output goes
@@ -682,6 +727,7 @@ fn ended(status: ExitStatus) -> anyhow::Result<()> {
 async fn work<W: Write, E: Write>(
     tests: &Tests,
     args: &Args,
+    env: &[(OsString, OsString)],
     shared: &Shared,
     started: Instant,
     out: &mut W,
@@ -697,7 +743,7 @@ async fn work<W: Write, E: Write>(
             Mode::Pty => Wiring::JsonPty,
             Mode::Pipes => Wiring::Pipes,
         };
-        let build = Cargo::spawn(&program, &tests.cwd, &args.build_args(), wiring)?;
+        let build = Cargo::spawn(&program, &tests.cwd, &args.build_args(), env, wiring)?;
         let mut building = Building {
             out: &mut *out,
             err: &mut *err,
@@ -734,7 +780,7 @@ async fn work<W: Write, E: Write>(
         Mode::Pty => Wiring::Pty,
         Mode::Pipes => Wiring::Pipes,
     };
-    let run = Cargo::spawn(&program, &tests.cwd, &args.run_args(), wiring)?;
+    let run = Cargo::spawn(&program, &tests.cwd, &args.run_args(), env, wiring)?;
     // nextest's progress display ends a line by padding it to the pty's width, not a newline
     let rows = (tests.mode == Mode::Pty && args.runner == Runner::Nextest).then(Rows::default);
     let mut shown = Shown {

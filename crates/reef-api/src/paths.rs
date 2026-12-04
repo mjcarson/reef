@@ -83,6 +83,7 @@
 //! | `GET ?path=` | [`CODE_ITEMS`] |
 //! | `GET ?path=&name=` | [`CODE_SOURCE`] |
 //! | `GET` | [`PLAN_CODE`] |
+//! | `GET`, `PUT` | [`CODE_COMMIT_COVERAGE`] |
 //! | `GET ?path=`, `POST` | [`PLAN_TIES`] |
 //! | `GET ?path=`, `POST` | [`PROJECT_TIES`] |
 //! | `GET ?project=&plan=` | [`CHANGES`] |
@@ -424,6 +425,9 @@ pub const CODE_EDGES: &str = "/api/v1/projects/{project}/code/edges";
 /// One ingested commit's edges: its files' edge sets put by `PUT`, and one item's edges both
 /// ways read by `GET`, the item named by the `path` and `name` queries
 pub const CODE_COMMIT_EDGES: &str = "/api/v1/projects/{project}/code/commits/{commit}/edges";
+
+/// The coverage map `reef test --map` kept at a commit: put by `PUT`, and read by `GET` (C196)
+pub const CODE_COMMIT_COVERAGE: &str = "/api/v1/projects/{project}/code/commits/{commit}/coverage";
 
 /// The ties of a plan's pages' and its repo docs' sections: one page's or doc's put by `POST`,
 /// and listed by `GET`, narrowed to one by the `path` query (C187)
@@ -1790,6 +1794,27 @@ pub fn code_commit_edges(
     built
 }
 
+/// The path of the coverage map kept at a commit (C196)
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+/// * `commit` - The commit's id
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+///
+/// assert_eq!(
+///     paths::code_commit_coverage("reef", "7a66"),
+///     "/api/v1/projects/reef/code/commits/7a66/coverage"
+/// );
+/// ```
+pub fn code_commit_coverage(project: &str, commit: &str) -> String {
+    format!("{}/coverage", code_commit(project, commit))
+}
+
 /// The path of the ties of a plan's pages and repo docs, or of a project's own pages, narrowed
 /// to one page's or doc's if a path is named (C187)
 ///
@@ -2167,6 +2192,11 @@ mod tests {
         assert_eq!(
             super::code_commit_edges("reef", "7a66", None),
             commit(super::CODE_COMMIT_EDGES)
+        );
+        // and a commit's coverage map (C196)
+        assert_eq!(
+            super::code_commit_coverage("reef", "7a66"),
+            commit(super::CODE_COMMIT_COVERAGE)
         );
         // and the ties of a plan's pages and docs, and of a project's pages (C187)
         assert_eq!(

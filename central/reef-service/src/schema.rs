@@ -1192,6 +1192,76 @@ pub fn reach_range(sha: &str) -> (String, String) {
     (sha.to_string(), format!("{sha}\u{b}"))
 }
 
+/// One row of a commit's coverage map: the commit's own, saying how many tests it holds, or one
+/// test's, the items it ran (C196)
+///
+/// A project's maps share its partition, sorted by [`coverage_key`], so one commit's rows are
+/// one range, its own row first. Only each branch's newest map is kept, so the partition holds a
+/// few commits'. A row is written over whatever its key holds, so it has no version. Its record
+/// is one JSON field: for the commit's row, its branch, its worktree, its run, when and by whom
+/// it was kept and the count of its tests' rows; for a test's, its own fn and its items by file.
+#[derive(
+    Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalSortedTable, DeepSizeOf,
+)]
+#[rkyv(derive(Debug))]
+#[shoal_table(db = "Reef")]
+pub struct CodeCoverageRow {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// `<sha>` for the commit's own row, `<sha>\n<binary>\n<test>` for one test's
+    #[shoal(sort)]
+    pub key: String,
+    /// The row as JSON
+    pub record: String,
+}
+
+/// A coverage row's keys alone, for finding the commits a project keeps maps for without
+/// reading them (C196)
+#[derive(Debug, Clone, PartialEq, Archive, Serialize, Deserialize, ShoalProjection)]
+#[rkyv(derive(Debug))]
+#[shoal_projection(table = "CodeCoverageRow")]
+pub struct CodeCoverageKey {
+    /// The project whose code it is
+    #[shoal(partition)]
+    pub project: String,
+    /// `<sha>` or `<sha>\n<binary>\n<test>`
+    pub key: String,
+}
+
+/// The sort key of a coverage row: the commit's id alone for its own row, or then a test's
+/// binary's id and its name, a newline apart (C196)
+///
+/// # Arguments
+///
+/// * `sha` - The commit's id
+/// * `test` - The test's binary's id and its name, or `None` for the commit's own row
+///
+/// # Examples
+///
+/// ```
+/// use reef_service::schema::coverage_key;
+///
+/// assert_eq!(coverage_key("7a66", None), "7a66");
+/// assert_eq!(coverage_key("7a66", Some(("fixture", "tests::adds"))), "7a66\nfixture\ntests::adds");
+/// ```
+pub fn coverage_key(sha: &str, test: Option<(&str, &str)>) -> String {
+    match test {
+        Some((binary, name)) => format!("{sha}\n{binary}\n{name}"),
+        None => sha.to_string(),
+    }
+}
+
+/// The range of the sort keys of one commit's coverage rows: from its id to the next character
+/// after the newline its tests' keys follow it with (C196)
+///
+/// # Arguments
+///
+/// * `sha` - The commit's id
+pub fn coverage_range(sha: &str) -> (String, String) {
+    (sha.to_string(), format!("{sha}\u{b}"))
+}
+
 /// One section's ties, as the writer's checkout stamped them: a section of one of a plan's pages
 /// or repo docs, or of a project's own pages (C187)
 ///
@@ -1304,6 +1374,9 @@ pub struct Reef {
     /// Each project's branches' newest commits' tests' reach, by commit then test (C195)
     #[shoal(projections(CodeReachKey))]
     pub code_reach: PersistentSortedTable<CodeReachRow, FileSystem>,
+    /// Each project's branches' newest coverage maps, by commit then test (C196)
+    #[shoal(projections(CodeCoverageKey))]
+    pub code_coverage: PersistentSortedTable<CodeCoverageRow, FileSystem>,
 }
 
 #[cfg(test)]
@@ -1312,7 +1385,7 @@ mod tests {
     use shoal::shared::traits::QuerySupport;
 
     /// The schema's structural id, which moves with any change to a row, a table or a projection
-    const SCHEMA_ID: u64 = 8731638666349310675;
+    const SCHEMA_ID: u64 = 13275541699504036764;
 
     /// Each table's fingerprint, in the order the schema serves them
     const TABLES: &[(&str, u64)] = &[
@@ -1353,6 +1426,7 @@ mod tests {
         ("CodeEdgesRow", 1460001078317712829),
         ("CodeCommitEdgesRow", 534292377801980033),
         ("CodeReachRow", 17821793513122839864),
+        ("CodeCoverageRow", 18424125884414276561),
     ];
 
     /// The schema is pinned, so changing it is a deliberate act that needs a fresh data directory

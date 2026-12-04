@@ -17,7 +17,7 @@
 
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -55,6 +55,10 @@ const UNLISTED: &[(&str, bool)] = &[
 /// reef's own flag, first after `test`, that runs the tests with cargo-nextest
 pub const NEXTEST: &str = "--nextest";
 
+/// reef's own flag, first after `test`, that runs the tests with cargo-nextest under coverage
+/// and keeps the items each test ran (C196)
+pub const MAP: &str = "--map";
+
 /// What runs the tests
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Runner {
@@ -68,8 +72,11 @@ pub enum Runner {
 /// A `cargo test` command line, split where cargo's arguments end and libtest's begin
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
-    /// What runs the tests: `cargo test`, or with a leading `--nextest`, `cargo nextest run`
+    /// What runs the tests: `cargo test`, or with a leading `--nextest` or `--map`,
+    /// `cargo nextest run`
     pub runner: Runner,
+    /// Whether a leading `--map` runs them under coverage, to keep the items each test ran
+    pub map: bool,
     /// The toolchain a leading `+toolchain` names, which goes before `test`
     pub toolchain: Option<OsString>,
     /// cargo's own arguments, before any `--`
@@ -96,15 +103,24 @@ impl Args {
     /// // a leading `--nextest` runs `cargo nextest run`, and is no argument of cargo's
     /// let args = Args::parse(["--nextest", "-p", "reef"].map(Into::into).to_vec());
     /// assert_eq!((args.runner, args.cargo.len()), (Runner::Nextest, 2));
+    /// // and a leading `--map` runs it under coverage
+    /// let args = Args::parse(["--map", "-p", "reef"].map(Into::into).to_vec());
+    /// assert_eq!((args.runner, args.map, args.cargo.len()), (Runner::Nextest, true, 2));
     /// ```
     pub fn parse(typed: Vec<OsString>) -> Args {
         let mut typed = typed.into_iter().peekable();
         let mut runner = Runner::Cargo;
+        let mut map = false;
         let mut toolchain = None;
-        // a toolchain comes first, as it does after `cargo`, and `--nextest` before or after it
+        // a toolchain comes first, as it does after `cargo`, and `--nextest` or `--map` before
+        // or after it, a map run by nextest
         loop {
             if runner == Runner::Cargo && typed.next_if(|arg| arg == NEXTEST).is_some() {
                 runner = Runner::Nextest;
+                continue;
+            }
+            if !map && typed.next_if(|arg| arg == MAP).is_some() {
+                (runner, map) = (Runner::Nextest, true);
                 continue;
             }
             if toolchain.is_none() {
@@ -122,6 +138,7 @@ impl Args {
         }
         Args {
             runner,
+            map,
             toolchain,
             cargo,
             rest: typed.collect(),
@@ -141,7 +158,8 @@ impl Args {
         }
     }
 
-    /// The command as a run names it: cargo, its toolchain, its subcommand, then the arguments
+    /// The command as a run names it: cargo, its toolchain, its subcommand, `--map` for a map,
+    /// so its slower runs keep a history of their own, then the arguments
     pub fn command(&self) -> Vec<String> {
         let mut command = vec!["cargo".to_string()];
         command.extend(
@@ -150,6 +168,9 @@ impl Args {
                 .map(|arg| arg.to_string_lossy().into_owned()),
         );
         command.extend(self.subcommand().iter().map(|word| word.to_string()));
+        if self.map {
+            command.push(MAP.to_string());
+        }
         command.extend(
             self.cargo
                 .iter()
@@ -211,6 +232,66 @@ impl Args {
     /// Whether cargo runs quietly, naming no binary as it runs it
     pub fn quiet(&self) -> bool {
         self.has(&["-q", "--quiet"])
+    }
+
+    /// The value cargo is given for one of its own options, as `--flag value` or `--flag=value`,
+    /// the last where it is given more than once, as cargo takes it
+    ///
+    /// # Arguments
+    ///
+    /// * `flag` - The option, such as `--target-dir`
+    pub fn value(&self, flag: &str) -> Option<OsString> {
+        let mut found = None;
+        let mut args = self.cargo.iter();
+        // each mention, its value after `=` or the argument after it
+        while let Some(arg) = args.next() {
+            let text = arg.to_string_lossy();
+            if text == flag {
+                found = args.next().cloned();
+            } else if let Some(value) = text
+                .strip_prefix(flag)
+                .and_then(|rest| rest.strip_prefix('='))
+            {
+                found = Some(value.into());
+            }
+        }
+        found
+    }
+
+    /// The command line with one of cargo's options given a value of its own: every mention
+    /// of it set to that value, or the option added where it has none
+    ///
+    /// # Arguments
+    ///
+    /// * `flag` - The option, such as `--target-dir`
+    /// * `value` - Its value
+    pub fn with_value(mut self, flag: &str, value: &OsStr) -> Args {
+        let mut set = false;
+        let mut at = 0;
+        // each mention given the value, in whichever form it was typed
+        while at < self.cargo.len() {
+            let text = self.cargo[at].to_string_lossy().into_owned();
+            if text == flag && at + 1 < self.cargo.len() {
+                self.cargo[at + 1] = value.to_os_string();
+                set = true;
+                at += 1;
+            } else if text
+                .strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+            {
+                let mut joined = OsString::from(format!("{flag}="));
+                joined.push(value);
+                self.cargo[at] = joined;
+                set = true;
+            }
+            at += 1;
+        }
+        // else the option added, before any `--`
+        if !set {
+            self.cargo.push(flag.into());
+            self.cargo.push(value.to_os_string());
+        }
+        self
     }
 
     /// Whether libtest marks each test with a character rather than naming it: with cargo's
@@ -961,6 +1042,69 @@ mod tests {
         let later = args(&["-p", "reef", "--nextest"]);
         assert_eq!(later.runner, Runner::Cargo);
         assert_eq!(later.cargo, ["-p", "reef", "--nextest"]);
+    }
+
+    /// A leading `--map`, before or after a toolchain or `--nextest`, runs `cargo nextest run`
+    /// as typed, its command marked so, and its target dir is read and set in either form
+    #[test]
+    fn a_map_command_line_runs_cargo_nextest() {
+        let split = args(&["--map", "+nightly", "-p", "reef", "--", "scan"]);
+        assert_eq!((split.runner, split.map), (Runner::Nextest, true));
+        assert_eq!(split.toolchain, Some("+nightly".into()));
+        assert_eq!(split.cargo, ["-p", "reef"]);
+        // its command is marked as a map's, so its slower runs keep their own history
+        assert_eq!(
+            split.command(),
+            [
+                "cargo", "+nightly", "nextest", "run", "--map", "-p", "reef", "--", "scan"
+            ]
+        );
+        // but nextest is never given it
+        assert_eq!(
+            split.run_args(),
+            ["+nightly", "nextest", "run", "-p", "reef", "--", "scan"]
+        );
+        assert!(!split.lists());
+        // after a toolchain or `--nextest` it reads the same
+        for typed in [["+nightly", "--map"], ["--nextest", "--map"]] {
+            let split = args(&typed);
+            assert_eq!(
+                (split.runner, split.map),
+                (Runner::Nextest, true),
+                "{typed:?}"
+            );
+        }
+        // a `--map` later on is cargo's, as typed
+        let later = args(&["-p", "reef", "--map"]);
+        assert!(!later.map);
+        assert_eq!(later.cargo, ["-p", "reef", "--map"]);
+        // a target dir is read in either form, and set in the form it was typed
+        let spaced = args(&[
+            "--map",
+            "--target-dir",
+            "t",
+            "-p",
+            "reef",
+            "--",
+            "--target-dir",
+        ]);
+        assert_eq!(spaced.value("--target-dir"), Some("t".into()));
+        let spaced = spaced.with_value("--target-dir", "m".as_ref());
+        assert_eq!(spaced.cargo, ["--target-dir", "m", "-p", "reef"]);
+        assert_eq!(spaced.rest, ["--", "--target-dir"]);
+        let joined = args(&["--map", "--target-dir=t"]);
+        assert_eq!(joined.value("--target-dir"), Some("t".into()));
+        assert_eq!(
+            joined.with_value("--target-dir", "m".as_ref()).cargo,
+            ["--target-dir=m"]
+        );
+        // and added where none was given
+        let none = args(&["--map", "-p", "reef"]);
+        assert_eq!(none.value("--target-dir"), None);
+        assert_eq!(
+            none.with_value("--target-dir", "m".as_ref()).cargo,
+            ["-p", "reef", "--target-dir", "m"]
+        );
     }
 
     /// Doc tests run unless a flag picks targets, the build is skipped where it can't list, and

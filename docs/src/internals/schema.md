@@ -34,6 +34,8 @@
 | `TieRow` | (project, plan), the plan empty for a project's own pages | `<home>\n<path>\n<anchor>`, the home `page` or `repo` | one section's stamp as JSON: the commit it was stamped at, its trimmed text's fingerprint, each tie by its link with its item's name, kind and both fingerprints, and the commit it was confirmed at alone, if it was (C191), and when and by whom (C187) |
 | `CodeEdgesRow` | (project, shard): the set id's first byte, of 256 | `<id>/<version>`, the resolver's version padded to four digits | one file's edges out at a commit as JSON, sorted, its id the hex SHA-256 of them, so a set two commits share is kept once; its keys alone are read through the `CodeEdgesKey` projection (C192) |
 | `CodeCommitEdgesRow` | (project, shard): the commit id's first byte, of 256 | the commit's id | the commit's edges as JSON: the resolver's version and each file's set's id by its path, kept once the commit and every set are; its keys alone are read through the `CodeCommitEdgesKey` projection (C192) |
+| [`CodeReachRow`](code:central/reef-service/src/schema.rs::CodeReachRow) | project | `<sha>` for a commit's own row, `<sha>\n<file>\n<name>` for a test fn's | for the commit, the walk's and edges' versions and how many test rows it has, written last; for a test fn, the items it reaches by file with their steps; only each branch's newest commit keeps its rows; its keys alone are read through the `CodeReachKey` projection (C195) |
+| [`CodeCoverageRow`](code:central/reef-service/src/schema.rs::CodeCoverageRow) | project | `<sha>` for a commit's own row, `<sha>\n<binary>\n<test>` for a test's | for the commit, how its map was made, its branch, whether its worktree was dirty, its run, when and by whom it was kept and how many test rows it has, written last; for a test, its own fn and the items it ran by file; each branch keeps its newest map; its keys alone are read through the `CodeCoverageKey` projection (C196) |
 
 Beside the tables, two buckets, each bound to a pool the in-process pool binds itself and an
 external node's `shoal.yml` must bind ([An external shoal node](../central/deploy/external-shoal.md)):
@@ -48,8 +50,9 @@ external node's `shoal.yml` must bind ([An external shoal node](../central/deplo
 
 The three test-run tables come after the attachments' bucket, the preferences for everyone
 after them, then the notes, the promotions, the vectors, the models' bucket, the code's three
-tables and the ties' table last, so the fingerprints before them didn't move and a data
-directory written before C108, C151, C167, C174, C178, C186 or C187 still opens.
+tables, the ties' table, the edges' two, the reach's and the coverage's last, so the
+fingerprints before them didn't move and a data directory written before C108, C151, C167,
+C174, C178, C186, C187, C192, C195 or C196 still opens.
 
 `schema::tests::fingerprint_is_pinned` pins it. Shoal can't migrate a table yet, so a change to a
 row needs a fresh data directory, and then a new pin. A table added after every other leaves the

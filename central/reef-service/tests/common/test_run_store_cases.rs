@@ -24,6 +24,7 @@ fn run(id: &str, on: Option<(&str, &str)>, started_at: u64, state: RunState) -> 
         node: on.map(|(_, node)| node.to_string()),
         host: "box".to_string(),
         cwd: "/src/reef".into(),
+        commit: None,
         command: ["cargo", "test", "--workspace"].map(String::from).to_vec(),
         started_at,
         seen_at: started_at + 10,

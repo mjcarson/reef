@@ -164,6 +164,7 @@ fn opened(id: &str, plan: &str, node: Option<&str>) -> OpenRun {
         node: node.map(str::to_string),
         host: "box".to_string(),
         cwd: "/src/reef".into(),
+        commit: None,
         command: ["cargo", "test"].map(String::from).to_vec(),
         elapsed_ms: 0,
         state: RunState::Building,

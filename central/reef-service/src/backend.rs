@@ -10,11 +10,12 @@ use std::future::Future;
 
 use crate::schema::{
     ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitEdgesKey,
-    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CodeReachKey,
-    CodeReachRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
-    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
-    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
+    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeCoverageKey, CodeCoverageRow,
+    CodeEdgesKey, CodeEdgesRow, CodeReachKey, CodeReachRow, CommentRow, DecisionRow, EditRow,
+    EveryonePreferencesRow, LoopRow, NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow,
+    PlanDocsRow, PlanRow, ProjectRow, PromotionRow, QueueRow, RemoteRow, RevisionFileRow,
+    RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TieRow, TokenRow, UserRow, VectorRow,
+    WorkRow,
 };
 
 /// Why a conditional write was refused, kept in `reef-api` since a stale put's answer names it
@@ -231,6 +232,13 @@ pub enum RowKey {
         /// The project
         project: String,
         /// `<sha>` or `<sha>\n<file>\n<name>`
+        key: String,
+    },
+    /// One row of a commit's coverage map: the commit's own or one test's (C196)
+    CodeCoverage {
+        /// The project
+        project: String,
+        /// `<sha>` or `<sha>\n<binary>\n<test>`
         key: String,
     },
     /// One section's ties, of a plan's page or repo doc or a project's own page (C187)
@@ -1373,6 +1381,42 @@ pub trait Backend: Send + Sync {
     fn write_code_reach(
         &self,
         rows: Vec<CodeReachRow>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// Reads the keys of every coverage row a project keeps (C196)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    fn code_coverage_keys(
+        &self,
+        project: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeCoverageKey>>> + Send;
+
+    /// Reads the coverage rows of a project in a range of keys, one commit's, in key order
+    /// (C196)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `range` - The range of keys, from the first to before the last
+    fn code_coverage(
+        &self,
+        project: &str,
+        range: (String, String),
+    ) -> impl Future<Output = anyhow::Result<Vec<CodeCoverageRow>>> + Send;
+
+    /// Writes coverage rows over whatever is stored under their keys, in one bundle, every
+    /// answer checked (C196)
+    ///
+    /// The writes are not atomic: one that fails partway leaves the rows before it written.
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    fn write_code_coverage(
+        &self,
+        rows: Vec<CodeCoverageRow>,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// Reads the rows of a plan's sections' ties, or a project's own pages', in key order, or

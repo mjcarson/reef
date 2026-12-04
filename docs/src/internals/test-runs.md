@@ -34,6 +34,10 @@ reports to the routes in [the JSON API](api.md), `POST /api/v1/test-runs` to ope
   an id the service holds replaces that run.
 - **On the node its checkout is on, or on none.** A run names its project, and the plan and node
   of its checkout if it is on one. A node needs its plan, and must be a node of it.
+- **At the commit its checkout's HEAD is at** (C196). A run names the commit in `commit` as it
+  opens, read where it starts, so a map's age can be told from its run. A checkout with no
+  commit yet, and a run kept before C196, name none. The record is one JSON field, so it took no
+  change to a table.
 - **Each binary's counts, times and state.** A report gives every test binary as it stands:
   how many tests it holds, whether that total is only a guess, how many passed, failed and were
   ignored, and whether it is waiting, running, done or won't run. Its times, and how long the run
@@ -159,3 +163,59 @@ differs.
   pty's width (`Rows`). A line ends at a newline, at a cursor moved to another row, or at a wrap
   from a row its padding filled. A row its text filled to the edge, as a long test name does,
   goes on into the next.
+
+### Coverage: `reef test --map`
+
+`reef test --map [ARGS]` (`crates/reef/src/test_run/map.rs`) runs `cargo nextest run [ARGS]`
+under coverage, as `--nextest` does, and keeps the items each test ran in central reef at the
+commit HEAD is at (C196). The run is read and reported as a nextest run, its command
+`cargo nextest run --map …`, so its slower runs keep an estimate of their own.
+
+- **The toolchain's llvm-tools, first.** `llvm-profdata` and `llvm-cov` are looked for in the
+  toolchain's `<sysroot>/lib/rustlib/<host>/bin`, the `+toolchain` the command line names
+  included, since that LLVM is the one rustc writes profiles for. Where either is missing it
+  says to run `rustup component add llvm-tools`, and runs nothing: nothing is built, and no run
+  is opened.
+- **Only the checkout's own crates are instrumented,** by a rustc wrapper (`RUSTC_WRAPPER`)
+  that adds `-C instrument-coverage` to each crate whose `CARGO_MANIFEST_DIR` is in the checkout,
+  never to a build script or a proc-macro. A wrapper the user set already runs in turn.
+  `RUSTFLAGS` would have replaced the rustflags a config gives, as central's
+  `-Ctarget-cpu=native`, which gxhash needs, and instrumented every registry crate as well.
+- **Built apart,** in `<target>/reef-map/target`: the target dir is a `--target-dir` on the
+  command line, else `CARGO_TARGET_DIR`, else cargo's metadata's. Cargo's fingerprint never sees
+  a rustc wrapper, so a plain build must never reuse an instrumented one.
+- **A profile for each test.** nextest runs each test through a target runner
+  (`CARGO_TARGET_<HOST>_RUNNER`), a script that reads the `NEXTEST_BINARY_ID` and
+  `NEXTEST_TEST_NAME` nextest gives each test's process. It points `LLVM_PROFILE_FILE` at
+  `<target>/reef-map/profiles/<run>/<binary-id>/<test>/%m.profraw`, so each process of the test,
+  a bin it spawns included, writes there, one file a binary. It names the test's binary and its
+  `NEXTEST_BIN_EXE_*` in an `objects` file beside them. Then it puts back the wrapper and the
+  runner variable the user had, and `exec`s, so a test that runs cargo itself builds as it
+  would have. nextest's listings run through it too, with no test name, and just `exec`.
+- **Merged as each test ends.** Every half second the tests the run's reader saw end are merged,
+  a few at once, by `llvm-profdata merge -sparse --text` into the test's `ran.proftext`, which
+  names only the functions with a counter above 0. Their raw profiles are removed, so they
+  never pile up. Once nextest exits, every test's are merged once more, so a test that ended
+  last, or was tried again, is whole.
+- **Placed once a binary.** All the tests' profiles are merged into one, and each binary any
+  test named is exported once by `llvm-cov export -format=text -skip-expansions`. Each function
+  is placed by its first code region, in the innermost item whose span holds that line, as
+  `Grammar::code` reads the worktree's file: the fewest lines, the later of two alike, so a
+  closure lands in its fn and a fn that spans its whole file isn't taken for the file's module.
+  A test's items are the functions its profile names, by their names as the export gives them.
+- **A test's own fn** is found among its items as a criterion's test is (`NamedTest::matches`),
+  from its binary's id and its name.
+- **Kept at HEAD** by `PUT …/code/commits/{commit}/coverage`, on the project the checkout picks,
+  with its branch, the run's id and whether the worktree is dirty: a worktree with changes HEAD
+  lacks is mapped anyway, its items read from the worktree that was built. It says
+  `reef: kept the coverage of N tests at <sha>: M items in all`, or why it isn't kept: a stopped
+  run, no test that ran, or a service that doesn't answer. A failed test's coverage is kept as
+  any other's. The run's profiles are removed either way, and the build is kept for the next
+  map. It exits with nextest's code.
+- **Central keeps the newest map per branch** ([`CodeCoverageRow`](code:central/reef-service/src/schema.rs::CodeCoverageRow), `store/coverage.rs`). A
+  commit's rows are one range of its project's partition: its own, written last, saying how it
+  was made, when, by whom and how many tests it holds, so a map cut short reads as none, then one
+  a test, keyed by its binary's id and its name, holding its own fn and the names of the items
+  it ran by file. Keeping a map lets go of every other its branch kept; maps made on a detached
+  HEAD stand for the branch none names. `GET …/coverage` reads one back, with its items in one
+  table and each test's by their places in it.

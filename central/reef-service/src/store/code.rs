@@ -452,6 +452,8 @@ impl<B: Backend> Store<B> {
         }
         // and its branches' newest commits' tests' reach (C195)
         keys.extend(self.reach_keys(project).await?);
+        // and its branches' newest coverage maps (C196)
+        keys.extend(self.coverage_keys(project).await?);
         // and every branch's newest
         let branches = self.backend.code_branches(project, None).await?;
         keys.extend(

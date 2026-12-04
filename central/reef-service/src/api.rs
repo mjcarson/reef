@@ -105,6 +105,8 @@
 //! | `POST /api/v1/projects/{project}/code/edges` | `add_edge_sets` | [`EdgeSetsAdded`] once an [`AddEdgeSets`]'s sets are kept; 400 for an id that is no set's |
 //! | `PUT /api/v1/projects/{project}/code/commits/{commit}/edges` | `put_commit_edges` | [`CommitEdgesAdded`] once a [`CommitEdges`] is kept, its tests' reach kept after it answers (C195); 400 while the commit isn't kept, it names a file the commit lacks, or a set not kept |
 //! | `GET /api/v1/projects/{project}/code/commits/{commit}/edges?path=&name=` | `item_edges` | [`ItemEdges`]: an item's edges both ways, or its file's module's; 404 if the commit, the file, the item or the commit's edges aren't kept, 400 for a name that finds several |
+//! | `PUT /api/v1/projects/{project}/code/commits/{commit}/coverage` | `put_commit_coverage` | [`CoverageKept`] once a [`CoverageMap`] is kept, the map its branch kept before let go of (C196); 400 for an id that is no git object's or a test naming an item past the map's |
+//! | `GET /api/v1/projects/{project}/code/commits/{commit}/coverage` | `commit_coverage` | the [`KeptCoverage`], or `null` if none is kept whole |
 //! | `POST /api/v1/projects/{project}/plans/{plan}/ties` | `put_plan_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the plan's pages or repo docs are kept, those unchanged keeping their stamps; 404 for a page the plan doesn't keep, 400 for a commit id, a path or anchors no checkout sends (C187) |
 //! | `GET /api/v1/projects/{project}/plans/{plan}/ties?path=` | `plan_ties` | every [`StoredTies`] of the plan's pages and repo docs, or of one |
 //! | `POST /api/v1/projects/{project}/ties` | `put_project_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the project's own pages are kept; 404 for a page it doesn't keep, 400 for a repo doc |
@@ -184,6 +186,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use reef_api::code::{CodeItemsQuery, CodeSourceQuery};
+use reef_api::code::{CoverageKept, CoverageMap, KeptCoverage};
 use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
     ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
@@ -482,6 +485,12 @@ pub fn router<S: Serves>(serves: S) -> Router {
             paths::CODE_COMMIT_EDGES,
             get(item_edges::<S>)
                 .put(put_commit_edges::<S>)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(
+            paths::CODE_COMMIT_COVERAGE,
+            get(commit_coverage::<S>)
+                .put(put_commit_coverage::<S>)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
         )
         .route(
@@ -4108,6 +4117,47 @@ async fn put_commit_edges<S: Serves>(
     };
     tokio::spawn(keeping.in_current_span());
     Ok(Json(added))
+}
+
+/// Keeps a commit's coverage map, as `reef test --map` made it, letting go of the map its
+/// branch kept before (C196)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `caller` - Who is calling, whom the map names as who kept it
+/// * `segments` - The project's name and the commit's id
+/// * `map` - The map
+#[instrument(name = "api::put_commit_coverage", skip_all, err(Debug))]
+async fn put_commit_coverage<S: Serves>(
+    State(serves): State<S>,
+    caller: Caller,
+    Segments(segments): Segments<CommitSegments>,
+    Body(map): Body<CoverageMap>,
+) -> Result<Json<CoverageKept>, Failure> {
+    let kept = serves
+        .service()
+        .keep_coverage(&segments.project, &segments.commit, &map, &caller.author())
+        .await?;
+    Ok(Json(kept))
+}
+
+/// A commit's coverage map, or `null` if none is kept (C196)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name and the commit's id
+#[instrument(name = "api::commit_coverage", skip_all, err(Debug))]
+async fn commit_coverage<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<CommitSegments>,
+) -> Result<Json<Option<KeptCoverage>>, Failure> {
+    let kept = serves
+        .service()
+        .commit_coverage(&segments.project, &segments.commit)
+        .await?;
+    Ok(Json(kept))
 }
 
 /// An item's edges both ways at an ingested commit, or its file's module's (C192)

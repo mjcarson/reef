@@ -1,11 +1,12 @@
 //! The store suite's code cases (C186), each generic over the backend so it runs against shoal
 //! and the twin: a project's blobs, commits and branches' newest commits, its edge sets and
-//! commits' edges (C192), and its tests' reach (C195), kept, asked about, read back across a
-//! restart, and removed with their project
+//! commits' edges (C192), its tests' reach (C195) and its coverage maps (C196), kept, asked
+//! about, read back across a restart, and removed with their project
 
 use reef_api::code::{
-    AddEdgeSets, CODE_VERSION, CodeEdge, CodeItem, CodeLacks, CommitEdges, EDGES_VERSION, EdgeKind,
-    EdgeSet, EdgesLacks, Fingerprint,
+    AddEdgeSets, CODE_VERSION, COVERAGE_VERSION, CodeEdge, CodeItem, CodeLacks, CommitEdges,
+    CoverageMap, CoveredItem, EDGES_VERSION, EdgeKind, EdgeSet, EdgesLacks, Fingerprint,
+    TestCoverage,
 };
 use reef_api::outline::{ItemKind, Span};
 use reef_api::{AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeCommit, CodeFile};
@@ -365,6 +366,23 @@ pub async fn code_is_removed_with_its_project<B: Reopen>(fx: Fx<B>) -> anyhow::R
         .keep_reach("reef", &sha, &reach(EDGES_VERSION, &["works"]))
         .await?;
     assert!(!fx.store.backend().code_reach_keys("reef").await?.is_empty());
+    // and a coverage map (C196)
+    fx.store
+        .keep_coverage(
+            "reef",
+            &sha,
+            &coverage(Some("main"), &["adds"]),
+            1,
+            &Author::default(),
+        )
+        .await?;
+    assert!(
+        !fx.store
+            .backend()
+            .code_coverage_keys("reef")
+            .await?
+            .is_empty()
+    );
     // gone with its project
     fx.store.remove_project("reef", None).await?;
     let backend = fx.store.backend();
@@ -389,6 +407,182 @@ pub async fn code_is_removed_with_its_project<B: Reopen>(fx: Fx<B>) -> anyhow::R
             .is_empty()
     );
     assert!(backend.code_reach_keys("reef").await?.is_empty());
+    assert!(backend.code_coverage_keys("reef").await?.is_empty());
+    Ok(())
+}
+
+/// A coverage map made on a branch, its tests in `fixture`, each running `add` and its own fn,
+/// the first `tests::sums` also `<Money as Add>::add`
+///
+/// # Arguments
+///
+/// * `branch` - The branch it was made on, if any
+/// * `tests` - The tests' names, each `tests::<name>` in `src/lib.rs`
+fn coverage(branch: Option<&str>, tests: &[&str]) -> CoverageMap {
+    // the items: `add`, the operator's impl, then each test's own fn
+    let item = |name: &str| CoveredItem {
+        file: "src/lib.rs".to_string(),
+        name: name.to_string(),
+    };
+    let mut items = vec![item("add"), item("<Money as Add>::add")];
+    let mut covered = Vec::new();
+    for (at, test) in tests.iter().enumerate() {
+        items.push(item(&format!("tests::{test}")));
+        let own = (items.len() - 1) as u32;
+        let ran = match at {
+            0 => vec![0, 1, own],
+            _ => vec![0, own],
+        };
+        covered.push(TestCoverage {
+            binary: "fixture".to_string(),
+            test: format!("tests::{test}"),
+            test_fn: Some(own),
+            ran,
+        });
+    }
+    CoverageMap {
+        version: COVERAGE_VERSION,
+        branch: branch.map(str::to_string),
+        dirty: false,
+        run: Some("r-1".to_string()),
+        items,
+        tests: covered,
+    }
+}
+
+/// The items a kept map's test ran, by name, sorted, and its own fn's name
+///
+/// # Arguments
+///
+/// * `map` - The map
+/// * `test` - The test's name
+fn ran_of(map: &CoverageMap, test: &str) -> (Option<String>, Vec<String>) {
+    let found = map
+        .tests
+        .iter()
+        .find(|found| found.test == test)
+        .unwrap_or_else(|| panic!("no {test} in {map:#?}"));
+    let (own, ran) = map.items_of(found);
+    let mut ran: Vec<String> = ran.into_iter().map(|item| item.name.clone()).collect();
+    ran.sort();
+    (own.map(|item| item.name.clone()), ran)
+}
+
+/// A commit's coverage map reads back whole across a restart, with when and by whom it was
+/// kept; one kept again drops the tests it no longer has; one cut short reads as none; and
+/// keeping one lets go of the maps its branch kept before, but no other branch's (C196)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn coverage_is_kept_for_a_commit_and_let_go<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let (first, second, third) = (id("10", '1'), id("20", '2'), id("30", '3'));
+    let author = Author::default();
+    // none is kept before it is written
+    assert_eq!(fx.store.commit_coverage("reef", &first).await?, None);
+    // two tests' map on main, read back across a restart
+    let map = coverage(Some("main"), &["sums", "adds"]);
+    let kept = fx
+        .store
+        .keep_coverage("reef", &first, &map, 7, &author)
+        .await?;
+    assert_eq!(
+        (kept.commit.as_str(), kept.tests, kept.items),
+        (first.as_str(), 2, 4)
+    );
+    let fx = fx.reopen().await?;
+    let read = fx.store.commit_coverage("reef", &first).await?.unwrap();
+    assert_eq!((read.commit.as_str(), read.at), (first.as_str(), 7));
+    assert_eq!(read.map.branch.as_deref(), Some("main"));
+    assert_eq!(read.map.run.as_deref(), Some("r-1"));
+    assert_eq!(read.map.version, COVERAGE_VERSION);
+    let tests: Vec<&str> = read
+        .map
+        .tests
+        .iter()
+        .map(|test| test.test.as_str())
+        .collect();
+    assert_eq!(tests, ["tests::adds", "tests::sums"]);
+    assert_eq!(
+        ran_of(&read.map, "tests::sums"),
+        (
+            Some("tests::sums".to_string()),
+            vec![
+                "<Money as Add>::add".to_string(),
+                "add".to_string(),
+                "tests::sums".to_string()
+            ]
+        )
+    );
+    assert_eq!(
+        ran_of(&read.map, "tests::adds").1,
+        ["add".to_string(), "tests::adds".to_string()]
+    );
+    // kept again with a test fewer, marked dirty, the test it no longer has is dropped
+    let again = CoverageMap {
+        dirty: true,
+        ..coverage(Some("main"), &["sums"])
+    };
+    fx.store
+        .keep_coverage("reef", &first, &again, 8, &author)
+        .await?;
+    let read = fx.store.commit_coverage("reef", &first).await?.unwrap();
+    assert!(read.map.dirty);
+    assert_eq!(read.map.tests.len(), 1);
+    // a map missing a test's row reads as none, as it would if cut short
+    fx.store
+        .keep_coverage(
+            "reef",
+            &second,
+            &coverage(Some("other"), &["sums", "adds"]),
+            9,
+            &author,
+        )
+        .await?;
+    let row = RowKey::CodeCoverage {
+        project: "reef".to_string(),
+        key: format!("{second}\nfixture\ntests::adds"),
+    };
+    fx.store.backend().delete_rows(vec![row]).await?;
+    assert_eq!(fx.store.commit_coverage("reef", &second).await?, None);
+    // a newer map on main lets go of main's, but not the other branch's
+    fx.store
+        .keep_coverage(
+            "reef",
+            &third,
+            &coverage(Some("main"), &["adds"]),
+            10,
+            &author,
+        )
+        .await?;
+    assert_eq!(fx.store.commit_coverage("reef", &first).await?, None);
+    assert!(fx.store.commit_coverage("reef", &third).await?.is_some());
+    let keys = fx.store.backend().code_coverage_keys("reef").await?;
+    assert!(
+        keys.iter().all(|key| !key.key.starts_with(&first)),
+        "{keys:?}"
+    );
+    assert!(
+        keys.iter().any(|key| key.key.starts_with(&second)),
+        "{keys:?}"
+    );
+    // and a map of a detached HEAD lets go of only the other detached ones
+    let detached = id("40", '4');
+    fx.store
+        .keep_coverage("reef", &detached, &coverage(None, &["adds"]), 11, &author)
+        .await?;
+    let gone = fx
+        .store
+        .let_go_coverage("reef", &id("50", '5'), None)
+        .await?;
+    assert_eq!(gone, BTreeSet::from([detached]));
+    assert!(fx.store.commit_coverage("reef", &third).await?.is_some());
+    // while an id that is no commit's is refused
+    let refused = fx
+        .store
+        .keep_coverage("reef", "7a66", &map, 12, &author)
+        .await;
+    assert!(refused.is_err());
     Ok(())
 }
 

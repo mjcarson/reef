@@ -71,6 +71,7 @@ mod branches;
 mod code;
 mod comment;
 mod counts;
+mod coverage;
 mod decision;
 mod docs;
 mod edges;

@@ -12,11 +12,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::backend::{Backend, Expect, Pointers, Refusal, RevisionKey, RowKey, Written};
 use crate::schema::{
     ActivityRow, AttachmentRow, CodeBlobKey, CodeBlobRow, CodeBranchRow, CodeCommitEdgesKey,
-    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeEdgesKey, CodeEdgesRow, CodeReachKey,
-    CodeReachRow, CommentRow, DecisionRow, EditRow, EveryonePreferencesRow, LoopRow, NodeKey,
-    NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow, PlanDocsRow, PlanRow, ProjectRow,
-    PromotionRow, QueueRow, RemoteRow, RevisionFileRow, RevisionRow, TestCommandRow, TestResultRow,
-    TestRunRow, TieRow, TokenRow, UserRow, VectorRow, WorkRow,
+    CodeCommitEdgesRow, CodeCommitKey, CodeCommitRow, CodeCoverageKey, CodeCoverageRow,
+    CodeEdgesKey, CodeEdgesRow, CodeReachKey, CodeReachRow, CommentRow, DecisionRow, EditRow,
+    EveryonePreferencesRow, LoopRow, NodeKey, NodeRow, NoteRow, PageKey, PageRow, PlanBranchRow,
+    PlanDocsRow, PlanRow, ProjectRow, PromotionRow, QueueRow, RemoteRow, RevisionFileRow,
+    RevisionRow, TestCommandRow, TestResultRow, TestRunRow, TieRow, TokenRow, UserRow, VectorRow,
+    WorkRow,
 };
 use crate::schema::{LOOPS, PROJECTS, REMOTES, TOKENS, USERS, test_leaf_range};
 
@@ -105,6 +106,8 @@ struct Tables {
     code_commit_edges: BTreeMap<CodePartition, BTreeMap<String, CodeCommitEdgesRow>>,
     /// Each project's branches' newest commits' tests' reach, by key (C195)
     code_reach: BTreeMap<String, BTreeMap<String, CodeReachRow>>,
+    /// Each project's coverage maps, by key (C196)
+    code_coverage: BTreeMap<String, BTreeMap<String, CodeCoverageRow>>,
 }
 
 /// A code row's partition: its project and its shard
@@ -1303,6 +1306,9 @@ impl Backend for MemoryBackend {
                 RowKey::CodeReach { project, key } => {
                     remove_from(&mut tables.code_reach, &project, &key);
                 }
+                RowKey::CodeCoverage { project, key } => {
+                    remove_from(&mut tables.code_coverage, &project, &key);
+                }
                 RowKey::Tie { project, plan, key } => {
                     remove_from(&mut tables.ties, &(project, plan), &key);
                 }
@@ -2400,6 +2406,67 @@ impl Backend for MemoryBackend {
         for row in rows {
             tables
                 .code_reach
+                .entry(row.project.clone())
+                .or_default()
+                .insert(row.key.clone(), row);
+        }
+        Ok(())
+    }
+
+    /// Reads the keys of every coverage row a project keeps
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    async fn code_coverage_keys(&self, project: &str) -> anyhow::Result<Vec<CodeCoverageKey>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_coverage.get(project) else {
+            return Ok(Vec::new());
+        };
+        Ok(partition
+            .values()
+            .map(|row| CodeCoverageKey {
+                project: row.project.clone(),
+                key: row.key.clone(),
+            })
+            .collect())
+    }
+
+    /// Reads the coverage rows of a project in a range of keys, in key order
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `range` - The range of keys, from the first to before the last
+    async fn code_coverage(
+        &self,
+        project: &str,
+        range: (String, String),
+    ) -> anyhow::Result<Vec<CodeCoverageRow>> {
+        // lock the tables for the read
+        let tables = self.tables();
+        let Some(partition) = tables.code_coverage.get(project) else {
+            return Ok(Vec::new());
+        };
+        let (start, end) = range;
+        Ok(partition
+            .range((Bound::Included(start), Bound::Excluded(end)))
+            .map(|(_, row)| row.clone())
+            .collect())
+    }
+
+    /// Writes coverage rows over whatever is stored under their keys
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - The rows to write
+    async fn write_code_coverage(&self, rows: Vec<CodeCoverageRow>) -> anyhow::Result<()> {
+        let mut tables = self.tables();
+        // each into its project's partition
+        for row in rows {
+            tables
+                .code_coverage
                 .entry(row.project.clone())
                 .or_default()
                 .insert(row.key.clone(), row);

@@ -472,11 +472,19 @@ pub enum Command {
     ///
     /// `reef test --nextest [ARGS]` runs `cargo nextest run [ARGS]` instead, read from
     /// nextest's own lines, the run told as one binary of the total nextest says it starts.
+    ///
+    /// `reef test --map [ARGS]` runs `cargo nextest run [ARGS]` under coverage, and keeps the
+    /// items each test ran in central reef at the commit HEAD is at. It needs the toolchain's
+    /// llvm-tools (`rustup component add llvm-tools`).
     Test {
         /// Run `cargo nextest run` rather than `cargo test`, read from nextest's own lines; it
         /// goes first, before cargo's arguments
         #[arg(long)]
         nextest: bool,
+        /// Run `cargo nextest run` under coverage, and keep the items each test ran at HEAD's
+        /// commit; it goes first, before cargo's arguments
+        #[arg(long)]
+        map: bool,
         /// cargo test's arguments, `--` and libtest's after it included, as typed
         #[arg(
             trailing_var_arg = true,
@@ -2149,6 +2157,7 @@ pub async fn run<W: Write>(cli: Cli, cwd: &Path, out: &mut W) -> anyhow::Result<
             cwd: cwd.to_path_buf(),
             args,
             mode: crate::test_run::Mode::detect(),
+            llvm: None,
         };
         return crate::test_run::run(tests, out, &mut std::io::stderr()).await;
     }
@@ -6354,7 +6363,13 @@ mod tests {
         let cli = Cli::from_args(["reef", "test", "--nextest", "-p", "x"]).unwrap();
         assert!(matches!(
             cli.command,
-            Command::Test { nextest: true, args } if args == ["--nextest", "-p", "x"]
+            Command::Test { nextest: true, args, .. } if args == ["--nextest", "-p", "x"]
+        ));
+        // and so is a leading `--map`
+        let cli = Cli::from_args(["reef", "test", "--map", "-p", "x"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Test { map: true, args, .. } if args == ["--map", "-p", "x"]
         ));
     }
 

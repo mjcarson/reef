@@ -2917,6 +2917,7 @@ nodes:
   - id: C196
     kind: feature
     title: Tests found by coverage
+    status: done
     needs:
     - C186
     - C107
@@ -2924,15 +2925,45 @@ nodes:
     - design/code-ties.md#tests-and-the-code-they-reach
     description:
       why: Reach through call edges misses calls it can't see, such as a trait object's, and test runs record no commit, so a map's age is unknown.
-      what: '`reef test --map` runs the suite under coverage and keeps the items each test ran at that commit, and every test run records its commit.'
+      what: '`reef test --map` runs the suite under nextest with coverage and keeps the items each test ran at HEAD''s commit, newest per branch, and every test run records its commit.'
       details: |
         It runs under nextest with `-C instrument-coverage` and a profile for each process.
         llvm-cov's exported regions are matched to item spans, and each test keeps the items it
         ran at that commit.
+
+        Settled with the user in this node's plan: a dirty worktree is mapped anyway, kept at HEAD
+        and marked dirty, and central keeps each branch's newest map, keeping one letting go of the
+        one its branch kept before.
+
+        As built ([Coverage as built](../../../design/code-ties.md#coverage-as-built)):
+        - **The client** (`crates/reef/src/test_run/map.rs`): `--map` finds the toolchain's
+          `llvm-profdata` and `llvm-cov` first, else says `rustup component add llvm-tools` and
+          runs nothing. A rustc wrapper instruments only the checkout's own crates, since
+          `RUSTFLAGS` would have replaced central's `-Ctarget-cpu=native`, and the build goes to
+          `<target>/reef-map/target`. A target runner gives each test's processes a profile
+          directory of its own, from nextest's `NEXTEST_BINARY_ID` and `NEXTEST_TEST_NAME`. Each
+          test's profiles are merged into a sparse text profile as it ends; one `llvm-cov export`
+          a binary places each function in the innermost item holding its first code region.
+        - **The store** keeps a map as one range of its project's partition in a new table,
+          `CodeCoverageRow`, added after every other (`central/reef-service/src/store/coverage.rs`):
+          a row a test, keyed by nextest's binary id and name, with its own fn and items by file,
+          then the commit's own row. `PUT` and `GET .../code/commits/{commit}/coverage` keep and
+          read it.
+        - **Runs record their commit** as `commit` on `OpenRun` and `TestRun`, a JSON field of the
+          rows they are kept in, so no table changed.
+        - **Live on this repo**, a debug `reef`: reef-api's 102 tests to 419 items in 9.2 s cold and
+          1.2 s warm; the CLI crate's lib, 223 tests to 1,057 items in 27.5 s cold and 9.8 s warm.
+          europa's central is older than maps, and `reef test --map` says so, naming what it made.
     acceptance:
     - integration: The map is kept
+      status: met
+      test: central/reef-service/tests/test_runs.rs::the_map_is_kept (ignored without cargo-nextest and llvm-tools; run with -- --include-ignored), central/reef-service/tests/common/code_cases.rs::coverage_is_kept_for_a_commit_and_let_go, crates/reef/src/test_run/map.rs::tests::functions_are_matched_to_their_innermost_items
     - integration: Test runs record their commit
+      status: met
+      test: central/reef-service/tests/test_runs.rs::test_runs_record_their_commit, crates/reef-api/src/test_run.rs::tests::a_run_kept_before_commits_reads_with_none
     - integration: With no llvm tools, it says what to install and runs nothing
+      status: met
+      test: central/reef-service/tests/test_runs.rs::with_no_llvm_tools_the_map_runs_nothing, crates/reef/src/test_run/map.rs::tests::missing_tools_name_the_component_to_install
   - id: C197
     kind: feature
     title: Only the tests a change needs
@@ -2951,6 +2982,17 @@ nodes:
         - the whole suite, when a changed file has no map
 
         It says which map it used and how old that map is.
+
+        What [C196](overview.md) leaves it:
+        - **A map keeps innermost items only:** a method, not its impl nor its module. So a
+          changed item is widened to the items it holds before the maps are read, as a changed
+          impl head must run the tests that ran its methods.
+        - **A map's tests are keyed by nextest's binary id and name,** each with its own fn's file
+          and name where found, which is how reach names a test, so the two maps join on it. A
+          test with no fn found is run whenever any map is.
+        - **Each branch keeps its newest map,** read by its commit (`GET .../coverage`); finding a
+          branch's map without its commit needs a read of its own, still to add. A map's age is
+          the commits between its commit and the base, and every run now names its commit.
     acceptance:
     - integration: A change to one fn runs only the tests that reach it
     - integration: A changed file with no map runs the whole suite
