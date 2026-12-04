@@ -394,6 +394,18 @@ least 95% of each.
   ingested, edges and all, in 64 to 133 ms, 120 ms the median, against C186's 51 ms without
   edges; a whole ingest of this repo takes 1.5 s, against 1.06 s.
 
+[C193](../overview.md) made the canvas draw any graph, ready for the code graph:
+
+- **Two traits, the plan implementing both.** [`reef_model::Shape`](../../../design/code:crates/reef-model/src/view.rs::Shape) is the structure: `roots`,
+  `children`, `parent`, and `arrows_to` a box, solid or dashed, with `visible` laying out what a
+  view shows. `reef_draw::Boxes` is each box's look: its `id`, `label`, `kind`, `badge`, `state`
+  class and `count`. A code graph implements them, and [`Scene::of`](../../../design/code:crates/reef-draw/src/view.rs::Scene::of), [`markup::diagram`](../../../design/code:crates/reef-draw/src/markup.rs::diagram), `search`
+  and the app's [`Diagram`](../../../design/code:central/reef-app/src/canvas/diagram.rs::Diagram) draw it, with the plan's layout, camera, groups and search.
+- **Pills come apart from the graph,** as a closure from a box and whether it is drawn collapsed,
+  each `Pill` carrying its whole class, so a code graph's ties and flags draw as the plan's
+  acceptance pills do. The plan draws as before: reef-view's markup and the app's canvas are
+  unchanged.
+
 ## Tests and the code they reach
 
 A change to one fn reruns the whole suite today. A map from tests to the items they run lets a

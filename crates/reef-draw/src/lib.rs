@@ -7,11 +7,15 @@
 //! charts, and the diagram and sidebar as markup, which reef-view writes into the page and the
 //! canvas is checked against. It is pure, so it is tested natively.
 //!
+//! The plan is one graph it draws: any graph whose boxes give their own label, kind and state
+//! ([`Boxes`]) is laid out, drawn and searched as the plan is (C193).
+//!
 //! The `web` feature adds what only a browser can do: read a doc's rendered page for the
 //! sidebar, measure text in the view's font, play a cast in place, and expand a picture in a
 //! pop-up ([`zoom`]).
 
 pub mod accept;
+pub mod boxes;
 pub mod kinds;
 pub mod markup;
 pub mod perf;
@@ -21,6 +25,7 @@ pub mod web;
 pub mod zoom;
 
 pub use accept::Filter;
+pub use boxes::{Boxes, Pill};
 pub use kinds::KindFilter;
 pub use markup::BoxSize;
 pub use view::{

@@ -387,7 +387,7 @@ impl View {
         }
         // where it is now, then flip it
         let before = d.scene.out.rects[item];
-        let id = d.graph.node(it.node).id.clone();
+        let id = d.graph.id(it.node).to_string();
         {
             let mut open = self.expanded.write();
             if !open.remove(&id) {
@@ -443,7 +443,7 @@ impl View {
                 .vis
                 .items
                 .get(item)
-                .map(|it| d.graph.node(it.node).id.clone())
+                .map(|it| d.graph.id(it.node).to_string())
         })
     }
 
@@ -1426,7 +1426,7 @@ fn Board() -> Element {
         let lit = search?.lit.read().clone()?;
         let d = view.shown.read().clone()?;
         let (g, items) = (&d.0.graph, &d.0.scene.vis.items);
-        let is_lit = |n: usize| lit.contains(&g.node(n).id);
+        let is_lit = |n: usize| lit.contains(g.id(n));
         let sifted = (0..items.len())
             .filter(|&i| {
                 let item = &items[i];

@@ -6,6 +6,7 @@ use crate::kind::NodeKind;
 use crate::perf::Performance;
 use crate::record::Origin;
 use crate::spec::{Description, NodeSpec, Status};
+use crate::view::Shape;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -557,8 +558,9 @@ impl Graph {
     pub fn roots(&self) -> &[usize] {
         &self.roots
     }
+    /// Whether a node is a group: whether it has members, as [`Shape::is_group`] says.
     pub fn is_group(&self, i: usize) -> bool {
-        !self.children[i].is_empty()
+        Shape::is_group(self, i)
     }
     pub fn needs(&self, i: usize) -> &[usize] {
         &self.needs[i]
@@ -607,26 +609,13 @@ impl Graph {
     pub fn has_acceptance(&self) -> bool {
         self.nodes.iter().any(|n| !n.acceptance.is_empty())
     }
-    /// Whether `a` is a strict ancestor (enclosing group) of `b`.
+    /// Whether `a` is a strict ancestor (enclosing group) of `b`, as [`Shape::is_ancestor`] says.
     pub fn is_ancestor(&self, a: usize, b: usize) -> bool {
-        let mut cur = self.parent[b];
-        while let Some(c) = cur {
-            if c == a {
-                return true;
-            }
-            cur = self.parent[c];
-        }
-        false
+        Shape::is_ancestor(self, a, b)
     }
-    /// Groups enclosing `i`, innermost first.
+    /// Groups enclosing `i`, innermost first, as [`Shape::ancestors`] lists them.
     pub fn ancestors(&self, i: usize) -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut cur = self.parent[i];
-        while let Some(c) = cur {
-            out.push(c);
-            cur = self.parent[c];
-        }
-        out
+        Shape::ancestors(self, i)
     }
     /// Every node that needs or is helped by `i`.
     pub fn dependents(&self, i: usize) -> Vec<(usize, EdgeKind)> {
@@ -640,15 +629,9 @@ impl Graph {
         }
         out
     }
-    /// Every node in the subtree under `i`, `i` excluded.
+    /// Every node in the subtree under `i`, `i` excluded, as [`Shape::descendants`] lists them.
     pub fn descendants(&self, i: usize) -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut stack = self.children[i].clone();
-        while let Some(c) = stack.pop() {
-            out.push(c);
-            stack.extend_from_slice(&self.children[c]);
-        }
-        out
+        Shape::descendants(self, i)
     }
 
     /// The nodes under `i` in the order the work happens: a topological order over what each

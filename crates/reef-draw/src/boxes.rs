@@ -1,0 +1,599 @@
+//! What a view draws each box of a graph with (C193): its id, label, kind, state and count,
+//! from any graph that implements [`Boxes`], the plan among them
+//!
+//! [`Scene::of`](crate::Scene::of) lays out any such graph, [`markup::diagram`](crate::markup::diagram)
+//! and the app's `Diagram` draw it, and [`search`](crate::search) finds its boxes, so a graph
+//! that isn't a plan, such as C194's code graph, is drawn with the plan's layout, camera, groups
+//! and search. A box's pills come apart from its graph, as a closure, since a view may filter
+//! them, as the plan's acceptance filter does.
+
+use crate::markup::status_class;
+use reef_model::{Graph, Shape, Status};
+
+/// A pill a box shows in the row under its label, as its graph gives it, before it is measured
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pill {
+    /// Its whole class, such as `reef-acc-pill k-unit full`
+    pub class: String,
+    /// Its tooltip
+    pub title: String,
+    /// Its text
+    pub text: String,
+}
+
+/// A graph whose boxes give their own id, label, kind and state, which a view lays out and draws
+pub trait Boxes: Shape {
+    /// A box's id, which a search matches and the app's badges are keyed by
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn id(&self, i: usize) -> &str;
+
+    /// The box with an id, if there is one
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - Its id
+    fn index_of(&self, id: &str) -> Option<usize>;
+
+    /// A box's label, wrapped to fit its box, or an open group's title
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn label(&self, i: usize) -> &str;
+
+    /// A box's label as a text list names it, which a search matches too
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn listed(&self, i: usize) -> String {
+        self.label(i).to_string()
+    }
+
+    /// The key a box's kind is named by in its `kind-<key>` class, which mutes it with its kind
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn kind(&self, i: usize) -> &'static str;
+
+    /// A box's kind as its badge draws it, its name and its number if it has one, or `None` for
+    /// a box with no badge
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn badge(&self, i: usize) -> Option<(&'static str, Option<u32>)>;
+
+    /// The class a box's state draws it with, such as a plan node's `s-ready`
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn state(&self, i: usize) -> &'static str;
+
+    /// Whether a box is drawn as optional
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn optional(&self, i: usize) -> bool {
+        let _ = i;
+        false
+    }
+
+    /// Whether a box is ticked as done
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn done(&self, i: usize) -> bool {
+        let _ = i;
+        false
+    }
+
+    /// What a group counts, as a collapsed group's bar and an open group's frame show it: how
+    /// many of what it holds are done, and of how many
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The group
+    fn count(&self, i: usize) -> (usize, usize);
+}
+
+/// The plan's boxes: each node's id, title, kind and status
+impl Boxes for Graph {
+    /// The node's id
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn id(&self, i: usize) -> &str {
+        &self.node(i).id
+    }
+
+    /// The node with an id
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - Its id
+    fn index_of(&self, id: &str) -> Option<usize> {
+        Graph::index_of(self, id)
+    }
+
+    /// The node's title
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn label(&self, i: usize) -> &str {
+        &self.node(i).title
+    }
+
+    /// The node's title after its kind's tag, as a text list prints it (`Feature 138 …`)
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn listed(&self, i: usize) -> String {
+        let n = self.node(i);
+        n.kind.listed(&n.title)
+    }
+
+    /// The node's kind, `generic` for an untyped node
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn kind(&self, i: usize) -> &'static str {
+        self.node(i).kind.as_str()
+    }
+
+    /// The node's kind's name and number, or `None` for a generic node, which draws no badge
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn badge(&self, i: usize) -> Option<(&'static str, Option<u32>)> {
+        let kind = &self.node(i).kind;
+        // a generic node is drawn with no badge
+        (!kind.is_generic()).then(|| (kind.label(), kind.number()))
+    }
+
+    /// The node's status, ready counted as a status of its own
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn state(&self, i: usize) -> &'static str {
+        status_class(self, i)
+    }
+
+    /// Whether the node is optional
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn optional(&self, i: usize) -> bool {
+        self.node(i).optional
+    }
+
+    /// Whether the node is marked done, or is a group whose members add up to done
+    ///
+    /// A box is collapsed exactly when it is a group, so a collapsed group is ticked by what its
+    /// members add up to, as it always was.
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn done(&self, i: usize) -> bool {
+        self.node(i).status == Some(Status::Done)
+            || (self.is_group(i) && self.status(i) == Status::Done)
+    }
+
+    /// The work done under a node, and how much there is
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn count(&self, i: usize) -> (usize, usize) {
+        self.progress(i)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::markup::{self, KindBadge};
+    use crate::{Scene, search};
+    use reef_layout::{Dir, Rect};
+    use reef_model::EdgeKind;
+    use std::collections::HashSet;
+
+    /// A crate's code as a graph: modules holding fns, each fn's callers drawn as arrows into it,
+    /// and the sections tied to each fn as its pills
+    struct Code {
+        /// Each item's name
+        names: Vec<&'static str>,
+        /// Each item's kind: `crate`, `mod` or `fn`
+        kinds: Vec<&'static str>,
+        /// The module or crate each item is in
+        parent: Vec<Option<usize>>,
+        /// Each item's own items
+        children: Vec<Vec<usize>>,
+        /// The items in nothing
+        roots: Vec<usize>,
+        /// The fns that call each item
+        callers: Vec<Vec<usize>>,
+        /// How many sections are tied to each item
+        ties: Vec<usize>,
+    }
+
+    impl Code {
+        /// A crate `reef` holding `outline` (`parse`, `items`) and `graph` (`draw`, `layout`),
+        /// where `items` and `draw` call `parse`, `draw` calls `layout` and `layout` calls
+        /// `items`, and two sections are tied to `parse` and one to `draw`
+        fn new() -> Code {
+            // each item: its name, its kind and its parent
+            let items: [(&str, &str, Option<usize>); 7] = [
+                ("reef", "crate", None),
+                ("outline", "mod", Some(0)),
+                ("parse", "fn", Some(1)),
+                ("items", "fn", Some(1)),
+                ("graph", "mod", Some(0)),
+                ("draw", "fn", Some(4)),
+                ("layout", "fn", Some(4)),
+            ];
+            // each call, from its caller to the fn it calls
+            let calls = [(3, 2), (5, 2), (5, 6), (6, 3)];
+            let mut code = Code {
+                names: items.iter().map(|it| it.0).collect(),
+                kinds: items.iter().map(|it| it.1).collect(),
+                parent: items.iter().map(|it| it.2).collect(),
+                children: vec![Vec::new(); items.len()],
+                roots: Vec::new(),
+                callers: vec![Vec::new(); items.len()],
+                ties: vec![0, 0, 2, 0, 0, 1, 0],
+            };
+            // index each item under its parent, or as a root
+            for (i, it) in items.iter().enumerate() {
+                match it.2 {
+                    Some(p) => code.children[p].push(i),
+                    None => code.roots.push(i),
+                }
+            }
+            // and each call under the fn it calls
+            for (from, to) in calls {
+                code.callers[to].push(from);
+            }
+            code
+        }
+
+        /// The item named so
+        ///
+        /// # Arguments
+        ///
+        /// * `name` - Its name
+        fn at(&self, name: &str) -> usize {
+            self.names.iter().position(|n| *n == name).unwrap()
+        }
+
+        /// The sections tied to an item, and to every item under it when it is drawn collapsed
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        /// * `deep` - Whether its members' count too
+        fn tied(&self, i: usize, deep: bool) -> usize {
+            let under = if deep {
+                self.descendants(i)
+            } else {
+                Vec::new()
+            };
+            self.ties[i] + under.into_iter().map(|d| self.ties[d]).sum::<usize>()
+        }
+
+        /// An item's pill: how many sections are tied to it, if any
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        /// * `deep` - Whether it is drawn collapsed, counting its members' too
+        fn pills(&self, i: usize, deep: bool) -> Vec<Pill> {
+            let tied = self.tied(i, deep);
+            (tied > 0)
+                .then(|| Pill {
+                    class: "reef-code-pill k-tied".into(),
+                    title: format!("{tied} sections tied"),
+                    text: format!("ties {tied}"),
+                })
+                .into_iter()
+                .collect()
+        }
+    }
+
+    impl Shape for Code {
+        /// How many items
+        fn len(&self) -> usize {
+            self.names.len()
+        }
+
+        /// The items in nothing
+        fn roots(&self) -> &[usize] {
+            &self.roots
+        }
+
+        /// An item's own items
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn children(&self, i: usize) -> &[usize] {
+            &self.children[i]
+        }
+
+        /// What an item is in
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn parent(&self, i: usize) -> Option<usize> {
+            self.parent[i]
+        }
+
+        /// An item's callers, drawn solid, and nothing dashed
+        ///
+        /// # Arguments
+        ///
+        /// * `to` - The item called
+        /// * `kind` - How the arrows are drawn
+        fn arrows_to(&self, to: usize, kind: EdgeKind) -> &[usize] {
+            match kind {
+                EdgeKind::Needs => &self.callers[to],
+                EdgeKind::Helps => &[],
+            }
+        }
+    }
+
+    impl Boxes for Code {
+        /// An item's path from its crate
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn id(&self, i: usize) -> &str {
+            self.names[i]
+        }
+
+        /// The item named so
+        ///
+        /// # Arguments
+        ///
+        /// * `id` - Its name
+        fn index_of(&self, id: &str) -> Option<usize> {
+            self.names.iter().position(|n| *n == id)
+        }
+
+        /// An item's name
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn label(&self, i: usize) -> &str {
+            self.names[i]
+        }
+
+        /// An item's kind
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn kind(&self, i: usize) -> &'static str {
+            self.kinds[i]
+        }
+
+        /// An item's kind's name, with no number
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn badge(&self, i: usize) -> Option<(&'static str, Option<u32>)> {
+            Some((self.kinds[i], None))
+        }
+
+        /// Every item is drawn alike
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn state(&self, i: usize) -> &'static str {
+            let _ = i;
+            "s-code"
+        }
+
+        /// How many of a module's fns have sections tied to them, of how many fns
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The module
+        fn count(&self, i: usize) -> (usize, usize) {
+            let fns: Vec<usize> = self
+                .descendants(i)
+                .into_iter()
+                .filter(|&d| self.kinds[d] == "fn")
+                .collect();
+            let tied = fns.iter().filter(|&&f| self.ties[f] > 0).count();
+            (tied, fns.len())
+        }
+    }
+
+    /// A label's width at 7px a character
+    ///
+    /// # Arguments
+    ///
+    /// * `s` - The label
+    fn measure(s: &str) -> f64 {
+        s.chars().count() as f64 * 7.0
+    }
+
+    /// Whether one laid-out box lies inside another
+    ///
+    /// # Arguments
+    ///
+    /// * `inner` - The box inside
+    /// * `outer` - The frame around it
+    fn within(inner: Rect, outer: Rect) -> bool {
+        inner.x >= outer.x
+            && inner.y >= outer.y
+            && inner.right() <= outer.right()
+            && inner.bottom() <= outer.bottom()
+    }
+
+    /// A code graph, not a plan, is laid out with its modules as groups, open or collapsed, and
+    /// drawn with its own labels, kinds, badges, pills, counts and arrows, and searched by its
+    /// labels (C193)
+    #[test]
+    fn a_graph_that_isnt_a_plan_lays_out_and_draws() {
+        let code = Code::new();
+        let pills = |i: usize, deep: bool| code.pills(i, deep);
+        // laid out with the crate and both modules open
+        let open = HashSet::from([code.at("reef"), code.at("outline"), code.at("graph")]);
+        let scene = Scene::of(&code, None, false, &open, &pills, Dir::TB, &measure);
+        let item = |name: &str| scene.own_item(code.at(name)).unwrap();
+        // every item is drawn, each with a place, and each fn inside its module's frame
+        assert_eq!(scene.vis.items.len(), 7);
+        assert!(scene.out.rects.iter().all(|r| r.w > 0.0 && r.h > 0.0));
+        for (fname, module) in [
+            ("parse", "outline"),
+            ("items", "outline"),
+            ("draw", "graph"),
+            ("layout", "graph"),
+        ] {
+            let (inner, outer) = (scene.out.rects[item(fname)], scene.out.rects[item(module)]);
+            assert!(
+                within(inner, outer),
+                "{fname} in {module}: {inner:?} {outer:?}"
+            );
+        }
+        // each call is an arrow with a route
+        assert_eq!(scene.vis.edges.len(), 4);
+        assert!(scene.out.edges.iter().all(|pts| pts.len() >= 2));
+        // a fn's box holds its kind's badge, its name alone, and its pill
+        let parse = &scene.sizes[item("parse")];
+        let badge = parse.kind.as_ref().expect("a fn's badge");
+        assert_eq!((badge.key, badge.label, badge.number), ("fn", "fn", None));
+        assert_eq!(
+            parse
+                .pills
+                .iter()
+                .map(|p| p.0.text.as_str())
+                .collect::<Vec<_>>(),
+            ["ties 2"]
+        );
+        assert!(scene.sizes[item("items")].pills.is_empty());
+        // drawn: its labels, kinds, badge, pills, frames and arrows, as the graph gives them
+        let svg = markup::diagram(
+            &code,
+            &scene.vis,
+            &scene.out,
+            &scene.sizes,
+            Dir::TB,
+            "u",
+            None,
+        );
+        for name in ["parse", "items", "draw", "layout"] {
+            assert!(svg.contains(&format!(">{name}</tspan>")), "{name}: {svg}");
+        }
+        assert!(
+            svg.contains(r#"<g class="reef-node s-code kind-fn" data-item="#),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r#"class="reef-group s-code kind-mod" data-item="#),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r#"class="reef-group s-code kind-crate" data-item="#),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r#"<g class="reef-kind kind-fn"><title>fn</title>"#),
+            "{svg}"
+        );
+        assert!(
+            !svg.contains("reef-kind-num"),
+            "no badge has a number: {svg}"
+        );
+        assert!(
+            svg.contains(r#"<g class="reef-code-pill k-tied"><title>2 sections tied</title>"#),
+            "{svg}"
+        );
+        assert!(svg.contains(">ties 2</text>"), "{svg}");
+        assert!(
+            svg.contains(r#"class="reef-edge needs kind-from-fn kind-to-fn""#),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(">1/2</text>"),
+            "the outline's frame counts its tied fns: {svg}"
+        );
+        assert!(!svg.contains("reef-tick"), "nothing is ticked: {svg}");
+        // with the modules collapsed, each stands in for its fns, its pill and count theirs
+        let shut = HashSet::from([code.at("reef")]);
+        let scene = Scene::of(&code, None, false, &shut, &pills, Dir::TB, &measure);
+        assert_eq!(scene.vis.items.len(), 3);
+        let outline = scene.own_item(code.at("outline")).unwrap();
+        assert!(scene.vis.items[outline].collapsed);
+        assert_eq!(scene.item_of(code.at("parse")), Some(outline));
+        assert_eq!(
+            scene.sizes[outline]
+                .pills
+                .iter()
+                .map(|p| p.0.text.as_str())
+                .collect::<Vec<_>>(),
+            ["ties 2"]
+        );
+        // and the calls between the modules are one arrow, drawn as two
+        let graph = scene.own_item(code.at("graph")).unwrap();
+        let merged: Vec<(usize, usize, usize)> = scene
+            .vis
+            .edges
+            .iter()
+            .map(|e| (e.from, e.to, e.count))
+            .collect();
+        assert_eq!(merged, [(graph, outline, 2)]);
+        let svg = markup::diagram(
+            &code,
+            &scene.vis,
+            &scene.out,
+            &scene.sizes,
+            Dir::TB,
+            "u",
+            None,
+        );
+        assert!(
+            svg.contains(r#"<g class="reef-node s-code kind-mod collapsed" data-item="#),
+            "{svg}"
+        );
+        assert!(svg.contains("<title>2 arrows</title>"), "{svg}");
+        assert!(
+            svg.contains(">1/2</text>"),
+            "the collapsed outline counts its tied fns: {svg}"
+        );
+        // a search finds an item by its label, and a view of a module ranks its own first
+        assert_eq!(search(&code, None, "par"), [code.at("parse")]);
+        let ranked = [
+            code.at("draw"),
+            code.at("layout"),
+            code.at("parse"),
+            code.at("graph"),
+        ];
+        assert_eq!(search(&code, Some(code.at("graph")), "a"), ranked);
+        // a badge with no number is as wide as its name's half alone
+        let fn_badge = KindBadge::of("fn", "fn", None, &measure);
+        assert_eq!(fn_badge.width(), fn_badge.label_w);
+    }
+}

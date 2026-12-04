@@ -47,7 +47,7 @@ pub use queue::{EntryState, PlanGraph, QueueEntry};
 pub use record::{Origin, Record, nodes_from_records};
 pub use register::RegisterEntry;
 pub use spec::{Description, NodeSpec, Status};
-pub use view::{Direction, Expand, Layout, ViewSpec, VisEdge, VisItem, Visible};
+pub use view::{Direction, Expand, Layout, Shape, ViewSpec, VisEdge, VisItem, Visible};
 
 /// What the preprocessor embeds in a page and the viewer reads.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

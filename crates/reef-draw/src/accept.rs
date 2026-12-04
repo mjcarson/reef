@@ -238,6 +238,30 @@ pub fn evidence_items(crit: &reef_model::Criterion) -> String {
     out
 }
 
+/// A plan box's pills as a view draws them (C193): one for each shown kind it has criteria of,
+/// classed by its kind and whether every criterion is met, with its tooltip and text
+///
+/// # Arguments
+///
+/// * `g` - The plan
+/// * `i` - The node
+/// * `f` - Which kinds of criteria are shown
+/// * `deep` - Whether it is drawn collapsed, counting its members' criteria too
+pub fn box_pills(g: &Graph, i: usize, f: &Filter, deep: bool) -> Vec<crate::boxes::Pill> {
+    pills(g, i, f, deep)
+        .into_iter()
+        .map(|(k, met, total)| {
+            // a kind all met is drawn full
+            let full = if met == total { " full" } else { "" };
+            crate::boxes::Pill {
+                class: format!("reef-acc-pill k-{}{full}", k.as_str()),
+                title: pill_title(k, met, total),
+                text: pill_text(k, met, total),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

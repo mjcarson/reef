@@ -158,9 +158,112 @@ pub struct Visible {
     pub shown_as: Vec<Option<usize>>,
 }
 
-impl Graph {
-    /// What a view shows with the given groups open.
-    pub fn visible(&self, root: Option<usize>, ghosts: bool, expanded: &HashSet<usize>) -> Visible {
+/// What a view draws of a graph: boxes nested in groups, and arrows between them (C193)
+///
+/// The plan is one such graph, and a code graph is another. Each box is an index from `0` to
+/// [`Shape::len`]; a box with children is a group, drawn as a frame when open and as one box
+/// standing in for its members when collapsed.
+pub trait Shape {
+    /// How many boxes the graph has
+    fn len(&self) -> usize;
+
+    /// Whether the graph has no boxes
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The boxes in no group, in the order they are drawn
+    fn roots(&self) -> &[usize];
+
+    /// A group's members, in the order they are drawn
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The group
+    fn children(&self, i: usize) -> &[usize];
+
+    /// The group a box is in, if any
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn parent(&self, i: usize) -> Option<usize>;
+
+    /// The boxes with an arrow of a kind into a box: for a plan, what it needs or is helped by
+    ///
+    /// # Arguments
+    ///
+    /// * `to` - The box the arrows point to
+    /// * `kind` - How they are drawn: solid for [`EdgeKind::Needs`], dashed for [`EdgeKind::Helps`]
+    fn arrows_to(&self, to: usize, kind: EdgeKind) -> &[usize];
+
+    /// Whether a box is a group: whether it has members
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn is_group(&self, i: usize) -> bool {
+        !self.children(i).is_empty()
+    }
+
+    /// Every box in the subtree under `i`, `i` excluded
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The group
+    fn descendants(&self, i: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        // walk down from its members, each one's own members after it
+        let mut stack = self.children(i).to_vec();
+        while let Some(c) = stack.pop() {
+            out.push(c);
+            stack.extend_from_slice(self.children(c));
+        }
+        out
+    }
+
+    /// The groups enclosing `i`, innermost first
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn ancestors(&self, i: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        // walk up through each group to the outermost
+        let mut cur = self.parent(i);
+        while let Some(c) = cur {
+            out.push(c);
+            cur = self.parent(c);
+        }
+        out
+    }
+
+    /// Whether `a` is a strict ancestor (enclosing group) of `b`
+    ///
+    /// # Arguments
+    ///
+    /// * `a` - The group that may enclose `b`
+    /// * `b` - The box
+    fn is_ancestor(&self, a: usize, b: usize) -> bool {
+        // walk up from `b` until `a` or the outermost group
+        let mut cur = self.parent(b);
+        while let Some(c) = cur {
+            if c == a {
+                return true;
+            }
+            cur = self.parent(c);
+        }
+        false
+    }
+
+    /// What a view shows with the given groups open
+    ///
+    /// # Arguments
+    ///
+    /// * `root` - The group the view is of, or `None` for the whole graph
+    /// * `ghosts` - Whether the root's outside neighbours are drawn faded around it
+    /// * `expanded` - The groups open, by index
+    fn visible(&self, root: Option<usize>, ghosts: bool, expanded: &HashSet<usize>) -> Visible {
         let mut vis = Visible { shown_as: vec![None; self.len()], ..Visible::default() };
         // A focused group is drawn as an open frame, so arrows to the group itself have a place
         // to land; a root's members are drawn on their own.
@@ -189,8 +292,8 @@ impl Graph {
         }
         let mut edges: BTreeMap<(usize, usize, EdgeKind), usize> = BTreeMap::new();
         for to in 0..self.len() {
-            for (kind, deps) in [(EdgeKind::Needs, self.needs(to)), (EdgeKind::Helps, self.helps(to))] {
-                for &from in deps {
+            for kind in [EdgeKind::Needs, EdgeKind::Helps] {
+                for &from in self.arrows_to(to, kind) {
                     let (f, t) = match (vis.shown_as[from], vis.shown_as[to]) {
                         // Only direct neighbours of what the view shows, not neighbours of ghosts.
                         (None, Some(t)) if ghosts && !vis.items[t].ghost => (ghost(self, &mut vis, from, root), t),
@@ -221,7 +324,7 @@ impl Graph {
 /// Show a node from outside the view as a faded box: its outermost group that does not also
 /// hold the focus, so a neighbour deep inside another feature reads as that feature, and a
 /// neighbour beside the focus reads as itself.
-fn ghost(g: &Graph, vis: &mut Visible, i: usize, focus: Option<usize>) -> usize {
+fn ghost<S: Shape + ?Sized>(g: &S, vis: &mut Visible, i: usize, focus: Option<usize>) -> usize {
     let holds_focus = |a: usize| focus.is_some_and(|f| a == f || g.is_ancestor(a, f));
     let shown = g.ancestors(i).into_iter().rev().find(|&a| !holds_focus(a)).unwrap_or(i);
     if let Some(item) = vis.shown_as[shown] {
@@ -233,6 +336,51 @@ fn ghost(g: &Graph, vis: &mut Visible, i: usize, focus: Option<usize>) -> usize 
     vis.shown_as[shown] = Some(item);
     vis.shown_as[i] = Some(item);
     item
+}
+
+/// The plan as a view draws it: its groups and members, and its needs drawn solid and helps
+/// dashed
+impl Shape for Graph {
+    /// How many nodes the plan has
+    fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// The nodes in no group
+    fn roots(&self) -> &[usize] {
+        Graph::roots(self)
+    }
+
+    /// A group's members
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The group
+    fn children(&self, i: usize) -> &[usize] {
+        Graph::children(self, i)
+    }
+
+    /// The group a node is in, if any
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The node
+    fn parent(&self, i: usize) -> Option<usize> {
+        Graph::parent(self, i)
+    }
+
+    /// What a node needs, drawn solid, or is helped by, drawn dashed
+    ///
+    /// # Arguments
+    ///
+    /// * `to` - The node
+    /// * `kind` - Whether its needs or its helps
+    fn arrows_to(&self, to: usize, kind: EdgeKind) -> &[usize] {
+        match kind {
+            EdgeKind::Needs => self.needs(to),
+            EdgeKind::Helps => self.helps(to),
+        }
+    }
 }
 
 impl Visible {

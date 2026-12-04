@@ -251,6 +251,20 @@ the pages and the JSON API alike.
   reef-view tells the page's other views by a `reef-kinds` event, as `reef-acceptance` tells
   them of the criteria filter, and the app's canvases hear the same event through
   `dom::on_document`. The criteria chips are the sidebar's alone.
+- **The canvas draws any graph, the plan being one** (C193, `reef_model::Shape`,
+  `reef_draw::Boxes`). `Shape` is what a view draws: boxes in groups (`roots`, `children`,
+  `parent`) and the arrows into each (`arrows_to`, solid `Needs` or dashed `Helps`). Its
+  `visible` is the old `Graph::visible`, moved over whole, and `Graph`'s own `descendants`,
+  `ancestors` and `is_ancestor` call the trait's. `Boxes` is how each box looks: its `id`,
+  `label`, `listed`, `kind` key, `badge`, `state` class, `optional`, `done` and `count`.
+  `Scene::of`, `markup::sizes`, `markup::diagram`, `search` and `search_where` take any `Boxes`,
+  and `Scene::build` is the plan's way in. A box's pills come in apart from its graph, as a
+  closure from a node and whether it is drawn collapsed, so the plan's acceptance `Filter` stays
+  out of the trait. `accept::box_pills` gives the plan's, each `Pill` carrying its whole class.
+  The app's `Drawing::graph` is an `Rc<dyn Boxes>`, so `Frame`, `NodeBox` and `Arrow` draw a
+  code graph as they draw a plan. The queue, comment and run badges are looked up by `id`, and
+  are drawn only where a plan's page provides them. `tests/diagram.rs` compares a non-plan
+  graph's drawing with reef-draw's markup, as it does the plan's views.
 - **A picture expands in a pop-up shared with a book** (C166, `reef_draw::web::zoom`). A
   criterion's thumbnail carries `data-reef-zoom` as `accept::evidence_items` draws it, and still
   links its file with `target="_blank"`. A picture in a node's text is marked as it is mounted

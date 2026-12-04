@@ -7,7 +7,8 @@
 //! escapes or closes its tags. A live test run's bar on a box and a box's scoped badges, its
 //! queue spot and its open threads, are the app's own, and the rest of a diagram that draws them
 //! still draws as reef-view does. So are the items the search's who and when filters light
-//! (C183), each classed `sifted`.
+//! (C183), each classed `sifted`. A graph that isn't a plan, whose boxes give their own label,
+//! kind and pills, draws alike too (C193).
 
 use dioxus::prelude::*;
 use reef_api::RunState;
@@ -15,10 +16,11 @@ use reef_app::canvas::{Diagram, Drawing, Shown, use_hits};
 use reef_app::queue::{QueueSpot, QueueSpots};
 use reef_app::side::threads::{CommentCounts, ThreadCounts};
 use reef_app::test_runs::{BoxRun, BoxRuns};
-use reef_draw::{Filter, Scene, markup};
+use reef_draw::{Boxes, Filter, Pill, Scene, markup};
 use reef_layout::Dir;
 use reef_model::{
-    Criterion, Direction, Expand, Graph, Kind, Met, Node, NodeKind, Numbered, Status, ViewSpec,
+    Criterion, Direction, EdgeKind, Expand, Graph, Kind, Met, Node, NodeKind, Numbered, Shape,
+    Status, ViewSpec,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -387,7 +389,7 @@ fn every_view_draws_as_reef_view_does() {
     for (what, spec, selected) in views {
         let (d, sel) = drawing(&g, &spec, selected);
         let reference = markup::diagram(
-            &g,
+            &*g,
             &d.scene.vis,
             &d.scene.out,
             &d.scene.sizes,
@@ -415,7 +417,7 @@ fn the_plan_draws_pills_merged_arrows_and_ghosts() {
     let (collapsed, _) = drawing(&g, &ViewSpec::default(), None);
     let markup = |d: &Drawing| {
         markup::diagram(
-            &g,
+            &*g,
             &d.scene.vis,
             &d.scene.out,
             &d.scene.sizes,
@@ -467,7 +469,7 @@ fn the_plan_draws_kinds_on_boxes_and_frames() {
     for (what, spec) in &views {
         let (d, sel) = drawing(&g, spec, None);
         let reference = markup::diagram(
-            &g,
+            &*g,
             &d.scene.vis,
             &d.scene.out,
             &d.scene.sizes,
@@ -490,7 +492,7 @@ fn the_plan_draws_kinds_on_boxes_and_frames() {
     // open, every member's kind shows: a numbered one's number and an unnumbered one's name alone
     let (open, _) = drawing(&g, &views[1].1, None);
     let reference = markup::diagram(
-        &g,
+        &*g,
         &open.scene.vis,
         &open.scene.out,
         &open.scene.sizes,
@@ -524,7 +526,7 @@ fn boxes_frames_and_arrows_name_their_kinds() {
     };
     let (d, sel) = drawing(&g, &spec, None);
     let reference = markup::diagram(
-        &g,
+        &*g,
         &d.scene.vis,
         &d.scene.out,
         &d.scene.sizes,
@@ -711,7 +713,7 @@ fn a_box_draws_its_runs_progress() {
     };
     let (d, _) = drawing(&g, &open, None);
     let reference = markup::diagram(
-        &g,
+        &*g,
         &d.scene.vis,
         &d.scene.out,
         &d.scene.sizes,
@@ -903,7 +905,7 @@ fn a_queued_box_draws_its_place() {
     for (what, spec) in views {
         let (d, _) = drawing(&g, &spec, None);
         let reference = markup::diagram(
-            &g,
+            &*g,
             &d.scene.vis,
             &d.scene.out,
             &d.scene.sizes,
@@ -997,7 +999,7 @@ fn a_box_draws_its_comment_badges() {
     ] {
         let (d, _) = drawing(&g, &spec, None);
         let reference = markup::diagram(
-            &g,
+            &*g,
             &d.scene.vis,
             &d.scene.out,
             &d.scene.sizes,
@@ -1084,6 +1086,254 @@ fn a_box_draws_its_comment_badges() {
         assert_eq!(
             without_runs(parse(&drawn)),
             parse(&reference),
+            "{what}\n--- dioxus\n{drawn}\n--- markup\n{reference}"
+        );
+    }
+}
+
+/// A crate's code as a graph that isn't a plan: modules holding fns, each fn's callers drawn as
+/// arrows into it, a pill for the sections tied to it, and a tick on each fn its tests cover
+struct Code {
+    /// Each item's name, its kind and the module it is in
+    items: Vec<(&'static str, &'static str, Option<usize>)>,
+    /// Each item's own items
+    children: Vec<Vec<usize>>,
+    /// The items in nothing
+    roots: Vec<usize>,
+    /// The fns that call each item
+    callers: Vec<Vec<usize>>,
+    /// How many sections are tied to each item
+    ties: Vec<usize>,
+}
+
+impl Code {
+    /// Modules `outline` (`parse`, `items`) and `graph` (`draw`), where `items` and `draw` call
+    /// `parse`, two sections are tied to `parse`, and `parse` is covered by its tests
+    fn new() -> Code {
+        let items = vec![
+            ("outline", "mod", None),
+            ("parse", "fn", Some(0)),
+            ("items", "fn", Some(0)),
+            ("graph", "mod", None),
+            ("draw", "fn", Some(3)),
+        ];
+        let mut code = Code {
+            children: vec![Vec::new(); items.len()],
+            roots: Vec::new(),
+            callers: vec![Vec::new(); items.len()],
+            ties: vec![0, 2, 0, 0, 0],
+            items,
+        };
+        // each item under its module, or as a root
+        for i in 0..code.items.len() {
+            match code.items[i].2 {
+                Some(p) => code.children[p].push(i),
+                None => code.roots.push(i),
+            }
+        }
+        // each call under the fn it calls
+        for (from, to) in [(2, 1), (4, 1)] {
+            code.callers[to].push(from);
+        }
+        code
+    }
+
+    /// An item's pill, how many sections are tied to it and its members when it is collapsed
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    /// * `deep` - Whether it is drawn collapsed
+    fn pills(&self, i: usize, deep: bool) -> Vec<Pill> {
+        // its own ties, and its members' if it stands in for them
+        let under = if deep {
+            self.descendants(i)
+        } else {
+            Vec::new()
+        };
+        let tied = self.ties[i] + under.into_iter().map(|d| self.ties[d]).sum::<usize>();
+        (tied > 0)
+            .then(|| Pill {
+                class: "reef-code-pill k-tied".into(),
+                title: format!("{tied} sections tied"),
+                text: format!("ties {tied}"),
+            })
+            .into_iter()
+            .collect()
+    }
+}
+
+impl Shape for Code {
+    /// How many items
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// The items in nothing
+    fn roots(&self) -> &[usize] {
+        &self.roots
+    }
+
+    /// An item's own items
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    fn children(&self, i: usize) -> &[usize] {
+        &self.children[i]
+    }
+
+    /// The module an item is in
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    fn parent(&self, i: usize) -> Option<usize> {
+        self.items[i].2
+    }
+
+    /// An item's callers, drawn solid, and nothing dashed
+    ///
+    /// # Arguments
+    ///
+    /// * `to` - The item called
+    /// * `kind` - How the arrows are drawn
+    fn arrows_to(&self, to: usize, kind: EdgeKind) -> &[usize] {
+        match kind {
+            EdgeKind::Needs => &self.callers[to],
+            EdgeKind::Helps => &[],
+        }
+    }
+}
+
+impl Boxes for Code {
+    /// An item's name
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    fn id(&self, i: usize) -> &str {
+        self.items[i].0
+    }
+
+    /// The item named so
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - Its name
+    fn index_of(&self, id: &str) -> Option<usize> {
+        self.items.iter().position(|it| it.0 == id)
+    }
+
+    /// An item's name
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    fn label(&self, i: usize) -> &str {
+        self.items[i].0
+    }
+
+    /// An item's kind
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    fn kind(&self, i: usize) -> &'static str {
+        self.items[i].1
+    }
+
+    /// An item's kind's name, with no number
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    fn badge(&self, i: usize) -> Option<(&'static str, Option<u32>)> {
+        Some((self.items[i].1, None))
+    }
+
+    /// Every item is drawn alike
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    fn state(&self, i: usize) -> &'static str {
+        let _ = i;
+        "s-code"
+    }
+
+    /// Whether an item is covered by its tests: `parse` alone
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The item
+    fn done(&self, i: usize) -> bool {
+        self.items[i].0 == "parse"
+    }
+
+    /// How many of a module's fns have sections tied to them, of how many
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The module
+    fn count(&self, i: usize) -> (usize, usize) {
+        let fns = self.descendants(i);
+        let tied = fns.iter().filter(|&&f| self.ties[f] > 0).count();
+        (tied, fns.len())
+    }
+}
+
+/// A graph that isn't a plan draws in Dioxus as it does in reef-draw's markup, open, collapsed
+/// and with a box selected, each box as its graph gives it (C193)
+#[test]
+fn a_graph_that_isnt_a_plan_draws_as_reef_view_does() {
+    let code = Rc::new(Code::new());
+    let open = HashSet::from([0, 3]);
+    let views: Vec<(&str, HashSet<usize>, Option<&str>)> = vec![
+        ("open", open.clone(), None),
+        ("collapsed", HashSet::new(), None),
+        ("a selected fn", open, Some("draw")),
+    ];
+    for (what, expanded, selected) in views {
+        // laid out as the canvas lays out a plan, its pills the graph's own
+        let pills = |i: usize, deep: bool| code.pills(i, deep);
+        let scene = Scene::of(&*code, None, false, &expanded, &pills, Dir::TB, &measure);
+        let sel = selected
+            .and_then(|id| code.index_of(id))
+            .and_then(|n| scene.item_of(n));
+        let reference = markup::diagram(
+            &*code,
+            &scene.vis,
+            &scene.out,
+            &scene.sizes,
+            Dir::TB,
+            UID,
+            sel,
+        );
+        let d = Drawing {
+            graph: code.clone(),
+            scene,
+            dir: Dir::TB,
+            root: None,
+            ms: 0.0,
+            draws: 1,
+        };
+        let drawn = native(Rc::new(d), sel);
+        // the view drew the graph's own kinds, pills and arrows
+        assert!(
+            reference.contains("reef-node s-code kind-"),
+            "{what}: {reference}"
+        );
+        assert!(
+            reference.contains("reef-code-pill k-tied"),
+            "{what}: {reference}"
+        );
+        assert!(reference.contains("reef-edge needs"), "{what}: {reference}");
+        // and Dioxus drew it alike
+        let (ours, theirs) = (parse(&drawn), parse(&reference));
+        assert!(ours.len() >= 3, "{what}: {drawn}");
+        assert_eq!(
+            ours, theirs,
             "{what}\n--- dioxus\n{drawn}\n--- markup\n{reference}"
         );
     }

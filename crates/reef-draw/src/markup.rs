@@ -3,7 +3,8 @@
 
 use reef_layout::{Dir, Output, svg_path};
 use crate::accept::{self, Filter};
-use reef_model::{EdgeKind, Graph, Kind, NodeKind, Status, Visible};
+use crate::boxes::{Boxes, Pill};
+use reef_model::{EdgeKind, Graph, NodeKind, Status, Visible};
 use std::fmt::Write;
 
 pub const FONT_PX: f64 = 13.0;
@@ -23,10 +24,11 @@ const PILL_FONT: f64 = 10.5 / FONT_PX;
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoxSize {
     pub lines: Vec<String>,
-    /// The acceptance pills: each kind shown, its text and its width.
-    pub pills: Vec<(Kind, usize, usize, f64)>,
-    /// The node's kind's badge, first in the pill row or before an open group's title, or
-    /// `None` for a generic node
+    /// The pills in the row under its title, as its graph gave them, each with its width: a plan
+    /// node's acceptance pills, one for each kind shown.
+    pub pills: Vec<(Pill, f64)>,
+    /// The box's kind's badge, first in the pill row or before an open group's title, or
+    /// `None` for a box with none, such as a generic node
     pub kind: Option<KindBadge>,
     pub w: f64,
     pub h: f64,
@@ -54,33 +56,45 @@ pub fn wrap(text: &str, max: f64, measure: &dyn Fn(&str) -> f64) -> Vec<String> 
     lines
 }
 
-/// The size of each visible item. An open group's size is its minimum: room for its title.
-/// `filter` says which kinds of acceptance criteria the boxes' pills count.
-pub fn sizes(g: &Graph, vis: &Visible, filter: &Filter, measure: &dyn Fn(&str) -> f64) -> Vec<BoxSize> {
+/// The size of each visible item, of any graph (C193). An open group's size is its minimum:
+/// room for its title.
+///
+/// # Arguments
+///
+/// * `g` - The graph, such as the plan
+/// * `vis` - What the view shows of it
+/// * `pills` - The pills a box shows, given its index and whether it is drawn collapsed: for a
+///   plan, the acceptance pills its filter shows
+/// * `measure` - How wide a string is in the boxes' 13px font
+pub fn sizes<G: Boxes + ?Sized>(g: &G, vis: &Visible, pills: &dyn Fn(usize, bool) -> Vec<Pill>, measure: &dyn Fn(&str) -> f64) -> Vec<BoxSize> {
     vis.items
         .iter()
         .map(|it| {
-            let title = &g.node(it.node).title;
+            let title = g.label(it.node);
             // the kind's badge, first in the pill row or between an open group's chevron and title
-            let kind = KindBadge::of(&g.node(it.node).kind, measure);
+            let kind = g.badge(it.node).map(|(label, number)| KindBadge::of(g.kind(it.node), label, number, measure));
             if it.open {
                 let lead = kind.as_ref().map_or_else(|| measure("▾  "), |badge| CHEV_W + badge.width() + KIND_GAP);
                 let w = measure(title) + lead + measure(" 000/000") + 2.0 * PAD_X + 16.0;
-                return BoxSize { lines: vec![title.clone()], pills: Vec::new(), kind, w, h: HEADER_H + 10.0 };
+                return BoxSize { lines: vec![title.to_string()], pills: Vec::new(), kind, w, h: HEADER_H + 10.0 };
             }
             let lines = wrap(title, MAX_TEXT_W, measure);
             let text_w = lines.iter().map(|l| measure(l)).fold(0.0, f64::max);
             let mut w = (text_w + 2.0 * PAD_X).max(96.0);
             let mut h = lines.len() as f64 * LINE_H + 2.0 * PAD_Y;
-            let pills: Vec<(Kind, usize, usize, f64)> = accept::pills(g, it.node, filter, it.collapsed)
+            // each pill as wide as its text at the pills' font, with room either side
+            let pills: Vec<(Pill, f64)> = pills(it.node, it.collapsed)
                 .into_iter()
-                .map(|(k, m, t)| (k, m, t, (measure(&accept::pill_text(k, m, t)) * PILL_FONT + 12.0).ceil()))
+                .map(|pill| {
+                    let w = (measure(&pill.text) * PILL_FONT + 12.0).ceil();
+                    (pill, w)
+                })
                 .collect();
             if !pills.is_empty() || kind.is_some() {
                 // the pills, and the badge before them with a gap if there are any
                 let pills_w = match pills.len() {
                     0 => 0.0,
-                    n => pills.iter().map(|p| p.3).sum::<f64>() + PILL_GAP * (n - 1) as f64,
+                    n => pills.iter().map(|p| p.1).sum::<f64>() + PILL_GAP * (n - 1) as f64,
                 };
                 let gap = if pills.is_empty() { 0.0 } else { KIND_GAP };
                 let row = kind.as_ref().map_or(0.0, |badge| badge.width() + gap) + pills_w;
@@ -130,8 +144,19 @@ pub fn status_class(g: &Graph, i: usize) -> &'static str {
     }
 }
 
-/// The diagram's contents: open groups' frames, then the arrows, then the boxes.
-pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: Dir, uid: &str, selected: Option<usize>) -> String {
+/// The diagram's contents: open groups' frames, then the arrows, then the boxes, each as its
+/// graph gives it (C193).
+///
+/// # Arguments
+///
+/// * `g` - The graph, such as the plan
+/// * `vis` - What the view shows of it
+/// * `out` - Where the layout put each item and arrow
+/// * `sizes` - Each item's size, wrapped title, badge and pills
+/// * `dir` - Which way the arrows run
+/// * `uid` - The view's id, which names its arrowhead marker
+/// * `selected` - The selected item, whose arrows are highlighted
+pub fn diagram<G: Boxes + ?Sized>(g: &G, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: Dir, uid: &str, selected: Option<usize>) -> String {
     let mut s = String::with_capacity(vis.items.len() * 400);
     // Outer frames first so inner ones draw over them.
     let depth = |mut i: usize| {
@@ -147,23 +172,23 @@ pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: D
     for i in frames {
         let it = &vis.items[i];
         let r = out.rects[i];
-        let n = g.node(it.node);
-        let (done, total) = g.progress(it.node);
+        let label = g.label(it.node);
+        let (done, total) = g.count(it.node);
         // a kind's badge sits between the chevron and the title, which is placed past it
         let (title, badge) = match &sizes[i].kind {
             Some(badge) => {
                 let at = r.x + PAD_X + CHEV_W;
-                let title = format!(r#"<tspan x="{:.1}">{}</tspan>"#, at + badge.width() + KIND_GAP, esc(&n.title));
+                let title = format!(r#"<tspan x="{:.1}">{}</tspan>"#, at + badge.width() + KIND_GAP, esc(label));
                 (title, badge.svg(at, r.y + KIND_HEAD_Y))
             }
-            None => (format!(" {}", esc(&n.title)), String::new()),
+            None => (format!(" {}", esc(label)), String::new()),
         };
         let _ = write!(
             s,
             r#"<g class="reef-group {cls} kind-{kd}{opt}" data-item="{i}"><rect class="reef-frame" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" rx="8"/><g class="reef-head" data-toggle="{i}"><rect class="reef-head-hit" x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{hh}"/><text class="reef-group-title" x="{tx:.1}" y="{ty:.1}"><tspan class="reef-chev">▾</tspan>{title}</text>{badge}</g><text class="reef-count" x="{cx:.1}" y="{ty:.1}" text-anchor="end">{done}/{total}</text></g>"#,
-            cls = status_class(g, it.node),
-            kd = n.kind.as_str(),
-            opt = if n.optional { " optional" } else { "" },
+            cls = g.state(it.node),
+            kd = g.kind(it.node),
+            opt = if g.optional(it.node) { " optional" } else { "" },
             x = r.x,
             y = r.y,
             w = r.w,
@@ -185,8 +210,8 @@ pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: D
         let _ = write!(
             s,
             r#"<path class="reef-edge {kind} kind-from-{a} kind-to-{b}{hl}" data-edge="{k}" data-from="{f}" data-to="{t}" d="{d}" marker-end="url(#reef-arrow-{uid})"{width}>"#,
-            a = g.node(vis.items[e.from].node).kind.as_str(),
-            b = g.node(vis.items[e.to].node).kind.as_str(),
+            a = g.kind(vis.items[e.from].node),
+            b = g.kind(vis.items[e.to].node),
             hl = if hl { " hl" } else { "" },
             f = e.from,
             t = e.to,
@@ -202,10 +227,9 @@ pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: D
             continue;
         }
         let r = out.rects[i];
-        let n = g.node(it.node);
         let sz = &sizes[i];
-        let mut cls = format!("reef-node {} kind-{}", status_class(g, it.node), n.kind.as_str());
-        if n.optional {
+        let mut cls = format!("reef-node {} kind-{}", g.state(it.node), g.kind(it.node));
+        if g.optional(it.node) {
             cls.push_str(" optional");
         }
         if it.collapsed {
@@ -225,7 +249,7 @@ pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: D
             w = r.w,
             h = r.h,
         );
-        if n.status == Some(Status::Done) || (it.collapsed && g.status(it.node) == Status::Done) {
+        if g.done(it.node) {
             s.push_str(r#"<text class="reef-tick" x="-6" y="6">✓</text>"#);
         }
         let text_x = if it.collapsed { PAD_X + 16.0 } else { PAD_X };
@@ -242,22 +266,23 @@ pub fn diagram(g: &Graph, vis: &Visible, out: &Output, sizes: &[BoxSize], dir: D
             px += badge.width() + KIND_GAP;
         }
         if !sz.pills.is_empty() {
-            for &(k, met, total, pw) in &sz.pills {
+            // each pill classed as its graph gives it, such as a plan's acceptance pill by its kind
+            for (pill, pw) in &sz.pills {
+                let pw = *pw;
                 let _ = write!(
                     s,
-                    r#"<g class="reef-acc-pill k-{kind}{full}"><title>{title}</title><rect x="{px:.1}" y="{py:.1}" width="{pw:.1}" height="{PILL_H}" rx="7.5"/><text x="{tx:.1}" y="{ty:.1}" text-anchor="middle">{text}</text></g>"#,
-                    kind = k.as_str(),
-                    full = if met == total { " full" } else { "" },
-                    title = esc(&accept::pill_title(k, met, total)),
+                    r#"<g class="{class}"><title>{title}</title><rect x="{px:.1}" y="{py:.1}" width="{pw:.1}" height="{PILL_H}" rx="7.5"/><text x="{tx:.1}" y="{ty:.1}" text-anchor="middle">{text}</text></g>"#,
+                    class = esc(&pill.class),
+                    title = esc(&pill.title),
                     tx = px + pw / 2.0,
                     ty = py + 11.0,
-                    text = esc(&accept::pill_text(k, met, total)),
+                    text = esc(&pill.text),
                 );
                 px += pw + PILL_GAP;
             }
         }
         if it.collapsed {
-            let (done, total) = g.progress(it.node);
+            let (done, total) = g.count(it.node);
             let bar_y = r.h - PAD_Y - 6.0;
             let bar_w = r.w - 2.0 * PAD_X - 52.0;
             let frac = if total == 0 { 0.0 } else { done as f64 / total as f64 };
@@ -469,27 +494,24 @@ pub struct KindBadge {
 }
 
 impl KindBadge {
-    /// The badge a node's kind draws, measured, or `None` for a generic node, which draws none
+    /// The badge a box's kind draws, measured, as its graph gives it ([`Boxes::badge`])
     ///
     /// # Arguments
     ///
-    /// * `kind` - The node's kind, resolved
+    /// * `key` - The kind's key, which its `kind-<key>` class names
+    /// * `label` - The kind's name, on the filled half
+    /// * `number` - Its number, on the tinted half, if it has one
     /// * `measure` - How wide a text is at the boxes' font
-    pub fn of(kind: &NodeKind, measure: &dyn Fn(&str) -> f64) -> Option<KindBadge> {
-        // a generic node is drawn with no badge
-        if kind.is_generic() {
-            return None;
-        }
+    pub fn of(key: &'static str, label: &'static str, number: Option<u32>, measure: &dyn Fn(&str) -> f64) -> KindBadge {
         // each half is as wide as its text at the pills' font, with the pills' room either side
         let half = |text: &str| (measure(text) * PILL_FONT + 12.0).ceil();
-        let number = kind.number();
-        Some(KindBadge {
-            key: kind.as_str(),
-            label: kind.label(),
+        KindBadge {
+            key,
+            label,
             number,
-            label_w: half(kind.label()),
+            label_w: half(label),
             number_w: number.map_or(0.0, |number| half(&number.to_string())),
-        })
+        }
     }
 
     /// How wide the whole badge is, both halves
@@ -618,11 +640,22 @@ pub fn kind_html(kind: &NodeKind) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reef_model::Node;
+    use reef_model::{Kind, Node, Shape};
     use std::collections::HashSet;
 
     fn measure(s: &str) -> f64 {
         s.chars().count() as f64 * 7.0
+    }
+
+    /// Each visible item's size in a view of a plan, its pills those a filter shows
+    ///
+    /// # Arguments
+    ///
+    /// * `g` - The plan
+    /// * `vis` - What the view shows of it
+    /// * `filter` - Which kinds of acceptance criteria the pills count
+    fn plan_sizes(g: &Graph, vis: &Visible, filter: &Filter) -> Vec<BoxSize> {
+        sizes(g, vis, &|i, deep| accept::box_pills(g, i, filter, deep), &measure)
     }
 
     #[test]
@@ -643,7 +676,7 @@ mod tests {
         };
         let (g, _) = Graph::build(vec![mk("a", None, &[]), mk("g", None, &["a"]), mk("x", Some("g"), &[])]);
         let vis = g.visible(None, false, &HashSet::new());
-        let sz = sizes(&g, &vis, &Filter::default(), &measure);
+        let sz = plan_sizes(&g, &vis, &Filter::default());
         let input = reef_layout::Input {
             dir: Dir::TB,
             nodes: vis.items.iter().zip(&sz).map(|(it, s)| reef_layout::LNode { parent: it.parent, w: s.w, h: s.h, container: it.open }).collect(),
@@ -692,11 +725,12 @@ mod tests {
         let b = Node { id: "b".into(), title: "b".into(), ..Node::default() };
         let (g, _) = Graph::build(vec![a, b]);
         let vis = g.visible(None, false, &HashSet::new());
-        let all = sizes(&g, &vis, &Filter::default(), &measure);
+        let all = plan_sizes(&g, &vis, &Filter::default());
         let (ia, ib) = (vis.shown_as[0].unwrap(), vis.shown_as[1].unwrap());
-        assert_eq!(all[ia].pills.iter().map(|p| (p.0, p.2)).collect::<Vec<_>>(), vec![(Kind::Unit, 2), (Kind::Feature, 1)]);
+        let pills: Vec<(&str, &str)> = all[ia].pills.iter().map(|p| (p.0.class.as_str(), p.0.text.as_str())).collect();
+        assert_eq!(pills, vec![("reef-acc-pill k-unit", "U 0/2"), ("reef-acc-pill k-feature", "F 0/1")]);
         assert!(all[ia].h > all[ib].h, "the pills take a row");
-        let some = sizes(&g, &vis, &Filter::default().toggled(Kind::Unit).toggled(Kind::Feature), &measure);
+        let some = plan_sizes(&g, &vis, &Filter::default().toggled(Kind::Unit).toggled(Kind::Feature));
         assert!(some[ia].pills.is_empty());
         assert_eq!(some[ia].h, some[ib].h, "a box with nothing shown has no pill row");
         let input = reef_layout::Input {
@@ -739,7 +773,7 @@ mod tests {
         // laid out with the group collapsed, then open
         let draw = |open: &HashSet<usize>| {
             let vis = g.visible(None, false, open);
-            let sz = sizes(&g, &vis, &Filter::default(), &measure);
+            let sz = plan_sizes(&g, &vis, &Filter::default());
             let input = reef_layout::Input {
                 dir: Dir::TB,
                 nodes: vis.items.iter().zip(&sz).map(|(it, s)| reef_layout::LNode { parent: it.parent, w: s.w, h: s.h, container: it.open }).collect(),
@@ -815,7 +849,7 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         // drawn with the milestone open
         let vis = g.visible(None, false, &HashSet::from([g.index_of("m").unwrap()]));
-        let sz = sizes(&g, &vis, &Filter::default(), &measure);
+        let sz = plan_sizes(&g, &vis, &Filter::default());
         let input = reef_layout::Input {
             dir: Dir::TB,
             nodes: vis.items.iter().zip(&sz).map(|(it, s)| reef_layout::LNode { parent: it.parent, w: s.w, h: s.h, container: it.open }).collect(),

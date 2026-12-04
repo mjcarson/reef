@@ -83,7 +83,7 @@ fn Search() -> Element {
         let text = view.search.read();
         let g = view.graph()?;
         let root = view.drawn().and_then(|d| d.root);
-        let found = reef_draw::search(&g, root, &text);
+        let found = reef_draw::search(&*g, root, &text);
         (!found.is_empty()).then(|| {
             found
                 .into_iter()

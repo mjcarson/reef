@@ -1,6 +1,7 @@
 //! What a view shows and where: its laid-out boxes, its pan and zoom, and its search
 
-use crate::accept::Filter;
+use crate::accept::{self, Filter};
+use crate::boxes::{Boxes, Pill};
 use crate::markup::{self, BoxSize, HEADER_H};
 use reef_layout::{Dir, Input, LEdge, LNode, Output, Rect, Spacing};
 use reef_model::{Graph, Visible};
@@ -49,9 +50,35 @@ impl Scene {
         dir: Dir,
         measure: &dyn Fn(&str) -> f64,
     ) -> Scene {
+        // the plan's boxes, with the acceptance pills the filter shows
+        let pills = |i: usize, deep: bool| accept::box_pills(g, i, filter, deep);
+        Scene::of(g, root, ghosts, expanded, &pills, dir, measure)
+    }
+
+    /// Lays out what a view of any graph shows, each box as its graph gives it (C193)
+    ///
+    /// # Arguments
+    ///
+    /// * `g` - The graph
+    /// * `root` - The group the view is of, or `None` for the whole graph
+    /// * `ghosts` - Whether the root's outside neighbours are drawn faded around it
+    /// * `expanded` - The groups open, by index
+    /// * `pills` - The pills a box shows, given its index and whether it is drawn collapsed,
+    ///   counting its members'
+    /// * `dir` - Which way the arrows run
+    /// * `measure` - How wide a string is in the boxes' 13px font
+    pub fn of<G: Boxes + ?Sized>(
+        g: &G,
+        root: Option<usize>,
+        ghosts: bool,
+        expanded: &HashSet<usize>,
+        pills: &dyn Fn(usize, bool) -> Vec<Pill>,
+        dir: Dir,
+        measure: &dyn Fn(&str) -> f64,
+    ) -> Scene {
         // what is visible, then how big each box is
         let vis = g.visible(root, ghosts, expanded);
-        let sizes = markup::sizes(g, &vis, filter, measure);
+        let sizes = markup::sizes(g, &vis, pills, measure);
         // lay them out with room for each open group's header
         let input = Input {
             dir,
@@ -258,30 +285,30 @@ impl Camera {
     }
 }
 
-/// The nodes a search finds, best first: an exact id, then ids or titles that start with the
-/// text, then ones holding it, each within the view's root before those outside it. A node's
-/// title is matched as a text list prints it too, after its kind's tag (`Feature 138 …`)
+/// The boxes a search finds, best first: an exact id, then ids or labels that start with the
+/// text, then ones holding it, each within the view's root before those outside it. A box's
+/// label is matched as a text list prints it too, a plan node's after its kind's tag
+/// (`Feature 138 …`)
 ///
 /// # Arguments
 ///
-/// * `g` - The plan
+/// * `g` - The graph, such as the plan
 /// * `root` - The group the view is of, if any
 /// * `text` - What was typed
-pub fn search(g: &Graph, root: Option<usize>, text: &str) -> Vec<usize> {
+pub fn search<G: Boxes + ?Sized>(g: &G, root: Option<usize>, text: &str) -> Vec<usize> {
     // nothing typed finds nothing
     let t = text.trim().to_lowercase();
     if t.is_empty() {
         return Vec::new();
     }
     let in_scope = |i: usize| root.is_none_or(|r| g.is_ancestor(r, i));
-    // rank every node that matches at all
+    // rank every box that matches at all
     let mut hits: Vec<(u8, usize)> = (0..g.len())
         .filter_map(|i| {
-            let n = g.node(i);
-            let id = n.id.to_lowercase();
-            let title = n.title.to_lowercase();
-            // the node as a text list names it, its kind's tag first
-            let listed = n.kind.listed(&n.title).to_lowercase();
+            let id = g.id(i).to_lowercase();
+            let title = g.label(i).to_lowercase();
+            // the box as a text list names it, a node's kind's tag first
+            let listed = g.listed(i).to_lowercase();
             let rank = if id == t {
                 0
             } else if id.starts_with(&t) || title.starts_with(&t) || listed.starts_with(&t) {
@@ -348,12 +375,12 @@ pub fn groups_from_stored(stored: &str) -> Option<Vec<String>> {
 ///
 /// # Arguments
 ///
-/// * `g` - The plan
+/// * `g` - The graph, such as the plan
 /// * `root` - The group the view is of, if any
 /// * `text` - What was typed
-/// * `keep` - Whether a node, by its index, may be found
-pub fn search_where(
-    g: &Graph,
+/// * `keep` - Whether a box, by its index, may be found
+pub fn search_where<G: Boxes + ?Sized>(
+    g: &G,
     root: Option<usize>,
     text: &str,
     keep: impl Fn(usize) -> bool,
@@ -364,15 +391,14 @@ pub fn search_where(
         return Vec::new();
     }
     let in_scope = |i: usize| root.is_none_or(|r| g.is_ancestor(r, i));
-    // rank every node kept that matches at all
+    // rank every box kept that matches at all
     let mut hits: Vec<(u8, usize)> = (0..g.len())
         .filter(|i| keep(*i))
         .filter_map(|i| {
-            let n = g.node(i);
-            let id = n.id.to_lowercase();
-            let title = n.title.to_lowercase();
-            // the node as a text list names it, its kind's tag first
-            let listed = n.kind.listed(&n.title).to_lowercase();
+            let id = g.id(i).to_lowercase();
+            let title = g.label(i).to_lowercase();
+            // the box as a text list names it, a node's kind's tag first
+            let listed = g.listed(i).to_lowercase();
             let rank = if id == t {
                 0
             } else if id.starts_with(&t) || title.starts_with(&t) || listed.starts_with(&t) {

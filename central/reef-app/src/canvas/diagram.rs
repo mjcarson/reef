@@ -21,11 +21,11 @@ use crate::side::threads::{CommentCounts, ThreadCounts};
 use crate::test_runs::{BoxRun, BoxRuns};
 use dioxus::prelude::*;
 use reef_draw::markup::{
-    CHEV_W, HEADER_H, KIND_GAP, KIND_HEAD_Y, KindBadge, LINE_H, PAD_X, PAD_Y, PILL_H, status_class,
+    CHEV_W, HEADER_H, KIND_GAP, KIND_HEAD_Y, KindBadge, LINE_H, PAD_X, PAD_Y, PILL_H,
 };
-use reef_draw::{Scene, accept};
+use reef_draw::{Boxes, Scene};
 use reef_layout::{Dir, svg_path};
-use reef_model::{EdgeKind, Graph, Status};
+use reef_model::EdgeKind;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -79,11 +79,10 @@ mod dioxus_elements {
     }
 }
 
-/// A plan laid out, with what it was laid out from
-#[derive(Debug)]
+/// A graph laid out, such as a plan, with what it was laid out from
 pub struct Drawing {
-    /// The plan
-    pub graph: Rc<Graph>,
+    /// The graph, whose boxes give their own label, kind and state (C193)
+    pub graph: Rc<dyn Boxes>,
     /// What is visible, each box's size, and where each goes
     pub scene: Scene,
     /// Which way the arrows run
@@ -94,6 +93,23 @@ pub struct Drawing {
     pub ms: f64,
     /// How many layouts the view has done, this one included
     pub draws: u64,
+}
+
+impl std::fmt::Debug for Drawing {
+    /// The layout and what it was laid out from, all but the graph
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - Where it is written
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Drawing")
+            .field("scene", &self.scene)
+            .field("dir", &self.dir)
+            .field("root", &self.root)
+            .field("ms", &self.ms)
+            .field("draws", &self.draws)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A drawing, shared, and compared by identity, so a memo over it sees each new layout
@@ -211,13 +227,8 @@ pub fn Diagram(
     // a collapsed group's members' added so a thread inside it still shows
     let badges = |i: usize| -> Vec<Badge> {
         let item = &d.scene.vis.items[i];
-        let spot = queued.get(&d.graph.node(item.node).id).copied();
-        let of = |n: usize| {
-            comments
-                .get(&d.graph.node(n).id)
-                .copied()
-                .unwrap_or_default()
-        };
+        let spot = queued.get(d.graph.id(item.node)).copied();
+        let of = |n: usize| comments.get(d.graph.id(n)).copied().unwrap_or_default();
         let mut counts = of(item.node);
         if item.collapsed {
             for member in d.graph.descendants(item.node) {
@@ -254,7 +265,7 @@ pub fn Diagram(
             let item = &vis.items[i];
             let run = match item.collapsed {
                 true => None,
-                false => runs.get(&d.graph.node(item.node).id).cloned(),
+                false => runs.get(d.graph.id(item.node)).cloned(),
             };
             (i, run, badges(i))
         })
@@ -318,24 +329,23 @@ pub fn Diagram(
 #[component]
 fn Frame(d: Shown, i: usize, lit: bool, sifted: bool, hits: Hits, badges: Vec<Badge>) -> Element {
     let (g, it, r) = (&d.0.graph, &d.0.scene.vis.items[i], d.0.scene.out.rects[i]);
-    let n = g.node(it.node);
-    let (done, total) = g.progress(it.node);
+    let (done, total) = g.count(it.node);
     let class = format!(
         "reef-group {} kind-{}{}{}{}",
-        status_class(g, it.node),
-        n.kind.as_str(),
-        if n.optional { " optional" } else { "" },
+        g.state(it.node),
+        g.kind(it.node),
+        if g.optional(it.node) { " optional" } else { "" },
         if lit { " lit" } else { "" },
         if sifted { " sifted" } else { "" }
     );
     let (x, y, w, h) = (r.x, r.y, r.w, r.h);
     let (tx, ty, cx) = (r.x + PAD_X, r.y + 20.0, r.right() - PAD_X);
-    let title = format!(" {}", n.title);
+    let title = format!(" {}", g.label(it.node));
     // a kind's badge sits between the chevron and the title, which is placed past it (C146)
     let kind = d.0.scene.sizes[i].kind.clone();
     let (kind_x, kind_y) = (r.x + PAD_X + CHEV_W, r.y + KIND_HEAD_Y);
     let title_x = kind.as_ref().map(|badge| kind_x + badge.width() + KIND_GAP);
-    let name = n.title.clone();
+    let name = g.label(it.node).to_string();
     rsx! {
         g {
             class: "{class}",
@@ -679,7 +689,7 @@ fn Arrow(d: Shown, k: usize, hl: bool, lit: bool, sifted: bool, uid: String) -> 
     let e = &d.0.scene.vis.edges[k];
     let path = svg_path(&d.0.scene.out.edges[k], d.0.dir);
     // the kinds of its two ends, which a muted kind fades it by (C147)
-    let kind_of = |item: usize| d.0.graph.node(d.0.scene.vis.items[item].node).kind.as_str();
+    let kind_of = |item: usize| d.0.graph.kind(d.0.scene.vis.items[item].node);
     let class = format!(
         "reef-edge {} kind-from-{} kind-to-{}{}{}{}",
         if e.kind == EdgeKind::Helps {
@@ -717,7 +727,8 @@ fn Arrow(d: Shown, k: usize, hl: bool, lit: bool, sifted: bool, uid: String) -> 
     }
 }
 
-/// An acceptance pill on a box: its class, tooltip and text, and where it sits
+/// A pill on a box, such as a plan node's acceptance pill: its class, tooltip and text, and
+/// where it sits
 struct Pill {
     /// Its classes, by kind and whether every criterion is met
     class: String,
@@ -733,7 +744,7 @@ struct Pill {
     tx: f64,
 }
 
-/// A box: a node, or a collapsed group with its toggle and progress bar
+/// A box: a node, or a collapsed group with its toggle and progress bar, as its graph gives it
 ///
 /// # Arguments
 ///
@@ -763,14 +774,9 @@ fn NodeBox(
         d.0.scene.out.rects[i],
         &d.0.scene.sizes[i],
     );
-    let n = g.node(it.node);
-    let mut class = format!(
-        "reef-node {} kind-{}",
-        status_class(g, it.node),
-        n.kind.as_str()
-    );
+    let mut class = format!("reef-node {} kind-{}", g.state(it.node), g.kind(it.node));
     for (on, name) in [
-        (n.optional, " optional"),
+        (g.optional(it.node), " optional"),
         (it.collapsed, " collapsed"),
         (it.ghost, " ghost"),
         (sel, " sel"),
@@ -781,8 +787,7 @@ fn NodeBox(
             class.push_str(name);
         }
     }
-    let done =
-        n.status == Some(Status::Done) || (it.collapsed && g.status(it.node) == Status::Done);
+    let done = g.done(it.node);
     let text_x = if it.collapsed { PAD_X + 16.0 } else { PAD_X };
     // each line of the title, where it sits
     let lines: Vec<(f64, String)> = sz
@@ -799,15 +804,14 @@ fn NodeBox(
         px += badge.width() + KIND_GAP;
     }
     let mut pills = Vec::with_capacity(sz.pills.len());
-    for &(k, met, total, pw) in &sz.pills {
-        let full = if met == total { " full" } else { "" };
-        let class = format!("reef-acc-pill k-{}{full}", k.as_str());
+    for (pill, pw) in &sz.pills {
+        // each classed as its graph gives it, such as a plan's acceptance pill by its kind
         pills.push(Pill {
-            class,
-            title: accept::pill_title(k, met, total),
-            text: accept::pill_text(k, met, total),
+            class: pill.class.clone(),
+            title: pill.title.clone(),
+            text: pill.text.clone(),
             x: px,
-            w: pw,
+            w: *pw,
             tx: px + pw / 2.0,
         });
         px += pw + PILL_GAP;
@@ -815,7 +819,7 @@ fn NodeBox(
     let (pty, x, y, w, h) = (py + 11.0, r.x, r.y, r.w, r.h);
     // a collapsed group's progress bar and count
     let collapsed = it.collapsed;
-    let (pdone, ptotal) = g.progress(it.node);
+    let (pdone, ptotal) = g.count(it.node);
     let bar_y = r.h - PAD_Y - 6.0;
     let bar_w = r.w - 2.0 * PAD_X - 52.0;
     let frac = if ptotal == 0 {

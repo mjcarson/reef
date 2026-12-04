@@ -2739,6 +2739,7 @@ nodes:
   - id: C193
     kind: refactor
     title: C193 The canvas drawn over any graph
+    status: done
     docs:
     - design/code-ties.md#the-code-graph
     description:
@@ -2746,7 +2747,11 @@ nodes:
       what: The canvas draws any graph whose boxes give their own label, kind and badges, with the layout, camera, groups and search it gives the plan.
     acceptance:
     - feature: The plan canvas draws as before (`central/reef-app/check.py`)
+      status: met
+      test: central/reef-app/check.py
     - unit: A graph that isn't a plan lays out and draws
+      status: met
+      test: crates/reef-draw/src/boxes.rs::tests::a_graph_that_isnt_a_plan_lays_out_and_draws
   - id: C194
     kind: feature
     title: The code graph
