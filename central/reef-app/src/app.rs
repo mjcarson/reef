@@ -735,6 +735,9 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-svg.reef-sift:not(.reef-dim) .reef-node:not(.sifted):not(.sel) { opacity: 0.2; }
 .reef-svg.reef-sift:not(.reef-dim) .reef-edge:not(.sifted) { opacity: 0.12; }
 .reef-svg.reef-sift:not(.reef-dim) .reef-group:not(.sifted) .reef-frame { opacity: 0.4; }
+.reef-svg.reef-picked:not(.reef-dim) .reef-node:not(.sifted):not(.sel) { opacity: 0.2; }
+.reef-svg.reef-picked:not(.reef-dim) .reef-edge:not(.hl) { opacity: 0.12; }
+.reef-svg.reef-picked:not(.reef-dim) .reef-group:not(.sifted) .reef-frame { opacity: 0.4; }
 .reef-app-bar > .reef-app-plan-name { flex: 0 1 auto; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
 .reef-app-search-backdrop { position: absolute; inset: 0; z-index: 24; }
 .reef-app-search-pop { position: absolute; z-index: 25; top: 0.5rem; right: 1rem; width: min(44rem, calc(100% - 2rem)); max-height: calc(100% - 1rem); overflow: auto; box-sizing: border-box; padding: 0.6rem 0.8rem; font-size: 0.9rem; color: var(--fg); background: var(--theme-popup-bg, var(--bg)); border: 1px solid var(--theme-popup-border, var(--line)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.3); }

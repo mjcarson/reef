@@ -1743,13 +1743,12 @@ async fn graphed(fx: &Fx, project: &str) -> anyhow::Result<String> {
     land(fx, &repo, &[("src/lib.rs", widened.as_str())], "f widened").await
 }
 
-/// The labels of a code graph level's boxes, each with its group's label and whether it lies
-/// outside the level (C194)
+/// The labels of a code graph's boxes, each with its group's label (C194, C203)
 ///
 /// # Arguments
 ///
-/// * `graph` - The level
-fn boxes_of(graph: &reef_api::CodeGraph) -> Vec<(String, Option<String>, bool)> {
+/// * `graph` - The graph
+fn boxes_of(graph: &reef_api::CodeGraph) -> Vec<(String, Option<String>)> {
     graph
         .nodes
         .iter()
@@ -1757,19 +1756,19 @@ fn boxes_of(graph: &reef_api::CodeGraph) -> Vec<(String, Option<String>, bool)> 
             (
                 node.label.clone(),
                 node.parent.map(|p| graph.nodes[p].label.clone()),
-                node.outside,
             )
         })
         .collect()
 }
 
-/// The arrows of a code graph level, by their ends' labels, sorted (C194)
+/// The arrows of a code graph, by their ends' labels, whether they call and how many edges
+/// each stands for, sorted (C194, C203)
 ///
 /// # Arguments
 ///
-/// * `graph` - The level
-fn arrows_of(graph: &reef_api::CodeGraph) -> Vec<(String, String, bool)> {
-    let mut arrows: Vec<(String, String, bool)> = graph
+/// * `graph` - The graph
+fn arrows_of(graph: &reef_api::CodeGraph) -> Vec<(String, String, bool, u32)> {
+    let mut arrows: Vec<(String, String, bool, u32)> = graph
         .arrows
         .iter()
         .map(|arrow| {
@@ -1777,6 +1776,7 @@ fn arrows_of(graph: &reef_api::CodeGraph) -> Vec<(String, String, bool)> {
                 graph.nodes[arrow.from].label.clone(),
                 graph.nodes[arrow.to].label.clone(),
                 arrow.calls,
+                arrow.count,
             )
         })
         .collect();
@@ -1784,36 +1784,59 @@ fn arrows_of(graph: &reef_api::CodeGraph) -> Vec<(String, String, bool)> {
     arrows
 }
 
-/// The code graph opens every crate, then a crate's modules with the crates around them faded,
-/// then a module's items with their edges and the items around them faded, each box badged by
-/// the ties naming it and how many are flagged (C194)
+/// The edges a code graph's arrows out of one box stand for, in all
+///
+/// # Arguments
+///
+/// * `graph` - The graph
+/// * `from` - The box's label
+fn counted_from(graph: &reef_api::CodeGraph, from: &str) -> u32 {
+    graph
+        .arrows
+        .iter()
+        .filter(|arrow| graph.nodes[arrow.from].label == from)
+        .map(|arrow| arrow.count)
+        .sum()
+}
+
+/// An open set of crates and modules as the app's call carries it, by their ids
+///
+/// # Arguments
+///
+/// * `ids` - The crates' and the modules' ids
+fn open_query(ids: &[&str]) -> String {
+    ids.join("\n")
+}
+
+/// The code graph draws every crate closed, opens a crate in place to its modules, and a module
+/// to its items, the rest as it was, each arrow joining the nearest shown boxes and counting
+/// the edges it stands for, and each box badged by the ties naming it and how many are flagged
+/// (C194, C203)
 #[test]
-fn the_code_graph_opens_each_level() -> anyhow::Result<()> {
+fn the_code_graph_opens_crates_and_modules_in_place() -> anyhow::Result<()> {
     use reef_app::calls::code_graph;
     let fx = fx();
     fx.runtime.block_on(async {
         let head = graphed(fx, "graphed-levels").await?;
         let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
         let (project, plan) = (|| "graphed-levels".to_string(), || "central".to_string());
-        // every crate: the package's lib, and its integration test calling it
-        let crates = code_graph(project(), plan(), "crates".into(), String::new())
+        let read = |ids: &[&str]| code_graph(project(), plan(), open_query(ids));
+        // every crate closed: the package's lib, and its integration test calling it
+        let crates = read(&[])
             .await
             .map_err(failed)?
             .ok_or_else(|| anyhow::anyhow!("no code was answered"))?;
-        assert_eq!(
-            (crates.commit.as_str(), crates.focus),
-            (head.as_str(), None)
-        );
+        assert_eq!(crates.commit, head);
+        assert!(crates.open.is_empty());
         assert_eq!(
             boxes_of(&crates),
-            [
-                ("calls".to_string(), None, false),
-                ("graphed".to_string(), None, false)
-            ]
+            [("calls".to_string(), None), ("graphed".to_string(), None)]
         );
+        let into_lib = crates.arrows.clone();
+        assert_eq!(into_lib.len(), 1, "{into_lib:?}");
         assert_eq!(
-            arrows_of(&crates),
-            [("calls".to_string(), "graphed".to_string(), true)]
+            (into_lib[0].from, into_lib[0].to, into_lib[0].calls),
+            (0, 1, true)
         );
         // the lib counts its items, the three ties naming them, and the one flagged
         let lib = &crates.nodes[1];
@@ -1822,93 +1845,172 @@ fn the_code_graph_opens_each_level() -> anyhow::Result<()> {
             ("crate:#graphed", 3, 1)
         );
         assert_eq!(lib.items, 7, "{lib:?}");
-        // the lib's modules, in its box, with the integration test faded beside them
-        let modules = code_graph(project(), plan(), "crate".into(), lib.id.clone())
-            .await
-            .map_err(failed)?
-            .unwrap();
-        assert_eq!(modules.focus, Some(0));
+        // the lib open: its modules in its box, the test beside it as it was, and the test's
+        // edges into the lib counted again between the boxes now shown
+        let modules = read(&["crate:#graphed"]).await.map_err(failed)?.unwrap();
+        assert_eq!(
+            modules.open.crates.iter().collect::<Vec<_>>(),
+            ["crate:#graphed"]
+        );
         let g = || Some("graphed".to_string());
         assert_eq!(
             boxes_of(&modules),
             [
-                ("graphed".to_string(), None, false),
-                ("graphed".to_string(), g(), false),
-                ("more".to_string(), g(), false),
-                ("tests".to_string(), g(), false),
-                ("calls".to_string(), None, true),
+                ("calls".to_string(), None),
+                ("graphed".to_string(), None),
+                ("graphed".to_string(), g()),
+                ("more".to_string(), g()),
+                ("tests".to_string(), g()),
             ]
         );
+        let calls: Vec<(String, String, bool)> = arrows_of(&modules)
+            .into_iter()
+            .map(|(from, to, calls, _)| (from, to, calls))
+            .collect();
         assert_eq!(
-            arrows_of(&modules),
+            calls,
             [
                 ("calls".to_string(), "graphed".to_string(), true),
                 ("graphed".to_string(), "more".to_string(), true),
                 ("tests".to_string(), "graphed".to_string(), true),
             ]
         );
-        // and the lib's root module: its items, the type holding its field and method, and the
-        // items outside it they call or are called by, faded
-        let root = modules.nodes[1].id.clone();
+        assert_eq!(counted_from(&modules, "calls"), into_lib[0].count);
+        // and the lib's root module: its items, the type holding its field and method, the
+        // test crate and the modules around them as boxes, and the module open in its crate
+        let root = modules.nodes[2].id.clone();
         assert_eq!(root, "mod:#graphed");
-        let items = code_graph(project(), plan(), "module".into(), root)
+        let items = read(&["crate:#graphed", "mod:#graphed", "mod:#gone"])
             .await
             .map_err(failed)?
             .unwrap();
+        assert_eq!(
+            items.open.modules.iter().collect::<Vec<_>>(),
+            ["mod:#graphed"]
+        );
         let m = || Some("graphed".to_string());
         let s = || Some("S".to_string());
         assert_eq!(
             boxes_of(&items),
             [
-                ("graphed".to_string(), None, false),
-                ("f".to_string(), m(), false),
-                ("h".to_string(), m(), false),
-                ("S".to_string(), m(), false),
-                ("n".to_string(), s(), false),
-                ("new".to_string(), s(), false),
-                ("calls::new_holds_eight".to_string(), None, true),
-                ("more::k".to_string(), None, true),
-                ("tests::h_is_eight".to_string(), None, true),
+                ("calls".to_string(), None),
+                ("graphed".to_string(), None),
+                ("graphed".to_string(), g()),
+                ("f".to_string(), m()),
+                ("h".to_string(), m()),
+                ("S".to_string(), m()),
+                ("n".to_string(), s()),
+                ("new".to_string(), s()),
+                ("more".to_string(), g()),
+                ("tests".to_string(), g()),
             ]
         );
-        let calls: Vec<(String, String, bool)> = arrows_of(&items)
+        let calls: Vec<(String, String, bool, u32)> = arrows_of(&items)
             .into_iter()
             .filter(|arrow| arrow.2)
             .collect();
         assert_eq!(
             calls,
             [
-                (
-                    "calls::new_holds_eight".to_string(),
-                    "new".to_string(),
-                    true
-                ),
-                ("h".to_string(), "f".to_string(), true),
-                ("h".to_string(), "more::k".to_string(), true),
-                ("new".to_string(), "h".to_string(), true),
-                ("tests::h_is_eight".to_string(), "h".to_string(), true),
+                ("calls".to_string(), "new".to_string(), true, 1),
+                ("h".to_string(), "f".to_string(), true, 1),
+                ("h".to_string(), "more".to_string(), true, 1),
+                ("new".to_string(), "h".to_string(), true, 1),
+                ("tests".to_string(), "h".to_string(), true, 1),
             ]
         );
-        // `f` is tied and flagged, `h` tied by the note, and the faded test is a test
+        assert_eq!(counted_from(&items, "calls"), into_lib[0].count);
+        // `f` is tied and flagged, and `h` tied by the note
         let named = |label: &str| items.nodes.iter().find(|node| node.label == label).unwrap();
         assert_eq!((named("f").tied, named("f").flagged), (1, 1));
         assert_eq!((named("h").tied, named("h").flagged), (1, 0));
-        assert!(named("tests::h_is_eight").test);
+        assert_eq!(named("h").module.as_deref(), Some("mod:#graphed"));
+        // the tests module open too: its test inside it, a test, and nothing else closed
+        let tests = read(&["crate:#graphed", "mod:#graphed", "mod:#graphed::tests"])
+            .await
+            .map_err(failed)?
+            .unwrap();
+        let test = tests
+            .nodes
+            .iter()
+            .find(|node| node.label == "h_is_eight")
+            .unwrap();
+        assert!(test.test);
         assert_eq!(
-            named("tests::h_is_eight").module.as_deref(),
+            test.parent.map(|p| tests.nodes[p].id.as_str()),
             Some("mod:#graphed::tests")
         );
-        let trail: Vec<&str> = items
-            .trail
-            .iter()
-            .map(|crumb| crumb.label.as_str())
-            .collect();
-        assert_eq!(trail, ["Crates", "graphed", "graphed"]);
-        // a level the commit has nothing of is refused
+        assert!(tests.nodes.iter().any(|node| node.label == "f"));
+        // the lib closed again, its modules kept open for when it opens, and every crate as
+        // it was
+        let closed = read(&["mod:#graphed", "mod:#graphed::tests"])
+            .await
+            .map_err(failed)?
+            .unwrap();
+        assert_eq!(boxes_of(&closed), boxes_of(&crates));
+        assert_eq!(closed.arrows, crates.arrows);
+        assert_eq!(closed.open.modules.len(), 2);
+        // and a line naming neither a crate nor a module is refused
         assert!(
-            code_graph(project(), plan(), "module".into(), "mod:#gone".into())
+            code_graph(project(), plan(), "crates".into())
                 .await
                 .is_err()
+        );
+        anyhow::Ok(())
+    })
+}
+
+/// A search of the code graph finds crates, modules and items by name and path, best first,
+/// each with the crate and the module that open its way (C203)
+#[test]
+fn code_find_opens_an_items_way() -> anyhow::Result<()> {
+    use reef_api::CodeKind;
+    use reef_app::calls::code_find;
+    let fx = fx();
+    fx.runtime.block_on(async {
+        graphed(fx, "graphed-find").await?;
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        let find = |text: &str| {
+            code_find(
+                "graphed-find".to_string(),
+                "central".to_string(),
+                text.to_string(),
+            )
+        };
+        // a test by the start of its name, with its crate and its inline module
+        let hits = find("H_IS").await.map_err(failed)?.unwrap();
+        let first = hits.first().expect("a hit");
+        assert_eq!(
+            (
+                first.id.as_str(),
+                first.krate.as_str(),
+                first.module.as_deref()
+            ),
+            (
+                "src/lib.rs::tests::h_is_eight",
+                "crate:#graphed",
+                Some("mod:#graphed::tests")
+            )
+        );
+        // a module by its name before the items its path holds
+        let more = find("more").await.map_err(failed)?.unwrap();
+        let kinds: Vec<(CodeKind, &str)> =
+            more.iter().map(|hit| (hit.kind, hit.id.as_str())).collect();
+        assert_eq!(
+            kinds.first(),
+            Some(&(CodeKind::Module, "mod:#graphed::more"))
+        );
+        assert!(
+            kinds.iter().any(|(_, id)| *id == "src/more.rs::k"),
+            "{kinds:?}"
+        );
+        // and a word nothing holds finds nothing
+        assert!(
+            find("nothing-holds-this")
+                .await
+                .map_err(failed)?
+                .unwrap()
+                .is_empty()
         );
         anyhow::Ok(())
     })
@@ -1939,8 +2041,8 @@ fn an_item_shows_its_source_sections_and_tests() -> anyhow::Result<()> {
         // `f`: its source as widened, its section flagged, and the tests reaching it through `h`
         let f = open("f").await.map_err(failed)?;
         assert_eq!(
-            (f.path.as_str(), f.module.as_str()),
-            ("graphed::f", "mod:#graphed")
+            (f.path.as_str(), f.krate.as_str(), f.module.as_str()),
+            ("graphed::f", "crate:#graphed", "mod:#graphed")
         );
         let html = f.html.clone().unwrap_or_default();
         assert!(html.contains("reef-hl"), "{html}");
@@ -2011,7 +2113,10 @@ fn an_item_shows_its_source_sections_and_tests() -> anyhow::Result<()> {
             h.tests.first().map(|t| (t.path.as_str(), t.steps)),
             Some(("graphed::tests::h_is_eight", 1))
         );
-        assert_eq!(h.tests[0].module, "mod:#graphed::tests");
+        assert_eq!(
+            (h.tests[0].krate.as_str(), h.tests[0].module.as_str()),
+            ("crate:#graphed", "mod:#graphed::tests")
+        );
         // an item tied by nothing lists no section, and one the file lacks is refused
         let n = open("S::n").await.map_err(failed)?;
         assert!(n.sections.is_empty() && n.tests.is_empty(), "{n:?}");

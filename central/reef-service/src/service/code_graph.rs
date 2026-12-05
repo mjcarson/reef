@@ -1,6 +1,7 @@
-//! The code graph in the app (C194): one level of a plan's newest ingested commit's code at a
-//! time, its boxes badged by the ties naming them, and one item opened with its source, the
-//! sections and notes that tie it, the tests that reach it and its edges
+//! The code graph in the app (C194, C203): a plan's newest ingested commit's code with some
+//! crates and modules open, its boxes badged by the ties naming them, one item opened with its
+//! source, the sections and notes that tie it, the tests that reach it and its edges, and its
+//! crates, modules and items found by name and path
 //!
 //! - **Read from the store alone.** A commit's files, their blobs and its edges are what the
 //!   ingest sent, so no repo is read.
@@ -16,7 +17,8 @@
 
 use reef_api::PagesOf;
 use reef_api::code::{
-    CodeGraph, CodeItemView, CodeLevel, ITEM_TESTS_MAX, ItemSection, ItemTest, StoredCommit,
+    CodeFound, CodeGraph, CodeItemView, CodeOpen, ITEM_TESTS_MAX, ItemSection, ItemTest,
+    StoredCommit,
 };
 use reef_model::PlanName;
 use reef_render::markdown::heading_spans;
@@ -241,19 +243,23 @@ impl<B: Backend> Service<B> {
         tied
     }
 
-    /// One level of the code graph of a plan's newest ingested commit, each box badged by the
-    /// ties naming it, or `None` if no commit is ingested on the branch the plan follows
+    /// The code graph of a plan's newest ingested commit with some crates and modules open,
+    /// each box badged by the ties naming it, or `None` if no commit is ingested on the branch
+    /// the plan follows (C203)
+    ///
+    /// A crate or a module the commit lacks, such as one a reader kept open before an ingest
+    /// took it away, is left out of what the answer opens.
     ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
-    /// * `level` - The level
+    /// * `open` - The crates and modules open
     /// * `asker` - Who reads it, whose own notes' ties badge it too
     #[instrument(name = "Service::code_graph", skip_all, err(Debug))]
     pub async fn code_graph(
         &self,
         plan: &PlanName,
-        level: &CodeLevel,
+        open: &CodeOpen,
         asker: Asker<'_>,
     ) -> anyhow::Result<Option<CodeGraph>> {
         // the newest commit ingested on the plan's branch, indexed
@@ -270,15 +276,34 @@ impl<B: Backend> Service<B> {
                 badge.flagged += 1;
             }
         }
-        // and the level, refused where the commit holds nothing it names
-        let drawn = index
-            .level(level, &badges)
-            .map_err(|missing| NoCode(missing.0))?;
-        Ok(Some(drawn.answer(
-            &head.commit.commit.sha,
-            &head.branch,
-            level.clone(),
-        )))
+        // and what is open, drawn
+        let drawn = index.opened(open, &badges);
+        Ok(Some(drawn.answer(&head.commit.commit.sha, &head.branch)))
+    }
+
+    /// The crates, modules and items of a plan's newest ingested commit whose names or paths
+    /// hold some text, best first, at most a number of them, or `None` if no commit is ingested
+    /// on the branch the plan follows (C203)
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `text` - What was typed
+    /// * `most` - The most it lists
+    #[instrument(name = "Service::code_find", skip_all, err(Debug))]
+    pub async fn code_find(
+        &self,
+        plan: &PlanName,
+        text: &str,
+        most: usize,
+    ) -> anyhow::Result<Option<Vec<CodeFound>>> {
+        // the newest commit ingested on the plan's branch, indexed
+        let Some(head) = self.plan_code(plan).await? else {
+            return Ok(None);
+        };
+        let index = self.code_index(&plan.project, &head.commit).await?;
+        // and what its names and paths find
+        Ok(Some(index.found(text, most)))
     }
 
     /// The titles of sections of a plan's pages and repo docs, by their paths and anchors, as
@@ -410,6 +435,7 @@ impl<B: Backend> Service<B> {
                 file: index.items[test].file.clone(),
                 name: index.items[test].item.name.clone(),
                 path: index.path_of(test),
+                krate: index.crate_of(test),
                 module: index.module_of(test),
                 steps,
             })
@@ -431,6 +457,7 @@ impl<B: Backend> Service<B> {
             file: code_file,
             item: placed.item.clone(),
             path: index.path_of(at),
+            krate: index.crate_of(at),
             module: index.module_of(at),
             html,
             sections,

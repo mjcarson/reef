@@ -1,30 +1,32 @@
-//! The code graph (C194): a commit's crates, a crate's modules and a module's items, with the
-//! edges between them, one level at a time, from the code and the edges central reef keeps
+//! The code graph (C194, C203): a commit's crates, their modules and their modules' items, with
+//! the edges between them, opened in place, from the code and the edges central reef keeps
 //!
 //! - **A crate is a package's directory and a name.** The directory is a file's path before its
 //!   `src/`, `tests/`, `benches/` or `examples/`, or its `build.rs`, and the name is its module
 //!   path's first segment, so two packages' `tests/remote.rs` are two crates.
 //! - **A module is a file's module path,** or an inline module's below it, within its crate.
-//! - **One level at a time.** Every crate; one crate's modules, with the crates they reach or
-//!   are reached from drawn faded around them; or one module's items, with the items outside it
-//!   that they call, use or implement, or that do so to them, drawn faded around them.
+//! - **Opened in place (C203).** Every crate is drawn; an open crate holds its modules, and an
+//!   open module whose crate is open holds its items.
 //! - **A type holds its members.** Its variants, its fields and the methods its impls in the
 //!   module give it are drawn inside it, and an impl of a type from elsewhere is a group of its
 //!   own.
-//! - **Calls are drawn solid,** uses and implements dashed. Maybe calls aren't drawn, and
-//!   contains are the groups.
+//! - **Arrows between what is shown.** An edge between two items is drawn between the nearest
+//!   shown boxes holding them, one arrow counting every edge between its ends. Calls are drawn
+//!   solid, uses and implements dashed. Maybe calls aren't drawn, and contains are the groups.
 //! - **Badged by ties.** Each box counts the ties naming it, or naming the items it holds, and
 //!   how many of them are flagged.
+//! - **Found by name and path (C203).** A search of a commit's names and paths lists the crates,
+//!   modules and items that hold its text, best first.
 //! - **The tests that reach an item** are read from each test fn's reach (C195,
 //!   [`reach`]): kept by the ingest that made the commit a branch's newest, or walked as the
 //!   commit is indexed where none is kept.
 
 use reef_api::code::{
-    CodeArrow, CodeBlob, CodeCrumb, CodeFile, CodeGraph, CodeItem, CodeKind, CodeLevel, CodeNode,
+    CodeArrow, CodeBlob, CodeFile, CodeFound, CodeGraph, CodeItem, CodeKind, CodeNode, CodeOpen,
     EdgeKind, plain,
 };
 use reef_model::code::{CodeLink, FlaggedTie, ItemKind, Tie, TieChange};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 pub mod reach;
 
@@ -121,23 +123,6 @@ impl Badge {
 
 /// The badges of a commit's items, by their indexes, those no tie names left out
 pub type Badges = HashMap<usize, Badge>;
-
-/// Why a level can't be drawn
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoLevel(pub String);
-
-impl std::fmt::Display for NoLevel {
-    /// Says why
-    ///
-    /// # Arguments
-    ///
-    /// * `f` - Where it is written
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for NoLevel {}
 
 /// One edge between a commit's items, as the service keeps it: the file and the name it starts
 /// at, what it says, and the file and the name it ends at
@@ -548,29 +533,79 @@ impl Index {
         &self.out[item]
     }
 
-    /// One level of the code graph: its boxes, with their badges, and the arrows between them
+    /// The id of the crate an item is in (C203)
     ///
     /// # Arguments
     ///
-    /// * `level` - The level
+    /// * `item` - The item, by its index
+    pub fn crate_of(&self, item: usize) -> String {
+        self.crates[self.modules[self.items[item].module].krate].id()
+    }
+
+    /// The code graph with some crates and modules open: every crate, each open crate's modules
+    /// in its box and each open module's items in its, with the arrows between the nearest shown
+    /// boxes holding each edge's ends (C203)
+    ///
+    /// # Arguments
+    ///
+    /// * `open` - The crates and modules open; any the commit lacks is left out of the answer
     /// * `badges` - Each item's ties
-    pub fn level(&self, level: &CodeLevel, badges: &Badges) -> Result<Drawn, NoLevel> {
-        match level {
-            CodeLevel::Crates => Ok(self.crates_level(badges)),
-            CodeLevel::Crate(id) => {
-                let krate = *self
-                    .crate_ids
-                    .get(id)
-                    .ok_or_else(|| NoLevel(format!("the commit has no crate `{id}`")))?;
-                Ok(self.crate_level(krate, badges))
+    pub fn opened(&self, open: &CodeOpen, badges: &Badges) -> Drawn {
+        // each crate's modules, in their order
+        let mut modules_of: Vec<Vec<usize>> = vec![Vec::new(); self.crates.len()];
+        for (module, m) in self.modules.iter().enumerate() {
+            modules_of[m.krate].push(module);
+        }
+        // each crate, then each open crate's modules, then each open module's items, and where
+        // each item is drawn: its own box, or the nearest shown box holding it
+        let mut nodes = Vec::new();
+        let mut item_box = vec![usize::MAX; self.items.len()];
+        for (krate, modules) in modules_of.iter().enumerate() {
+            let crate_at = nodes.len();
+            nodes.push(self.crate_node(krate, modules, badges));
+            let crate_open = open.crates.contains(&self.crates[krate].id());
+            for &module in modules {
+                let m = &self.modules[module];
+                // a closed crate's items are drawn as it
+                if !crate_open {
+                    for &item in &m.items {
+                        item_box[item] = crate_at;
+                    }
+                    continue;
+                }
+                let module_at = nodes.len();
+                nodes.push(self.module_node(module, badges, crate_at));
+                // and a closed module's as it
+                if open.modules.contains(&self.module_id(m)) {
+                    self.module_items(module, module_at, badges, &mut nodes, &mut item_box);
+                } else {
+                    for &item in &m.items {
+                        item_box[item] = module_at;
+                    }
+                }
             }
-            CodeLevel::Module(id) => {
-                let module = *self
-                    .module_ids
-                    .get(id)
-                    .ok_or_else(|| NoLevel(format!("the commit has no module `{id}`")))?;
-                Ok(self.module_level(module, badges))
-            }
+        }
+        // the crates and modules open that the commit holds, a module open in a closed crate
+        // too, which shows once its crate opens
+        let answered = CodeOpen {
+            crates: open
+                .crates
+                .iter()
+                .filter(|id| self.crate_ids.contains_key(*id))
+                .cloned()
+                .collect(),
+            modules: open
+                .modules
+                .iter()
+                .filter(|id| self.module_ids.contains_key(*id))
+                .cloned()
+                .collect(),
+        };
+        let arrows = self.arrows(&nodes, &item_box);
+        Drawn {
+            open: answered,
+            nodes,
+            arrows,
         }
     }
 
@@ -595,15 +630,13 @@ impl Index {
     /// # Arguments
     ///
     /// * `krate` - The crate, by its index
+    /// * `modules` - Its modules, by their indexes
     /// * `badges` - Each item's ties
-    /// * `outside` - Whether it is a neighbour outside the level
-    fn crate_node(&self, krate: usize, badges: &Badges, outside: bool) -> CodeNode {
+    fn crate_node(&self, krate: usize, modules: &[usize], badges: &Badges) -> CodeNode {
         let c = &self.crates[krate];
-        let items: Vec<usize> = self
-            .modules
+        let items: Vec<usize> = modules
             .iter()
-            .filter(|module| module.krate == krate)
-            .flat_map(|module| module.items.iter().copied())
+            .flat_map(|&module| self.modules[module].items.iter().copied())
             .collect();
         let badge = Index::summed(items.iter().copied(), badges);
         CodeNode {
@@ -615,7 +648,6 @@ impl Index {
             },
             kind: CodeKind::Crate,
             parent: None,
-            outside,
             file: None,
             name: None,
             module: None,
@@ -626,14 +658,15 @@ impl Index {
         }
     }
 
-    /// A module's box, labelled by its path below its crate, or its crate's name for its root
+    /// A module's box in its crate's, labelled by its path below its crate, or its crate's name
+    /// for its root
     ///
     /// # Arguments
     ///
     /// * `module` - The module, by its index
     /// * `badges` - Each item's ties
-    /// * `parent` - The group it is drawn in, if any
-    fn module_node(&self, module: usize, badges: &Badges, parent: Option<usize>) -> CodeNode {
+    /// * `parent` - Its crate's box
+    fn module_node(&self, module: usize, badges: &Badges, parent: usize) -> CodeNode {
         let m = &self.modules[module];
         let name = &self.crates[m.krate].name;
         let label = m
@@ -647,8 +680,7 @@ impl Index {
             label,
             path: m.path.clone(),
             kind: CodeKind::Module,
-            parent,
-            outside: false,
+            parent: Some(parent),
             file: None,
             name: None,
             module: None,
@@ -666,14 +698,8 @@ impl Index {
     /// * `item` - The item, by its index
     /// * `label` - What its box says
     /// * `badges` - Each item's ties
-    /// * `parent` - The group it is drawn in, if any
-    fn item_node(
-        &self,
-        item: usize,
-        label: String,
-        badges: &Badges,
-        parent: Option<usize>,
-    ) -> CodeNode {
+    /// * `parent` - The group it is drawn in: its module's box, or a type's or an impl's
+    fn item_node(&self, item: usize, label: String, badges: &Badges, parent: usize) -> CodeNode {
         let placed = &self.items[item];
         let badge = badges.get(&item).copied().unwrap_or_default();
         CodeNode {
@@ -681,8 +707,7 @@ impl Index {
             label,
             path: self.path_of(item),
             kind: CodeKind::Item(placed.item.kind),
-            parent,
-            outside: parent.is_none(),
+            parent: Some(parent),
             file: Some(placed.file.clone()),
             name: Some(placed.item.name.clone()),
             module: Some(self.module_of(item)),
@@ -693,14 +718,28 @@ impl Index {
         }
     }
 
-    /// The arrows between a level's boxes, from the edges between the items each stands for,
-    /// each pair once: solid where any of them calls, else dashed for uses and implements
+    /// The arrows between the boxes shown, from the edges between the items they hold: each
+    /// edge between the nearest shown boxes holding its ends, each pair of boxes once, counting
+    /// its edges, solid where any of them calls, else dashed for uses and implements (C203)
+    ///
+    /// An edge whose ends are drawn as one box, or as a group and a box inside it, draws none.
     ///
     /// # Arguments
     ///
-    /// * `box_of` - The box an item is drawn as, if the level draws it; a box made for it there
-    fn arrows(&self, mut box_of: impl FnMut(usize) -> Option<usize>) -> Vec<CodeArrow> {
-        let mut pairs: BTreeMap<(usize, usize), bool> = BTreeMap::new();
+    /// * `nodes` - The boxes shown
+    /// * `item_box` - The box each item is drawn as, or the nearest shown box holding it
+    fn arrows(&self, nodes: &[CodeNode], item_box: &[usize]) -> Vec<CodeArrow> {
+        // whether a box is drawn inside another, up through the groups holding it
+        let holds = |outer: usize, mut inner: usize| {
+            while let Some(parent) = nodes[inner].parent {
+                if parent == outer {
+                    return true;
+                }
+                inner = parent;
+            }
+            false
+        };
+        let mut pairs: HashMap<(usize, usize), (bool, u32)> = HashMap::new();
         for (from, out) in self.out.iter().enumerate() {
             for &(to, kind) in out {
                 // maybe calls aren't drawn, and contains are the groups
@@ -709,98 +748,26 @@ impl Index {
                     EdgeKind::Uses | EdgeKind::Implements => false,
                     EdgeKind::Maybe | EdgeKind::Contains => continue,
                 };
-                let (Some(a), Some(b)) = (box_of(from), box_of(to)) else {
+                let (a, b) = (item_box[from], item_box[to]);
+                if a == usize::MAX || b == usize::MAX || a == b || holds(a, b) || holds(b, a) {
                     continue;
-                };
-                if a != b {
-                    *pairs.entry((a, b)).or_default() |= calls;
                 }
+                let pair = pairs.entry((a, b)).or_default();
+                pair.0 |= calls;
+                pair.1 += 1;
             }
         }
-        pairs
+        let mut arrows: Vec<CodeArrow> = pairs
             .into_iter()
-            .map(|((from, to), calls)| CodeArrow { from, to, calls })
-            .collect()
-    }
-
-    /// Every crate, and the arrows between them
-    ///
-    /// # Arguments
-    ///
-    /// * `badges` - Each item's ties
-    fn crates_level(&self, badges: &Badges) -> Drawn {
-        let nodes: Vec<CodeNode> = (0..self.crates.len())
-            .map(|krate| self.crate_node(krate, badges, false))
+            .map(|((from, to), (calls, count))| CodeArrow {
+                from,
+                to,
+                calls,
+                count,
+            })
             .collect();
-        let arrows = self.arrows(|item| Some(self.modules[self.items[item].module].krate));
-        Drawn {
-            focus: None,
-            nodes,
-            arrows,
-            trail: vec![CodeCrumb {
-                level: CodeLevel::Crates,
-                label: "Crates".to_string(),
-            }],
-        }
-    }
-
-    /// One crate's modules in its box, and the crates they reach or are reached from, faded
-    ///
-    /// # Arguments
-    ///
-    /// * `krate` - The crate, by its index
-    /// * `badges` - Each item's ties
-    fn crate_level(&self, krate: usize, badges: &Badges) -> Drawn {
-        // the crate, holding each of its modules
-        let mut nodes = vec![self.crate_node(krate, badges, false)];
-        let mut module_box: HashMap<usize, usize> = HashMap::new();
-        for (module, m) in self.modules.iter().enumerate() {
-            if m.krate == krate {
-                module_box.insert(module, nodes.len());
-                nodes.push(self.module_node(module, badges, Some(0)));
-            }
-        }
-        // each other crate an edge joins it to, as a box made the first time one does
-        let mut crate_box: HashMap<usize, usize> = HashMap::new();
-        let mut outside: Vec<usize> = Vec::new();
-        let arrows = self.arrows(|item| {
-            let module = self.items[item].module;
-            if let Some(&at) = module_box.get(&module) {
-                return Some(at);
-            }
-            let other = self.modules[module].krate;
-            let next = nodes.len() + outside.len();
-            Some(*crate_box.entry(other).or_insert_with(|| {
-                outside.push(other);
-                next
-            }))
-        });
-        // an arrow between two crates outside isn't drawn, nor is a crate it alone joins
-        let joined: HashSet<usize> = arrows
-            .iter()
-            .filter(|arrow| arrow.from < nodes.len() || arrow.to < nodes.len())
-            .flat_map(|arrow| [arrow.from, arrow.to])
-            .collect();
-        let (arrows, outside) = keep_joined(arrows, outside, nodes.len(), &joined);
-        for other in outside {
-            nodes.push(self.crate_node(other, badges, true));
-        }
-        let c = &self.crates[krate];
-        Drawn {
-            focus: Some(0),
-            nodes,
-            arrows,
-            trail: vec![
-                CodeCrumb {
-                    level: CodeLevel::Crates,
-                    label: "Crates".to_string(),
-                },
-                CodeCrumb {
-                    level: CodeLevel::Crate(c.id()),
-                    label: c.label.clone(),
-                },
-            ],
-        }
+        arrows.sort();
+        arrows
     }
 
     /// The group an item of a module is drawn in: the innermost type, trait or impl of its file
@@ -857,14 +824,25 @@ impl Index {
         types.get(owner).copied().unwrap_or(item)
     }
 
-    /// One module's items in its box, its types holding their members, and the items outside it
-    /// that they call, use or implement, or that do so to them, faded
+    /// An open module's items in its box, its types holding their members, each item told the
+    /// box it is drawn as: its own, its type's for an impl the module holds the type of, or the
+    /// module's for what isn't drawn, such as the module's own item
     ///
     /// # Arguments
     ///
     /// * `module` - The module, by its index
+    /// * `module_at` - The module's box
     /// * `badges` - Each item's ties
-    fn module_level(&self, module: usize, badges: &Badges) -> Drawn {
+    /// * `nodes` - The boxes, which its items are added to
+    /// * `item_box` - The box each item is drawn as
+    fn module_items(
+        &self,
+        module: usize,
+        module_at: usize,
+        badges: &Badges,
+        nodes: &mut Vec<CodeNode>,
+        item_box: &mut [usize],
+    ) {
         let m = &self.modules[module];
         // the module's types and traits, by their names below it, which hold their members
         let types: HashMap<&str, usize> = m
@@ -892,77 +870,30 @@ impl Index {
                 .or_default()
                 .push(item);
         }
-        // the module, then each item after the group it is in, in its file's order
-        let mut nodes = vec![self.module_node(module, badges, None)];
-        let mut item_box: HashMap<usize, usize> = HashMap::new();
+        // each item after the group it is in, in its file's order
         let mut stack: Vec<(usize, usize)> = held
             .get(&None)
-            .map(|top| top.iter().rev().map(|&item| (item, 0)).collect())
+            .map(|top| top.iter().rev().map(|&item| (item, module_at)).collect())
             .unwrap_or_default();
         while let Some((item, parent)) = stack.pop() {
             let at = nodes.len();
-            item_box.insert(item, at);
-            nodes.push(self.item_node(item, self.member_label(item, parent), badges, Some(parent)));
+            item_box[item] = at;
+            let label = self.member_label(item, parent == module_at);
+            nodes.push(self.item_node(item, label, badges, parent));
             if let Some(members) = held.get(&Some(item)) {
                 stack.extend(members.iter().rev().map(|&member| (member, at)));
             }
         }
-        // an impl the module holds the type of stands as that type
+        // an impl the module holds the type of stands as that type, and what isn't drawn as the
+        // module
         for &item in &m.items {
-            let lifted = self.lifted(item, &types);
-            if lifted != item
-                && let Some(&at) = item_box.get(&lifted)
-            {
-                item_box.insert(item, at);
+            if item_box[item] != usize::MAX {
+                continue;
             }
-        }
-        // each item outside joined to one inside, as a box made the first time an edge does
-        let mut outside_box: HashMap<usize, usize> = HashMap::new();
-        let mut outside: Vec<usize> = Vec::new();
-        let arrows = self.arrows(|item| {
-            if let Some(&at) = item_box.get(&item) {
-                return Some(at);
-            }
-            // a module, the file's or an inline one, and an impl block outside aren't drawn
-            let placed = &self.items[item];
-            if placed.module == module || !placed.drawn() || placed.item.kind == ItemKind::Impl {
-                return None;
-            }
-            let next = nodes.len() + outside.len();
-            Some(*outside_box.entry(item).or_insert_with(|| {
-                outside.push(item);
-                next
-            }))
-        });
-        let joined: HashSet<usize> = arrows
-            .iter()
-            .filter(|arrow| arrow.from < nodes.len() || arrow.to < nodes.len())
-            .flat_map(|arrow| [arrow.from, arrow.to])
-            .collect();
-        let (arrows, outside) = keep_joined(arrows, outside, nodes.len(), &joined);
-        for item in outside {
-            let label = self.outside_label(item);
-            nodes.push(self.item_node(item, label, badges, None));
-        }
-        let c = &self.crates[m.krate];
-        Drawn {
-            focus: Some(0),
-            nodes,
-            arrows,
-            trail: vec![
-                CodeCrumb {
-                    level: CodeLevel::Crates,
-                    label: "Crates".to_string(),
-                },
-                CodeCrumb {
-                    level: CodeLevel::Crate(c.id()),
-                    label: c.label.clone(),
-                },
-                CodeCrumb {
-                    level: CodeLevel::Module(self.module_id(m)),
-                    label: m.path.clone(),
-                },
-            ],
+            item_box[item] = match item_box[self.lifted(item, &types)] {
+                usize::MAX => module_at,
+                at => at,
+            };
         }
     }
 
@@ -972,102 +903,140 @@ impl Index {
     /// # Arguments
     ///
     /// * `item` - The item, by its index
-    /// * `parent` - The box of the group it is drawn in
-    fn member_label(&self, item: usize, parent: usize) -> String {
+    /// * `top` - Whether it is drawn in its module's box itself
+    fn member_label(&self, item: usize, top: bool) -> String {
         let placed = &self.items[item];
-        match (parent, placed.rel.rsplit_once("::")) {
-            (0, _) | (_, None) => placed.rel.clone(),
-            (_, Some((_, own))) => own.to_string(),
+        match (top, placed.rel.rsplit_once("::")) {
+            (true, _) | (_, None) => placed.rel.clone(),
+            (false, Some((_, own))) => own.to_string(),
         }
     }
 
-    /// What a box outside the level says: its module's last segment, then its name below it,
-    /// so `parse` in `reef::outline` is `outline::parse`
+    /// The crates, modules and items whose names or paths hold some text, best first: those
+    /// named so, or whose path is it, then those whose name or path starts with it, then those
+    /// whose path holds it, each rank's shortest paths first, at most a number of them (C203)
+    ///
+    /// The case of letters is ignored. An impl block and a module's own item aren't boxes of
+    /// their own, so neither is found.
     ///
     /// # Arguments
     ///
-    /// * `item` - The item, by its index
-    fn outside_label(&self, item: usize) -> String {
-        let placed = &self.items[item];
-        let module = &self.modules[placed.module].path;
-        let last = module.rsplit("::").next().unwrap_or(module);
-        format!("{last}::{}", placed.rel)
-    }
-}
-
-/// Keeps the arrows that join a box inside a level, and the boxes outside they join, their
-/// indexes moved to close the gaps those left out leave
-///
-/// # Arguments
-///
-/// * `arrows` - The arrows found
-/// * `outside` - The boxes outside, in the order they were made, each standing for what made it
-/// * `inside` - How many boxes lie inside the level, before those outside
-/// * `joined` - The boxes an arrow joining one inside ends at
-fn keep_joined<T: Copy>(
-    arrows: Vec<CodeArrow>,
-    outside: Vec<T>,
-    inside: usize,
-    joined: &HashSet<usize>,
-) -> (Vec<CodeArrow>, Vec<T>) {
-    // each box outside kept, and its index among the kept
-    let mut moved: HashMap<usize, usize> = HashMap::new();
-    let mut kept = Vec::new();
-    for (at, what) in outside.into_iter().enumerate() {
-        let index = inside + at;
-        if joined.contains(&index) {
-            moved.insert(index, inside + kept.len());
-            kept.push(what);
+    /// * `text` - What was typed
+    /// * `most` - The most hits it lists
+    pub fn found(&self, text: &str, most: usize) -> Vec<CodeFound> {
+        // nothing typed finds nothing
+        let text = text.trim().to_lowercase();
+        if text.is_empty() {
+            return Vec::new();
         }
+        // how well a name and a path match: 0 exactly, 1 starting with it, 2 holding it
+        let rank = |name: &str, path: &str| -> Option<u8> {
+            let (name, path) = (name.to_lowercase(), path.to_lowercase());
+            if name == text || path == text {
+                Some(0)
+            } else if name.starts_with(&text) || path.starts_with(&text) {
+                Some(1)
+            } else if path.contains(&text) {
+                Some(2)
+            } else {
+                None
+            }
+        };
+        let mut hits: Vec<(u8, CodeFound)> = Vec::new();
+        // the crates, by their names
+        for c in &self.crates {
+            if let Some(r) = rank(&c.name, &c.name) {
+                hits.push((
+                    r,
+                    CodeFound {
+                        id: c.id(),
+                        label: c.label.clone(),
+                        path: c.name.clone(),
+                        kind: CodeKind::Crate,
+                        krate: c.id(),
+                        module: None,
+                    },
+                ));
+            }
+        }
+        // the modules, by their last segments and their paths
+        for m in &self.modules {
+            let name = m.path.rsplit("::").next().unwrap_or(&m.path);
+            if let Some(r) = rank(name, &m.path) {
+                let id = self.module_id(m);
+                hits.push((
+                    r,
+                    CodeFound {
+                        id: id.clone(),
+                        label: m.path.clone(),
+                        path: m.path.clone(),
+                        kind: CodeKind::Module,
+                        krate: self.crates[m.krate].id(),
+                        module: Some(id),
+                    },
+                ));
+            }
+        }
+        // and the items drawn as boxes, by their own names and their paths
+        for (item, placed) in self.items.iter().enumerate() {
+            if !placed.drawn() || placed.item.kind == ItemKind::Impl {
+                continue;
+            }
+            let name = placed.rel.rsplit("::").next().unwrap_or(&placed.rel);
+            let path = self.path_of(item);
+            if let Some(r) = rank(name, &path) {
+                hits.push((
+                    r,
+                    CodeFound {
+                        id: placed.id(),
+                        label: placed.rel.clone(),
+                        path,
+                        kind: CodeKind::Item(placed.item.kind),
+                        krate: self.crate_of(item),
+                        module: Some(self.module_of(item)),
+                    },
+                ));
+            }
+        }
+        // best first, each rank's shortest paths first
+        hits.sort_by(|a, b| {
+            (a.0, a.1.path.len(), &a.1.path, &a.1.id).cmp(&(
+                b.0,
+                b.1.path.len(),
+                &b.1.path,
+                &b.1.id,
+            ))
+        });
+        hits.into_iter().take(most).map(|(_, hit)| hit).collect()
     }
-    let to = |index: usize| match index < inside {
-        true => Some(index),
-        false => moved.get(&index).copied(),
-    };
-    let arrows = arrows
-        .into_iter()
-        .filter(|arrow| arrow.from < inside || arrow.to < inside)
-        .filter_map(|arrow| {
-            Some(CodeArrow {
-                from: to(arrow.from)?,
-                to: to(arrow.to)?,
-                calls: arrow.calls,
-            })
-        })
-        .collect();
-    (arrows, kept)
 }
 
-/// One level drawn: its boxes and arrows, the box it opens and the trail up to it
+/// The code graph drawn with some crates and modules open: its boxes and arrows, and what it
+/// opened (C203)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Drawn {
-    /// The box of what the level opens, by its index; none for every crate
-    pub focus: Option<usize>,
+    /// The crates and modules open that the commit holds
+    pub open: CodeOpen,
     /// Its boxes, each group before its members
     pub nodes: Vec<CodeNode>,
     /// Its arrows, each pair once
     pub arrows: Vec<CodeArrow>,
-    /// The levels above it and itself
-    pub trail: Vec<CodeCrumb>,
 }
 
 impl Drawn {
-    /// The level as the service answers it, at a commit on a branch
+    /// The graph as the service answers it, at a commit on a branch
     ///
     /// # Arguments
     ///
     /// * `commit` - The commit it was read at
     /// * `branch` - The branch that commit is the newest ingested on
-    /// * `level` - The level
-    pub fn answer(self, commit: &str, branch: &str, level: CodeLevel) -> CodeGraph {
+    pub fn answer(self, commit: &str, branch: &str) -> CodeGraph {
         CodeGraph {
             commit: commit.to_string(),
             branch: branch.to_string(),
-            level,
-            focus: self.focus,
+            open: self.open,
             nodes: self.nodes,
             arrows: self.arrows,
-            trail: self.trail,
         }
     }
 }
@@ -1263,29 +1232,30 @@ mod tests {
         index.with_reach(reach)
     }
 
-    /// The labels of a level's boxes, each with the label of the group it is in
+    /// The labels of a graph's boxes, each with the label of the group it is in
     ///
     /// # Arguments
     ///
-    /// * `drawn` - The level
-    fn placed(drawn: &Drawn) -> Vec<(String, Option<String>, bool)> {
+    /// * `drawn` - The graph
+    fn placed(drawn: &Drawn) -> Vec<(String, Option<String>)> {
         drawn
             .nodes
             .iter()
             .map(|node| {
                 let parent = node.parent.map(|p| drawn.nodes[p].label.clone());
-                (node.label.clone(), parent, node.outside)
+                (node.label.clone(), parent)
             })
             .collect()
     }
 
-    /// The arrows of a level, by their ends' labels
+    /// The arrows of a graph, by their ends' labels, whether they call, and how many edges each
+    /// stands for
     ///
     /// # Arguments
     ///
-    /// * `drawn` - The level
-    fn arrowed(drawn: &Drawn) -> Vec<(String, String, bool)> {
-        let mut arrows: Vec<(String, String, bool)> = drawn
+    /// * `drawn` - The graph
+    fn arrowed(drawn: &Drawn) -> Vec<(String, String, bool, u32)> {
+        let mut arrows: Vec<(String, String, bool, u32)> = drawn
             .arrows
             .iter()
             .map(|arrow| {
@@ -1293,11 +1263,37 @@ mod tests {
                     drawn.nodes[arrow.from].label.clone(),
                     drawn.nodes[arrow.to].label.clone(),
                     arrow.calls,
+                    arrow.count,
                 )
             })
             .collect();
         arrows.sort();
         arrows
+    }
+
+    /// An open set of crates and modules, by their ids
+    ///
+    /// # Arguments
+    ///
+    /// * `crates` - The crates open
+    /// * `modules` - The modules open
+    fn open(crates: &[&str], modules: &[&str]) -> CodeOpen {
+        CodeOpen {
+            crates: crates.iter().map(|id| id.to_string()).collect(),
+            modules: modules.iter().map(|id| id.to_string()).collect(),
+        }
+    }
+
+    /// An arrow's ends' labels, whether it calls and its count, as `arrowed` lists it
+    ///
+    /// # Arguments
+    ///
+    /// * `from` - Its start's label
+    /// * `to` - Its end's label
+    /// * `calls` - Whether it calls
+    /// * `count` - How many edges it stands for
+    fn arrow(from: &str, to: &str, calls: bool, count: u32) -> (String, String, bool, u32) {
+        (from.to_string(), to.to_string(), calls, count)
     }
 
     /// Two packages' `tests/remote.rs` are two crates, each named with its directory, and a
@@ -1323,6 +1319,7 @@ mod tests {
         // an inline module's fn is in it, below it by its own name, and a test
         let works = index.find("a/src/lib.rs", "tests::works").unwrap();
         assert_eq!(index.module_of(works), "mod:a#a::tests");
+        assert_eq!(index.crate_of(works), "crate:a#a");
         assert_eq!(index.path_of(works), "a::tests::works");
         assert!(index.items[works].test);
         // a trait's method on a type is found by its plain name too
@@ -1332,10 +1329,10 @@ mod tests {
         assert!(index.items[index.find("b/tests/remote.rs", "b_works").unwrap()].test);
     }
 
-    /// Every crate is drawn, with arrows between them from their items' edges, solid where one
-    /// calls and dashed where one only uses
+    /// With nothing open every crate is drawn closed, with arrows between them from their items'
+    /// edges, solid where one calls and dashed where one only uses
     #[test]
-    fn every_crate_and_the_arrows_between_them() {
+    fn every_crate_closed_with_the_arrows_between_them() {
         let index = two_packages();
         let tied = HashMap::from([(
             index.find("a/src/more.rs", "g").unwrap(),
@@ -1344,13 +1341,21 @@ mod tests {
                 flagged: 1,
             },
         )]);
-        let drawn = index.level(&CodeLevel::Crates, &tied).unwrap();
-        assert_eq!(drawn.focus, None);
+        let drawn = index.opened(&CodeOpen::default(), &tied);
+        assert_eq!(drawn.open, CodeOpen::default());
+        assert_eq!(
+            placed(&drawn),
+            [
+                ("a".to_string(), None),
+                ("remote (a)".to_string(), None),
+                ("remote (b)".to_string(), None)
+            ]
+        );
         assert_eq!(
             arrowed(&drawn),
             [
-                ("remote (a)".to_string(), "a".to_string(), true),
-                ("remote (b)".to_string(), "a".to_string(), false)
+                arrow("remote (a)", "a", true, 1),
+                arrow("remote (b)", "a", false, 1)
             ]
         );
         // a crate counts its items, its modules and impl blocks left out, and its items' ties
@@ -1359,94 +1364,264 @@ mod tests {
         assert_eq!(a.kind, CodeKind::Crate);
     }
 
-    /// A crate's level holds its modules, the crates outside it that its modules reach or are
-    /// reached from drawn faded, and no arrow within one box
+    /// An open crate holds its modules, each closed, the other crates closed beside it, and no
+    /// arrow joins a box to itself
     #[test]
-    fn a_crates_modules_and_the_crates_around_them() {
+    fn an_open_crate_holds_its_modules() {
         let index = two_packages();
-        let drawn = index
-            .level(&CodeLevel::Crate("crate:a#a".to_string()), &Badges::new())
-            .unwrap();
-        assert_eq!(drawn.focus, Some(0));
+        let drawn = index.opened(&open(&["crate:a#a"], &[]), &Badges::new());
+        assert_eq!(drawn.open, open(&["crate:a#a"], &[]));
+        let a = || Some("a".to_string());
         assert_eq!(
             placed(&drawn),
             [
-                ("a".to_string(), None, false),
-                ("a".to_string(), Some("a".to_string()), false),
-                ("more".to_string(), Some("a".to_string()), false),
-                ("tests".to_string(), Some("a".to_string()), false),
-                ("remote (a)".to_string(), None, true),
-                ("remote (b)".to_string(), None, true),
+                ("a".to_string(), None),
+                ("a".to_string(), a()),
+                ("more".to_string(), a()),
+                ("tests".to_string(), a()),
+                ("remote (a)".to_string(), None),
+                ("remote (b)".to_string(), None),
             ]
         );
+        assert_eq!(drawn.nodes[1].kind, CodeKind::Module);
+        assert_eq!(drawn.nodes[1].id, "mod:a#a");
         assert_eq!(
             arrowed(&drawn),
             [
-                ("a".to_string(), "more".to_string(), true),
-                ("more".to_string(), "a".to_string(), false),
-                ("remote (a)".to_string(), "more".to_string(), true),
-                ("remote (b)".to_string(), "more".to_string(), false),
-                ("tests".to_string(), "a".to_string(), true),
+                arrow("a", "more", true, 1),
+                arrow("more", "a", false, 1),
+                arrow("remote (a)", "more", true, 1),
+                arrow("remote (b)", "more", false, 1),
+                arrow("tests", "a", true, 1),
             ]
         );
-        let trail: Vec<&str> = drawn.trail.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(trail, ["Crates", "a"]);
     }
 
-    /// A module's level holds its items, each type its members and its impls' methods, an impl
-    /// of a type from elsewhere a group of its own, and the items outside it that its own reach
-    /// or are reached from, faded; maybe calls and contains draw no arrow
+    /// An open module holds its items, each type its members and its impls' methods, an impl of
+    /// a type from elsewhere a group of its own; maybe calls and contains draw no arrow, nor an
+    /// edge from a group to what it holds. A module open in a closed crate draws nothing until
+    /// its crate opens, and what the commit lacks is left out of what is answered open
     #[test]
-    fn a_modules_items_and_the_items_around_them() {
+    fn an_open_module_holds_its_items() {
         let index = two_packages();
-        let drawn = index
-            .level(&CodeLevel::Module("mod:a#a".to_string()), &Badges::new())
-            .unwrap();
+        let drawn = index.opened(
+            &open(&["crate:a#a", "crate:a#gone"], &["mod:a#a", "mod:a#gone"]),
+            &Badges::new(),
+        );
+        assert_eq!(drawn.open, open(&["crate:a#a"], &["mod:a#a"]));
         let s = |l: &str| Some(l.to_string());
         assert_eq!(
             placed(&drawn),
             [
-                ("a".to_string(), None, false),
-                ("S".to_string(), s("a"), false),
-                ("x".to_string(), s("S"), false),
-                ("new".to_string(), s("S"), false),
-                ("m".to_string(), s("S"), false),
-                ("T".to_string(), s("a"), false),
-                ("m".to_string(), s("T"), false),
-                ("impl From<u8> for Other".to_string(), s("a"), false),
-                ("from".to_string(), s("impl From<u8> for Other"), false),
-                ("f".to_string(), s("a"), false),
-                ("more::g".to_string(), None, true),
-                ("tests::works".to_string(), None, true),
+                ("a".to_string(), None),
+                ("a".to_string(), s("a")),
+                ("S".to_string(), s("a")),
+                ("x".to_string(), s("S")),
+                ("new".to_string(), s("S")),
+                ("m".to_string(), s("S")),
+                ("T".to_string(), s("a")),
+                ("m".to_string(), s("T")),
+                ("impl From<u8> for Other".to_string(), s("a")),
+                ("from".to_string(), s("impl From<u8> for Other")),
+                ("f".to_string(), s("a")),
+                ("more".to_string(), s("a")),
+                ("tests".to_string(), s("a")),
+                ("remote (a)".to_string(), None),
+                ("remote (b)".to_string(), None),
             ]
         );
         assert_eq!(
             arrowed(&drawn),
             [
-                ("S".to_string(), "T".to_string(), false),
-                ("f".to_string(), "more::g".to_string(), true),
-                ("f".to_string(), "new".to_string(), true),
-                ("m".to_string(), "m".to_string(), false),
-                ("more::g".to_string(), "x".to_string(), false),
-                ("new".to_string(), "S".to_string(), false),
-                ("tests::works".to_string(), "f".to_string(), true),
+                arrow("S", "T", false, 1),
+                arrow("f", "more", true, 1),
+                arrow("f", "new", true, 1),
+                arrow("m", "m", false, 1),
+                arrow("more", "x", false, 1),
+                arrow("remote (a)", "more", true, 1),
+                arrow("remote (b)", "more", false, 1),
+                arrow("tests", "f", true, 1),
             ]
         );
-        // a box outside is an item, its file and name given, and so is one inside
-        let g = drawn.nodes.iter().find(|n| n.label == "more::g").unwrap();
-        assert_eq!(g.id, "a/src/more.rs::g");
-        assert_eq!(g.path, "a::more::g");
-        let trail: Vec<&str> = drawn.trail.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(trail, ["Crates", "a", "a"]);
-        // and a level of nothing the commit holds is refused
-        assert!(
-            index
-                .level(
-                    &CodeLevel::Module("mod:a#a::gone".to_string()),
-                    &Badges::new()
-                )
-                .is_err()
+        // an item's box names its file, its name and its module
+        let f = drawn.nodes.iter().find(|n| n.label == "f").unwrap();
+        assert_eq!(f.id, "a/src/lib.rs::f");
+        assert_eq!(f.path, "a::f");
+        assert_eq!(f.module.as_deref(), Some("mod:a#a"));
+        // and the module open in a closed crate draws nothing of it, but stays open
+        let closed = index.opened(&open(&[], &["mod:a#a"]), &Badges::new());
+        assert_eq!(closed.nodes.len(), 3);
+        assert_eq!(closed.open, open(&[], &["mod:a#a"]));
+    }
+
+    /// A commit of two crates: `x`, whose lib holds `p` and `q`, an inline module `inner` with
+    /// `r` and `s`, and a module `more` with `t`, and `it`, an integration test whose `u` calls
+    /// `p` and `q` and whose `v` uses `r` and calls `t`
+    fn nested() -> Index {
+        let (files, blobs) = commit(vec![
+            (
+                "x/src/lib.rs",
+                "x",
+                "pub fn p() {}\npub fn q() {}\nmod inner {\n    pub fn r() {}\n    pub fn s() {}\n}\n",
+                vec![
+                    item("", ItemKind::Mod, None, (1, 6)),
+                    item("p", ItemKind::Fn, None, (1, 1)),
+                    item("q", ItemKind::Fn, None, (2, 2)),
+                    item("inner", ItemKind::Mod, None, (3, 6)),
+                    item("inner::r", ItemKind::Fn, Some("inner"), (4, 4)),
+                    item("inner::s", ItemKind::Fn, Some("inner"), (5, 5)),
+                ],
+            ),
+            (
+                "x/src/more.rs",
+                "x::more",
+                "pub fn t() {}\n",
+                vec![
+                    item("", ItemKind::Mod, None, (1, 1)),
+                    item("t", ItemKind::Fn, None, (1, 1)),
+                ],
+            ),
+            (
+                "y/tests/it.rs",
+                "it",
+                "#[test]\nfn u() {}\n#[test]\nfn v() {}\n",
+                vec![
+                    item("", ItemKind::Mod, None, (1, 4)),
+                    item("u", ItemKind::Fn, None, (1, 2)),
+                    item("v", ItemKind::Fn, None, (3, 4)),
+                ],
+            ),
+        ]);
+        let lib = "x/src/lib.rs";
+        let (more, it) = ("x/src/more.rs", "y/tests/it.rs");
+        let edges = [
+            (it, "u", EdgeKind::Calls, lib, "p"),
+            (it, "u", EdgeKind::Calls, lib, "q"),
+            (it, "v", EdgeKind::Uses, lib, "inner::r"),
+            (it, "v", EdgeKind::Calls, more, "t"),
+            (lib, "p", EdgeKind::Calls, lib, "inner::r"),
+            (lib, "q", EdgeKind::Calls, lib, "inner::s"),
+            (lib, "inner::r", EdgeKind::Uses, lib, "p"),
+            (lib, "", EdgeKind::Uses, more, "t"),
+            (lib, "", EdgeKind::Uses, lib, "p"),
+            (more, "t", EdgeKind::Calls, lib, "q"),
+            (lib, "p", EdgeKind::Maybe, more, "t"),
+            (lib, "", EdgeKind::Contains, lib, "p"),
+        ];
+        Index::build(&files, &blobs, edges)
+    }
+
+    /// An arrow joins the nearest shown boxes holding an edge's ends, counting each edge it
+    /// stands for: those between two closed crates, then between an open crate's modules, then
+    /// between an open module's items and the boxes around them, a module's own item drawn as
+    /// its frame; an edge within one box, or from a group to what it holds, draws none (C203)
+    #[test]
+    fn an_arrow_joins_the_nearest_shown_boxes_counting_its_edges() {
+        let index = nested();
+        let none = Badges::new();
+        // every crate closed: the test's four edges into the lib, as one arrow
+        let closed = index.opened(&CodeOpen::default(), &none);
+        assert_eq!(arrowed(&closed), [arrow("it", "x", true, 4)]);
+        // the lib open: each edge between its modules and the test, nine in all
+        let crate_open = index.opened(&open(&["crate:x#x"], &[]), &none);
+        assert_eq!(
+            arrowed(&crate_open),
+            [
+                arrow("inner", "x", false, 1),
+                arrow("it", "inner", false, 1),
+                arrow("it", "more", true, 1),
+                arrow("it", "x", true, 2),
+                arrow("more", "x", true, 1),
+                arrow("x", "inner", true, 2),
+                arrow("x", "more", false, 1),
+            ]
         );
+        let total = |drawn: &Drawn| drawn.arrows.iter().map(|a| a.count).sum::<u32>();
+        assert_eq!(total(&crate_open), 9);
+        // and its root module open: each edge from its own items, its use of `t` from its frame,
+        // and its use of `p`, which it holds, drawn by no arrow
+        let module_open = index.opened(&open(&["crate:x#x"], &["mod:x#x"]), &none);
+        assert_eq!(
+            placed(&module_open)
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect::<Vec<String>>(),
+            ["x", "x", "p", "q", "inner", "more", "it"]
+        );
+        assert_eq!(
+            arrowed(&module_open),
+            [
+                arrow("inner", "p", false, 1),
+                arrow("it", "inner", false, 1),
+                arrow("it", "more", true, 1),
+                arrow("it", "p", true, 1),
+                arrow("it", "q", true, 1),
+                arrow("more", "q", true, 1),
+                arrow("p", "inner", true, 1),
+                arrow("q", "inner", true, 1),
+                arrow("x", "more", false, 1),
+            ]
+        );
+        assert_eq!(total(&module_open), 9);
+        // the frame the use of `t` starts at is the module's own box
+        let frame = module_open
+            .arrows
+            .iter()
+            .find(|a| module_open.nodes[a.to].label == "more" && !a.calls)
+            .map(|a| module_open.nodes[a.from].kind);
+        assert_eq!(frame, Some(CodeKind::Module));
+    }
+
+    /// A search of the commit's names and paths lists its crates, modules and items, those
+    /// named so first, then those starting with it, then those whose path holds it, each rank's
+    /// shortest paths first, ignoring case, with no impl block and no module's own item (C203)
+    #[test]
+    fn found_by_name_and_path() {
+        let index = two_packages();
+        let ids = |text: &str, most: usize| -> Vec<String> {
+            index
+                .found(text, most)
+                .into_iter()
+                .map(|hit| hit.id)
+                .collect()
+        };
+        // a module by its name, then the items its path holds
+        assert_eq!(
+            ids("more", 12),
+            ["mod:a#a::more", "a/src/more.rs::g", "a/src/more.rs::h"]
+        );
+        // both crates and both modules named so, then the items starting with it, at most five
+        assert_eq!(
+            ids("REMOTE", 5),
+            [
+                "crate:a#remote",
+                "crate:b#remote",
+                "mod:a#remote",
+                "mod:b#remote",
+                "a/tests/remote.rs::a_works"
+            ]
+        );
+        // an item by its own name, with its crate and its module
+        let new = index.found("new", 12);
+        assert_eq!(new.len(), 1);
+        assert_eq!(
+            (
+                new[0].id.as_str(),
+                new[0].path.as_str(),
+                new[0].krate.as_str(),
+                new[0].module.as_deref()
+            ),
+            (
+                "a/src/lib.rs::S::new",
+                "a::S::new",
+                "crate:a#a",
+                Some("mod:a#a")
+            )
+        );
+        assert_eq!(new[0].kind, CodeKind::Item(ItemKind::Fn));
+        // and nothing for nothing typed, nor for an impl block alone
+        assert!(ids("  ", 12).is_empty());
+        assert!(ids("impl", 12).is_empty());
     }
 
     /// The tests that reach an item are read from the reach walked out from each test fn:

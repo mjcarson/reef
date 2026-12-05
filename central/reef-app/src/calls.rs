@@ -655,17 +655,17 @@ pub async fn confirm_tie(
         .map_err(failed)
 }
 
-/// One level of the code graph of a plan's newest ingested commit: every crate, a crate's
-/// modules or a module's items, each badged by the ties naming it, or `None` if no commit is
-/// ingested on the branch the plan follows (C194)
+/// The code graph of a plan's newest ingested commit with some crates and modules open: every
+/// crate, each open crate's modules and each open module's items, each box badged by the ties
+/// naming it, or `None` if no commit is ingested on the branch the plan follows (C194, C203)
 ///
 /// # Arguments
 ///
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan's name within it
-/// * `level` - The level: `crates`, `crate` or `module`
-/// * `at` - The crate's or the module's id it opens, empty for `crates`
-#[get("/app/code-graph?project&plan&level&at")]
+/// * `open` - The crates and modules open, each id on a line of its own
+///   ([`reef_api::CodeOpen::to_query`])
+#[get("/app/code-graph?project&plan&open")]
 #[cfg_attr(
     feature = "server",
     tracing::instrument(name = "calls::code_graph", skip_all, err(Debug))
@@ -673,17 +673,48 @@ pub async fn confirm_tie(
 pub async fn code_graph(
     project: String,
     plan: String,
-    level: String,
-    at: String,
+    open: String,
 ) -> Result<Option<reef_api::CodeGraph>, ServerFnError> {
-    // a name that breaks the naming rule, or a level none is, is refused before the store is read
+    // a name that breaks the naming rule, or a line naming neither a crate nor a module, is
+    // refused before the store is read
     let name = plan_name(project, plan)?;
-    let level = reef_api::CodeLevel::parse(&level, &at)
-        .ok_or_else(|| ServerFnError::new(format!("no level of the code graph is `{level}`")))?;
+    let open = reef_api::CodeOpen::from_query(&open).ok_or_else(|| {
+        ServerFnError::new("each line of what is open must name a crate or a module")
+    })?;
     // read as the caller, whose own notes' ties badge it too
     let caller = caller();
     crate::server::service()
-        .code_graph(&name, &level, caller.asker())
+        .code_graph(&name, &open, caller.asker())
+        .await
+        .map_err(failed)
+}
+
+/// The most crates, modules and items a search of the code graph lists (C203)
+pub const CODE_FOUND_MAX: usize = 12;
+
+/// The crates, modules and items of a plan's newest ingested commit whose names or paths hold
+/// some text, best first, or `None` if no commit is ingested on the branch the plan follows
+/// (C203)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `text` - What was typed
+#[get("/app/code-find?project&plan&text")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::code_find", skip_all, err(Debug))
+)]
+pub async fn code_find(
+    project: String,
+    plan: String,
+    text: String,
+) -> Result<Option<Vec<reef_api::CodeFound>>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let name = plan_name(project, plan)?;
+    crate::server::service()
+        .code_find(&name, &text, CODE_FOUND_MAX)
         .await
         .map_err(failed)
 }

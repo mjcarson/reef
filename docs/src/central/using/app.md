@@ -281,20 +281,25 @@ performance charts, M27's steps' trend, then the plan's timeline.*
 
   ![reef/central's timeline: the activity calendar, then each write, newest first](../../media/shots/app-timeline.png)
 - **A plan's code graph**: **Code** in the plan's bar draws the code of the plan's branch, as
-  its newest ingested commit holds it, one level at a time: every crate, then a crate's modules,
-  then a module's items with the edges between them. A click on a crate or a module opens it, and
-  the trail at the top goes back up. A level's box is drawn open around what it holds, and the
-  crates or items outside it that it calls, uses or implements, or that do so to it, are drawn
-  faded around it; a double-click on a faded item opens its module. A type holds its variants,
-  fields and methods, and its head folds it. Calls are drawn solid, uses and implements dashed.
-  Each box says how many sections and notes tie it, or tie the items it holds, with a flag for
-  those whose item changed since they were stamped; a test fn says so too. A click on an item
-  opens its panel: its source highlighted, the sections and notes that tie it, each opening in
-  the docs beside the graph, the tests that reach it through calls, maybe calls and fns passed
-  as values, nearest first, and its edges both ways, each opening its module with it selected.
-  **Find a box** searches the level shown. The code graph moves to the sidebar as the other
-  views do, its panel below it there, and the browser keeps the level and the item for the plan
-  over a reload. With no code ingested on the branch, it says that `reef code ingest` sends it.
+  its newest ingested commit holds it, as one graph whose crates and modules open in place
+  (C203). Every crate is drawn closed at first. A click on a crate opens it to its modules, and
+  a click on a module to its items, keeping the box clicked where it was on screen; a click on an
+  open crate's or module's head closes it, and nothing else changes. An edge between two items is
+  drawn between the nearest boxes shown that hold them, one arrow for every edge between its
+  ends, drawn thicker the more it stands for and saying how many on hover. A type holds its
+  variants, fields and methods, and its head folds it. Calls are drawn solid, uses and implements
+  dashed. Each box says how many sections and notes tie it, or tie the items it holds, with a
+  flag for those whose item changed since they were stamped; a test fn says so too. A click on
+  an item selects it: its arrows and the boxes at their ends are drawn full and the rest faded,
+  so a flow reads across modules, and its panel opens: its source highlighted, the sections and
+  notes that tie it, each opening in the docs beside the graph, the tests that reach it through
+  calls, maybe calls and fns passed as values, nearest first, and its edges both ways. A test or
+  an edge's other end opens its crate and module, closing nothing, and selects it there.
+  **Find a crate, module or item** searches every crate, module and item of the commit by name
+  and path, and Enter goes to the best hit the same way. The code graph moves to the sidebar as
+  the other views do, its panel below it there, and the browser keeps what is open, the camera
+  and the item selected for the plan over a reload. With no code ingested on the branch, it says
+  that `reef code ingest` sends it.
 - **A plan's activity calendar** sits atop its timeline: a cell a day over the last 53 weeks,
   as GitHub's contribution graph draws them, or with **Hours** a cell an hour of each day over
   the last 28 days, so when in the day work happens shows. Each cell is shaded by how many

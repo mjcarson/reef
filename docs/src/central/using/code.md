@@ -242,12 +242,13 @@ reef link ls design/a.md
 
 ### The code graph
 
-**Code** in a plan's bar draws the code of its branch as a graph, one level at a time: every
-crate, a crate's modules, then a module's items with their edges, the crates or items outside
-what is open drawn faded around it (C194). A crate is a package's directory and a name, so two
-packages' `tests/remote.rs` are two crates. Each box counts the ties naming it, or the items it
-holds, and how many are flagged, and an item's panel lists its source, the sections and notes
-that tie it, the tests that reach it and its edges. See [the app](app.md).
+**Code** in a plan's bar draws the code of its branch as one graph (C194): every crate, closed
+at first, each opening in place to its modules and each module to its items, with the edges
+between the nearest boxes shown that hold their ends, each arrow counting the edges it stands for
+(C203). A crate is a package's directory and a name, so two packages' `tests/remote.rs` are two
+crates. Each box counts the ties naming it, or the items it holds, and how many are flagged, and
+an item's panel lists its source, the sections and notes that tie it, the tests that reach it
+and its edges, each opening its way in place. See [the app](app.md).
 
 ## At commit
 

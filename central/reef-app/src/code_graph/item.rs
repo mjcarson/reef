@@ -3,10 +3,11 @@
 //! keeps
 //!
 //! A section opens in the docs beside the graph, as a note or a search hit does, and a test or
-//! an edge's other end opens its module with it selected.
+//! an edge's other end opens its crate and module in place, closing nothing, with it selected
+//! (C203).
 
 use dioxus::prelude::*;
-use reef_api::{CodeItemView, CodeLevel, EdgeEnd, EdgeKind, ItemSection, ItemTest};
+use reef_api::{CodeItemView, EdgeEnd, EdgeKind, ItemSection, ItemTest};
 
 use super::CodeView;
 use crate::calls;
@@ -33,8 +34,8 @@ pub fn split_id(id: &str) -> (&str, &str) {
 }
 
 impl CodeView {
-    /// Opens the module an item of the level's commit is in, with it selected, as a test's or
-    /// an edge's other end in the panel asks
+    /// Goes to an item of the answer's commit, opening its crate and module, as an edge's other
+    /// end in the panel asks
     ///
     /// # Arguments
     ///
@@ -48,7 +49,7 @@ impl CodeView {
         spawn(async move {
             let id = format!("{file}::{name}");
             if let Ok(view) = calls::code_item(project, plan, commit, file, name).await {
-                self.open(CodeLevel::Module(view.module), Some(id));
+                self.goto(id, view.krate, view.module);
             }
         });
     }
@@ -262,7 +263,8 @@ fn SectionRow(section: ItemSection) -> Element {
     }
 }
 
-/// A test that reaches an item: its path and how far it is, opening its module with it selected
+/// A test that reaches an item: its path and how far it is, opening its crate and module with
+/// it selected
 ///
 /// # Arguments
 ///
@@ -274,14 +276,15 @@ fn TestRow(test: ItemTest) -> Element {
         1 => "calls it".to_string(),
         n => format!("{n} steps"),
     };
-    let (module, id) = (test.module.clone(), format!("{}::{}", test.file, test.name));
+    let (krate, module) = (test.krate.clone(), test.module.clone());
+    let id = format!("{}::{}", test.file, test.name);
     rsx! {
         li { class: "reef-app-code-row", "data-test": "{test.path}",
             button {
                 r#type: "button",
                 class: "reef-app-code-open",
                 title: "Show it in its module",
-                onclick: move |_| code.open(CodeLevel::Module(module.clone()), Some(id.clone())),
+                onclick: move |_| code.goto(id.clone(), krate.clone(), module.clone()),
                 code { class: "reef-app-code-name", "{test.path}" }
                 span { class: "reef-app-tied-file", {steps} }
             }

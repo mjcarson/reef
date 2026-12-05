@@ -278,7 +278,8 @@ same edges find the tests a change needs ([C192](../overview.md), [C194](../over
   parse is kept in a cache by blob.
 - **One level at a time.** About 10k items is far past the 366 nodes the canvas has drawn. So
   the view opens crates, then a crate's modules, then a module's items with their edges, their
-  outside neighbours faded.
+  outside neighbours faded. [C203](../overview.md) opens them in place instead, on one canvas
+  ([Opened in place](code-view.md#opened-in-place)).
 - **The canvas made generic first** ([C193](../overview.md)). `reef-draw`'s `Scene`, `markup` and
   the app's `Diagram` take a graph whose boxes give their own label, kind and badges, so the
   code graph reuses the layout, camera, groups and search, and the plan draws as before.
@@ -427,6 +428,9 @@ least 95% of each.
   has no focus. A crate's holds its modules, the crates around them outside; a module's holds
   its items, each type its variants, fields and the methods its impls in the module give it,
   an impl of a type from elsewhere a group of its own, and the items around them outside.
+  [C203](../overview.md) replaced the levels with one graph whose crates and modules open in place,
+  each edge drawn between the nearest boxes shown
+  ([Opened in place](code-view.md#opened-in-place)).
 - **Calls solid, uses and implements dashed.** Maybe calls aren't drawn, and contains are the
   groups. An arrow stands for every edge between its two boxes.
 - **Badged by ties.** Each tie of the plan's pages and repo docs, its project's pages and the
@@ -447,7 +451,8 @@ least 95% of each.
 - **Far inside 100 ms.** This repo's largest module by its items, `reef::cli`, is 275 items,
   drawn with the 331 items around it as 607 boxes and 875 arrows. Opened ten times in a release
   build of the app, it lays out in 3.0 ms, 2.8 to 5.7 (`check.py`'s
-  `c194_the_largest_module_lays_out`). Laid out natively (`reef-app/examples/code_layout.rs`),
+  `c194_the_largest_module_lays_out`, which C203's `c203_the_largest_modules_open_lay_out`
+  replaced). Laid out natively (`reef-app/examples/code_layout.rs`),
   `reef_service::api`, the most arrows at 739 boxes and 1,629, takes 5.1 ms, so a level of a
   module never needs its outside items drawn by their module instead.
 

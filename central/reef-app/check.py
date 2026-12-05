@@ -5209,12 +5209,11 @@ def graphed_plan():
     return head
 
 
-def code_level(page, svg=CODE_SVG):
-    """What a code graph shows: its trail, the box of its level open, and each box drawn with its classes and text."""
+def code_shown(page, svg=CODE_SVG):
+    """What a code graph shows: each box drawn with its text and classes, each box's pills, how many arrows, and how many
+    crates and modules its answer has open."""
     return page.evaluate("""(svg) => {
         const board = document.querySelector(svg)?.closest('.reef-app-code');
-        const head = board?.closest('.reef-app-code-main, .reef-app-side-code');
-        const trail = [...(head?.querySelectorAll('.reef-app-code-crumb') ?? [])].map((c) => c.textContent.trim());
         const boxes = [...document.querySelectorAll(svg + ' .reef-node, ' + svg + ' .reef-group')].map((b) => [
             [...b.querySelectorAll(':scope > text tspan, :scope > .reef-label tspan, :scope > g > text tspan')]
                 .map((t) => t.textContent).join(' ') || b.querySelector('text')?.textContent || '',
@@ -5223,29 +5222,83 @@ def code_level(page, svg=CODE_SVG):
             b.querySelector('tspan')?.textContent ?? '',
             [...b.querySelectorAll('.reef-code-pill')].map((p) => p.getAttribute('class').split(' ')[1] + ':'
                 + p.querySelector('text').textContent)]);
-        return {trail, boxes, pills, arrows: document.querySelectorAll(svg + ' .reef-edge').length,
-                level: board?.dataset.level ?? null, laid: board?.dataset.layoutMs ?? null,
+        return {boxes, pills, arrows: document.querySelectorAll(svg + ' .reef-edge').length,
+                open: board?.dataset.open ?? null, laid: board?.dataset.layoutMs ?? null,
                 count: board?.dataset.boxes ?? null};
     }""", svg)
 
 
-def wait_code_trail(page, last, svg=CODE_SVG, timeout=15000):
-    """Waits for a code graph's trail to end at a level of the label given, with boxes drawn."""
+def code_classes(shown, label):
+    """The classes of a code graph's box or frame whose text, past a frame's chevron, starts with a label."""
+    return next((c for (t, c) in shown["boxes"] if t.lstrip("▾▸ ").split(" ")[0] == label), "")
+
+
+def code_frames(shown, kind):
+    """The labels of a code graph's open frames of a kind, `crate`, `mod` or an item's."""
+    return sorted(t.lstrip("▾▸ ").split(" ")[0] for (t, c) in shown["boxes"]
+                  if c.startswith("reef-group") and f"kind-{kind}" in c.split(" "))
+
+
+def code_nodes(shown, kind):
+    """The labels of a code graph's boxes of a kind, drawn closed or as items."""
+    return sorted(t.split(" ")[0] for (t, c) in shown["boxes"]
+                  if c.startswith("reef-node") and f"kind-{kind}" in c.split(" "))
+
+
+def wait_code_open(page, frames, svg=CODE_SVG, timeout=15000):
+    """Waits for a code graph to draw an answer with as many crates and modules open as asked, and those frames, by label
+    and kind, drawn open."""
     try:
-        page.wait_for_function("""([svg, last]) => {
-            const head = document.querySelector(svg)?.closest('.reef-app-code-main, .reef-app-side-code');
-            const current = head?.querySelector('.reef-app-code-crumb[aria-current=page]');
-            return current?.textContent.trim() === last && !!document.querySelector(svg + ' .reef-node');
-        }""", arg=[svg, last], timeout=timeout)
+        page.wait_for_function("""([svg, frames]) => {
+            const board = document.querySelector(svg)?.closest('.reef-app-code');
+            if (!board || !document.querySelector(svg + ' .reef-node')) return false;
+            const open = [...document.querySelectorAll(svg + ' .reef-group')].map((g) =>
+                [g.querySelector(':scope > g > text')?.textContent.replace(/^[▾▸ ]+/, '').trim() ?? '',
+                 [...g.classList].find((c) => c.startsWith('kind-'))]);
+            return frames.every(([label, kind]) => open.some(([l, k]) => l === label && k === 'kind-' + kind));
+        }""", arg=[svg, frames], timeout=timeout)
     except PlaywrightTimeout:
         pass
-    page.wait_for_timeout(200)
+    page.wait_for_timeout(300)
+
+
+def wait_code_closed(page, kind, label, svg=CODE_SVG, timeout=15000):
+    """Waits for a code graph to draw a crate or a module of a label as a closed box."""
+    try:
+        page.wait_for_function("""([svg, kind, label]) => [...document.querySelectorAll(svg + ' .reef-node.kind-' + kind)]
+            .some((b) => b.querySelector('tspan')?.textContent === label)""", arg=[svg, kind, label], timeout=timeout)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+
+
+def wait_code_selected(page, label, svg=CODE_SVG, timeout=15000):
+    """Waits for a code graph's selected box to be the one of a label."""
+    try:
+        page.wait_for_function("([svg, label]) => document.querySelector(svg + ' .reef-node.sel tspan')?.textContent"
+                               " === label", arg=[svg, label], timeout=timeout)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
 
 
 def code_box(page, label, svg=CODE_SVG):
     """A code graph's box whose first line is a label, as a locator."""
     return page.locator(svg + " .reef-node").filter(
         has=page.locator("tspan", has_text=re.compile("^" + re.escape(label) + "$"))).first
+
+
+def code_head(page, kind, label, svg=CODE_SVG):
+    """The head of a code graph's open frame of a kind and a label, as a locator, which closes it."""
+    return page.locator(svg + " .reef-group.kind-" + kind).filter(
+        has=page.locator("g.reef-head tspan", has_text=re.compile("^" + re.escape(label) + "$"))
+    ).first.locator(":scope > g.reef-head")
+
+
+def screen_box(page, locator):
+    """Where a locator's element sits on screen, rounded: its left, top, width and height."""
+    b = locator.bounding_box()
+    return [round(b["x"], 1), round(b["y"], 1), round(b["width"], 1), round(b["height"], 1)] if b else None
 
 
 def show_code(page):
@@ -5260,95 +5313,36 @@ def show_code(page):
     page.wait_for_selector(CODE_MAIN, timeout=10000)
 
 
-def open_graphed_code(page):
-    """Opens C194's plan on its code graph, in the main area, at every crate."""
+# the key the browser keeps C194's code graph under
+GRAPHED_KEPT = "reef-app-code:graphed/graph"
+
+
+def open_graphed_code(page, crates=(), modules=()):
+    """Opens C194's plan on its code graph, in the main area, with the crates and modules given open and nothing else:
+    every crate closed where none is given."""
     graphed_plan()
     page.goto(URL + GRAPHED)
+    page.evaluate("([key, kept]) => localStorage.setItem(key, JSON.stringify(kept))",
+                  [GRAPHED_KEPT, {"open": {"crates": list(crates), "modules": list(modules)}}])
+    page.goto(URL + GRAPHED)
     show_code(page)
-    # every crate, whatever level the browser kept
     try:
-        page.wait_for_selector(CODE_MAIN + " .reef-app-code-crumb", timeout=15000)
+        page.wait_for_function("(n) => document.querySelector('.reef-app-code')?.dataset.open === n",
+                               arg=str(len(crates) + len(modules)), timeout=15000)
     except PlaywrightTimeout:
         pass
-    first = page.locator(CODE_MAIN + " button.reef-app-code-crumb").first
-    if first.count():
-        first.click()
-    wait_code_trail(page, "Crates")
-
-
-def c194_each_level_opens(page):
-    """C194: the plan's code graph opens every crate, then a crate's modules in its box with the crates around them
-    faded, then a module's items, its type holding its members, with their edges and the items outside them faded, in
-    the light theme and the dark, and its trail goes back up."""
-    open_graphed_code(page)
-    seen = {"crates": code_level(page)}
-    for theme in ["light", "dark"]:
-        page.emulate_media(color_scheme=theme)
-        page.wait_for_timeout(200)
-        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c194-crates-{theme}.png"))
-    page.emulate_media(color_scheme="light")
-    # a crate opens its modules
-    code_box(page, "graphed").click()
-    wait_code_trail(page, "graphed")
-    seen["crate"] = code_level(page)
-    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c194-crate.png"))
-    # and a module its items
-    code_box(page, "graphed").click()
-    try:
-        page.wait_for_function("(svg) => !!document.querySelector(svg + ' .reef-group.kind-struct')", arg=CODE_SVG,
-                               timeout=15000)
-    except PlaywrightTimeout:
-        pass
-    page.wait_for_timeout(300)
-    seen["module"] = code_level(page)
-    for theme in ["light", "dark"]:
-        page.emulate_media(color_scheme=theme)
-        page.wait_for_timeout(200)
-        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c194-module-{theme}.png"))
-    page.emulate_media(color_scheme="light")
-    # the trail's first step goes back to every crate
-    page.locator(CODE_MAIN + " button.reef-app-code-crumb").first.click()
-    wait_code_trail(page, "Crates")
-    seen["back"] = code_level(page)
-    crates, crate, module = seen["crates"], seen["crate"], seen["module"]
-    classes = lambda level, label: next((c for (t, c) in level["boxes"]
-                                         if t.lstrip("\u25be\u25b8 ").split(" ")[0] == label), "")
-    check("C194 the code graph opens every crate, each box a crate, with an arrow between them",
-          crates["trail"] == ["Crates"] and classes(crates, "graphed").startswith("reef-node s-code kind-crate")
-          and classes(crates, "calls") != "" and crates["arrows"] == 1 and crates["level"] == "crates",
-          crates)
-    check("C194 a crate opens its modules in its box, the crate around them faded",
-          crate["trail"] == ["Crates", "graphed"] and "reef-group" in classes(crate, "graphed")
-          and "kind-mod" in classes(crate, "more") and "kind-mod" in classes(crate, "tests")
-          and "ghost" in classes(crate, "calls") and crate["level"] == "crate",
-          crate)
-    check("C194 a module opens its items, its type holding its members, with their edges and the items outside faded",
-          module["trail"] == ["Crates", "graphed", "graphed"] and "reef-group" in classes(module, "S")
-          and "kind-struct" in classes(module, "S") and "kind-field" in classes(module, "n")
-          and "kind-fn" in classes(module, "new") and "ghost" in classes(module, "more::k")
-          and "ghost" in classes(module, "tests::h_is_eight") and module["arrows"] >= 5
-          and module["laid"] is not None and module["level"] == "module",
-          module)
-    check("C194 the code graph's trail goes back up a level", seen["back"]["trail"] == ["Crates"], seen["back"])
+    wait_code_closed(page, "crate", "calls")
 
 
 def c194_items_are_badged_and_open(page):
     """C194: a module's items are badged by the ties naming them, a flagged one marked, and a test as a test; a click
     opens an item's source, its sections and the tests that reach it in its panel, in the light theme and the dark; a
-    section opens in the docs beside the graph, and a test opens its module with it selected."""
-    open_graphed_code(page)
-    code_box(page, "graphed").click()
-    wait_code_trail(page, "graphed")
-    code_box(page, "graphed").click()
-    try:
-        page.wait_for_function("(svg) => !!document.querySelector(svg + ' .reef-group.kind-struct')", arg=CODE_SVG,
-                               timeout=15000)
-    except PlaywrightTimeout:
-        pass
-    page.wait_for_timeout(300)
-    level = code_level(page)
+    section opens in the docs beside the graph, and a test opens its module in place with it selected (C203)."""
+    open_graphed_code(page, ["crate:#graphed"], ["mod:#graphed"])
+    wait_code_open(page, [["graphed", "crate"], ["graphed", "mod"], ["S", "struct"]])
+    level = code_shown(page)
     pills = dict((label, kinds) for label, kinds in level["pills"])
-    f_class = next((c for (t, c) in level["boxes"] if t.split(" ")[0] == "f"), "")
+    f_class = code_classes(level, "f")
     # `f` opened in its panel
     code_box(page, "f").click()
     item = CODE_MAIN + ' .reef-app-code-item[data-item="src/lib.rs::f"]'
@@ -5380,15 +5374,16 @@ def c194_items_are_badged_and_open(page):
     docs = {"panes": panes_state(page), "heading": pane_heading(page, "side")}
     page.screenshot(path=str(SHOTS / "reef-app-c194-section-docs.png"))
     close_side(page)
-    # and a test opens its module with it selected
+    # and a test opens its module in place with it selected
     page.click(item + ' [data-part=tests] .reef-app-code-row[data-test="graphed::tests::h_is_eight"] button')
-    wait_code_trail(page, "graphed::tests")
+    wait_code_selected(page, "h_is_eight")
     try:
         page.wait_for_selector(CODE_MAIN + ' .reef-app-code-item[data-item="src/lib.rs::tests::h_is_eight"]',
                                timeout=10000)
     except PlaywrightTimeout:
         pass
-    opened = {"level": code_level(page),
+    shown = code_shown(page)
+    opened = {"modules": code_frames(shown, "mod"),
               "selected": page.evaluate("(s) => document.querySelector(s + ' .reef-node.sel tspan')?.textContent",
                                         CODE_SVG),
               "item": page.evaluate("(s) => document.querySelector(s + ' .reef-app-code-item')?.dataset.item",
@@ -5400,8 +5395,7 @@ def c194_items_are_badged_and_open(page):
     check("C194 a module's items are badged by their ties, a flagged one marked, and a test as a test",
           "k-tied:ties 1" in pills.get("f", []) and "k-flagged:⚑ 1" in pills.get("f", [])
           and "flagged" in f_class and "k-tied:ties 1" in pills.get("h", [])
-          and not any("k-flagged" in p for p in pills.get("h", []))
-          and "k-test:test" in pills.get("tests::h_is_eight", []),
+          and not any("k-flagged" in p for p in pills.get("h", [])),
           {"pills": pills, "f": f_class})
     check("C194 a click opens an item's source highlighted, its sections, flagged ones marked, and the tests reaching it",
           panel["title"] == "graphed::f" and "pub fn f(x: u64) -> u64 {" in panel["source"] and panel["highlighted"]
@@ -5412,30 +5406,28 @@ def c194_items_are_badged_and_open(page):
     check("C194 an item's section opens in the docs beside the graph",
           docs["heading"] == "Calls" and docs["panes"]["main"] == "code" and docs["panes"]["side"] == "docs",
           docs)
-    check("C194 a test in the panel opens its module with it selected, and Escape lets go of it",
-          opened["level"]["trail"] == ["Crates", "graphed", "graphed::tests"] and opened["selected"] == "h_is_eight"
+    check("C194 a test in the panel opens its module in place with it selected, a test, and Escape lets go of it",
+          opened["modules"] == ["graphed", "tests"] and opened["selected"] == "h_is_eight"
+          and "k-test:test" in dict(shown["pills"]).get("h_is_eight", [])
           and opened["item"] == "src/lib.rs::tests::h_is_eight" and opened["after escape"],
           opened)
 
 
 def c194_code_moves_to_the_sidebar(page):
     """C194: the code graph moves to the sidebar by the corner button as the other views do, the graph showing in the
-    main area, an item selected there splitting the sidebar with its panel below, and the bar's Code swaps it back."""
+    main area, an item selected there splitting the sidebar with its panel below, and the bar's Code swaps it back, as
+    open as it was."""
     open_graphed_code(page)
     to_side(page)
     wait_panes(page, "graph", "code")
-    wait_code_trail(page, "Crates", svg=SIDE_CODE_SVG)
+    wait_code_closed(page, "crate", "graphed", svg=SIDE_CODE_SVG)
     moved = panes_state(page)
-    moved["level"] = code_level(page, SIDE_CODE_SVG)
-    # a crate, then a module, then an item, picked there
+    moved["shown"] = code_shown(page, SIDE_CODE_SVG)
+    # a crate, then a module, opened there, then an item picked
     code_box(page, "graphed", SIDE_CODE_SVG).click()
-    wait_code_trail(page, "graphed", svg=SIDE_CODE_SVG)
+    wait_code_open(page, [["graphed", "crate"]], svg=SIDE_CODE_SVG)
     code_box(page, "graphed", SIDE_CODE_SVG).click()
-    try:
-        page.wait_for_function("(svg) => !!document.querySelector(svg + ' .reef-group.kind-struct')",
-                               arg=SIDE_CODE_SVG, timeout=15000)
-    except PlaywrightTimeout:
-        pass
+    wait_code_open(page, [["graphed", "mod"], ["S", "struct"]], svg=SIDE_CODE_SVG)
     page.locator(SIDE_CODE + " [data-act=code-fit]").click()
     page.wait_for_timeout(300)
     code_box(page, "h", SIDE_CODE_SVG).click()
@@ -5446,12 +5438,13 @@ def c194_code_moves_to_the_sidebar(page):
     split = page.evaluate("(s) => [!!document.querySelector(s + '.split'),"
                           " document.querySelector(s + ' > .reef-app-code-item')?.dataset.item ?? null]", SIDE_CODE)
     page.screenshot(path=str(SHOTS / "reef-app-c194-side.png"))
-    # the bar's Code swaps it back, at the level and item it had
+    # the bar's Code swaps it back, as open as it was, with its item
     page.click(".reef-app-bar [data-pane=code]")
     wait_panes(page, "code", "graph")
-    wait_code_trail(page, "graphed")
+    wait_code_open(page, [["graphed", "crate"], ["graphed", "mod"]])
     back = panes_state(page)
-    back["level"] = code_level(page)
+    shown = code_shown(page)
+    back["crates"], back["modules"] = code_frames(shown, "crate"), code_frames(shown, "mod")
     back["item"] = page.evaluate("(s) => document.querySelector(s + ' .reef-app-code-item')?.dataset.item", CODE_MAIN)
     # the sidebar closed and the graph back, for the checks after
     close_side(page)
@@ -5459,27 +5452,212 @@ def c194_code_moves_to_the_sidebar(page):
     wait_panes(page, "graph", None)
     check("C194 the corner button moves the code graph to the sidebar, the graph showing in the main area",
           moved["main"] == "graph" and moved["side"] == "code" and moved["held"] == ["code"]
-          and moved["level"]["trail"] == ["Crates"],
+          and code_nodes(moved["shown"], "crate") == ["calls", "graphed"],
           moved)
     check("C194 an item picked on the code graph in the sidebar splits it, its panel below",
           split == [True, "src/lib.rs::h"], split)
-    check("C194 the bar's Code swaps it back to the main area at the level and the item it had",
-          back["main"] == "code" and back["side"] == "graph" and back["level"]["trail"] == ["Crates", "graphed",
-                                                                                         "graphed"]
-          and back["item"] == "src/lib.rs::h",
+    check("C194 the bar's Code swaps it back to the main area as open as it was, with its item",
+          back["main"] == "code" and back["side"] == "graph" and back["crates"] == ["graphed"]
+          and back["modules"] == ["graphed"] and back["item"] == "src/lib.rs::h",
           back)
 
 
-# C194's timing: this repo at HEAD, cloned into the check's work and ingested as project `reefself`, plan `self`
+def c203_crates_and_modules_open_in_place(page):
+    """C203: the code graph draws every crate closed; a click opens a crate in place to its modules, kept where it was on
+    screen, and a module to its items, the rest of the graph as it was, in the light theme and the dark; a click on an
+    open one's head closes it, the graph back as it was."""
+    open_graphed_code(page)
+    closed = code_shown(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c203-closed-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # the lib opens in place, its box's corner where it was
+    before = screen_box(page, code_box(page, "graphed"))
+    code_box(page, "graphed").click()
+    wait_code_open(page, [["graphed", "crate"]])
+    crate = code_shown(page)
+    after = screen_box(page, page.locator(CODE_SVG + " .reef-group.kind-crate").first)
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c203-crate.png"))
+    # and its root module to its items
+    code_box(page, "graphed").click()
+    wait_code_open(page, [["graphed", "crate"], ["graphed", "mod"], ["S", "struct"]])
+    module = code_shown(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c203-module-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # a click on the module's head closes it, then on the crate's
+    code_head(page, "mod", "graphed").click()
+    wait_code_closed(page, "mod", "graphed")
+    module_closed = code_shown(page)
+    code_head(page, "crate", "graphed").click()
+    wait_code_closed(page, "crate", "graphed")
+    crate_closed = code_shown(page)
+    kept = page.evaluate("(key) => JSON.parse(localStorage.getItem(key) ?? 'null')", GRAPHED_KEPT)
+    boxes = lambda shown: sorted(shown["boxes"])
+    check("C203 the code graph draws every crate closed at first, with the arrow between them",
+          code_nodes(closed, "crate") == ["calls", "graphed"] and code_frames(closed, "crate") == []
+          and closed["arrows"] == 1 and closed["open"] == "0" and "ghost" not in str(closed["boxes"]),
+          closed)
+    check("C203 a click opens a crate in place to its modules, the other crate as it was, kept where it was on screen",
+          code_frames(crate, "crate") == ["graphed"] and code_nodes(crate, "mod") == ["graphed", "more", "tests"]
+          and code_nodes(crate, "crate") == ["calls"] and crate["open"] == "1"
+          and before is not None and after is not None
+          and abs(before[0] - after[0]) <= 2 and abs(before[1] - after[1]) <= 2,
+          {"shown": crate, "before": before, "after": after})
+    check("C203 a click opens a module in place to its items, its type holding its members, the rest as it was",
+          code_frames(module, "mod") == ["graphed"] and "kind-struct" in code_classes(module, "S")
+          and "kind-field" in code_classes(module, "n") and "kind-fn" in code_classes(module, "new")
+          and code_nodes(module, "mod") == ["more", "tests"] and code_nodes(module, "crate") == ["calls"]
+          and module["arrows"] >= 5 and module["laid"] is not None and module["open"] == "2"
+          and "ghost" not in str(module["boxes"]),
+          module)
+    check("C203 a second click closes the module, then the crate, the graph back as it was",
+          boxes(module_closed) == boxes(crate) and boxes(crate_closed) == boxes(closed)
+          and crate_closed["arrows"] == closed["arrows"]
+          and kept is not None and kept.get("open") == {"crates": [], "modules": []},
+          {"module closed": module_closed, "crate closed": crate_closed, "kept": kept})
+
+
+def code_centred(page, label, svg=CODE_SVG):
+    """How far a code graph's box of a label sits from its board's middle, across and down, in pixels."""
+    return page.evaluate("""([svg, label]) => {
+        const board = document.querySelector(svg)?.getBoundingClientRect();
+        const box = [...document.querySelectorAll(svg + ' .reef-node')]
+            .find((b) => b.querySelector('tspan')?.textContent === label)?.querySelector('rect')?.getBoundingClientRect();
+        if (!board || !box) return null;
+        return [Math.round(box.x + box.width / 2 - (board.x + board.width / 2)),
+                Math.round(box.y + box.height / 2 - (board.y + board.height / 2))];
+    }""", [svg, label])
+
+
+def c203_going_to_an_item_opens_its_way(page):
+    """C203: Find opens the crate and module of the item it finds, selected and centred; a test in its panel opens its
+    module in place, selected, and an edge's other end opens its module, each closing nothing."""
+    open_graphed_code(page)
+    # Find, with every crate closed
+    search = CODE_MAIN + " .reef-app-code-search"
+    page.fill(search, "f")
+    page.press(search, "Enter")
+    wait_code_selected(page, "f")
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(300)
+    shown = code_shown(page)
+    found = {"crates": code_frames(shown, "crate"), "modules": code_frames(shown, "mod"),
+             "item": page.evaluate("(s) => document.querySelector(s + ' .reef-app-code-item')?.dataset.item", CODE_MAIN),
+             "centred": code_centred(page, "f"), "search": page.input_value(search)}
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c203-found.png"))
+    # a test in its panel opens the tests module, nothing closing
+    item = CODE_MAIN + ' .reef-app-code-item[data-item="src/lib.rs::f"]'
+    try:
+        page.wait_for_selector(item + " [data-part=tests] .reef-app-code-row", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.click(item + ' [data-part=tests] .reef-app-code-row[data-test="graphed::tests::h_is_eight"] button')
+    wait_code_selected(page, "h_is_eight")
+    page.mouse.move(2, 2)
+    shown = code_shown(page)
+    tested = {"crates": code_frames(shown, "crate"), "modules": code_frames(shown, "mod"),
+              "f": "kind-fn" in code_classes(shown, "f"), "centred": code_centred(page, "h_is_eight")}
+    # and the test's edge to `h`, then `h`'s to `k` in the closed `more`, open their way
+    test_item = CODE_MAIN + ' .reef-app-code-item[data-item="src/lib.rs::tests::h_is_eight"]'
+    try:
+        page.wait_for_selector(test_item + " [data-edges] .reef-app-code-open", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.locator(test_item + " [data-edges=calls] .reef-app-code-open").filter(has_text="graphed::h").first.click()
+    wait_code_selected(page, "h")
+    h_item = CODE_MAIN + ' .reef-app-code-item[data-item="src/lib.rs::h"]'
+    try:
+        page.wait_for_selector(h_item + " [data-edges] .reef-app-code-open", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.locator(h_item + " [data-edges=calls] .reef-app-code-open").filter(has_text="graphed::more::k").first.click()
+    wait_code_selected(page, "k")
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(300)
+    shown = code_shown(page)
+    edged = {"crates": code_frames(shown, "crate"), "modules": code_frames(shown, "mod"),
+             "item": page.evaluate("(s) => document.querySelector(s + ' .reef-app-code-item')?.dataset.item", CODE_MAIN),
+             "centred": code_centred(page, "k")}
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c203-edge.png"))
+    near = lambda at: at is not None and abs(at[0]) <= 8 and abs(at[1]) <= 8
+    check("C203 Find opens the crate and module of the item it finds, selected and centred",
+          found["crates"] == ["graphed"] and found["modules"] == ["graphed"] and found["item"] == "src/lib.rs::f"
+          and near(found["centred"]) and found["search"] == "",
+          found)
+    check("C203 a test in the panel opens its module in place, selected and centred, nothing closing",
+          tested["crates"] == ["graphed"] and tested["modules"] == ["graphed", "tests"] and tested["f"]
+          and near(tested["centred"]),
+          tested)
+    check("C203 an edge's other end opens its module in place, selected and centred, nothing closing",
+          edged["crates"] == ["graphed"] and edged["modules"] == ["graphed", "more", "tests"]
+          and edged["item"] == "src/more.rs::k" and near(edged["centred"]),
+          edged)
+
+
+def c203_a_selection_lights_its_arrows(page):
+    """C203: a selected item's arrows and the boxes at their ends are drawn full and the rest faded, in the light theme
+    and the dark, and letting go of it draws everything full again."""
+    open_graphed_code(page, ["crate:#graphed"], ["mod:#graphed"])
+    wait_code_open(page, [["graphed", "crate"], ["graphed", "mod"], ["S", "struct"]])
+    code_box(page, "h").click()
+    wait_code_selected(page, "h")
+    # the pointer off the board, so its hover lights nothing
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(400)
+    look = """(svg) => {
+        const el = document.querySelector(svg);
+        const op = (e) => Number(getComputedStyle(e).opacity);
+        const label = (b) => b.querySelector('tspan')?.textContent ?? '';
+        return {
+            picked: el?.classList.contains('reef-picked') ?? false,
+            boxes: Object.fromEntries([...el.querySelectorAll('.reef-node')].map((b) => [label(b), op(b)])),
+            frames: Object.fromEntries([...el.querySelectorAll('.reef-group')].map((g) =>
+                [g.querySelector(':scope > g > text')?.textContent.replace(/^[▾▸ ]+/, '').trim(),
+                 op(g.querySelector(':scope > .reef-frame'))])),
+            edges: [...el.querySelectorAll('.reef-edge')].map((e) => [e.classList.contains('hl'), op(e)]),
+        };
+    }"""
+    lit = page.evaluate(look, CODE_SVG)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c203-picked-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # Escape lets go of it, and nothing is faded
+    page.locator(CODE_MAIN).press("Escape")
+    page.wait_for_timeout(400)
+    unlit = page.evaluate(look, CODE_SVG)
+    full = lambda o: o > 0.99
+    boxes, edges = lit["boxes"], lit["edges"]
+    check("C203 a selected item's arrows and the boxes at their ends are drawn full, the rest faded",
+          lit["picked"] and all(full(boxes.get(b, 0)) for b in ["h", "f", "new", "more", "tests"])
+          and boxes.get("calls") == 0.2 and boxes.get("n") == 0.2
+          and any(hl for hl, _ in edges) and all(full(o) for hl, o in edges if hl)
+          and all(o < 0.2 for hl, o in edges if not hl) and full(lit["frames"].get("S", 0))
+          and full(lit["frames"].get("graphed", 0)),
+          lit)
+    check("C203 letting go of the selection draws the whole graph full again",
+          not unlit["picked"] and all(full(o) for o in unlit["boxes"].values())
+          and all(full(o) for _, o in unlit["edges"]),
+          unlit)
+
+
+# C203's timing: this repo at HEAD, cloned into the check's work and ingested as project `reefself`, plan `self`
 SELF_REPO = WORK / "reefself"
 SELF = "/plans/reefself/self"
-# how many times the largest module is opened for its layout's figure
+# how many times the graph is laid out for its figure
 LAYOUT_ROUNDS = 10
 
 
-def c194_the_largest_module_lays_out(page):
-    """C194: the largest module of this repo, by its items, lays out in the code graph, timed as the plan's layout is
-    (`data-layout-ms`) over ten openings, within 100 ms in a release build (code-graph-layout-ms)."""
+def c203_the_largest_modules_open_lay_out(page):
+    """C203: this repo's crates, with its three largest modules by their items open in their crates, lay out in the
+    code graph, timed as the plan's layout is (`data-layout-ms`) over ten openings, within 100 ms in a release build
+    (code-graph-open-ms)."""
     if SELF_REPO.exists():
         shutil.rmtree(SELF_REPO)
     run("git", "clone", "-q", "--local", str(REEF), str(SELF_REPO))
@@ -5488,55 +5666,62 @@ def c194_the_largest_module_lays_out(page):
     started = time.monotonic()
     reef("code", "ingest", cwd=SELF_REPO)
     ingested = time.monotonic() - started
-    print(f"C194 ingested this repo in {ingested:.1f} s")
+    print(f"C203 ingested this repo in {ingested:.1f} s")
     page.goto(URL + SELF)
     page.wait_for_selector(".reef-app-bar [data-pane=code]", timeout=20000)
-    # every crate's modules, read as the app reads them, and the module with the most items
+    # every crate open, read as the app reads it, and the three modules with the most items
     largest = page.evaluate("""async () => {
-        const read = async (level, at) => {
-            const answer = await fetch(`/app/code-graph?project=reefself&plan=self&level=${level}&at=${encodeURIComponent(at)}`);
+        const read = async (ids) => {
+            const answer = await fetch(`/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}`);
             return answer.json();
         };
-        const crates = await read('crates', '');
-        let best = null;
-        let modules = 0;
-        for (const krate of crates.nodes) {
-            const level = await read('crate', krate.id);
-            for (const node of level.nodes) {
-                if (node.kind !== 'module' || node.outside) continue;
-                modules += 1;
-                if (!best || node.items > best.items) best = {id: node.id, path: node.path, items: node.items};
-            }
-        }
-        return {best, crates: crates.nodes.length, modules,
+        const crates = await read([]);
+        const all = await read(crates.nodes.map((node) => node.id));
+        const modules = all.nodes.filter((node) => node.kind === 'module');
+        modules.sort((a, b) => b.items - a.items);
+        const top = modules.slice(0, 3).map((m) => ({id: m.id, path: m.path, items: m.items, crate: all.nodes[m.parent].id}));
+        return {top, crates: crates.nodes.length, modules: modules.length,
                 items: crates.nodes.reduce((sum, krate) => sum + krate.items, 0)};
     }""")
-    best = largest["best"]
+    top = largest["top"]
+    crates = sorted({m["crate"] for m in top})
+    kept = {"open": {"crates": crates, "modules": [m["id"] for m in top]}}
+    # the answer laid out, saved for `examples/code_layout.rs` to time natively
+    answer = page.evaluate("""async (ids) => {
+        const answer = await fetch(`/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}`);
+        return answer.text();
+    }""", crates + [m["id"] for m in top])
+    (WORK / "c203-open.json").write_text(answer)
     key = "reef-app-code:reefself/self"
     figures, boxes = [], None
     for _ in range(LAYOUT_ROUNDS):
-        # the module kept as the level open, and the page opened afresh on it
-        page.evaluate("([key, id]) => localStorage.setItem(key, JSON.stringify({level: {level: 'module', id}}))",
-                      [key, best["id"]])
+        # the modules kept open in their crates, and the page opened afresh on them
+        page.evaluate("([key, kept]) => localStorage.setItem(key, JSON.stringify(kept))", [key, kept])
         page.goto(URL + SELF)
         show_code(page)
-        wait_code_trail(page, best["path"], timeout=60000)
+        try:
+            page.wait_for_function("(n) => { const b = document.querySelector('.reef-app-code');"
+                                   " return b?.dataset.open === n && b?.dataset.layoutMs !== undefined; }",
+                                   arg=str(len(crates) + len(top)), timeout=60000)
+        except PlaywrightTimeout:
+            pass
         laid = page.evaluate("(s) => { const b = document.querySelector(s)?.closest('.reef-app-code');"
-                             " return b ? [b.dataset.layoutMs, b.dataset.boxes] : null; }", CODE_SVG)
-        if laid and laid[0] is not None:
+                             " return b ? [b.dataset.layoutMs, b.dataset.boxes, b.dataset.open,"
+                             " document.querySelectorAll(s + ' .reef-edge').length] : null; }", CODE_SVG)
+        if laid and laid[0] is not None and laid[2] == str(len(crates) + len(top)):
             figures.append(float(laid[0]))
-            boxes = int(laid[1])
-        print(f"C194 {best['path']} laid out: {laid}")
-    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c194-largest.png"))
+            boxes = [int(laid[1]), laid[3]]
+        print(f"C203 {[m['path'] for m in top]} laid out: {laid}")
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c203-largest.png"))
     figures.sort()
     median = figures[len(figures) // 2] if figures else None
-    timing = {"code-graph-layout-ms": [median, figures[0], figures[-1]] if figures else None,
-              "module": best, "boxes": boxes, "rounds": len(figures), "ingest-s": round(ingested, 1),
-              "crates": largest["crates"], "modules": largest["modules"], "items": largest["items"],
+    timing = {"code-graph-open-ms": [median, figures[0], figures[-1]] if figures else None,
+              "modules": top, "boxes, arrows": boxes, "rounds": len(figures), "ingest-s": round(ingested, 1),
+              "crates": largest["crates"], "all modules": largest["modules"], "items": largest["items"],
               "build": "release" if RELEASE else "debug"}
-    print("C194 timing:", json.dumps(timing))
+    print("C203 timing:", json.dumps(timing))
     in_time = median is not None and median <= 100 if RELEASE else median is not None
-    check("C194 the largest module of this repo lays out in the code graph"
+    check("C203 this repo's crates with its three largest modules open lay out in the code graph"
           + (" within 100 ms" if RELEASE else " (timed in a release build alone)"),
           in_time and len(figures) == LAYOUT_ROUNDS, timing)
 
@@ -9616,10 +9801,12 @@ def main():
                 c173_search_hits_open_and_follow_writes,
                 c191_tied_items_open_highlighted,
                 c191_a_flagged_item_shows_its_diff_and_confirms,
-                c194_each_level_opens,
                 c194_items_are_badged_and_open,
                 c194_code_moves_to_the_sidebar,
-                c194_the_largest_module_lays_out,
+                c203_crates_and_modules_open_in_place,
+                c203_going_to_an_item_opens_its_way,
+                c203_a_selection_lights_its_arrows,
+                c203_the_largest_modules_open_lay_out,
                 c182_one_search_field,
                 c174_the_review_panel_promotes_and_leaves,
                 c184_a_menu_under_the_users_name,

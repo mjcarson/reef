@@ -273,19 +273,36 @@ the pages and the JSON API alike.
   (`IndexCache`, let go of by a put of the commit's edges). A crate is a package's directory
   (`package_dir`: what comes before `src/`, `tests/`, `benches/`, `examples/` or `build.rs`)
   and its modules' first segment, since nothing stores crates and names collide across packages;
-  an item's module is its file's plus the inline module its name starts with. `Index::level`
-  answers one level as a `reef_api::CodeGraph`: its focus box first, holding what it opens, then
-  the boxes outside joined to them by a call, a use or an implements, as parentless boxes. The
-  app's `CodeBoxes` implements `Shape` and `Boxes` over it, and `Scene::of` with the focus as
-  root and `ghosts` on draws those outside faded as reef-draw's ghosts, so reef-draw, reef-model
-  and reef-layout are unchanged and reef.js with them. `Service::code_graph` badges each box from
-  the plan's sections, its project's and the reader's notes, each tie mapped to its item today
-  by `Index::tied`; `Service::code_item` gives one item's panel, its tests found by
-  `Index::tests_reaching`, a walk back over calls, maybe calls and uses through fns. The app's
-  `CodeView` holds the level, the answer, the camera and the selection as signals made once in
+  an item's module is its file's plus the inline module its name starts with.
+  `Index::opened` answers a `reef_api::CodeGraph` for a `CodeOpen`, the crates and modules a
+  reader has open, by id (C203): every crate as a root, an open crate holding its modules, and
+  an open module whose crate is open holding its items, its types holding their members. Each
+  item is told the nearest shown box holding it (its own, its type's for an impl, its module's
+  frame for the module's own item, else its closed module's or crate's), and each calls, uses or
+  implements edge becomes an arrow between those boxes, one per pair, `CodeArrow::count` counting
+  its edges; an edge within one box, or from a group to what it holds, draws none. A module open
+  in a closed crate stays in the answer's `open`, shown once its crate opens, and an id the
+  commit lacks is left out. The app's call carries the set as a line per id
+  (`CodeOpen::to_query`). The app's `CodeBoxes` implements `Shape` and `Boxes` over it, and
+  `Scene::of` with no root and no ghosts lays it out with every group open but the types folded
+  on the client, so reef-draw, reef-model and reef-layout are unchanged and reef.js with them;
+  `CodeBoxes::count_arrows` then sets each drawn arrow's count to the sum of the service's counts
+  it stands for, which `Arrow` already draws thicker and titles. `Service::code_graph` badges
+  each box from the plan's sections, its project's and the reader's notes, each tie mapped to
+  its item today by `Index::tied`; `Service::code_item` gives one item's panel, its crate and
+  module ids among it, its tests found by `Index::tests_reaching`, a walk back over calls, maybe
+  calls and uses through fns. `Service::code_find` (`Index::found`) ranks every crate, module
+  and item by name and path, exact, then prefix, then contained, shortest paths first. The app's
+  `CodeView` holds what is open, the answer, the camera and the selection as signals made once in
   `Canvas` (`use_code_view`), so they carry over as the view moves between the panes, and its
   own board (`code_graph/board.rs`) draws through `Diagram` with the arrowhead `reef-arrow-code`.
-  The level and the item selected are kept under `reef-app-code:{project}/{plan}`.
+  A click flips a crate or module in the open set (`CodeView::flip`), and the box clicked is
+  anchored, so `settle` keeps it where it was on screen once the answer it asked for is drawn.
+  `CodeView::goto` opens an item's crate and module, selects it and centres on it once an answer
+  holds it, unfolding the types that fold it. A selection passes its arrows' ends and their open
+  frames to `Diagram` as its `sifted` set (`board::picked`), and the board's `reef-picked` class
+  fades the rest. What is open, the item selected and the camera are kept under
+  `reef-app-code:{project}/{plan}` (`CodeKept`).
 - **A picture expands in a pop-up shared with a book** (C166, `reef_draw::web::zoom`). A
   criterion's thumbnail carries `data-reef-zoom` as `accept::evidence_items` draws it, and still
   links its file with `target="_blank"`. A picture in a node's text is marked as it is mounted

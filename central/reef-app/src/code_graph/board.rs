@@ -1,8 +1,10 @@
-//! The code graph's board: its SVG, panned, zoomed and clicked, drawing the level through the
+//! The code graph's board: its SVG, panned, zoomed and clicked, drawing the graph through the
 //! canvas's own `Diagram`
 //!
 //! Its arrowhead is named `reef-arrow-code`, apart from the plan's `reef-arrow-app`, since both
-//! boards can be on the page at once, one in each pane.
+//! boards can be on the page at once, one in each pane. A selected item's arrows and the boxes
+//! at their ends are drawn full and the rest faded (C203), through the `sifted` set the plan's
+//! filters light, under the board's own `reef-picked` class.
 
 use dioxus::prelude::*;
 use std::collections::HashSet;
@@ -27,14 +29,13 @@ struct Press {
     hit: Option<Hit>,
 }
 
-/// The code graph's SVG: pan, pinch, wheel, clicks, double-clicks and hover, over the level
+/// The code graph's SVG: pan, pinch, wheel, clicks and hover, over the graph
 #[component]
 pub fn CodeBoard() -> Element {
     let mut code = use_context::<CodeView>();
     // what each box's own handlers say the pointer is on, and the pointers down
     let hits = use_hits();
     let mut press = use_signal(|| None::<Press>);
-    let mut last_hit = use_signal(|| None::<Hit>);
     let mut pointers = use_signal(Vec::<(i32, f64, f64)>::new);
     let mut pinch = use_signal(|| None::<f64>);
     let mut panning = use_signal(|| false);
@@ -49,11 +50,22 @@ pub fn CodeBoard() -> Element {
         let d = code.shown.read().clone()?;
         (d.0.draws == at && item < d.0.scene.vis.items.len()).then(|| d.0.scene.lineage(item))
     });
-    let sifted = use_memo(|| None::<HashSet<usize>>);
+    // the selected item, the boxes at the ends of its arrows, and the open groups holding them,
+    // drawn full while the rest fades (C203)
+    let sifted = use_memo(move || {
+        let item = sel()?;
+        let d = code.shown.read().clone()?;
+        Some(picked(&d.0.scene.vis, item))
+    });
     let class = format!(
-        "reef-svg{}{}",
+        "reef-svg{}{}{}",
         if lit.read().is_some() {
             " reef-dim"
+        } else {
+            ""
+        },
+        if sifted.read().is_some() {
+            " reef-picked"
         } else {
             ""
         },
@@ -83,7 +95,7 @@ pub fn CodeBoard() -> Element {
                 if event.pointer_type() == "mouse"
                     && event.trigger_button() != Some(dioxus::html::input_data::MouseButton::Primary)
                 {
-                    last_hit.set(hits.take_press());
+                    hits.take_press();
                     return;
                 }
                 if let Some(svg) = code.svg.peek().as_ref() {
@@ -94,7 +106,6 @@ pub fn CodeBoard() -> Element {
                     p.push((id, x, y));
                 });
                 let hit = hits.take_press();
-                last_hit.set(hit);
                 if pointers.peek().len() == 1 {
                     press.set(Some(Press { x, y, moved: false, hit }));
                 } else {
@@ -157,12 +168,6 @@ pub fn CodeBoard() -> Element {
                     code.hover.set(None);
                 }
             },
-            ondoubleclick: move |_| {
-                // a box outside the level opens its module, showing it there
-                if let Some(Hit::Item(item)) = *last_hit.peek() {
-                    code.opened(item);
-                }
-            },
             onwheel: move |event| {
                 // the board fills its pane, so a plain wheel zooms
                 event.prevent_default();
@@ -175,6 +180,7 @@ pub fn CodeBoard() -> Element {
                 let c = event.client_coordinates();
                 let (sx, sy) = code.local(c.x, c.y);
                 code.camera.write().zoom_at((-dy * 0.004).exp(), sx, sy);
+                code.keep();
             },
             defs {
                 marker {
@@ -221,8 +227,12 @@ fn released(
     if pointers.peek().len() < 2 {
         pinch.set(None);
     }
+    // a pan or a pinch over keeps the camera where it left it
     if *panning.peek() {
         panning.set(false);
+        code.keep();
+    } else if pointers.peek().is_empty() && press.peek().is_none() {
+        code.keep();
     }
     let Some(p) = press.take() else { return };
     if p.moved || cancel {
@@ -234,4 +244,34 @@ fn released(
         Some(Hit::Item(item)) => code.clicked(Some(item)),
         None => code.clicked(None),
     }
+}
+
+/// The items a selection lights: the selected item, the boxes at the ends of every arrow into or
+/// out of it, and the open groups holding any of them (C203)
+///
+/// # Arguments
+///
+/// * `vis` - What is drawn
+/// * `item` - The selected item's box in the drawing
+pub fn picked(vis: &reef_model::Visible, item: usize) -> HashSet<usize> {
+    // it, and the other end of each of its arrows
+    let mut lit = HashSet::from([item]);
+    for edge in &vis.edges {
+        if edge.from == item {
+            lit.insert(edge.to);
+        }
+        if edge.to == item {
+            lit.insert(edge.from);
+        }
+    }
+    // and the open groups holding any of them, so their frames stay drawn
+    let ends: Vec<usize> = lit.iter().copied().collect();
+    for end in ends {
+        let mut parent = vis.items.get(end).and_then(|it| it.parent);
+        while let Some(group) = parent {
+            lit.insert(group);
+            parent = vis.items[group].parent;
+        }
+    }
+    lit
 }

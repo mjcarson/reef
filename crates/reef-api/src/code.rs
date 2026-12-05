@@ -11,6 +11,7 @@
 //!   prints differently sends its blobs again rather than read what an older one kept.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use reef_model::code::{CodeLink, Tie};
 
@@ -882,62 +883,75 @@ pub struct ItemEdges {
     pub into: Vec<EdgeEnd>,
 }
 
-/// Which level of a commit's code graph a view shows (C194): every crate, one crate's modules,
-/// or one module's items
+/// The crates and modules a view of a commit's code graph has open, by their ids (C203)
+///
+/// Every crate is drawn; an open crate holds its modules, and an open module whose crate is
+/// open holds its items. A module stays open while its crate is closed, so the crate opens again
+/// as it was, as a plan's groups do.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "level", content = "id", rename_all = "kebab-case")]
-pub enum CodeLevel {
-    /// Every crate of the commit
-    #[default]
-    Crates,
-    /// One crate's modules, by the crate's id
-    Crate(String),
-    /// One module's items, by the module's id
-    Module(String),
+#[serde(default)]
+pub struct CodeOpen {
+    /// The crates open, by their ids
+    pub crates: BTreeSet<String>,
+    /// The modules open, by their ids
+    pub modules: BTreeSet<String>,
 }
 
-impl CodeLevel {
-    /// The level a query names: `crates`, else `crate` or `module` with the id it opens
+impl CodeOpen {
+    /// The open set as a query carries it: each id on a line of its own, the crates' first
+    pub fn to_query(&self) -> String {
+        let ids: Vec<&str> = self
+            .crates
+            .iter()
+            .chain(&self.modules)
+            .map(String::as_str)
+            .collect();
+        ids.join("\n")
+    }
+
+    /// The open set a query carries, each line a crate's id or a module's, or `None` where a
+    /// line is neither
     ///
     /// # Arguments
     ///
-    /// * `level` - The level's name
-    /// * `id` - The crate's or the module's id, which `crates` ignores
+    /// * `query` - What the query carries
     ///
     /// # Examples
     ///
     /// ```
-    /// use reef_api::code::CodeLevel;
+    /// use reef_api::code::CodeOpen;
     ///
-    /// assert_eq!(CodeLevel::parse("crates", ""), Some(CodeLevel::Crates));
-    /// assert_eq!(CodeLevel::parse("module", "m"), Some(CodeLevel::Module("m".to_string())));
-    /// assert_eq!(CodeLevel::parse("crate", ""), None);
-    /// assert_eq!(CodeLevel::parse("files", "f"), None);
+    /// let mut open = CodeOpen::default();
+    /// open.crates.insert("crate:#a".to_string());
+    /// open.modules.insert("mod:crates/b#b::c".to_string());
+    /// assert_eq!(open.to_query(), "crate:#a\nmod:crates/b#b::c");
+    /// assert_eq!(CodeOpen::from_query(&open.to_query()), Some(open));
+    /// assert_eq!(CodeOpen::from_query(""), Some(CodeOpen::default()));
+    /// assert_eq!(CodeOpen::from_query("crates"), None);
     /// ```
-    pub fn parse(level: &str, id: &str) -> Option<CodeLevel> {
-        match (level, id.is_empty()) {
-            ("crates", _) => Some(CodeLevel::Crates),
-            ("crate", false) => Some(CodeLevel::Crate(id.to_string())),
-            ("module", false) => Some(CodeLevel::Module(id.to_string())),
-            _ => None,
+    pub fn from_query(query: &str) -> Option<CodeOpen> {
+        let mut open = CodeOpen::default();
+        // each line by what its id names, blank ones skipped
+        for line in query.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            if line.starts_with("crate:") {
+                open.crates.insert(line.to_string());
+            } else if line.starts_with("mod:") {
+                open.modules.insert(line.to_string());
+            } else {
+                return None;
+            }
         }
+        Some(open)
     }
 
-    /// The level's name, as a query names it
-    pub fn name(&self) -> &'static str {
-        match self {
-            CodeLevel::Crates => "crates",
-            CodeLevel::Crate(_) => "crate",
-            CodeLevel::Module(_) => "module",
-        }
+    /// How many crates and modules it holds
+    pub fn len(&self) -> usize {
+        self.crates.len() + self.modules.len()
     }
 
-    /// The crate's or the module's id it opens, or empty for every crate
-    pub fn id(&self) -> &str {
-        match self {
-            CodeLevel::Crates => "",
-            CodeLevel::Crate(id) | CodeLevel::Module(id) => id,
-        }
+    /// Whether it holds nothing
+    pub fn is_empty(&self) -> bool {
+        self.crates.is_empty() && self.modules.is_empty()
     }
 }
 
@@ -974,13 +988,14 @@ impl CodeKind {
         }
     }
 
-    /// Whether a click on its box opens a level of its own
+    /// Whether a click on its box opens it in place, a crate to its modules and a module to its
+    /// items
     pub fn opens(self) -> bool {
         matches!(self, CodeKind::Crate | CodeKind::Module)
     }
 }
 
-/// One box of a code graph's level: a crate, a module or an item (C194)
+/// One box of a code graph: a crate, a module or an item (C194)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeNode {
     /// Its id: `crate:<dir>#<name>`, `mod:<dir>#<path>`, or an item's `<file>::<name>`
@@ -995,16 +1010,13 @@ pub struct CodeNode {
     /// The group it is drawn in, by its index, if any
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<usize>,
-    /// Whether it lies outside what the level opens, a neighbour drawn faded
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub outside: bool,
     /// An item's file, by its path from the repo's root
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// An item's name in its file
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// The module an item is in, by the module's id, which a box outside the level opens
+    /// The module an item is in, by the module's id
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
     /// How many items a crate or a module holds
@@ -1021,7 +1033,8 @@ pub struct CodeNode {
     pub test: bool,
 }
 
-/// An arrow of a code graph's level, from one box to another (C194)
+/// An arrow of a code graph, from one box to another: the nearest shown boxes holding the ends
+/// of the edges it stands for (C194, C203)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CodeArrow {
     /// The box it starts at, by its index
@@ -1031,38 +1044,51 @@ pub struct CodeArrow {
     /// Whether any edge it stands for is a call, drawn solid, where uses and implements alone
     /// are drawn dashed
     pub calls: bool,
+    /// How many edges between items it stands for (C203)
+    #[serde(default = "one")]
+    pub count: u32,
 }
 
-/// One step up from a code graph's level, as its trail names it (C194)
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodeCrumb {
-    /// The level it opens
-    pub level: CodeLevel,
-    /// What the trail says
-    pub label: String,
+/// One edge, which an arrow stands for unless it says otherwise
+fn one() -> u32 {
+    1
 }
 
-/// One level of a commit's code graph: its boxes and the arrows between them (C194)
+/// A commit's code graph with some crates and modules open: every crate, each open crate's
+/// modules and each open module's items, and the arrows between them (C194, C203)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeGraph {
     /// The commit it was read at
     pub commit: String,
     /// The branch that commit is the newest ingested on
     pub branch: String,
-    /// The level it shows
-    pub level: CodeLevel,
-    /// The box of what the level opens, which holds the rest, by its index; none for every
-    /// crate
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub focus: Option<usize>,
+    /// The crates and modules it was answered open, those the commit lacks left out
+    #[serde(default)]
+    pub open: CodeOpen,
     /// Its boxes, each group before its members
     pub nodes: Vec<CodeNode>,
     /// Its arrows, each pair of boxes once
     #[serde(default)]
     pub arrows: Vec<CodeArrow>,
-    /// The levels above it, outermost first, and itself last
-    #[serde(default)]
-    pub trail: Vec<CodeCrumb>,
+}
+
+/// One crate, module or item of a commit a search of its names and paths found (C203)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeFound {
+    /// Its id, as its box names it
+    pub id: String,
+    /// What its box says
+    pub label: String,
+    /// Its path within its crate, or a crate's name
+    pub path: String,
+    /// What it is
+    pub kind: CodeKind,
+    /// The crate it is or is in, by the crate's id
+    #[serde(rename = "crate")]
+    pub krate: String,
+    /// The module it is or is in, by the module's id, none for a crate
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
 }
 
 /// One section or note that ties an item, as the item's panel lists it (C194)
@@ -1094,6 +1120,9 @@ pub struct ItemTest {
     pub name: String,
     /// Its path within its crate
     pub path: String,
+    /// The crate it is in, by the crate's id (C203)
+    #[serde(rename = "crate")]
+    pub krate: String,
     /// The module it is in, by the module's id
     pub module: String,
     /// How many edges it is from the item: 1 where it calls the item itself
@@ -1112,6 +1141,9 @@ pub struct CodeItemView {
     pub item: CodeItem,
     /// Its path within its crate
     pub path: String,
+    /// The crate it is in, by the crate's id (C203)
+    #[serde(rename = "crate")]
+    pub krate: String,
     /// The module it is in, by the module's id
     pub module: String,
     /// Its source highlighted as HTML, or `None` where its file keeps no text

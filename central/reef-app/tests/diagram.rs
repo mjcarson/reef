@@ -1339,7 +1339,7 @@ fn a_graph_that_isnt_a_plan_draws_as_reef_view_does() {
     }
 }
 
-/// A box of a code graph's level, as the service answers it (C194)
+/// A box of a code graph, as the service answers it (C194)
 ///
 /// # Arguments
 ///
@@ -1355,88 +1355,99 @@ fn code_node(
     parent: Option<usize>,
     badges: (u32, u32),
 ) -> reef_api::CodeNode {
+    let item = !kind.opens();
     reef_api::CodeNode {
         id: id.to_string(),
         label: label.to_string(),
         path: format!("a::{label}"),
         kind,
         parent,
-        outside: parent.is_none() && kind != reef_api::CodeKind::Module,
-        file: Some("src/lib.rs".to_string()),
-        name: Some(label.to_string()),
-        module: Some("mod:#a".to_string()),
-        items: 0,
+        file: item.then(|| "src/lib.rs".to_string()),
+        name: item.then(|| label.to_string()),
+        module: item.then(|| "mod:#a".to_string()),
+        items: if item { 0 } else { 3 },
         tied: badges.0,
         flagged: badges.1,
         test: label.ends_with("works"),
     }
 }
 
-/// A module's level of a code graph lays out with the module as an open frame, its type a group
-/// of its members, and the items outside it faded, and Dioxus draws it as reef-draw's markup
-/// does, each box badged by its ties, its flags and whether it is a test (C194)
+/// A code graph lays out with a crate open around its modules, one of them open around its
+/// items and its type a group of its members, another crate closed beside it, and an arrow
+/// counting the edges it stands for drawn thicker, and Dioxus draws it as reef-draw's markup
+/// does, each box badged by its ties, its flags and whether it is a test (C194, C203)
 #[test]
-fn a_code_level_draws_its_badges_and_faded_neighbours() {
-    use reef_api::{CodeArrow, CodeGraph, CodeKind, CodeLevel, ItemKind};
+fn the_code_graph_draws_open_crates_and_counted_arrows() {
+    use reef_api::{CodeArrow, CodeGraph, CodeKind, CodeOpen, ItemKind};
     use reef_app::code_graph::CodeBoxes;
-    // module `a` holding `f`, flagged, and `S` with its field `n`; `works` outside calls `f`,
-    // and `f` uses `S`
+    // crate `a` open, holding module `a`, open, and `more`, closed; module `a` holds `f`,
+    // flagged, `S` with its field `n`, and the test `works`; crate `b` is closed beside them
     let item = |kind| CodeKind::Item(kind);
     let nodes = vec![
-        code_node("mod:#a", "a", CodeKind::Module, None, (2, 1)),
-        code_node("src/lib.rs::f", "f", item(ItemKind::Fn), Some(0), (2, 1)),
+        code_node("crate:#a", "a", CodeKind::Crate, None, (2, 1)),
+        code_node("mod:#a", "a", CodeKind::Module, Some(0), (2, 1)),
+        code_node("src/lib.rs::f", "f", item(ItemKind::Fn), Some(1), (2, 1)),
         code_node(
             "src/lib.rs::S",
             "S",
             item(ItemKind::Struct),
-            Some(0),
+            Some(1),
             (0, 0),
         ),
         code_node(
             "src/lib.rs::S::n",
             "n",
             item(ItemKind::Field),
-            Some(2),
+            Some(3),
             (0, 0),
         ),
         code_node(
-            "tests/t.rs::works",
-            "t::works",
+            "src/lib.rs::tests::works",
+            "works",
             item(ItemKind::Fn),
-            None,
+            Some(1),
             (0, 0),
         ),
+        code_node("mod:#a::more", "more", CodeKind::Module, Some(0), (0, 0)),
+        code_node("crate:b#b", "b", CodeKind::Crate, None, (0, 0)),
     ];
+    // `works` calls `f`, `f` uses `S` and calls into `more` twice, and `b` calls `f` three times
+    let arrow = |from, to, calls, count| CodeArrow {
+        from,
+        to,
+        calls,
+        count,
+    };
     let arrows = vec![
-        CodeArrow {
-            from: 4,
-            to: 1,
-            calls: true,
-        },
-        CodeArrow {
-            from: 1,
-            to: 2,
-            calls: false,
-        },
+        arrow(5, 2, true, 1),
+        arrow(2, 3, false, 1),
+        arrow(2, 6, true, 2),
+        arrow(7, 2, true, 3),
     ];
     let graph = CodeGraph {
         commit: "c".repeat(40),
         branch: "main".to_string(),
-        level: CodeLevel::Module("mod:#a".to_string()),
-        focus: Some(0),
+        open: CodeOpen::default(),
         nodes,
         arrows,
-        trail: Vec::new(),
     };
     let code = Rc::new(CodeBoxes::new(graph));
-    // laid out as the code graph is: its focus open, every group open, its neighbours faded
-    let open = HashSet::from([0, 2]);
+    // laid out as the code graph is: every group open, no root and no ghosts, each arrow
+    // counting its edges
+    let open = HashSet::from([0, 1, 3]);
     let pills = |i: usize, deep: bool| code.pills(i, deep);
-    let scene = Scene::of(&*code, Some(0), true, &open, &pills, Dir::TB, &measure);
-    assert_eq!(scene.vis.items.len(), 5);
-    let works = scene.own_item(4).expect("the test outside is drawn");
-    assert!(scene.vis.items[works].ghost);
-    assert!(!scene.vis.items[scene.own_item(1).unwrap()].ghost);
+    let mut scene = Scene::of(&*code, None, false, &open, &pills, Dir::TB, &measure);
+    code.count_arrows(&mut scene);
+    assert_eq!(scene.vis.items.len(), 8);
+    assert!(scene.vis.items.iter().all(|it| !it.ghost));
+    let (b, f) = (scene.own_item(7).unwrap(), scene.own_item(2).unwrap());
+    let counted = scene
+        .vis
+        .edges
+        .iter()
+        .find(|e| e.from == b && e.to == f)
+        .map(|e| e.count);
+    assert_eq!(counted, Some(3));
     let reference = markup::diagram(
         &*code,
         &scene.vis,
@@ -1446,27 +1457,36 @@ fn a_code_level_draws_its_badges_and_faded_neighbours() {
         UID,
         None,
     );
-    // the flagged fn's state and pills, the test's pill, the field inside its type, and a call
-    // drawn solid and a use dashed
+    // the flagged fn's state and pills, the test's pill, the field inside its type, the open
+    // crate and module as frames and the closed ones as boxes, a call drawn solid and a use
+    // dashed, and the counted arrows thicker, saying how many they stand for
     for wanted in [
         r#"class="reef-node s-code flagged kind-fn""#,
-        r#"class="reef-node s-code test kind-fn ghost""#,
+        r#"class="reef-node s-code test kind-fn""#,
         r#"class="reef-group s-code kind-struct""#,
         r#"class="reef-group s-code kind-mod""#,
+        r#"class="reef-group s-code kind-crate""#,
+        r#"class="reef-node s-code kind-crate""#,
+        r#"class="reef-node s-code kind-mod""#,
         ">ties 2</text>",
         "\u{2691} 1</text>",
         ">test</text>",
+        ">3 items</text>",
         "reef-edge needs kind-from-fn kind-to-fn",
         "reef-edge helps kind-from-fn kind-to-struct",
+        "reef-edge needs kind-from-crate kind-to-fn",
+        "<title>3 arrows</title>",
+        "<title>2 arrows</title>",
     ] {
         assert!(reference.contains(wanted), "{wanted}: {reference}");
     }
+    assert!(!reference.contains("ghost"), "{reference}");
     // and Dioxus draws it alike
     let d = Drawing {
         graph: code.clone(),
         scene,
         dir: Dir::TB,
-        root: Some(0),
+        root: None,
         ms: 0.0,
         draws: 1,
     };

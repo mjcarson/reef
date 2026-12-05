@@ -2864,7 +2864,7 @@ nodes:
     acceptance:
     - feature: Each level opens
       status: met
-      test: central/reef-app/check.py::c194_each_level_opens, central/reef-app/check.py::c194_code_moves_to_the_sidebar, central/reef-app/tests/app.rs::the_code_graph_opens_each_level, central/reef-service/src/code_graph.rs::tests::a_modules_items_and_the_items_around_them
+      test: central/reef-app/check.py::c203_crates_and_modules_open_in_place, central/reef-app/check.py::c194_code_moves_to_the_sidebar, central/reef-app/tests/app.rs::the_code_graph_opens_crates_and_modules_in_place, central/reef-service/src/code_graph.rs::tests::an_open_module_holds_its_items
       evidence:
       - reef-app-c194-crates-light.png
       - reef-app-c194-crate.png
@@ -2872,7 +2872,7 @@ nodes:
       - reef-app-c194-module-dark.png
     - feature: Tied and flagged items are badged, and a click shows an item's source, sections and tests in the sidebar
       status: met
-      test: central/reef-app/check.py::c194_items_are_badged_and_open, central/reef-app/tests/app.rs::an_item_shows_its_source_sections_and_tests, central/reef-app/tests/diagram.rs::a_code_level_draws_its_badges_and_faded_neighbours, central/reef-service/src/code_graph.rs::tests::tests_reaching_an_item
+      test: central/reef-app/check.py::c194_items_are_badged_and_open, central/reef-app/tests/app.rs::an_item_shows_its_source_sections_and_tests, central/reef-app/tests/diagram.rs::the_code_graph_draws_open_crates_and_counted_arrows, central/reef-service/src/code_graph.rs::tests::tests_reaching_an_item
       evidence:
       - reef-app-c194-item-light.png
       - reef-app-c194-item-dark.png
@@ -3084,17 +3084,74 @@ nodes:
   - id: C203
     kind: feature
     title: Crates and modules opened in place
+    status: done
     docs:
     - design/code-view.md#opened-in-place
     description:
       why: A click on a crate or module swaps the whole level for the next, so a flow across modules has to be held in the reader's head.
-      what: The Code view is one canvas whose crates and modules open and close in place, arrows joining what is shown, and going to an item opens its way to it.
+      what: The Code view is one canvas whose crates and modules open and close in place, arrows joining what is shown, and going to an item, Find's best hit by name and path among them, opens its way to it.
+      details: |
+        Settled with the user in this node's plan: **Find** searches every crate, module and item
+        of the commit by name and path in the service (`/app/code-find`, exact, then prefix, then
+        contained, shortest paths first), and Enter goes to the best hit, opening its way, until
+        [C206](overview.md) searches code by words and meaning.
+
+        As built ([As built](../../../design/code-view.md#as-built)): the app sends the crates and modules
+        open (`CodeOpen`, a line per id) and the service answers every crate, each open crate's
+        modules and each open module's items, each edge drawn between the nearest boxes shown that
+        hold its ends and counted. A click flips a box in the open set and keeps it where it was on
+        screen; going to an item opens its crate and module, closing nothing, selects it and centres
+        on it. A selection fades all but its arrows and their ends. The open set, the selection and
+        the camera are kept per plan. reef-draw, reef-model, reef-layout and reef.js are unchanged.
+    performance:
+      labels:
+      - Before
+      - Opened in place
+      metrics:
+      - name: This repo's crates with its three largest modules open, laid out, ms
+        key: code-graph-open-ms
+        unit: ms
+        after:
+        - 21.9
+        - 21.2
+        - 24.2
+      note: |
+        `check.py --release --only=c203_the_largest` against a release build of the app on an AMD
+        Ryzen 9 9950X, headless Chromium: this repo at C203's start (a5ac1f0, 16,446 items, 83
+        crates, 695 modules) cloned and ingested, its three largest modules by items
+        (`reef_service::schema` 282, `reef::cli` 275, `reef_service::api` 274) kept open with their
+        two crates, drawn as 1,180 boxes and 3,738 arrows, the page opened ten times afresh, each
+        layout's `data-layout-ms` read: `Scene::of` and the arrows' counts, timed as the plan's
+        layout is. An earlier run of the same build gave 21.7 ms (21.1 to 27.9). Natively
+        (`cargo run --release -p reef-app --example code_layout` on the same answer, which the check
+        saves as `c203-open.json`), it takes 17.3 ms (17.2 to 17.5).
     acceptance:
     - feature: A click opens a crate or module in place and a second closes it, the rest of the graph as it was
+      status: met
+      test: central/reef-app/check.py::c203_crates_and_modules_open_in_place, central/reef-app/tests/app.rs::the_code_graph_opens_crates_and_modules_in_place, central/reef-service/src/code_graph.rs::tests::an_open_crate_holds_its_modules, central/reef-service/src/code_graph.rs::tests::an_open_module_holds_its_items
+      evidence:
+      - reef-app-c203-closed-light.png
+      - reef-app-c203-crate.png
+      - reef-app-c203-module-light.png
+      - reef-app-c203-module-dark.png
     - feature: An edge's other end, a test or a search hit opens its crate and module in place, selected, nothing closing
+      status: met
+      test: central/reef-app/check.py::c203_going_to_an_item_opens_its_way, central/reef-app/check.py::c194_items_are_badged_and_open, central/reef-app/tests/app.rs::code_find_opens_an_items_way, central/reef-service/src/code_graph.rs::tests::found_by_name_and_path
+      evidence:
+      - reef-app-c203-found.png
+      - reef-app-c203-edge.png
     - feature: A selected item's arrows and the boxes at their ends are drawn full, the rest faded
+      status: met
+      test: central/reef-app/check.py::c203_a_selection_lights_its_arrows
+      evidence:
+      - reef-app-c203-picked-light.png
+      - reef-app-c203-picked-dark.png
     - unit: An arrow joins the nearest shown boxes holding an edge's ends, counting each edge it stands for
+      status: met
+      test: central/reef-service/src/code_graph.rs::tests::an_arrow_joins_the_nearest_shown_boxes_counting_its_edges, central/reef-app/tests/diagram.rs::the_code_graph_draws_open_crates_and_counted_arrows
     - perf: This repo's crates with its three largest modules open lay out in at most 100 ms (code-graph-open-ms)
+      metric: code-graph-open-ms
+      at-most: 100.0
   - id: C204
     kind: feature
     title: A fn's signature kept

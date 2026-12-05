@@ -1,29 +1,38 @@
-//! The code graph (C194): the code of a plan's branch drawn on the canvas one level at a time,
-//! every crate, then a crate's modules, then a module's items with their edges, and a panel for
-//! the item clicked
+//! The code graph (C194, C203): the code of a plan's branch drawn on the canvas as one graph whose
+//! crates and modules open and close in place, with the edges between what is shown, and a
+//! panel for the item clicked
 //!
 //! - **A fourth view of a plan's page.** **Code** sits in the bar beside Graph, Docs and
 //!   Timeline, and comes after the timeline in the corner button's turn, so it moves to the
 //!   sidebar as they do (C181).
-//! - **Drawn as the plan is.** Each level is a graph whose boxes give their own label, kind and
-//!   badges ([`CodeBoxes`]), laid out by reef-draw's `Scene::of` and drawn by the canvas's own
-//!   `Diagram`, with the plan's layout, camera and search. What a level opens is its focus,
-//!   drawn as an open frame, and its neighbours outside are drawn faded, as reef-draw's ghosts.
+//! - **Drawn as the plan is.** The graph's boxes give their own label, kind and badges
+//!   ([`CodeBoxes`]), laid out by reef-draw's `Scene::of` and drawn by the canvas's own
+//!   `Diagram`, with the plan's layout, camera and search.
+//! - **Opened in place (C203).** Every crate is drawn, closed at first. A click on one opens it
+//!   to its modules, and on a module to its items; a click on an open one's head closes it, and
+//!   nothing else changes. Each open or close asks the service again, keeping the box clicked
+//!   where it was on screen.
+//! - **Arrows between what is shown.** The service draws each edge between the nearest shown
+//!   boxes holding its ends and counts the edges each arrow stands for; the canvas adds up the
+//!   counts of those its folded types draw as one.
+//! - **Going to an item opens its way.** A test or an edge's other end in the panel, or a hit of
+//!   **Find**, opens its crate and module, closing nothing, selects it and centres on it.
+//! - **A selection lights its edges.** A selected item's arrows and the boxes at their ends are
+//!   drawn full and the rest faded.
 //! - **One state for both panes.** It is made once for a plan's page by [`use_code_view`], so
-//!   its level, camera and selection carry over as it moves between the main area and the
-//!   sidebar, as the plan's graph does.
-//! - **Kept per plan.** The browser keeps the level open and the item selected under
+//!   what is open, the camera and the selection carry over as it moves between the main area
+//!   and the sidebar, as the plan's graph does.
+//! - **Kept per plan.** The browser keeps what is open, the camera and the item selected under
 //!   `reef-app-code:{project}/{plan}`, so a reload shows them as they were.
-//! - **Read on first showing.** Nothing is read until the view first shows, and each level is
-//!   read when it opens.
+//! - **Read on first showing.** Nothing is read until the view first shows.
 
 mod board;
 mod item;
 
 use dioxus::prelude::*;
-use reef_api::{CodeGraph, CodeKind, CodeLevel, CodeNode};
+use reef_api::{CodeFound, CodeGraph, CodeKind, CodeNode, CodeOpen};
 use reef_draw::{Boxes, Camera, Pill, Scene};
-use reef_layout::Dir;
+use reef_layout::{Dir, Rect};
 use reef_model::{EdgeKind, Shape};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -40,11 +49,10 @@ use board::CodeBoard;
 use item::ItemPanel;
 pub use item::{ItemBody, split_id};
 
-/// One level of the code graph as the canvas draws it: its boxes, their groups and the arrows
-/// into each
+/// The code graph as the canvas draws it: its boxes, their groups and the arrows into each
 #[derive(Debug)]
 pub struct CodeBoxes {
-    /// The level as the service answered it
+    /// The graph as the service answered it
     pub graph: CodeGraph,
     /// The boxes in no group
     roots: Vec<usize>,
@@ -59,11 +67,11 @@ pub struct CodeBoxes {
 }
 
 impl CodeBoxes {
-    /// A level's boxes, grouped and arrowed as the service answered them
+    /// A graph's boxes, grouped and arrowed as the service answered them
     ///
     /// # Arguments
     ///
-    /// * `graph` - The level
+    /// * `graph` - The graph
     pub fn new(graph: CodeGraph) -> CodeBoxes {
         let len = graph.nodes.len();
         let mut boxes = CodeBoxes {
@@ -170,6 +178,32 @@ impl CodeBoxes {
             });
         }
         pills
+    }
+}
+
+impl CodeBoxes {
+    /// Each arrow drawn counts every edge of the arrows the service answered that it stands
+    /// for, rather than how many of those arrows it stands for, as a folded type draws its
+    /// members' as one (C203)
+    ///
+    /// # Arguments
+    ///
+    /// * `scene` - The graph laid out
+    pub fn count_arrows(&self, scene: &mut Scene) {
+        // each pair of items drawn, and the edges the arrows between them stand for
+        let mut counts: HashMap<(usize, usize), usize> = HashMap::new();
+        for arrow in &self.graph.arrows {
+            let (Some(from), Some(to)) = (scene.item_of(arrow.from), scene.item_of(arrow.to))
+            else {
+                continue;
+            };
+            *counts.entry((from, to)).or_default() += arrow.count as usize;
+        }
+        for edge in &mut scene.vis.edges {
+            if let Some(&count) = counts.get(&(edge.from, edge.to)) {
+                edge.count = count.max(1);
+            }
+        }
     }
 }
 
@@ -312,12 +346,12 @@ impl Boxes for CodeBoxes {
     }
 }
 
-/// A level's boxes, shared, and compared by identity, so a memo over them sees each new level
+/// A graph's boxes, shared, and compared by identity, so a memo over them sees each new answer
 #[derive(Debug, Clone)]
 pub struct Boxed(pub Rc<CodeBoxes>);
 
 impl PartialEq for Boxed {
-    /// The same level read, not an equal one
+    /// The same answer read, not an equal one
     ///
     /// # Arguments
     ///
@@ -327,14 +361,58 @@ impl PartialEq for Boxed {
     }
 }
 
-/// What the browser keeps of a plan's code graph: the level open and the item selected
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A camera as the browser keeps it
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct KeptCamera {
+    /// The scale
+    pub k: f64,
+    /// The horizontal offset, in screen pixels
+    pub tx: f64,
+    /// The vertical offset, in screen pixels
+    pub ty: f64,
+}
+
+impl From<Camera> for KeptCamera {
+    /// The camera, kept
+    ///
+    /// # Arguments
+    ///
+    /// * `camera` - The camera
+    fn from(camera: Camera) -> KeptCamera {
+        KeptCamera {
+            k: camera.k,
+            tx: camera.tx,
+            ty: camera.ty,
+        }
+    }
+}
+
+impl From<KeptCamera> for Camera {
+    /// The camera kept, restored
+    ///
+    /// # Arguments
+    ///
+    /// * `kept` - The camera kept
+    fn from(kept: KeptCamera) -> Camera {
+        Camera {
+            k: kept.k,
+            tx: kept.tx,
+            ty: kept.ty,
+        }
+    }
+}
+
+/// What the browser keeps of a plan's code graph: the crates and modules open, the item
+/// selected and the camera (C203)
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodeKept {
-    /// The level open
-    pub level: CodeLevel,
+    /// The crates and modules open
+    pub open: CodeOpen,
     /// The item selected, by its id, if one is
     pub selected: Option<String>,
+    /// The camera, once it has been fitted or moved
+    pub camera: Option<KeptCamera>,
 }
 
 impl CodeKept {
@@ -347,7 +425,8 @@ impl CodeKept {
         format!("reef-app-code:{name}")
     }
 
-    /// The code graph as the browser kept it, or every crate for anything it can't read
+    /// The code graph as the browser kept it, or nothing open for anything it can't read, such
+    /// as the level C194 kept
     ///
     /// # Arguments
     ///
@@ -356,16 +435,21 @@ impl CodeKept {
     /// # Examples
     ///
     /// ```
-    /// use reef_app::code_graph::CodeKept;
-    /// use reef_api::CodeLevel;
+    /// use reef_app::code_graph::{CodeKept, KeptCamera};
+    /// use reef_api::CodeOpen;
     ///
+    /// let mut open = CodeOpen::default();
+    /// open.crates.insert("crate:a#a".to_string());
+    /// open.modules.insert("mod:a#a::b".to_string());
     /// let kept = CodeKept {
-    ///     level: CodeLevel::Module("mod:a#a::b".to_string()),
+    ///     open,
     ///     selected: Some("a/src/b.rs::f".to_string()),
+    ///     camera: Some(KeptCamera { k: 0.5, tx: 10.0, ty: -4.0 }),
     /// };
     /// assert_eq!(CodeKept::from_stored(&kept.to_stored()), kept);
     /// assert_eq!(CodeKept::from_stored("not what was kept"), CodeKept::default());
-    /// assert_eq!(CodeKept::default().level, CodeLevel::Crates);
+    /// let level = r#"{"level":{"level":"module","id":"mod:a#a::b"}}"#;
+    /// assert_eq!(CodeKept::from_stored(level), CodeKept::default());
     /// ```
     pub fn from_stored(stored: &str) -> CodeKept {
         serde_json::from_str(stored).unwrap_or_default()
@@ -377,27 +461,47 @@ impl CodeKept {
     }
 }
 
-/// A plan page's code graph: the level open and its answer, laid out, the camera, the item
-/// selected and the groups closed, shared by both panes through context
+/// A box to keep where it is on screen once the answer that opens or closes it is drawn
+#[derive(Debug, Clone)]
+struct Anchor {
+    /// Its id
+    id: String,
+    /// Where it was laid out
+    at: Rect,
+    /// The answer it was laid out in
+    from: Boxed,
+}
+
+/// An item to select and centre on once an answer holds it
+#[derive(Debug, Clone)]
+struct Asked {
+    /// Its id
+    id: String,
+    /// The answer drawn when it was asked for, which a newer one that lacks it lets it go
+    from: Option<Boxed>,
+}
+
+/// A plan page's code graph: what is open and its answer, laid out, the camera, the item
+/// selected and the types folded, shared by both panes through context
 #[derive(Clone, Copy, PartialEq)]
 pub struct CodeView {
-    /// The plan's name, `project/plan`, which its level is kept under
+    /// The plan's name, `project/plan`, which its state is kept under
     name: Signal<String>,
     /// The project the plan belongs to
     pub project: Signal<String>,
     /// The plan's name within it
     pub plan: Signal<String>,
-    /// The level open
-    pub level: Signal<CodeLevel>,
+    /// The crates and modules open
+    pub open: Signal<CodeOpen>,
     /// The item selected, by its id
     pub selected: Signal<Option<String>>,
-    /// Whether the view has shown, so its levels are read
+    /// Whether the view has shown, so its graph is read
     wanted: Signal<bool>,
-    /// The level as read, once it has been
+    /// The graph as read, once it has been
     pub answer: Resource<Result<Option<CodeGraph>, ServerFnError>>,
-    /// The level's boxes, once it has been read
+    /// The graph's boxes, once it has been read
     pub boxes: Memo<Option<Boxed>>,
-    /// The groups closed, by id, every other group drawn open
+    /// The types and impls folded, by id, every other group drawn open
     closed: Signal<HashSet<String>>,
     /// The pan and zoom
     pub camera: Signal<Camera>,
@@ -409,12 +513,14 @@ pub struct CodeView {
     pub shown: Memo<Option<Shown>>,
     /// The diagram's SVG element
     svg: Signal<Option<El>>,
-    /// The level and commit last fitted, so a new level is fitted once it is drawn
-    fitted: Signal<Option<(CodeLevel, String)>>,
+    /// Whether the camera was fitted or restored, so later answers leave it where it is
+    fitted: Signal<bool>,
     /// The board's size last laid out for, to keep its middle as it changes
     seen: Signal<(f64, f64)>,
-    /// An item to show once its level is drawn, as a click outside it or in the panel asked
-    asked: Signal<Option<String>>,
+    /// An item to centre on once it is drawn, as going to it asked
+    asked: Signal<Option<Asked>>,
+    /// A box opened or closed, to keep where it was once the answer is drawn
+    anchor: Signal<Option<Anchor>>,
     /// What is typed in the search box
     pub search: Signal<String>,
     /// The plan page's panes, where a section's docs open
@@ -423,7 +529,7 @@ pub struct CodeView {
 
 /// Makes a plan page's code graph, provided to everything the canvas holds
 ///
-/// It reads nothing until it first shows, then the level the browser kept for the plan.
+/// It reads nothing until it first shows, then with what the browser kept open for the plan.
 ///
 /// # Arguments
 ///
@@ -434,30 +540,31 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
     let name = use_signal(|| format!("{project}/{plan}"));
     let project = use_signal(|| project);
     let plan = use_signal(|| plan);
-    let mut level = use_signal(CodeLevel::default);
+    let mut open = use_signal(CodeOpen::default);
     let mut selected = use_signal(|| None::<String>);
+    let mut camera = use_signal(Camera::default);
+    let mut fitted = use_signal(|| false);
     let wanted = use_signal(|| false);
-    // the level the browser kept, read once the page is live
+    // what the browser kept, read once the page is live
     use_effect(move || {
         let kept = dom::load(&CodeKept::key(&name.peek()))
             .map(|stored| CodeKept::from_stored(&stored))
             .unwrap_or_default();
-        level.set(kept.level);
+        open.set(kept.open);
         selected.set(kept.selected);
+        if let Some(kept) = kept.camera {
+            camera.set(kept.into());
+            fitted.set(true);
+        }
     });
-    // each level read once the view has shown, the last read standing meanwhile
+    // read again for each open or close once the view has shown, the last read standing
+    // meanwhile
     let answer = use_resource(move || async move {
-        let (level, wanted) = (level(), wanted());
+        let (open, wanted) = (open(), wanted());
         if !wanted {
             std::future::pending::<()>().await;
         }
-        calls::code_graph(
-            project(),
-            plan(),
-            level.name().to_string(),
-            level.id().to_string(),
-        )
-        .await
+        calls::code_graph(project(), plan(), open.to_query()).await
     });
     let boxes = use_memo(move || match &*answer.read() {
         Some(Ok(Some(graph))) => Some(Boxed(Rc::new(CodeBoxes::new(graph.clone())))),
@@ -467,34 +574,28 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
     let measure = use_signal(|| None::<Rc<Measure>>);
     // how many layouts it has done
     let draws = use_hook(|| Rc::new(Cell::new(0u64)));
-    // what is drawn: laid out again when the level, the groups closed or the font change, its
-    // focus an open frame and its neighbours outside faded
+    // what is drawn: laid out again when the answer, the types folded or the font change, every
+    // other group open and each arrow counting the edges it stands for
     let shown = use_memo(move || {
         let Boxed(boxes) = boxes.read().clone()?;
         let measure = measure.read().clone()?;
         let closed = closed.read();
-        let focus = boxes.graph.focus;
         let open: HashSet<usize> = (0..boxes.len())
             .filter(|&i| boxes.is_group(i) && !closed.contains(boxes.id(i)))
             .collect();
         // time the layout, as the plan's is, and count it
         let started = dom::now();
         let pills = |i: usize, deep: bool| boxes.pills(i, deep);
-        let scene = Scene::of(
-            &*boxes,
-            focus,
-            focus.is_some(),
-            &open,
-            &pills,
-            Dir::TB,
-            &|s| measure.width(s),
-        );
+        let mut scene = Scene::of(&*boxes, None, false, &open, &pills, Dir::TB, &|s| {
+            measure.width(s)
+        });
+        boxes.count_arrows(&mut scene);
         draws.set(draws.get() + 1);
         Some(Shown(Rc::new(Drawing {
             graph: boxes.clone(),
             scene,
             dir: Dir::TB,
-            root: focus,
+            root: None,
             ms: dom::now() - started,
             draws: draws.get(),
         })))
@@ -503,24 +604,26 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
         name,
         project,
         plan,
-        level,
+        open,
         selected,
         wanted,
         answer,
         boxes,
         closed,
-        camera: use_signal(Camera::default),
+        camera,
         hover: use_signal(|| None),
         measure,
         shown,
         svg: use_signal(|| None),
-        fitted: use_signal(|| None),
+        fitted,
         seen: use_signal(|| (0.0, 0.0)),
         asked: use_signal(|| None),
+        anchor: use_signal(|| None),
         search: use_signal(String::new),
         panes,
     };
-    // a new level drawn is fitted, or centred on the item asked for, once there is a board
+    // each answer drawn is fitted the first time, keeps the box opened or closed where it was,
+    // and centres on the item asked for, once there is a board
     use_effect(move || {
         let Some(Shown(d)) = view.shown.read().clone() else {
             return;
@@ -533,48 +636,103 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
 }
 
 impl CodeView {
-    /// The level drawn now, laid out, if one is
+    /// The graph drawn now, laid out, if one is
     pub fn drawn(self) -> Option<Rc<Drawing>> {
         self.shown.read().as_ref().map(|shown| shown.0.clone())
     }
 
-    /// The level's boxes now, for an event, which draws nothing
+    /// The graph's boxes now, for an event, which draws nothing
     fn boxes_now(self) -> Option<Rc<CodeBoxes>> {
         self.boxes.peek().as_ref().map(|boxed| boxed.0.clone())
     }
 
-    /// Says the view shows, so its level is read
+    /// Says the view shows, so its graph is read
     fn shows(mut self) {
         if !*self.wanted.peek() {
             self.wanted.set(true);
         }
     }
 
-    /// Keeps the level and the item selected for the plan
+    /// Keeps what is open, the item selected and the camera for the plan
     fn keep(self) {
         let kept = CodeKept {
-            level: self.level.peek().clone(),
+            open: self.open.peek().clone(),
             selected: self.selected.peek().clone(),
+            camera: self
+                .fitted
+                .peek()
+                .then(|| KeptCamera::from(*self.camera.peek())),
         };
         dom::store(&CodeKept::key(&self.name.peek()), &kept.to_stored());
     }
 
-    /// Opens a level, showing an item in it once it is drawn if one is asked for
+    /// Opens a crate or a module that is closed, or closes one that is open, keeping its box
+    /// where it is on screen once the answer is drawn (C203)
     ///
     /// # Arguments
     ///
-    /// * `level` - The level
-    /// * `show` - The item to select and centre on, by its id, if any
-    pub fn open(mut self, level: CodeLevel, show: Option<String>) {
-        if *self.level.peek() != level {
-            self.closed.set(HashSet::new());
-            self.level.set(level);
+    /// * `node` - Its box
+    fn flip(mut self, node: usize) {
+        let (Some(d), Some(boxed)) = (self.drawn(), self.boxes.peek().clone()) else {
+            return;
+        };
+        let picked = boxed.0.node(node).clone();
+        // where it is now, which it stays at once the answer that opens or closes it is drawn
+        if let Some(item) = d.scene.item_of(node) {
+            self.anchor.set(Some(Anchor {
+                id: picked.id.clone(),
+                at: d.scene.out.rects[item],
+                from: boxed.clone(),
+            }));
         }
-        self.selected.set(show.clone());
-        self.asked.set(show);
+        {
+            let mut open = self.open.write();
+            let ids = match picked.kind {
+                CodeKind::Crate => &mut open.crates,
+                _ => &mut open.modules,
+            };
+            if !ids.remove(&picked.id) {
+                ids.insert(picked.id);
+            }
+        }
+        self.keep();
+    }
+
+    /// Goes to an item: opens its crate and its module, closing nothing, selects it and centres
+    /// on it once it is drawn (C203)
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The item's id
+    /// * `krate` - Its crate's id
+    /// * `module` - Its module's id
+    pub fn goto(mut self, id: String, krate: String, module: String) {
+        let opens = {
+            let open = self.open.peek();
+            !open.crates.contains(&krate) || !open.modules.contains(&module)
+        };
+        if opens {
+            let mut open = self.open.write();
+            open.crates.insert(krate);
+            open.modules.insert(module);
+        }
+        self.selected.set(Some(id.clone()));
+        self.show(id);
+    }
+
+    /// Centres on a box once an answer holds it, now if the answer drawn does
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The box's id
+    fn show(mut self, id: String) {
+        self.asked.set(Some(Asked {
+            id,
+            from: self.boxes.peek().clone(),
+        }));
         self.search.set(String::new());
         self.keep();
-        // the same level drawn already shows the item now
+        // the answer drawn may hold it already
         if let Some(d) = self.shown.peek().clone() {
             self.settle(&d.0);
         }
@@ -603,37 +761,77 @@ impl CodeView {
         (b.width.max(1.0), b.height.max(1.0))
     }
 
-    /// Fits a level drawn for the first time, or centres on the item asked for in it
+    /// Fits the first answer drawn, keeps a box opened or closed where it was, and centres on
+    /// the item asked for once an answer holds it, opening the types folding it first
     ///
     /// # Arguments
     ///
-    /// * `d` - The level as drawn
+    /// * `d` - The graph as drawn
     fn settle(mut self, d: &Drawing) {
         // nothing to fit in before the board has a size
         if self.svg.peek().is_none() {
             return;
         }
-        let Some(boxes) = self.boxes_now() else {
+        let Some(boxed) = self.boxes.peek().clone() else {
             return;
         };
+        let boxes = boxed.0.clone();
         let (w, h) = self.size();
         if w <= 1.0 || h <= 1.0 {
             return;
         }
-        let key = (boxes.graph.level.clone(), boxes.graph.commit.clone());
-        if self.fitted.peek().as_ref() != Some(&key) {
-            self.fitted.set(Some(key));
+        let mut moved = false;
+        // the first answer drawn is fitted, unless the camera the plan kept was restored
+        if !*self.fitted.peek() {
+            self.fitted.set(true);
             self.seen.set((w, h));
             self.camera.write().initial(&d.scene.out, w, h);
+            moved = true;
         }
-        // and the item asked for, once its level has it
-        let asked = self.asked.peek().clone();
-        if let Some(id) = asked
-            && let Some(node) = boxes.index_of(&id)
-            && let Some(item) = d.scene.item_of(node)
+        // a box opened or closed stays where it was, once the answer it asked for is drawn
+        let anchor = self.anchor.peek().clone();
+        if let Some(anchor) = anchor
+            && anchor.from != boxed
         {
-            self.asked.set(None);
-            self.camera.write().center_on(d.scene.out.rects[item], w, h);
+            self.anchor.set(None);
+            if let Some(item) = boxes
+                .index_of(&anchor.id)
+                .and_then(|node| d.scene.item_of(node))
+            {
+                self.camera.write().keep(anchor.at, d.scene.out.rects[item]);
+                moved = true;
+            }
+        }
+        // and the item asked for, once an answer holds it, the types folding it opened first
+        let asked = self.asked.peek().clone();
+        if let Some(asked) = asked {
+            match boxes.index_of(&asked.id) {
+                Some(node) => {
+                    let folded: Vec<String> = boxes
+                        .ancestors(node)
+                        .into_iter()
+                        .map(|group| boxes.id(group).to_string())
+                        .filter(|group| self.closed.peek().contains(group))
+                        .collect();
+                    if !folded.is_empty() {
+                        // laid out again with them open, and settled then
+                        self.closed.write().retain(|group| !folded.contains(group));
+                    } else if let Some(item) = d.scene.item_of(node) {
+                        self.asked.set(None);
+                        self.camera.write().center_on(d.scene.out.rects[item], w, h);
+                        // centred for the board as it is now, which a resize it hasn't told of
+                        // yet mustn't move again
+                        self.seen.set((w, h));
+                        moved = true;
+                    }
+                }
+                // a newer answer without it lets it go
+                None if asked.from.as_ref() != Some(&boxed) => self.asked.set(None),
+                None => {}
+            }
+        }
+        if moved {
+            self.keep();
         }
     }
 
@@ -644,7 +842,7 @@ impl CodeView {
         if (w - pw).abs() < 1.0 && (h - ph).abs() < 1.0 {
             return;
         }
-        if self.fitted.peek().is_some() {
+        if *self.fitted.peek() && pw > 1.0 && ph > 1.0 {
             self.camera.write().recentre((pw, ph), (w, h));
         }
         self.seen.set((w, h));
@@ -653,11 +851,13 @@ impl CodeView {
         }
     }
 
-    /// Fits the whole level in the board
+    /// Fits the whole graph in the board
     pub fn fit(mut self) {
         let Some(d) = self.drawn() else { return };
         let (w, h) = self.size();
         self.camera.write().fit(&d.scene.out, w, h);
+        self.seen.set((w, h));
+        self.keep();
     }
 
     /// Zooms about the board's middle
@@ -668,6 +868,7 @@ impl CodeView {
     pub fn zoom_center(mut self, factor: f64) {
         let (w, h) = self.size();
         self.camera.write().zoom_at(factor, w / 2.0, h / 2.0);
+        self.keep();
     }
 
     /// Where a client point is on the board
@@ -686,7 +887,8 @@ impl CodeView {
         (x - b.left, y - b.top)
     }
 
-    /// Opens or closes a group, keeping it where it is on screen
+    /// An open group's head clicked: a crate or a module closes, and a type or an impl folds or
+    /// unfolds, staying where it is on screen
     ///
     /// # Arguments
     ///
@@ -696,8 +898,15 @@ impl CodeView {
         let Some(it) = d.scene.vis.items.get(item) else {
             return;
         };
-        // the level's own frame stays open
-        if !d.graph.is_group(it.node) || Some(it.node) == d.root {
+        if !d.graph.is_group(it.node) {
+            return;
+        }
+        // a crate or a module closes in place, as the service answers it
+        if self
+            .boxes_now()
+            .is_some_and(|boxes| boxes.node(it.node).kind.opens())
+        {
+            self.flip(it.node);
             return;
         }
         let before = d.scene.out.rects[item];
@@ -712,10 +921,12 @@ impl CodeView {
         let Some(now) = self.drawn() else { return };
         if let Some(after) = now.scene.item_of(it.node).map(|i| now.scene.out.rects[i]) {
             self.camera.write().keep(before, after);
+            self.keep();
         }
     }
 
-    /// A box clicked: a crate or a module opens its level, and an item is selected
+    /// A box clicked: a closed crate or module opens in place, an item is selected, and a click
+    /// on nothing, or inside an open crate or module, lets go of the selection
     ///
     /// # Arguments
     ///
@@ -724,69 +935,55 @@ impl CodeView {
         let (Some(d), Some(boxes)) = (self.drawn(), self.boxes_now()) else {
             return;
         };
-        let Some(node) = item
-            .and_then(|item| d.scene.vis.items.get(item))
-            .map(|it| it.node)
-        else {
+        let Some(it) = item.and_then(|item| d.scene.vis.items.get(item)) else {
             self.select(None);
             return;
         };
-        // the level's own frame selects nothing
-        if Some(node) == d.root {
-            self.select(None);
-            return;
-        }
-        let picked = boxes.node(node);
+        let picked = boxes.node(it.node);
         match picked.kind {
-            CodeKind::Crate => self.open(CodeLevel::Crate(picked.id.clone()), None),
-            CodeKind::Module => self.open(CodeLevel::Module(picked.id.clone()), None),
+            // an open one closes by its head alone, so a click inside it selects nothing
+            CodeKind::Crate | CodeKind::Module if it.open => self.select(None),
+            CodeKind::Crate | CodeKind::Module => self.flip(it.node),
             CodeKind::Item(_) => self.select(Some(picked.id.clone())),
         }
     }
 
-    /// A box double-clicked: an item outside the level opens its module, showing it there
-    ///
-    /// # Arguments
-    ///
-    /// * `item` - The box's item in the drawing
-    fn opened(self, item: usize) {
-        let (Some(d), Some(boxes)) = (self.drawn(), self.boxes_now()) else {
-            return;
-        };
-        let Some(node) = d.scene.vis.items.get(item).map(|it| it.node) else {
-            return;
-        };
-        let picked = boxes.node(node);
-        if let (true, Some(module)) = (picked.outside, &picked.module) {
-            self.open(CodeLevel::Module(module.clone()), Some(picked.id.clone()));
-        }
-    }
-
-    /// Selects and centres on the first box a search finds
+    /// Finds the crates, modules and items whose names or paths hold what is typed, and goes to
+    /// the best: an item opens its way, selected, a module opens its crate, and either is
+    /// centred on (C203)
     fn find(self) {
-        let Some(boxes) = self.boxes_now() else {
+        let text = self.search.peek().trim().to_string();
+        if text.is_empty() {
             return;
-        };
-        let text = self.search.peek().clone();
-        let hits = reef_draw::search(&*boxes, boxes.graph.focus, &text);
-        let Some(&hit) = hits.first() else {
-            return;
-        };
-        let picked = boxes.node(hit);
-        match picked.kind {
-            CodeKind::Item(_) => self.open(self.level.peek().clone(), Some(picked.id.clone())),
-            _ => self.clicked_node(hit),
         }
+        let (project, plan) = (self.project.peek().clone(), self.plan.peek().clone());
+        spawn(async move {
+            let Ok(Some(found)) = calls::code_find(project, plan, text).await else {
+                return;
+            };
+            if let Some(hit) = found.into_iter().next() {
+                self.go_found(hit);
+            }
+        });
     }
 
-    /// A box picked by its index in the level, as a click on it does
+    /// Goes to what a search found: an item opens its crate and module, selected, a module
+    /// opens its crate, and a crate is shown
     ///
     /// # Arguments
     ///
-    /// * `node` - The box
-    fn clicked_node(self, node: usize) {
-        let item = self.drawn().and_then(|d| d.scene.item_of(node));
-        self.clicked(item);
+    /// * `hit` - What was found
+    fn go_found(mut self, hit: CodeFound) {
+        match (hit.kind, hit.module) {
+            (CodeKind::Item(_), Some(module)) => self.goto(hit.id, hit.krate, module),
+            (CodeKind::Module, _) => {
+                if !self.open.peek().crates.contains(&hit.krate) {
+                    self.open.write().crates.insert(hit.krate);
+                }
+                self.show(hit.id);
+            }
+            _ => self.show(hit.id),
+        }
     }
 }
 
@@ -847,7 +1044,11 @@ fn CodeStage() -> Element {
     let boxes = drawn.as_ref().map(|d| d.scene.vis.items.len().to_string());
     let layout_ms = drawn.as_ref().map(|d| format!("{:.1}", d.ms));
     let draws = drawn.as_ref().map(|d| d.draws.to_string());
-    let level = code.level.read().name();
+    let open = code
+        .boxes
+        .read()
+        .as_ref()
+        .map(|boxed| boxed.0.graph.open.len().to_string());
     let said = match &*code.answer.read() {
         None => Some(rsx! {
             p { class: "reef-app-muted reef-app-over", "Loading the code…" }
@@ -869,7 +1070,7 @@ fn CodeStage() -> Element {
     rsx! {
         div {
             class: "reef-app-code",
-            "data-level": level,
+            "data-open": open,
             "data-boxes": boxes,
             "data-layout-ms": layout_ms,
             "data-draws": draws,
@@ -879,8 +1080,8 @@ fn CodeStage() -> Element {
     }
 }
 
-/// The code graph's head: the trail up from the level open, the commit it was read at, a search
-/// of the level's boxes, and zoom and fit
+/// The code graph's head: the commit it was read at, a search of the commit's crates, modules
+/// and items by name and path, and zoom and fit
 ///
 /// # Arguments
 ///
@@ -888,39 +1089,14 @@ fn CodeStage() -> Element {
 #[component]
 fn CodeHead(#[props(default)] side: bool) -> Element {
     let mut code = use_context::<CodeView>();
-    let boxes = code.boxes.read().clone();
-    let trail = boxes
-        .as_ref()
-        .map(|boxed| boxed.0.graph.trail.clone())
-        .unwrap_or_default();
-    let at = boxes.as_ref().map(|boxed| {
+    let at = code.boxes.read().as_ref().map(|boxed| {
         (
             short(&boxed.0.graph.commit).to_string(),
             boxed.0.graph.branch.clone(),
         )
     });
-    let last = trail.len().saturating_sub(1);
     rsx! {
         div { class: if side { "reef-app-code-bar side" } else { "reef-app-code-bar" },
-            nav { class: "reef-app-code-trail", "aria-label": "Where the code graph is",
-                for (n, crumb) in trail.into_iter().enumerate() {
-                    if n > 0 {
-                        span { class: "reef-app-code-sep", "aria-hidden": "true", "\u{203a}" }
-                    }
-                    if n == last {
-                        strong { class: "reef-app-code-crumb", "aria-current": "page", "{crumb.label}" }
-                    } else {
-                        button {
-                            class: "reef-app-code-crumb",
-                            r#type: "button",
-                            "data-level": crumb.level.name(),
-                            title: "Open {crumb.label}",
-                            onclick: move |_| code.open(crumb.level.clone(), None),
-                            "{crumb.label}"
-                        }
-                    }
-                }
-            }
             if let Some((commit, branch)) = at {
                 span { class: "reef-app-code-at", title: "The newest commit ingested on {branch}",
                     code { {commit} }
@@ -930,8 +1106,8 @@ fn CodeHead(#[props(default)] side: bool) -> Element {
             input {
                 class: "reef-app-code-search",
                 r#type: "search",
-                placeholder: "Find a box",
-                "aria-label": "Find a box of this level",
+                placeholder: "Find a crate, module or item",
+                "aria-label": "Find a crate, module or item by its name or path",
                 value: "{code.search}",
                 oninput: move |event| code.search.set(event.value()),
                 onkeydown: move |event| {

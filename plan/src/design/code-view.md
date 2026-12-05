@@ -36,6 +36,47 @@ their calls' lines.
   drawn full and the rest faded, so a flow reads across modules.
 - **Kept per plan:** the open set, the camera and the selection, as the level was.
 
+### As built
+
+[C203](../overview.md) made the Code view one canvas:
+
+- **What is open is asked for.** The app sends the crates and modules open, a line per id
+  ([`CodeOpen`](code:crates/reef-api/src/code.rs::CodeOpen)), and
+  [`Index::opened`](code:central/reef-service/src/code_graph.rs::Index::opened) answers every
+  crate, each open crate's modules and each open module's items, its types holding their
+  members. A module open in a closed crate stays open, shown once its crate opens, and an id the
+  commit lacks is left out, so a reader's set outlives an ingest that drops a module.
+- **The nearest shown box holds each end.** Each item is drawn as its own box, its type's for an
+  impl the module holds the type of, its module's frame for the module's own item (so a `use`
+  draws from the frame), or as its closed module or crate. An arrow stands for every calls,
+  uses or implements edge between its two boxes and counts them; an edge within one box, or from
+  a group to what it holds, draws none. The canvas adds up the counts of the arrows a folded
+  type draws as one ([`CodeBoxes::count_arrows`](code:central/reef-app/src/code_graph/mod.rs::CodeBoxes::count_arrows)),
+  and `Diagram` draws them thicker, titled with the count.
+- **Kept where it was.** A click flips the crate or module in the open set
+  ([`CodeView::flip`](code:central/reef-app/src/code_graph/mod.rs::CodeView::flip)) and anchors
+  its box, which the camera keeps on screen once the answer is drawn. A click on an open one's
+  head closes it; a click inside it selects nothing.
+- **Going to an item** ([`CodeView::goto`](code:central/reef-app/src/code_graph/mod.rs::CodeView::goto))
+  adds its crate and module to the open set, closing nothing, selects it, and centres on it once
+  an answer holds it, unfolding the types that fold it. A test and an edge's other end in the
+  panel go through it, and so does **Find**, which ranks every crate, module and item of the
+  commit by name and path, exact, then prefix, then contained
+  ([`Index::found`](code:central/reef-service/src/code_graph.rs::Index::found)), until
+  [C206](../overview.md) searches code by words and meaning.
+- **A selection lights its edges** through the `sifted` set the plan's filters use
+  ([`picked`](code:central/reef-app/src/code_graph/board.rs::picked)), under the board's own
+  `reef-picked` class, so `Diagram` is unchanged; a hover's lineage still wins while the pointer
+  is over a box.
+- **Kept per plan:** the open set, the item selected and the camera
+  ([`CodeKept`](code:central/reef-app/src/code_graph/mod.rs::CodeKept)). A level C194 kept reads
+  as nothing open.
+- **Within 100 ms.** This repo's crates with its three largest modules open
+  (`reef_service::schema`, `reef::cli` and `reef_service::api`, with their two crates) draw as
+  1,180 boxes and 3,738 arrows, and lay out in 21.9 ms, 21.2 to 24.2, in a release build of the
+  app (`check.py`'s `c203_the_largest_modules_open_lay_out`), and in 17.3 ms natively
+  (`reef-app/examples/code_layout.rs`).
+
 ## Signatures
 
 ### Design choices
