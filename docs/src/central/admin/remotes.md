@@ -6,8 +6,8 @@
 - **`[remotes] hosts`** limits the hosts any remote may be cloned from. Set it on a server whose
   account can read more than its users should.
 - **`[remotes] fetch_every`** sets how often every remote project is fetched: `30s`, `5m`, `1h`,
-  or `0s` for only when asked. Each fetch is shallow and of one branch, and git gives up after
-  5 minutes.
+  or `0s` for only when asked. Each fetch is of one branch, with its whole history, and git
+  gives up after 5 minutes, so a repo whose history takes longer to fetch can't be registered.
 - **A forge's push webhook** fetches its project within seconds of each push, once the user who
   registered the project, or an admin, gives it a secret with `reef project hook`
   ([A push webhook](../projects/register.md#a-push-webhook)). The forge posts to the

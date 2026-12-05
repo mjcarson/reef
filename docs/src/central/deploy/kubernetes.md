@@ -143,7 +143,7 @@ refuses any other. The rest of the keys are in [Configuring](config.md).
 | Field | What to put there |
 |---|---|
 | `storageClassName` | The class from [The storage class](#the-storage-class), or one the cluster has: `kubectl get storageclass`. |
-| `storage` | Room for the store and a shallow clone of each remote project's repo. 20Gi is plenty for a team's plans; a class with `allowVolumeExpansion` can grow it later. |
+| `storage` | Room for the store and a clone of each remote project's repo, with its history. 20Gi is plenty for a team's plans; a class with `allowVolumeExpansion` can grow it later. |
 | `accessModes` | `ReadWriteOncePod` where the driver supports it, so not even a second pod on the same node mounts it. |
 
 ## The Deployment

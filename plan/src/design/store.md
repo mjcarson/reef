@@ -377,7 +377,8 @@ plan, as the plans themselves are.
   sides.
 - **The branches it followed before are kept with it** ([C97](../milestones/m11.md)), the latest last, so a
   checkout still on one picks the plan and is told where it went. `--merged` reads where the
-  old branch went from the checkout's own history, since a remote project's clone is shallow.
+  old branch went from the checkout's own history, since a remote project's clone fetches only
+  the branches its plans follow, and the old branch may be none of them.
 
 ## Moving nodes
 

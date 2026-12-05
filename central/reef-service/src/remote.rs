@@ -1,8 +1,9 @@
 //! Git remotes: the URLs a project may be registered by, how two spellings of one repo match,
 //! and the git commands that keep a clone of one branch of it
 //!
-//! A remote project's clone is bare and shallow, made by `git init --bare` and filled by the same
-//! fetch every later fetch runs, so registering and fetching take one path. The URL is passed to
+//! A remote project's clone is bare, made by `git init --bare` and filled by the same fetch every
+//! later fetch runs, so registering and fetching take one path. It keeps each fetched branch's
+//! whole history, so a note is judged as on a local project (C185). The URL is passed to
 //! each command rather than kept as the clone's `origin`, so the row the store keeps is the one
 //! place it lives. Git runs with the service's own account and environment, so a private remote
 //! is reached through that account's ssh keys or credential helpers, never a password in the
@@ -414,7 +415,10 @@ pub async fn make(dir: &Path, branch: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Fetches a branch's tip into a clone, alone and shallow, following a force-push
+/// Fetches a branch into a clone with its whole history, following a force-push
+///
+/// A clone made shallow, as every clone was before C185, is deepened by it, so a walk back
+/// from the branch's tip reaches the commits notes were written at.
 ///
 /// # Arguments
 ///
@@ -431,19 +435,24 @@ pub async fn fetch(
 ) -> anyhow::Result<()> {
     // the branch over its own ref, whatever it was before, with no hook run and no FETCH_HEAD
     let refspec = format!("+refs/heads/{branch}:refs/heads/{branch}");
-    let args = [
+    let mut args = vec![
         "-c",
         "core.hooksPath=/dev/null",
         "fetch",
         "--quiet",
         "--no-tags",
-        "--depth=1",
+    ];
+    // a shallow clone deepened, since git refuses to unshallow one that is whole already
+    if is_shallow(clone).await? {
+        args.push("--unshallow");
+    }
+    args.extend([
         "--update-head-ok",
         "--no-write-fetch-head",
         "--",
         url,
         refspec.as_str(),
-    ];
+    ]);
     git(
         Some(clone),
         args,
@@ -452,6 +461,25 @@ pub async fn fetch(
     )
     .await?;
     Ok(())
+}
+
+/// Whether a clone is shallow: filled by a depth-1 fetch before C185, and not deepened since
+///
+/// # Arguments
+///
+/// * `clone` - The clone
+#[instrument(name = "remote::is_shallow", skip_all, err(Debug))]
+pub async fn is_shallow(clone: &Path) -> anyhow::Result<bool> {
+    // git says `true` of a repo with a shallow boundary, and `false` of a whole or empty one
+    let args = ["rev-parse", "--is-shallow-repository"];
+    let said = git(
+        Some(clone),
+        args,
+        None,
+        &format!("reading whether {} is shallow", clone.display()),
+    )
+    .await?;
+    Ok(said.trim() == "true")
 }
 
 /// The commit a clone's branch is at

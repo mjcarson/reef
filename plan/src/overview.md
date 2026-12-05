@@ -1975,6 +1975,7 @@ nodes:
   - id: C185
     kind: issue
     title: Stale notes in a shallow clone
+    status: done
     needs:
     - C177
     docs:
@@ -1983,15 +1984,21 @@ nodes:
       why: A URL project's depth-1 clone can't reach a note's commit, so C177 never flags its notes.
       what: A note on a URL project is flagged once its linked paths change, as it would be on a local project.
       details: |
-        Inferred from the code, not run yet. A remote project's clone is fetched `--depth=1`
-        (`central/reef-service/src/remote.rs`), so it holds its branch's tip alone.
-        `written.rs` judges only notes written at a commit the clone has, by a walk back from the
-        plan's commit. A note written at an earlier commit isn't in the clone, and one written at the
-        tip falls behind the shallow boundary at the next fetch, so neither is ever judged.
+        Confirmed on a URL project before the fix: the acceptance test's two notes, one written at
+        the commit before the clone's first fetch and one at that first commit, were neither flagged
+        after a fetch brought a change to the paths they link. A remote project's clone was fetched
+        `--depth=1` (`central/reef-service/src/remote.rs`), so it held its branch's tip alone, and
+        gix's walk stops at a shallow commit, so `written.rs` reached no note's commit but the tip's,
+        and that one only until the next fetch.
 
-        The first step is to confirm the gap on a URL project.
+        `remote::fetch` now fetches its branch's whole history, so the clone holds it as an ordinary
+        bare clone would. A clone made shallow before C185 is deepened by its next fetch with
+        `--unshallow`, passed only while `remote::is_shallow` says so, since git refuses it for a
+        whole clone. `written.rs` didn't change.
     acceptance:
     - integration: On a URL project, a note whose linked path changes in a later fetched commit is flagged
+      status: met
+      test: central/reef-service/tests/cli.rs::a_note_on_a_url_project_is_flagged_once_its_path_changes, central/reef-service/tests/remote.rs::a_shallow_clone_is_deepened_by_its_next_fetch
   - id: C201
     kind: issue
     title: A node's note link draws apart in its book and its plan

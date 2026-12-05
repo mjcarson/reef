@@ -2141,6 +2141,99 @@ async fn a_note_linking_a_changed_path_is_flagged_stale() -> anyhow::Result<()> 
     Ok(())
 }
 
+/// On a project registered by its URL, a note is flagged once a fetched commit changes a path
+/// it links, whether it was written at the commit the clone was first fetched at or at one
+/// before it, as it would be on a local project (C185)
+#[tokio::test]
+async fn a_note_on_a_url_project_is_flagged_once_its_path_changes() -> anyhow::Result<()> {
+    let cx = Cx::new("url-stale-notes").await?;
+    // a repo published to a bare remote, and a user's clone of its first commit
+    let (bare, work) = git::published(
+        &cx.ax.dir.join("up"),
+        &[("src/a.rs", "fn a() {}\n"), ("src/b.rs", "fn b() {}\n")],
+    )?;
+    let bare_path = bare.to_str().expect("the remote is a utf-8 path");
+    let clone_of = |name: &str| -> anyhow::Result<PathBuf> {
+        // a clone of the remote as it stands, beside the others
+        let dir = cx.ax.dir.join(name);
+        let path = dir.to_str().expect("the case's dir is utf-8");
+        git::run(&cx.ax.dir, &["clone", "-q", bare_path, path])?;
+        Ok(dir.canonicalize()?)
+    };
+    let old = clone_of("old")?;
+    // the remote moves on, then the project is registered by its URL
+    git::write(&work, "src/c.rs", "fn c() {}\n")?;
+    commit_all(&work, "c")?;
+    let first = git::push(&work)?;
+    let url = format!("file://{}", bare.display());
+    let added = cx
+        .reef(&cx.ax.dir, &["project", "add", "up", "--url", &url])
+        .await?;
+    assert!(
+        added.starts_with(&format!(
+            "registered `up` for {url} (`main` at {}",
+            &first[..7]
+        )),
+        "{added}"
+    );
+    cx.reef(&cx.ax.dir, &["plan", "new", "notes", "--project", "up"])
+        .await?;
+    // a note written at the commit before the clone's first, and one at that first commit
+    let mine = clone_of("mine")?;
+    let early = cx.yaml(
+        "early.md",
+        "---\nname: early-trap\ntype: gotcha\ndescription: Early\nlinks:\n- src/a.rs\n---\nIt \
+         bites.\n",
+    )?;
+    cx.reef(&old, &["note", "put", &early]).await?;
+    let tip = cx.yaml(
+        "tip.md",
+        "---\nname: tip-trap\ntype: gotcha\ndescription: Tip\nlinks:\n- src/b.rs\n---\nIt \
+         bites.\n",
+    )?;
+    cx.reef(&mine, &["note", "put", &tip]).await?;
+    let fresh = "gotcha\n  early-trap: Early\n  tip-trap: Tip\n";
+    assert_eq!(cx.reef(&mine, &["note", "ls"]).await?, fresh);
+    // both paths change in a commit pushed, which isn't fetched yet
+    write_files(
+        &work,
+        &[
+            ("src/a.rs", "fn a() { 1 }\n"),
+            ("src/b.rs", "fn b() { 2 }\n"),
+        ],
+    )?;
+    commit_all(&work, "later")?;
+    git::push(&work)?;
+    assert_eq!(cx.reef(&mine, &["note", "ls"]).await?, fresh);
+    // once fetched, each note is flagged by the path it links
+    let fetched = cx.reef(&mine, &["project", "fetch"]).await?;
+    assert!(
+        fetched.starts_with("`up`'s `main` moved from "),
+        "{fetched}"
+    );
+    let ls = cx.reef(&mine, &["note", "ls"]).await?;
+    assert_eq!(
+        ls,
+        "gotcha\n  early-trap: Early (stale: src/a.rs changed)\n  tip-trap: Tip (stale: \
+         src/b.rs changed)\n"
+    );
+    // and check lists each, since the commit it was written at
+    let (printed, _) = cx.failing(&mine, &["check"]).await?;
+    let before = git::run(&old, &["rev-parse", "--short=7", "HEAD"])?;
+    for (name, path, at) in [
+        ("early-trap", "src/a.rs", before.as_str()),
+        ("tip-trap", "src/b.rs", &first[..7]),
+    ] {
+        assert!(
+            printed.contains(&format!(
+                "error: note `{name}`: links `{path}`, changed since the note was written at {at}"
+            )),
+            "{printed}"
+        );
+    }
+    Ok(())
+}
+
 /// A stale note is cleared by `reef note confirm`, or by putting it again, each stamping it at
 /// the commit its checkout is at, and the confirm is kept in its history; one naming no repo path
 /// has nothing to confirm (C177)

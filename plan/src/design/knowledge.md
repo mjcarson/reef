@@ -575,6 +575,12 @@ whose paths changed or went since is flagged wherever it is read.
   - anything else **changed**, or with nothing at the path **gone**.
 - **One walk a read.** The commits notes were written at are found by one walk back from the
   plan's commit, stopping once each is found, or after 200,000 commits.
+- **A URL project's clone keeps its history** ([C185](../overview.md)). Fetched at depth 1, it held
+  its branch's tip alone, so a note written at an earlier commit was never in it, and one
+  written at the tip fell behind the shallow boundary at the next fetch: neither was ever
+  judged. Each fetch now brings its branch's whole history, as an ordinary clone holds it, and
+  a clone made shallow before is deepened by its next fetch, so a note on a URL project is
+  judged as on a local one. The cost is the repo's history on the service's disk.
 - **Flagged wherever a note is read:** `reef note ls` (`(stale: <path> changed)`), `get`'s
   `# stale:` comments, which a put passes over, search hits, the notes next_task hands a node,
   the session's index, the note's page and a node's Notes in the app, and `reef check`. A

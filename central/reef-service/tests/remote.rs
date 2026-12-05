@@ -237,8 +237,8 @@ fn tree_source_lists_a_directory_as_a_working_tree_would() -> anyhow::Result<()>
     Ok(())
 }
 
-/// Several branches fetch into one shallow clone, each over its own ref, so each plan's docs
-/// read at its own branch's tip, and a branch the remote hasn't fails alone
+/// Several branches fetch into one clone, each over its own ref, so each plan's docs read at
+/// its own branch's tip, and a branch the remote hasn't fails alone
 #[tokio::test]
 async fn several_branches_fetch_into_one_clone() -> anyhow::Result<()> {
     // a repo whose `main` and `b2` each hold a doc of their own
@@ -279,6 +279,51 @@ async fn several_branches_fetch_into_one_clone() -> anyhow::Result<()> {
             .is_err()
     );
     assert_eq!(reef_service::remote::tip(&clone, "b2").await?, b2_tip);
+    Ok(())
+}
+
+/// A clone made shallow, as every clone was before C185, is deepened by its next fetch, and a
+/// clone made since holds its branch's whole history from its first, so a walk back from a tip
+/// reaches every commit before it (C185)
+#[tokio::test]
+async fn a_shallow_clone_is_deepened_by_its_next_fetch() -> anyhow::Result<()> {
+    // a repo of a few commits, and a clone filled by the depth-1 fetch clones once took
+    let (work, clone) = cloned("deepened")?;
+    let main = git::run(&work, &["branch", "--show-current"])?;
+    for (count, words) in ["one", "two"].iter().enumerate() {
+        git::write(
+            &work,
+            "docs/design.md",
+            &format!("# Design {count}\n\n{words}\n"),
+        )?;
+        git::run(&work, &["add", "."])?;
+        git::run(&work, &["commit", "-q", "-m", words])?;
+    }
+    if clone.exists() {
+        std::fs::remove_dir_all(&clone)?;
+    }
+    let url = format!("file://{}", work.display());
+    let refspec = format!("+refs/heads/{main}:refs/heads/{main}");
+    reef_service::remote::make(&clone, &main).await?;
+    git::run(&clone, &["fetch", "-q", "--depth=1", &url, &refspec])?;
+    assert!(reef_service::remote::is_shallow(&clone).await?);
+    let commits = |dir: &Path| git::run(dir, &["rev-list", "--count", main.as_str()]);
+    assert_eq!(commits(&clone)?, "1");
+    // its next fetch deepens it, to every commit the branch has
+    reef_service::remote::fetch(&clone, &url, &main, None).await?;
+    assert!(!reef_service::remote::is_shallow(&clone).await?);
+    assert_eq!(commits(&clone)?, commits(&work)?);
+    // and a later commit fetches into it whole, as git won't unshallow a whole clone
+    git::write(&work, "docs/design.md", "# Design 2\n\nthree\n")?;
+    git::run(&work, &["commit", "-qam", "three"])?;
+    reef_service::remote::fetch(&clone, &url, &main, None).await?;
+    assert_eq!(commits(&clone)?, commits(&work)?);
+    // a clone made now holds the whole history from its first fetch
+    std::fs::remove_dir_all(&clone)?;
+    reef_service::remote::make(&clone, &main).await?;
+    reef_service::remote::fetch(&clone, &url, &main, None).await?;
+    assert!(!reef_service::remote::is_shallow(&clone).await?);
+    assert_eq!(commits(&clone)?, commits(&work)?);
     Ok(())
 }
 

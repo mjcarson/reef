@@ -36,10 +36,9 @@ The code shows as a graph, and a change runs only the tests that reach it.
 
 ## Code in central reef
 
-Every view here needs the code at a commit: its items, their source and their fingerprints. A
-project registered by its URL has only a depth-1 clone on the service's machine, too shallow to
-judge even C177's notes ([C185](../overview.md)), and parsing a repo is no work for the service. So
-the code is sent to it, as a node's changes are ([C186](../overview.md)).
+Every view here needs the code at a commit: its items, their source and their fingerprints.
+Parsing a repo is no work for the service, even one whose clone it keeps, so the code is sent
+to it, as a node's changes are ([C186](../overview.md)).
 
 ### Design choices
 
@@ -396,11 +395,11 @@ least 95% of each.
 
 [C193](../overview.md) made the canvas draw any graph, ready for the code graph:
 
-- **Two traits, the plan implementing both.** [`reef_model::Shape`](code:crates/reef-model/src/view.rs::Shape) is the structure: `roots`,
+- **Two traits, the plan implementing both.** [`reef_model::Shape`](../../../design/code:crates/reef-model/src/view.rs::Shape) is the structure: `roots`,
   `children`, `parent`, and `arrows_to` a box, solid or dashed, with `visible` laying out what a
   view shows. `reef_draw::Boxes` is each box's look: its `id`, `label`, `kind`, `badge`, `state`
-  class and `count`. A code graph implements them, and [`Scene::of`](code:crates/reef-draw/src/view.rs::Scene::of), [`markup::diagram`](code:crates/reef-draw/src/markup.rs::diagram), `search`
-  and the app's [`Diagram`](code:central/reef-app/src/canvas/diagram.rs::Diagram) draw it, with the plan's layout, camera, groups and search.
+  class and `count`. A code graph implements them, and [`Scene::of`](../../../design/code:crates/reef-draw/src/view.rs::Scene::of), [`markup::diagram`](../../../design/code:crates/reef-draw/src/markup.rs::diagram), `search`
+  and the app's [`Diagram`](../../../design/code:central/reef-app/src/canvas/diagram.rs::Diagram) draw it, with the plan's layout, camera, groups and search.
 - **Pills come apart from the graph,** as a closure from a box and whether it is drawn collapsed,
   each `Pill` carrying its whole class, so a code graph's ties and flags draw as the plan's
   acceptance pills do. The plan draws as before: reef-view's markup and the app's canvas are
@@ -413,13 +412,13 @@ least 95% of each.
   carried over ([Any view in the sidebar](app.md#any-view-in-the-sidebar)).
 - **A crate is a package's directory and a name.** No manifest is kept, so a file's package is
   its path before its `src/`, `tests/`, `benches/` or `examples/`, or its `build.rs`
-  ([`package_dir`](code:central/reef-service/src/code_graph.rs::package_dir)), and its crate
+  ([`package_dir`](../../../design/code:central/reef-service/src/code_graph.rs::package_dir)), and its crate
   that and its module path's first segment, so each integration test is a crate of its own and
   two packages' `tests/remote.rs` are two. An item's module is its file's, and the inline module
   its name starts with. This repo at C193 is 82 crates and 675 modules.
 - **Indexed once a commit.** The service indexes a commit's items, modules and crates, and its
   edges both ways, from the store alone
-  ([`Index::build`](code:central/reef-service/src/code_graph.rs::Index::build)), and keeps the
+  ([`Index::build`](../../../design/code:central/reef-service/src/code_graph.rs::Index::build)), and keeps the
   newest commit's per project, as the edges are kept.
 - **One level at a time, its neighbours as ghosts.** A level is answered as its focus box,
   holding what it opens, then each box outside joined to one of them by a call, a use or an
@@ -432,7 +431,7 @@ least 95% of each.
   groups. An arrow stands for every edge between its two boxes.
 - **Badged by ties.** Each tie of the plan's pages and repo docs, its project's pages and the
   notes its reader reads names its item today
-  ([`Index::tied`](code:central/reef-service/src/code_graph.rs::Index::tied)): a moved one the
+  ([`Index::tied`](../../../design/code:central/reef-service/src/code_graph.rs::Index::tied)): a moved one the
   item it moved to, a gone one none. A box's pills count the ties naming it, or the items it
   holds, and those flagged, and a test fn says so.
 - **An item's panel** shows its source highlighted, the sections and notes that tie it, each
@@ -443,7 +442,7 @@ least 95% of each.
   as a value, as a route does its handler, reaches it. [C195](../overview.md) turned the walk
   forward from each test fn, added the step from a trait's own fn to its impls', and keeps what
   it finds per ingest ([Reach as built](#reach-as-built)), which
-  [`Index::tests_reaching`](code:central/reef-service/src/code_graph.rs::Index::tests_reaching)
+  [`Index::tests_reaching`](../../../design/code:central/reef-service/src/code_graph.rs::Index::tests_reaching)
   reads.
 - **Far inside 100 ms.** This repo's largest module by its items, `reef::cli`, is 275 items,
   drawn with the 331 items around it as 607 boxes and 875 arrows. Opened ten times in a release
@@ -494,26 +493,26 @@ change run only the tests it needs, as long as it never leaves out one that woul
 - **A walk forward from each test fn** over calls, maybe calls and uses, stepping on only from
   fns, and from a trait's own fn on to each impl's by the implements edges into it, so a generic
   or `dyn` call reaches every impl's method, a step past the trait's fn
-  ([`Index::reach_of`](code:central/reef-service/src/code_graph/reach.rs::Index::reach_of)).
+  ([`Index::reach_of`](../../../design/code:central/reef-service/src/code_graph/reach.rs::Index::reach_of)).
   Each item it reaches keeps its steps, the fewest, and the panel lists an item's tests nearest
   first, as C194's walk back did.
 - **Kept for each branch's newest commit,** settled with the user over keeping every commit's,
   whose broad tests' reach most commits change whole. A commit's rows are one range of its
-  project's partition ([`CodeReachRow`](code:central/reef-service/src/schema.rs::CodeReachRow)): a row per test fn, its items by file and name, and the
+  project's partition ([`CodeReachRow`](../../../design/code:central/reef-service/src/schema.rs::CodeReachRow)): a row per test fn, its items by file and name, and the
   commit's own, written last, saying the walk's and the edges' versions and how many test rows
   there are, so a reach cut short reads as none
-  ([`Store::keep_reach`](code:central/reef-service/src/store/reach.rs::Store::keep_reach)).
+  ([`Store::keep_reach`](../../../design/code:central/reef-service/src/store/reach.rs::Store::keep_reach)).
   Keeping one lets go of the reach of every commit that is no branch's newest any more.
 - **Kept after the ingest answers.** The route that puts a commit's edges keeps its reach in a
   task of its own
-  ([`Service::keep_reach`](code:central/reef-service/src/service/reach.rs::Service::keep_reach)),
+  ([`Service::keep_reach`](../../../design/code:central/reef-service/src/service/reach.rs::Service::keep_reach)),
   one at a time for each project, so the post-commit hook waits on none of it, and
   `Service::reach_settled` waits for the keeps still pending.
 - **Read as the commit is indexed.** The code graph's index reads its commit's kept reach when
   this walk's version kept it over these edges', and else walks it, as for a commit no branch
   has as its newest or one ingested before C195.
 - **This repo at C194,** cloned and ingested whole into the twin
-  (`central/reef-service/tests/cli.rs`'s [`this_repos_reach_is_kept_timed`](code:central/reef-service/tests/cli.rs::this_repos_reach_is_kept_timed), a release build):
+  (`central/reef-service/tests/cli.rs`'s [`this_repos_reach_is_kept_timed`](../../../design/code:central/reef-service/tests/cli.rs::this_repos_reach_is_kept_timed), a release build):
   1,161 test fns reaching 686,367 items in all, median 32, p90 3,462 and at most 3,725, kept as
   1,162 rows of 14.9 MB. X10's call sites alone had made it half that; the uses edges and the
   trait step widen the broad tests, whose reach shares one core of about 3,500 items. The keep
@@ -539,13 +538,13 @@ test run records the commit its checkout's HEAD was at:
   sparse text profile, which names only the functions that ran. One `llvm-cov export` of each
   binary places each function by its first code region, in the innermost item whose span holds
   that line as the worktree's file reads
-  ([`Items::place`](code:crates/reef/src/test_run/map.rs::Items::place)). A test's items are the
+  ([`Items::place`](../../../design/code:crates/reef/src/test_run/map.rs::Items::place)). A test's items are the
   functions its profile names. So an impl's method called through a trait object, and an
   operator's, are held by the tests that ran them, which reach never sees.
 - **Innermost items only.** A method is kept, not its impl nor its module, so `--affected`
   ([C197](../overview.md)) widens a changed item to the items it holds.
 - **Kept at HEAD, newest per branch**
-  ([`Store::keep_coverage`](code:central/reef-service/src/store/coverage.rs::Store::keep_coverage)),
+  ([`Store::keep_coverage`](../../../design/code:central/reef-service/src/store/coverage.rs::Store::keep_coverage)),
   settled with the user: a row a test, keyed by its binary's id and its name, holding its own
   fn, found as a criterion's test is, and its items by file, then the commit's own row, saying
   its branch, its run and whether its worktree was dirty. A dirty worktree is mapped anyway,
@@ -565,30 +564,30 @@ test run records the commit its checkout's HEAD was at:
   snapshot, untracked files included.
 - **Each changed line names its innermost item** on its own side, a removed line the base's and
   an added line the worktree's
-  ([`Changes::add_item`](code:crates/reef/src/test_run/affected.rs::Changes::add_item)). Blank
+  ([`Changes::add_item`](../../../design/code:crates/reef/src/test_run/affected.rs::Changes::add_item)). Blank
   lines and `//` comments name none. A field or a variant names its type too, since reach holds
   types; a line a holder holds itself, an impl's head or a module's `use`, names every item it
   holds, as [C196](../overview.md) left it to.
 - **Unmapped files fall back by package**
-  ([`Packages::fallback`](code:crates/reef/src/test_run/affected.rs::Packages::fallback)): a
+  ([`Packages::fallback`](../../../design/code:crates/reef/src/test_run/affected.rs::Packages::fallback)): a
   package's own non-Rust file, or its build script, runs its tests and its dependents', from
   `cargo metadata`'s resolve, as does a changed `macro_rules!`, whose expansions no map sees
   but which only its crate and its dependents expand; a cargo file of the workspace or a
   package, or the workspace's lock, runs the whole suite; anything else is left out.
 - **Each map is read against its own commit too.** Central names the maps that stand for HEAD,
   its own else its branch's newest, else the default branch's
-  ([`Service::code_maps`](code:central/reef-service/src/service/affected.rs::Service::code_maps)),
+  ([`Service::code_maps`](../../../design/code:central/reef-service/src/service/affected.rs::Service::code_maps)),
   and reads reach for the items at the reach's commit
-  ([`Service::tests_reaching`](code:central/reef-service/src/service/affected.rs::Service::tests_reaching)),
+  ([`Service::tests_reaching`](../../../design/code:central/reef-service/src/service/affected.rs::Service::tests_reaching)),
   with every test fn there. Each map's items are what changed since its commit and since the
   base, so a map older than the base runs more, never fewer, and its age is said.
 - **The tests are nextest's listing,** the user's filters applied, and each runs for the first
   of: its own fn changed or is new; its coverage meets the change; its fn reaches it; no map
   knows it; or its package fell back
-  ([`select`](code:crates/reef/src/test_run/affected.rs::select)). One filterset runs them, by
+  ([`select`](../../../design/code:crates/reef/src/test_run/affected.rs::select)). One filterset runs them, by
   binary id and name, a binary whole where all of it is chosen.
 - **This repo's last 100 commits replayed** (`central/reef-service/tests/cli.rs`'s
-  [`the_last_100_commits_replayed`](code:central/reef-service/tests/cli.rs::the_last_100_commits_replayed)):
+  [`the_last_100_commits_replayed`](../../../design/code:central/reef-service/tests/cli.rs::the_last_100_commits_replayed)):
   the 100 commits from 5dfab76 to aefcc7d, each mapped with `-p reef-api` and
   replayed from its parent, in 631 s all told in a debug build. 35 changed an item some
   `reef-api` test ran, 253 such tests in all, and every one was chosen. Reach alone left out 8,

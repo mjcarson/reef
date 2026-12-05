@@ -235,7 +235,9 @@ A note linking a repo path is stamped by its writer's checkout and judged by the
   `./`, a trailing `/` and a `#` heading or line. One from the root, a home or with `..` is
   none.
 - **Judged in `reef_service::written`,** off the async threads, at the commit the plan's
-  `Docs` name: the clone's fetched commit, a local branch's tip, or a working tree's HEAD.
+  `Docs` name: the clone's fetched commit, a local branch's tip, or a working tree's HEAD. A
+  remote project's clone keeps its branches' whole history (C185), since a depth-1 clone held
+  its tip alone and so reached no note's commit once a later one was fetched.
   - The commits the notes were written at are found by one `rev_walk` back from that commit,
     stopping once each is found, or after 200,000 commits.
   - A path whose object is the one the writer read is fresh, reached or not.

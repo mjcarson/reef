@@ -8,9 +8,12 @@ come from the user's own checkout, as `reef take --here` and `reef node capture`
 How to register one, reach a private repo and fetch it is in [By its git
 URL](../central/projects/register.md#by-its-git-url).
 
-- **The clone is bare and shallow**, made by `git init --bare` in `[remotes] clones` and filled
-  by the fetch every later fetch runs: each branch's tip alone, over its own ref, so a
-  force-push is followed. Its directory is named by its project and the moment it was made, so a
+- **The clone is bare and keeps history**, made by `git init --bare` in `[remotes] clones` and
+  filled by the fetch every later fetch runs: each branch with its whole history, over its own
+  ref, so a force-push is followed. A walk back from a tip reaches the commit a note was written
+  at, so notes are judged as on a local project (C185). A clone made shallow before then, by a
+  depth-1 fetch, is deepened by its next fetch with `--unshallow`, which git refuses for a clone
+  that is whole already. Its directory is named by its project and the moment it was made, so a
   registration retried after a failure never meets the clone that one left. It needs git 2.29.
 - **Each branch a plan follows is fetched on its own**, after the registered one, so one deleted
   from the remote holds up no other: it keeps the commit last fetched, and the fetch's answer
