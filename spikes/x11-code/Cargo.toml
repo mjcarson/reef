@@ -1,0 +1,34 @@
+[workspace]
+
+[package]
+name = "x11-code"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+# the models on the CPU, at X8's versions, its lockfile copied
+candle-core = "0.11.1"
+candle-nn = "0.11.1"
+candle-transformers = "0.11.1"
+clap = { version = "4.6.10", features = ["derive"] }
+hf-hub = { version = "0.4", default-features = false, features = ["ureq", "rustls-tls"] }
+# glibc's mallopt, which candle's CPU runs want tuned
+libc = "0.2"
+# a commit's code read as the ingest reads it: its files at the commit, their modules, and each
+# blob's items (C186)
+reef = { path = "../../crates/reef" }
+reef-api = { path = "../../crates/reef-api" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
+toml = "1.2.3"
+# X7's documents, in-house BM25 and timing helpers, without tantivy or its fetch
+x7-search = { version = "0.1.0", path = "../x7-search", default-features = false }
+# X8's model trait, bge-small, window cutting and seeded shuffle
+x8-semantic = { version = "0.1.0", path = "../x8-semantic" }
+
+# No debuginfo: the reef crate's tree with it runs to gigabytes in a debug build.
+[profile.dev]
+debug = false

@@ -1,0 +1,4 @@
+target/
+# each repo's items and their vectors, made again by `x11-code corpus` and `x11-code embed`
+corpus/
+vectors/

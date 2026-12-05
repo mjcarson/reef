@@ -1,0 +1,634 @@
+# X11's queries: forty for each project, each naming every item that answers it.
+#
+# Each was written from an item `x11-code draw --seed 11` drew at random (`runs/drawn.md`),
+# before any engine ranked anything. Its style alternates in the draw's order:
+# - `doc` asks for what the item is for, as its doc comment would put it;
+# - `body` asks for how it works, as its body does it: the mechanism, the calls, the data.
+# Neither copies nor avoids the item's own words.
+#
+# `drawn` is the item the query was written for, and `expect` lists it first, then every other
+# item that itself answers the query, found by reading and grepping the code, never by an
+# engine: a copy in a spike, a trait's fn and its impls, the same helper in two crates. A caller
+# that merely hands the work on doesn't count.
+
+# ----- reef at bd96cd5
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "the part of a markdown doc that a link's heading anchor names"
+drawn = "crates/reef-render/src/extract.rs::tests::section"
+expect = [
+    "crates/reef-render/src/extract.rs::tests::section",
+    "crates/reef-render/src/extract.rs::Section::find",
+]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "look up the backend's user rows by name and skip a row whose name differs because it was read under another key"
+drawn = "central/reef-service/src/store/users.rs::Store::user"
+expect = ["central/reef-service/src/store/users.rs::Store::user"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "one day or one hour of a plan's activity heatmap, counting node changes"
+drawn = "crates/reef-api/src/history.rs::ActivityCell"
+expect = ["crates/reef-api/src/history.rs::ActivityCell"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "bounding box of the svg element, or of the stage when the board isn't shown, width and height at least 1"
+drawn = "central/reef-app/src/canvas/mod.rs::View::stage_size"
+expect = [
+    "central/reef-app/src/canvas/mod.rs::View::stage_size",
+    "central/reef-app/src/code_graph/mod.rs::CodeView::size",
+]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "which environment variables a git command was given, ignoring the ones it unsets"
+drawn = "central/reef-service/src/remote.rs::tests::envs"
+expect = ["central/reef-service/src/remote.rs::tests::envs"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "first admin's name, a flag to add no admin, and the path of a password file"
+drawn = "crates/reefadm/src/first_admin.rs::Told"
+expect = [
+    "crates/reefadm/src/first_admin.rs::Told",
+    "crates/reefadm/src/cli.rs::DeployArgs",
+    "crates/reefadm/src/cli.rs::UpgradeArgs",
+]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "test that the Stop hook speaks once as each node of a pane's loop ends: the next node, a paused loop, or nothing ready"
+drawn = "central/reef-service/tests/hooks.rs::a_loop_acts_once_on_each_nodes_end"
+expect = ["central/reef-service/tests/hooks.rs::a_loop_acts_once_on_each_nodes_end"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "serialize the next-work report with serde_json, check an in-progress spike's need names its milestone, and parse it back equal"
+drawn = "crates/reef-model/src/next.rs::tests::next_round_trips_through_json"
+expect = ["crates/reef-model/src/next.rs::tests::next_round_trips_through_json"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "the Dioxus canvas draws node kind badges on boxes and open group frames exactly as reef-draw's SVG markup does"
+drawn = "central/reef-app/tests/diagram.rs::the_plan_draws_kinds_on_boxes_and_frames"
+expect = ["central/reef-app/tests/diagram.rs::the_plan_draws_kinds_on_boxes_and_frames"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "export --replace refused over a folder with no book.toml, no [preprocessor.reef], outside the repo, or a file where a directory must go"
+drawn = "central/reef-service/tests/cli.rs::export_replace_refuses"
+expect = ["central/reef-service/tests/cli.rs::export_replace_refuses"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "add up the tie badges of every item a crate or module holds"
+drawn = "central/reef-service/src/code_graph.rs::Index::summed"
+expect = ["central/reef-service/src/code_graph.rs::Index::summed"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "serialize a QueueListing with one done entry ranked a0, compare the exact JSON string, then deserialize it back"
+drawn = "crates/reef-api/src/queue.rs::tests::listing_reads_back_as_it_was"
+expect = ["crates/reef-api/src/queue.rs::tests::listing_reads_back_as_it_was"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "a comment thread on a node's work: its number, the line it's on, whether it's open or resolved, and its comments"
+drawn = "crates/reef-api/src/comment.rs::Thread"
+expect = ["crates/reef-api/src/comment.rs::Thread"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "collect a revision's page keys, then delete them from the backend in bundles and return how many"
+drawn = "central/reef-service/src/store.rs::Store::prune_pages"
+expect = ["central/reef-service/src/store.rs::Store::prune_pages"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "which transcript records count as a turn: a user prompt or an assistant reply by its timestamp, never idle or broken lines"
+drawn = "crates/reef/src/wait.rs::tests::only_prompts_and_replies_are_turns"
+expect = ["crates/reef/src/wait.rs::tests::only_prompts_and_replies_are_turns"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "compare getpgrp with tcgetpgrp of stdin, stdout or stderr's terminal"
+drawn = "crates/reef/src/test_run/mod.rs::interrupts_reach_cargo"
+expect = ["crates/reef/src/test_run/mod.rs::interrupts_reach_cargo"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "print a loop's pane as its key, such as zellij:session:pane or claude:pid"
+drawn = "crates/reef-api/src/loops.rs::<Pane as fmt::Display>::fmt"
+expect = ["crates/reef-api/src/loops.rs::<Pane as fmt::Display>::fmt"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "note homes of the plan and of its project, then the signed-in user's own, each paired with its scope"
+drawn = "central/reef-service/src/store/note.rs::homes_under"
+expect = ["central/reef-service/src/store/note.rs::homes_under"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "tell whether a page write added it, changed its text, removed it, or changed nothing"
+drawn = "central/reef-service/src/store/history.rs::page_edit"
+expect = ["central/reef-service/src/store/history.rs::page_edit"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "check the plan is listed, read the notes under it and the asker, then flag stale paths and changed code ties"
+drawn = "central/reef-service/src/service/notes.rs::Service::notes"
+expect = ["central/reef-service/src/service/notes.rs::Service::notes"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "only send an access token to an https remote, or to plain http on this host"
+drawn = "central/reef-service/src/remote.rs::fits_token"
+expect = ["central/reef-service/src/remote.rs::fits_token"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "a name with no slash is a node of the current plan, anything else is parsed as project/plan/id"
+drawn = "crates/reef-model/src/name.rs::NodeName::resolve"
+expect = ["crates/reef-model/src/name.rs::NodeName::resolve"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "gather the text a node wrote itself: changed sections of repo docs, pages edited since it started, and notes that link it"
+drawn = "crates/reef/src/tie/suggest.rs::own_texts"
+expect = ["crates/reef/src/tie/suggest.rs::own_texts"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "plant another project's node row in a plan's partition of the memory store and expect get and list to fail with a collision"
+drawn = "central/reef-service/src/store.rs::tests::collided_row_is_an_error"
+expect = ["central/reef-service/src/store.rs::tests::collided_row_is_an_error"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "projection of a node row with only its keys and version, for pruning a revision"
+drawn = "spikes/x2-rows/src/tables.rs::NodeKey"
+expect = [
+    "spikes/x2-rows/src/tables.rs::NodeKey",
+    "central/reef-service/src/schema.rs::NodeKey",
+]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "check the built-in manifest's shoal and glommio revs are 40 characters over https and its toolchain a dated nightly"
+drawn = "crates/reefadm/src/sources.rs::tests::the_manifest_pins_each_sibling"
+expect = ["crates/reefadm/src/sources.rs::tests::the_manifest_pins_each_sibling"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "each revision of a node in a hooks test: whether it is sealed, the paths it holds, and its added and removed lines"
+drawn = "central/reef-service/tests/hooks.rs::held"
+expect = ["central/reef-service/tests/hooks.rs::held"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "reef-attached:/ prefix of attachment links in rendered markdown"
+drawn = "crates/reef-render/src/markdown.rs::ATTACHED"
+expect = ["crates/reef-render/src/markdown.rs::ATTACHED"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "write an executable shell script that answers version --json with some JSON"
+drawn = "central/reef-service/src/served.rs::tests::script"
+expect = [
+    "central/reef-service/src/served.rs::tests::script",
+    "central/reef-service/tests/common/http.rs::fake_client",
+]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "for each shard look up the project's code blob partition and keep only the rows whose key was named, returning their keys"
+drawn = "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::code_blob_keys"
+expect = [
+    "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::code_blob_keys",
+    "central/reef-service/src/client.rs::<ShoalBackend as Backend>::code_blob_keys",
+    "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::code_blob_keys",
+    "central/reef-service/src/backend.rs::Backend::code_blob_keys",
+]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "test that the change stream's URL adds project and plan only when given, and find-project percent-encodes its dir and remotes"
+drawn = "crates/reef-api/src/paths.rs::tests::changes_takes_only_the_narrowings_given"
+expect = ["crates/reef-api/src/paths.rs::tests::changes_takes_only_the_narrowings_given"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "a project's name with its plans, its own pages and its own notes, as the service served them"
+drawn = "central/reef-service/examples/index_bench.rs::Corpus"
+expect = ["central/reef-service/examples/index_bench.rs::Corpus"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "a test run stored before runs kept their commit reads back with no commit, and writes none"
+drawn = "crates/reef-api/src/test_run.rs::tests::a_run_kept_before_commits_reads_with_none"
+expect = ["crates/reef-api/src/test_run.rs::tests::a_run_kept_before_commits_reads_with_none"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "rev_walk back from the current commit, removing each commit found from the set until it is empty or a limit is reached"
+drawn = "central/reef-service/src/written.rs::reached"
+expect = ["central/reef-service/src/written.rs::reached"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "write a user row only if none is stored yet or it is still at the version read"
+drawn = "central/reef-service/src/client.rs::<ShoalBackend as Backend>::write_user"
+expect = [
+    "central/reef-service/src/client.rs::<ShoalBackend as Backend>::write_user",
+    "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::write_user",
+    "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::write_user",
+    "central/reef-service/src/backend.rs::Backend::write_user",
+]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "read a project's plan rows, drop any whose project differs after a hash collision, and sort them by name"
+drawn = "central/reef-service/src/store/removing.rs::Store::plan_rows_of"
+expect = ["central/reef-service/src/store/removing.rs::Store::plan_rows_of"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "what the clear injector waits on before it types into a Claude session"
+drawn = "crates/reef/src/clear.rs::Watch"
+expect = ["crates/reef/src/clear.rs::Watch"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "test book whose design page links plan/m.md#rows by reference and whose node's docs point at the design page's rows"
+drawn = "central/reef-service/tests/cli.rs::NODE_LINKED_BOOK"
+expect = ["central/reef-service/tests/cli.rs::NODE_LINKED_BOOK"]
+
+[[query]]
+project = "reef"
+style = "doc"
+text = "store an edit row in another subject's partition, as a hash collision would, for a test"
+drawn = "central/reef-service/src/memory.rs::MemoryBackend::plant_edit"
+expect = ["central/reef-service/src/memory.rs::MemoryBackend::plant_edit"]
+
+[[query]]
+project = "reef"
+style = "body"
+text = "pull the text blocks and tool_use calls out of an assistant message's content, skipping thinking and the question and plan tools"
+drawn = "crates/reef/src/run/transcript.rs::said"
+expect = [
+    "crates/reef/src/run/transcript.rs::said",
+    "crates/reef/src/run/transcript.rs::Recorder::said",
+]
+
+# ----- shoal at dbfb82e2
+#
+# Five draws were replaced, each by the next spare in order, keeping its place and style:
+# - #25 `shoal-loadgen/src/scans.rs::ScanDriver::members#2`, an accessor returning a field, by
+#   spare 1, `shoaladm/src/cluster/stats/screen.rs::Screen::position`;
+# - #33 `shoal-core/src/server/scans.rs::OwedPage::is_released`, an accessor loading an atomic,
+#   by spare 2, `shoaladm/src/project.rs::Candidate`;
+# - #35 `shoal-core/src/server/tables/storage/fs/index/run.rs::<Unpaced as RunReads>::admit`,
+#   a body of `Ok(())`, by spare 3, `shoal-proto/src/shared/queries/scan.rs::ShqlAggregate::bind`;
+# - #36 `shoal-proto/src/shared/traits/unsorted.rs::ShoalUnsortedTable::update`, a trait's fn
+#   with no body for a `body` query to describe, by spare 4,
+#   `shoal-core/src/server/wal/tests.rs::markers_survive_the_deletion_of_their_segment`;
+# - #40 `shoal/tests/scan_cpu.rs::start`, one call handed on, by spare 5,
+#   `shoal-core/src/server/shard/walk.rs::asked_past_sheds`.
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "a row read from a dataset file and turned into the insert and read queries a benchmark sends"
+drawn = "shoal-proto/src/shared/dataset.rs::DatasetRow"
+expect = ["shoal-proto/src/shared/dataset.rs::DatasetRow"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "serde default returning 16 for fragment_max_chain"
+drawn = "shoal-core/src/server/tables/storage/fs/conf.rs::default_fragment_max_chain"
+expect = ["shoal-core/src/server/tables/storage/fs/conf.rs::default_fragment_max_chain"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "test that a bench cluster's shape digest ignores where it is but changes with its memory"
+drawn = "shoaladm/src/bench/owned.rs::tests::the_shape_digest_ignores_names_and_paths"
+expect = ["shoaladm/src/bench/owned.rs::tests::the_shape_digest_ignores_names_and_paths"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "start a server on the existing data dir, exit its pool right away, then sleep a second for its threads"
+drawn = "shoal/tests/composite_partition_keys.rs::cycle_server"
+expect = [
+    "shoal/tests/composite_partition_keys.rs::cycle_server",
+    "shoal/tests/conditional_writes.rs::cycle_server",
+    "shoal/tests/persistent_sorted_table.rs::cycle_server",
+    "shoal/tests/persistent_unsorted_table.rs::cycle_server",
+    "shoal/tests/storage_meta.rs::cycle_server",
+]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "the setup wizard's resources as typed: cores, excluded cores, memory and object cpus"
+drawn = "shoaladm/src/wizard/form.rs::ResourcesDraft"
+expect = ["shoaladm/src/wizard/form.rs::ResourcesDraft"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "match a GlommioError: pass IoError through, rebuild EnhancedIoError with its op and path in the message, anything else io::Error::other"
+drawn = "shoal-core/src/server/wal/mod.rs::io"
+expect = [
+    "shoal-core/src/server/wal/mod.rs::io",
+    "shoal-core/src/server/control/store.rs::io",
+]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "count the bytes of work done and give the core up to other tasks once a step's worth has been done"
+drawn = "shoal-core/src/server/steps.rs::Steps::take"
+expect = ["shoal-core/src/server/steps.rs::Steps::take"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "compare the workload ids a preset selects with the page's arms, then check one series per table kind in its TABLE_ORDER hue with no marker"
+drawn = "shoal-bench/tests/explore_index.rs::reproduces"
+expect = ["shoal-bench/tests/explore_index.rs::reproduces"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "buffers a read of a range of the order index fills and keeps from range to range, with its page reads, cache hits and where to resume"
+drawn = "shoal-core/src/server/tables/storage/fs/order_index/mod.rs::RangeRead"
+expect = ["shoal-core/src/server/tables/storage/fs/order_index/mod.rs::RangeRead"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "assert retriable for OutcomeUnknown, NotLeader and StaleTopology but not for CorruptArchive or WrongCluster"
+drawn = "shoal-loadgen/src/driver.rs::tests::only_a_failure_that_says_to_try_again_is_retried"
+expect = ["shoal-loadgen/src/driver.rs::tests::only_a_failure_that_says_to_try_again_is_retried"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "turn a refusal of the scan spike node's own into an invalid config server error"
+drawn = "shoal-spike-scan/src/bin/m24_node.rs::refused"
+expect = ["shoal-spike-scan/src/bin/m24_node.rs::refused"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "insert 1,500 films of 3 KiB into one tablet, scan with a year filter, check two pages read to their work and none ended at its deadline"
+drawn = "shoal/tests/scan_rows.rs::a_filtered_page_reads_its_tablet_to_its_work"
+expect = ["shoal/tests/scan_rows.rs::a_filtered_page_reads_its_tablet_to_its_work"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "the last key a scan page covered among the tablets below the one it stopped at, never in a refused tablet"
+drawn = "shoal-core/src/server/shard/scan.rs::PageTask::done_before"
+expect = ["shoal-core/src/server/shard/scan.rs::PageTask::done_before"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "connect, wait until start_at, spawn insert workers and a cpu sampler, run the scan under a bound, then write the capture JSON and fail if a row wasn't handed out once"
+drawn = "shoal-spike-scan/src/bin/m24_exit.rs::run"
+expect = ["shoal-spike-scan/src/bin/m24_exit.rs::run"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "an archived tombstone of a deleted unsorted partition is still a tombstone and answers no get"
+drawn = "shoal-core/src/server/tables/partitions.rs::tests::an_accessible_unsorted_tombstone_is_tombstoned"
+expect = ["shoal-core/src/server/tables/partitions.rs::tests::an_accessible_unsorted_tombstone_is_tombstoned"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "seed rows through a real server, change the config, then open the tables again on a LocalExecutor the test owns and panic on the test's thread if it failed"
+drawn = "shoal/tests/resident_reads.rs::with_harness_under"
+expect = [
+    "shoal/tests/resident_reads.rs::with_harness_under",
+    "shoal/tests/table_backlog.rs::with_harness",
+]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "a benchmark run traced at another level than its baseline is called out rather than compared silently"
+drawn = "shoal-bench/src/compare/macro_layer.rs::tests::a_traced_capture_does_not_compare_to_an_untraced_one"
+expect = ["shoal-bench/src/compare/macro_layer.rs::tests::a_traced_capture_does_not_compare_to_an_untraced_one"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "a payload digest, the command's result and the log index it was applied at, per request identity"
+drawn = "shoal-core/src/server/replication/types.rs::Remembered"
+expect = ["shoal-core/src/server/replication/types.rs::Remembered"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "add a device of some class and size to a host in a placement spike's cluster shape"
+drawn = "shoal-spike/src/placement/shape.rs::Shape::device"
+expect = ["shoal-spike/src/placement/shape.rs::Shape::device"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "at every arrival slot spawn the op on its own task, time it from its slot, track how many are in flight and a gauge, then wait for all of them"
+drawn = "shoal-spike/src/device/paced.rs::open_loop_with"
+expect = ["shoal-spike/src/device/paced.rs::open_loop_with"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "benchmark routing a get straight from its archived bytes without deserializing it"
+drawn = "shoal/benches/routing.rs::bench_route_archived_get"
+expect = ["shoal/benches/routing.rs::bench_route_archived_get"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "commit a reclaimed stripe row over the version read, then ask each holder of its chunks to discard through its sequence and count the reclaim"
+drawn = "shoal-core/src/server/shard/objects/reclaim.rs::Reclaimer::tombstone_stripe"
+expect = ["shoal-core/src/server/shard/objects/reclaim.rs::Reclaimer::tombstone_stripe"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "an insert past an unsorted table's pending write bound is shed and nothing of it is written"
+drawn = "shoal/tests/table_backlog.rs::an_unsorted_write_past_the_pending_bound_is_shed_and_never_written"
+expect = ["shoal/tests/table_backlog.rs::an_unsorted_write_past_the_pending_bound_is_shed_and_never_written"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "with no read options write the plain traced preamble, else a header with flags, then the trace context, then the encoded options section"
+drawn = "shoal-proto/src/shared/protocol.rs::request_preamble_with"
+expect = ["shoal-proto/src/shared/protocol.rs::request_preamble_with"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "the selected chart's place among the current tab's metrics in the stats screen"
+drawn = "shoaladm/src/cluster/stats/screen.rs::Screen::position"
+expect = ["shoaladm/src/cluster/stats/screen.rs::Screen::position"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "a query's client id, its own id, its index in the bundle, the shard gathering its pieces, its tracing span, skip_disk and the failure it must answer with"
+drawn = "shoal-core/src/server/messages.rs::QueryMetadata"
+expect = ["shoal-core/src/server/messages.rs::QueryMetadata"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "how many shards node zero runs so a benchmark's queries cross the mesh"
+drawn = "shoal-bench/src/workloads/cluster_hop.rs::LOCAL_SHARDS"
+expect = ["shoal-bench/src/workloads/cluster_hop.rs::LOCAL_SHARDS"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "winnow: caseless SELECT, a projection, caseless FROM, then the table's identifier"
+drawn = "shoal-proto/src/shared/queries/parser.rs::select_from"
+expect = ["shoal-proto/src/shared/queries/parser.rs::select_from"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "how a scan page's ask to a member ended: answered, shed, wait, stale or refused"
+drawn = "shoal-loadgen/src/scans.rs::Asked"
+expect = ["shoal-loadgen/src/scans.rs::Asked"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "BTreeMaps of figure rounds and of label values keyed by measurement, cell, side and name"
+drawn = "shoal-spike-rows/src/report.rs::Index"
+expect = [
+    "shoal-spike-rows/src/report.rs::Index",
+    "shoal-spike-bytes/src/report.rs::Index",
+    "shoal-spike-small/src/report.rs::Index",
+]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "every capability bit a client of this build asks the server for"
+drawn = "shoal-proto/src/shared/protocol/stream.rs::CLIENT_CAPS"
+expect = ["shoal-proto/src/shared/protocol/stream.rs::CLIENT_CAPS"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "fill at near offsets and compare with slices of one fill from zero, then split far fills at several points and compare them whole"
+drawn = "shoal-spike/src/driver/generate.rs::seeks"
+expect = ["shoal-spike/src/driver/generate.rs::seeks"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "a struct a project scan found with the db attribute: its schema, whether it is client only, and whether it is public"
+drawn = "shoaladm/src/project.rs::Candidate"
+expect = ["shoaladm/src/project.rs::Candidate"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "for each node in the raft config other than me, send it an append"
+drawn = "shoal-model/src/raft.rs::Group::send_append_to_all"
+expect = ["shoal-model/src/raft.rs::Group::send_append_to_all"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "bind a SHQL statement's aggregates to the table's fields, an average sharing its field's sum"
+drawn = "shoal-proto/src/shared/queries/scan.rs::ShqlAggregate::bind"
+expect = ["shoal-proto/src/shared/queries/scan.rs::ShqlAggregate::bind"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "append, vote, commit and purge in the first wal segment, rotate twice, delete the old segments, reopen and check the vote, purge point and commit"
+drawn = "shoal-core/src/server/wal/tests.rs::markers_survive_the_deletion_of_their_segment"
+expect = ["shoal-core/src/server/wal/tests.rs::markers_survive_the_deletion_of_their_segment"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "ask that reads be served past a session token an earlier write handed back"
+drawn = "shoal-client/src/client/messages.rs::SendOptions::token"
+expect = ["shoal-client/src/client/messages.rs::SendOptions::token"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "rkyv-archive a canonical object entry and pending bytes, hash them, and compare lengths, hashes, layout and version with frozen values"
+drawn = "shoal-proto/src/shared/objects.rs::tests::generated_rows_archive_to_frozen_bytes"
+expect = ["shoal-proto/src/shared/objects.rs::tests::generated_rows_archive_to_frozen_bytes"]
+
+[[query]]
+project = "shoal"
+style = "doc"
+text = "which shard owns a tablet"
+drawn = "shoal-core/src/server/ring.rs::Ring::owner"
+expect = ["shoal-core/src/server/ring.rs::Ring::owner"]
+
+[[query]]
+project = "shoal"
+style = "body"
+text = "loop calling ask; on a Shedding refusal with tries left count it, log it and sleep SHED_WAIT, else return the answer"
+drawn = "shoal-core/src/server/shard/walk.rs::asked_past_sheds"
+expect = ["shoal-core/src/server/shard/walk.rs::asked_past_sheds"]
