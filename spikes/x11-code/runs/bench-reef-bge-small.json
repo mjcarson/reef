@@ -1,0 +1,40 @@
+{
+  "project": "reef",
+  "commit": "bd96cd5a8aad68c0e1469f4d87cbe291e8056024",
+  "model": "bge-small",
+  "items": 12488,
+  "windows": 15925,
+  "sample_wordpieces": 133524,
+  "dims": 384,
+  "queries": 40,
+  "settings": {
+    "sample": 512,
+    "seed": 11,
+    "batch": 4,
+    "rate_rounds": 3,
+    "warmup": 3,
+    "rounds": 10
+  },
+  "threads": 32,
+  "disk_mib": 127.96253490447998,
+  "load_ms": 36.492355999999994,
+  "model_heap_mib": 131.2937469482422,
+  "vectors_mib": 23.32763671875,
+  "windows_per_s": [
+    17.82094571385045,
+    17.80738784230569,
+    17.861481469674583
+  ],
+  "cut_ms": 2090.8210710000003,
+  "embed_ms": 893656.496726,
+  "embed_peak_rss_mib": 616.625,
+  "bm25_p50_ms": 0.102687,
+  "bm25_p99_ms": 0.142643,
+  "embed_query_p50_ms": 30.492404,
+  "embed_query_p99_ms": 40.198033,
+  "search_p50_ms": 32.59478,
+  "search_p99_ms": 46.739271,
+  "hybrid_p50_ms": 32.936736,
+  "hybrid_p99_ms": 38.618408,
+  "peak_rss_mib": 573.5078125
+}

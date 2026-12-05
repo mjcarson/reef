@@ -1,0 +1,40 @@
+{
+  "project": "shoal",
+  "commit": "dbfb82e25b8143aa8a6e3e8748022c5194990e5f",
+  "model": "jina-code",
+  "items": 25172,
+  "windows": 31530,
+  "sample_wordpieces": 133762,
+  "dims": 768,
+  "queries": 40,
+  "settings": {
+    "sample": 512,
+    "seed": 11,
+    "batch": 4,
+    "rate_rounds": 3,
+    "warmup": 3,
+    "rounds": 10
+  },
+  "threads": 32,
+  "disk_mib": 309.3050422668457,
+  "load_ms": 153.896277,
+  "model_heap_mib": 623.4718923568726,
+  "vectors_mib": 92.373046875,
+  "windows_per_s": [
+    9.304234798711942,
+    9.25576938928784,
+    9.305109451885789
+  ],
+  "cut_ms": 3621.986603,
+  "embed_ms": 3244890.824736,
+  "embed_peak_rss_mib": 1182.65234375,
+  "bm25_p50_ms": 0.18071600000000002,
+  "bm25_p99_ms": 0.278173,
+  "embed_query_p50_ms": 45.224441,
+  "embed_query_p99_ms": 52.915832,
+  "search_p50_ms": 53.828471,
+  "search_p99_ms": 61.644932,
+  "hybrid_p50_ms": 54.203148,
+  "hybrid_p99_ms": 61.756957,
+  "peak_rss_mib": 1113.95703125
+}

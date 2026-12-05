@@ -1,0 +1,40 @@
+{
+  "project": "shoal",
+  "commit": "dbfb82e25b8143aa8a6e3e8748022c5194990e5f",
+  "model": "coderank",
+  "items": 25172,
+  "windows": 31530,
+  "sample_wordpieces": 133762,
+  "dims": 768,
+  "queries": 40,
+  "settings": {
+    "sample": 512,
+    "seed": 11,
+    "batch": 4,
+    "rate_rounds": 3,
+    "warmup": 3,
+    "rounds": 10
+  },
+  "threads": 32,
+  "disk_mib": 522.2810192108154,
+  "load_ms": 108.546524,
+  "model_heap_mib": 528.1703748703003,
+  "vectors_mib": 92.373046875,
+  "windows_per_s": [
+    10.740728572436947,
+    10.738303317184805,
+    10.74537881879048
+  ],
+  "cut_ms": 3625.757885,
+  "embed_ms": 2819212.295389,
+  "embed_peak_rss_mib": 1106.75,
+  "bm25_p50_ms": 0.180837,
+  "bm25_p99_ms": 0.279185,
+  "embed_query_p50_ms": 50.772518000000005,
+  "embed_query_p99_ms": 62.13426,
+  "search_p50_ms": 58.786648,
+  "search_p99_ms": 67.850148,
+  "hybrid_p50_ms": 59.484093,
+  "hybrid_p99_ms": 70.536783,
+  "peak_rss_mib": 1101.7734375
+}

@@ -154,8 +154,9 @@ their calls' lines.
 
 ### Design choices
 
-- **Its model chosen by [X11](../overview.md),** which judges bge-small against code-trained models on
-  queries over this repo and shoal, and prices each.
+- **bge-small, chosen by [X11](../overview.md)** ([What X11 found](#what-x11-found)): the model
+  knowledge search loads already, fused with BM25 as knowledge search fuses them. CodeRankEmbed
+  ranked best, but embedding a query took it past 50 ms at p99.
 - **Every item at the plan's head,** the commit the Code view reads, by its path, signature, doc
   comments and whole source, words split at case changes and underscores.
 - **Whole source embedded,** in windows as knowledge search cuts them, each led by the item's
@@ -168,6 +169,95 @@ their calls' lines.
   view's search field list code. Knowledge searches don't, so the notes next_task hands out aren't
   buried under thousands of items.
 - **A hit opens in place,** its item selected.
+
+### What X11 found
+
+`spikes/x11-code` searched every item reef's ingest reads at a pinned commit: this repo's
+12,488 at `bd96cd5`, and shoal's 25,172 at `dbfb82e2`. It used X7's BM25, with camel-case names
+split into their words, and three models on candle on the CPU:
+- `bge-small-en-v1.5`, which knowledge search loads already;
+- `nomic-ai/CodeRankEmbed` (coderank), 137M parameters, trained for code retrieval;
+- `jinaai/jina-embeddings-v2-base-code` (jina-code), 161M, trained on code and its docs.
+  Its JinaBert variant isn't one candle loads, so the spike ports it
+  ([jina-code-qk-post-norm](note:jina-code-qk-post-norm)).
+
+**Windows.** An item's text is its path, then its own source. It was cut into windows of at
+most 510 wordpieces, each later window led by the item's path and signature, and scored by its
+best window. This repo is 15,925 windows, and shoal 31,530.
+
+**Hybrids.** Each hybrid fused BM25's top 100 with a model's by Reciprocal Rank Fusion (k 60).
+
+**Queries.** There were eighty, forty a repo, written from items drawn at random and committed
+before any engine ran:
+- half asked what an item is for, as its doc comment would put it;
+- half asked how it works, as its body does it;
+- each named every item that answers it.
+
+The machine was a Ryzen 9 9950X using 32 threads, with malloc tuned
+([candle-malloc](note:candle-malloc)).
+
+| | BM25 | BM25 + bge-small | BM25 + coderank | BM25 + jina-code | bge-small | coderank | jina-code |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Recall@5, all eighty | 0.750 | 0.863 | 0.900 | 0.875 | 0.812 | 0.900 | 0.787 |
+| Recall@5: reef, shoal | 0.700, 0.800 | 0.825, 0.900 | 0.875, 0.925 | 0.825, 0.925 | 0.700, 0.925 | 0.850, 0.950 | 0.750, 0.825 |
+| Recall@5: doc, body | 0.800, 0.700 | 0.850, 0.875 | 0.900, 0.900 | 0.875, 0.875 | 0.850, 0.775 | 0.925, 0.875 | 0.800, 0.775 |
+| MRR@10 | 0.636 | 0.693 | 0.755 | 0.708 | 0.666 | 0.812 | 0.628 |
+| Into the top 5, out of it, against BM25 | | 11, 2 | 12, 0 | 11, 1 | 14, 9 | 16, 4 | 14, 11 |
+
+| | bge-small | coderank | jina-code |
+|---|---:|---:|---:|
+| Weights, and the model's heap loaded | 128, 131 MiB | 522, 528 MiB | 309, 623 MiB |
+| Windows embedded a second | 17.8 | 10.7 | 9.3 |
+| This repo from nothing | 14.9 min | 24.8 min | 28.2 min |
+| shoal from nothing | 28.4 min | 47.0 min | 54.1 min |
+| Peak memory embedding shoal, and shoal's vectors | 715, 46 MiB | 1,107, 92 MiB | 1,183, 92 MiB |
+| A query embedded, p99: this repo, shoal | 40.2, 43.3 ms | 59.1, 62.1 ms | 50.9, 52.9 ms |
+| The hybrid's search, p99: this repo, shoal | 38.6, 50.6 ms | 68.5, 70.5 ms | 55.7, 61.8 ms |
+
+BM25 alone answers in 0.14 ms at p99 over this repo, and in 0.28 ms over shoal.
+
+- **Vectors find code by meaning.** Every hybrid raised recall@5 by more than 0.10 over BM25,
+  and each kept nearly every answer BM25 found at 5.
+- **The gain is in queries worded as a body does it.** BM25 found 0.700 of those against
+  0.800 of those worded as a doc comment. A body's words are names and calls, which a query
+  doesn't type. BM25 + bge-small found 0.875 and 0.850.
+- **CodeRankEmbed ranks best.**
+  - Alone it put 59 of 80 answers first, with an MRR of 0.812, the best of every engine.
+  - Fused it lost none of BM25's answers (p 0.0005).
+  - Against BM25 + bge-small it found three more at 5 and none fewer. That is p 0.25 at eighty
+    queries, so within noise.
+- **jina-code is the weakest model alone,** for all that it is trained on code. Its MRR, 0.628,
+  is below BM25's.
+- **Reciprocal Rank Fusion gives up a model's lone wins,** as X8 found. One item all three
+  models ranked first, below BM25's top 10, was 6th or 7th in every hybrid. Two that a model
+  ranked first fell out of every hybrid's top 10.
+- **A code model costs about twice what bge-small does.**
+  - It takes 1.7 to 1.9 times as long to embed both repos.
+  - Its weights are 2.4 to 4 times bge-small's, and its vectors twice as large.
+  - bge-small, loaded for knowledge search, adds no weights at all.
+- **Embedding the query is a search's latency.** BM25 takes 0.3 ms, so a hybrid's time is
+  nearly all its query embedded.
+- **bge-small embeds code faster than X8 measured on knowledge,** 17.8 windows a second against
+  about 14, since a code window averages 261 wordpieces. So this repo embeds from nothing in 15
+  minutes, and only what a commit changes after that.
+- **The choice: BM25 fused with bge-small.** The rule was fixed before the runs. Pooled over the
+  eighty queries:
+  - Vectors are worth having if a model, alone or fused, raises recall@5 by at least 0.10 over
+    BM25. coderank raised it by 0.150.
+  - Choose the cheapest hybrid within 0.03 of the best. bge-small is cheapest, then the others
+    by time to embed. BM25 + coderank was best, at 0.900. jina-code's hybrid, at 0.875, was
+    within 0.03, and coderank was the cheaper of the two. bge-small's 0.863 fell 0.037 short.
+  - That holds provided a query embedding's p99 is at most 50 ms, and shoal embeds from nothing
+    within 2 hours. coderank's p99 was 59 and 62 ms, and jina-code's 51 and 53 ms, so both were
+    left out and the rule was rerun.
+
+  That leaves BM25 + bge-small: 0.113 over BM25, a query embedding's p99 of 40 and 43 ms, and
+  shoal from nothing in 28 minutes.
+  - **Its hybrid's p99 over this repo is 38.6 ms,** which is what C206's criterion asks. Over
+    shoal it is 50.6 ms.
+  - **coderank would be the choice if its query embedding came within 50 ms,** for 0.037 more
+    recall@5, at twice the embedding. Neither ONNX Runtime nor fewer threads for a lone query
+    was tried.
 
 ## Embedding progress
 

@@ -3300,24 +3300,155 @@ nodes:
   - id: X11
     kind: spike
     title: A model for searching code, priced
+    status: done
     docs:
     - design/code-view.md#code-search
     description:
       why: Knowledge search's bge-small was chosen for prose, and whether it or a code-trained model finds code by meaning, and what embedding whole sources costs, is unknown.
-      what: bge-small and one or two code-trained models candle runs on the CPU are judged on queries over this repo and shoal and priced, and one is chosen for C206.
+      what: BM25 fused with bge-small is chosen for C206, finding 0.863 of eighty code queries at 5 against BM25's 0.750. CodeRankEmbed found 0.900, but took past 50 ms to embed a query.
       details: |
-        Each model is measured on this repo and on shoal:
-        - recall at 5 and mean reciprocal rank on about 40 judged queries a repo, alone and fused
-          with BM25 as knowledge search fuses them, beside BM25 alone. Each query names the items
-          that answer it, written before any model's output is seen, some worded as a doc comment
-          would put it and some as a body does it.
-        - the windows a second it embeds whole sources at, malloc tuned
-          ([candle-malloc](note:candle-malloc)), and so the time to embed each repo from nothing
-        - its peak memory and the size of its weights
+        Tried in `spikes/x11-code` over every item reef's ingest reads: this repo's 12,488 at
+        `bd96cd5` and shoal's 25,172 at `dbfb82e2`, by the ingest's own path. The engines were:
+        - X7's BM25, with camel-case names split into their words;
+        - three models on candle on the CPU, with malloc tuned
+          ([candle-malloc](note:candle-malloc)): bge-small-en-v1.5, nomic-ai/CodeRankEmbed, and
+          jinaai/jina-embeddings-v2-base-code, which the spike ports
+          ([jina-code-qk-post-norm](note:jina-code-qk-post-norm));
+        - each model alone, and fused with BM25 as knowledge search fuses them.
 
-        The findings go in the design page's *Code search*, as *What X11 found*.
+        Each item is its path then its own source, cut into windows of at most 510 wordpieces, and
+        scored by its best. There were eighty queries, forty a repo, written from items drawn at
+        random and committed before any ranking (b2cf648). Half were worded as a doc comment would
+        put it and half as a body does it, and each named every item that answers it.
+
+        The rule was fixed before the runs. coderank's hybrid ranked best, and jina-code's was within
+        0.03 of it. Both models were left out, since a query took each past 50 ms at p99, which left
+        bge-small. The findings are in [What X11 found](design/code-view.md#what-x11-found), and
+        the way to run it again in [code-search-models](note:code-search-models).
+    performance:
+      labels:
+      - BM25
+      - With the model
+      metrics:
+      - name: Recall at 5 over eighty code queries, BM25 + bge-small
+        key: code-recall-at-5
+        better: higher
+        before: 0.75
+        after: 0.8625
+      - name: Recall at 5 over eighty code queries, BM25 + coderank
+        key: code-recall-at-5-bm25-coderank
+        better: higher
+        before: 0.75
+        after: 0.9
+      - name: Recall at 5 over eighty code queries, BM25 + jina-code
+        key: code-recall-at-5-bm25-jina-code
+        better: higher
+        before: 0.75
+        after: 0.875
+      - name: Recall at 5 over eighty code queries, bge-small alone
+        key: code-recall-at-5-bge-small
+        better: higher
+        before: 0.75
+        after: 0.8125
+      - name: Recall at 5 over eighty code queries, coderank alone
+        key: code-recall-at-5-coderank
+        better: higher
+        before: 0.75
+        after: 0.9
+      - name: Recall at 5 over eighty code queries, jina-code alone
+        key: code-recall-at-5-jina-code
+        better: higher
+        before: 0.75
+        after: 0.7875
+      - name: MRR@10 over eighty code queries, BM25 + bge-small
+        key: code-mrr-at-10
+        better: higher
+        before: 0.6364
+        after: 0.6928
+      - name: MRR@10 over eighty code queries, BM25 + coderank
+        key: code-mrr-at-10-bm25-coderank
+        better: higher
+        before: 0.6364
+        after: 0.7547
+      - name: MRR@10 over eighty code queries, coderank alone
+        key: code-mrr-at-10-coderank
+        better: higher
+        before: 0.6364
+        after: 0.8119
+      - name: A code search's p99 over this repo, BM25 + bge-small, ms
+        key: code-search-p99-ms
+        unit: ms
+        before: 0.1426
+        after: 38.62
+      - name: A code search's p99 over shoal, BM25 + bge-small, ms
+        key: code-search-shoal-p99-ms
+        unit: ms
+        before: 0.2784
+        after: 50.57
+      - name: A code search's p99 over this repo, BM25 + coderank, ms
+        key: code-search-p99-ms-coderank
+        unit: ms
+        before: 0.1429
+        after: 68.48
+      - name: A code search's p99 over this repo, BM25 + jina-code, ms
+        key: code-search-p99-ms-jina-code
+        unit: ms
+        before: 0.1432
+        after: 55.71
+      - name: A query embedded, p99 over shoal, bge-small, ms
+        key: code-query-embed-p99-ms
+        unit: ms
+        after: 43.28
+      - name: A query embedded, p99 over shoal, coderank, ms
+        key: code-query-embed-p99-ms-coderank
+        unit: ms
+        after: 62.13
+      - name: A query embedded, p99 over shoal, jina-code, ms
+        key: code-query-embed-p99-ms-jina-code
+        unit: ms
+        after: 52.92
+      - name: Windows embedded a second, bge-small
+        key: code-embed-windows-per-s
+        better: higher
+        after:
+        - 17.82
+        - 17.81
+        - 17.86
+      - name: Windows embedded a second, coderank
+        key: code-embed-windows-per-s-coderank
+        better: higher
+        after:
+        - 10.74
+        - 10.71
+        - 10.76
+      - name: Windows embedded a second, jina-code
+        key: code-embed-windows-per-s-jina-code
+        better: higher
+        after:
+        - 9.34
+        - 9.34
+        - 9.35
+      - name: shoal's 31,530 windows embedded from nothing, bge-small, s
+        key: code-embed-shoal-s
+        unit: s
+        after: 1705.2
+      - name: shoal's 31,530 windows embedded from nothing, coderank, s
+        key: code-embed-shoal-s-coderank
+        unit: s
+        after: 2819.2
+      - name: shoal's 31,530 windows embedded from nothing, jina-code, s
+        key: code-embed-shoal-s-jina-code
+        unit: s
+        after: 3244.9
+      - name: This repo's 15,925 windows embedded from nothing, bge-small, s
+        key: code-embed-s
+        unit: s
+        after: 893.7
+      note: '`spikes/x11-code` on a Ryzen 9 9950X (16 cores, 32 threads), 59 GiB RAM, release builds by nightly rustc 1.100 with `-C target-cpu=native`, the CPU alone, each model on candle 0.11.1 with glibc''s malloc tuned (32 MiB mmap threshold, no trim, 256 MiB top pad), four windows a pass. Recall@5 is the share of eighty queries (forty over this repo at `bd96cd5`, forty over shoal at `dbfb82e2`) with any of their answers in the top 5, and MRR@10 the mean of 1 over the first answer''s place, from `x11-code rank` (`runs/rank.md`). BM25 is X7''s in-house index with camel case split; a hybrid fuses BM25''s top 100 and the model''s by Reciprocal Rank Fusion, k 60. Each item is its path and own source, cut into windows of at most 510 wordpieces, scored by its best. Searches and query embeddings are `x11-code bench`: each project''s forty queries alone, three rounds thrown away then ten, p50 and p99 pooled; a search''s before is BM25''s alone. The rate is three passes over 512 of the repo''s windows drawn by seed 11, `[median, lo, hi]`; a repo from nothing is `x11-code embed`, one pass over every window with the machine otherwise idle.'
     acceptance:
     - feature: The findings are written in the design page's *What X11 found*, and one model is chosen
+      status: met
+      test: spikes/x11-code/runs/rank.md
   - id: C206
     kind: feature
     title: Code searched by words and meaning
@@ -3328,13 +3459,31 @@ nodes:
     - design/code-view.md#code-search
     description:
       why: Code is found only by its name on the open level, so a fn whose doc or body does what is wanted, under a name that says otherwise, stays unfound.
-      what: Every item at the plan's head is searched by BM25 over its path, signature, docs and source, fused with X11's model over its whole source, from the CLI, the search tool and the Code view.
+      what: Every item at the plan's head is searched by BM25 over its path, signature, docs and source, fused with bge-small's vectors over its whole source, from the CLI, the search tool and the Code view.
+      details: |
+        X11 chose bge-small ([What X11 found](design/code-view.md#what-x11-found)), the model
+        knowledge search loads already, so code search adds no weights. CodeRankEmbed ranked
+        higher, but a query's embedding took it past 50 ms at p99.
+
+        Built as X11's spike searched (`spikes/x11-code`):
+        - an item's text is its path, then its own source;
+        - it is cut into windows of at most 510 wordpieces by bge's tokenizer, as knowledge search
+          cuts a document, each later window led by the item's path and signature;
+        - an item scores by its best window;
+        - BM25's top 100 and the model's are fused by Reciprocal Rank Fusion (k 60), with
+          knowledge search's tie order;
+        - camel-case names are kept whole and followed by their parts, in items and queries alike
+          (`split.rs`).
+
+        X11 embedded this repo's 15,925 windows from nothing in 15 minutes and shoal's 31,530 in
+        28, at 17.8 windows a second. Its hybrid answered in 38.6 ms at p99 over this repo, and
+        50.6 ms over shoal.
     acceptance:
     - integration: An item is found by a word of its doc comment, a word of its body and a part of its CamelCase or snake_case name
     - integration: A query worded unlike an item's text finds it by meaning, and a commit embeds only the items it changed
     - integration: Knowledge searches list no code, and `--in code` lists only code
     - feature: The Code view's search lists items by words and meaning, and a hit opens in place, selected
-    - perf: On X11's judged queries the wanted item is in the top 5 at least as often as X11 found for its chosen model (code-recall-at-5)
+    - perf: On X11's judged queries the wanted item is in the top 5 at least as often as X11 found for bge-small fused with BM25, 0.8625 (code-recall-at-5)
     - perf: A code search of this repo answers in at most 50 ms at p99 (code-search-p99-ms)
   - id: C207
     kind: feature

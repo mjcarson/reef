@@ -1,0 +1,40 @@
+{
+  "project": "reef",
+  "commit": "bd96cd5a8aad68c0e1469f4d87cbe291e8056024",
+  "model": "jina-code",
+  "items": 12488,
+  "windows": 15925,
+  "sample_wordpieces": 133524,
+  "dims": 768,
+  "queries": 40,
+  "settings": {
+    "sample": 512,
+    "seed": 11,
+    "batch": 4,
+    "rate_rounds": 3,
+    "warmup": 3,
+    "rounds": 10
+  },
+  "threads": 32,
+  "disk_mib": 309.3050422668457,
+  "load_ms": 156.01602400000002,
+  "model_heap_mib": 623.4718923568726,
+  "vectors_mib": 46.6552734375,
+  "windows_per_s": [
+    9.339717980938254,
+    9.33959428928419,
+    9.34566663253171
+  ],
+  "cut_ms": 1859.091111,
+  "embed_ms": 1694980.9743,
+  "embed_peak_rss_mib": 1101.984375,
+  "bm25_p50_ms": 0.102977,
+  "bm25_p99_ms": 0.14316399999999999,
+  "embed_query_p50_ms": 46.371747,
+  "embed_query_p99_ms": 50.864523,
+  "search_p50_ms": 50.872318,
+  "search_p99_ms": 55.03961,
+  "hybrid_p50_ms": 51.194726,
+  "hybrid_p99_ms": 55.709162,
+  "peak_rss_mib": 1094.73828125
+}
