@@ -1,10 +1,11 @@
 ---
 name: ingest-timing
 type: recipe
-description: How C186 and C192 timed `reef code ingest` (code-ingest-ms, code-ingest-whole-ms) against a scratch reef-serve, and the scratch serve's CA gotcha
+description: How C186, C192 and C204 timed `reef code ingest` (code-ingest-ms, code-ingest-whole-ms) against a scratch reef-serve, the scratch serve's CA gotcha, and a same-sitting before
 links:
 - node:C186
 - node:C192
+- node:C204
 - note:live-claude-check
 - docs/src/central/deploy/config.md
 ---
@@ -28,4 +29,16 @@ process's start to its answer.
   exists at 7a66983 (`crates/reef/src/code.rs` doesn't), `cli.rs` and `api.rs` among them, each
   timed. A rerun after an aborted one sends nothing for blobs it already sent: reset the clone
   and count what each line says was sent.
-- Report each as `[median, lo, hi]`, C186's figures as the before.
+- **The ten files C204 used**, each at 7a66983, so a later run compares like with like:
+  `crates/reef/src/cli.rs`, `central/reef-service/src/api.rs`, `crates/reef/src/outline/rust.rs`,
+  `crates/reef/src/client.rs`, `crates/reef-model/src/lib.rs`, `crates/reef-api/src/lib.rs`,
+  `central/reef-service/src/store.rs`, `crates/reef/src/git.rs`, `crates/reef-render/src/book.rs`,
+  `central/reef-service/src/service.rs`. C192's ten aren't recorded.
+- **A same-sitting before** (C204): `git stash push`, `cargo build --release -p reef`, copy
+  `target/release/reef` aside as `reef-base`, `git stash pop`, rebuild. An older client's walker
+  version is accepted by a newer serve, but its blobs aren't kept at that version, so give each
+  binary a fresh clone and project, ingest it whole first untimed, then time the ten commits.
+  One commit's ingest spreads 70 to 175 ms by file (how many references it resolves again), and
+  two runs of one build over the same ten differed by 6 ms in the median, so a change smaller
+  than that can't be told from noise.
+- Report each as `[median, lo, hi]`.

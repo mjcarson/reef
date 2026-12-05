@@ -1369,6 +1369,7 @@ fn code_node(
         tied: badges.0,
         flagged: badges.1,
         test: label.ends_with("works"),
+        signature: None,
     }
 }
 

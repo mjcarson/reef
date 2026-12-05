@@ -90,7 +90,7 @@ pub fn settled(link: &CodeLink, stamp: &Tie, now: Found<'_>) -> bool {
 /// use reef_model::code::{CodeLink, Fingerprint, ItemKind, Tie, TieChange};
 /// use reef_service::tied::{Found, judge_tie};
 ///
-/// let item = |sig, body| CodeItem { name: "f".into(), kind: ItemKind::Fn, owner: None, via: None, span: Span { start: 1, end: 1 }, sig: Fingerprint(sig), body: Fingerprint(body) };
+/// let item = |sig, body| CodeItem { name: "f".into(), kind: ItemKind::Fn, owner: None, via: None, span: Span { start: 1, end: 1 }, sig: Fingerprint(sig), body: Fingerprint(body), signature: None };
 /// let stamp = Tie { name: "f".into(), kind: ItemKind::Fn, sig: Fingerprint(1), body: Fingerprint(2), commit: None };
 /// let link = CodeLink::parse("code:src/lib.rs::f").unwrap();
 /// // a body changed leaves a signature tie fresh, and a signature changed flags it
@@ -195,7 +195,7 @@ impl Places {
     /// use reef_model::code::{CodeLink, Fingerprint, ItemKind, Tie};
     /// use reef_service::tied::Places;
     ///
-    /// let item = |name: &str, body| CodeItem { name: name.into(), kind: ItemKind::Fn, owner: None, via: None, span: Span { start: 1, end: 1 }, sig: Fingerprint(0), body: Fingerprint(body) };
+    /// let item = |name: &str, body| CodeItem { name: name.into(), kind: ItemKind::Fn, owner: None, via: None, span: Span { start: 1, end: 1 }, sig: Fingerprint(0), body: Fingerprint(body), signature: None };
     /// let places = Places::new(vec![
     ///     ("src/b.rs".into(), vec![item("<B as T>::f", 7)]),
     ///     ("src/c.rs".into(), vec![item("Service::shared", 8), item("g", 9)]),
@@ -391,6 +391,7 @@ mod tests {
             span: Span { start: 1, end: 1 },
             sig: Fingerprint(sig),
             body: Fingerprint(body),
+            signature: None,
         }
     }
 

@@ -10,8 +10,11 @@
 //! - **A name finds its item exactly, else by its plain name,** so `Rust::items` finds
 //!   `<Rust as Grammar>::items` where no other item of the file has that plain name, and one that
 //!   finds several is refused, naming them.
+//! - **A walker newer than the service's is refused** (C204): the service would keep its items
+//!   without what that walker adds, such as a fn's signature, under the newer version, so the
+//!   service upgraded later would never be sent them again.
 
-use reef_api::code::{CODE_TEXT_MAX, CodeLacking, CodeLacks, named};
+use reef_api::code::{CODE_TEXT_MAX, CODE_VERSION, CodeLacking, CodeLacks, named};
 use reef_api::{
     AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeBlobsAdded, CodeCommitAdded, CodeFile,
     CodeFileItems, CodeHead, CodeSource, Project, StoredCommit,
@@ -23,6 +26,23 @@ use super::Service;
 use crate::backend::Backend;
 use crate::store::{NoCode, Unkeepable};
 use crate::tree;
+
+/// Refuses code a walker newer than this service's found, whose items it would keep without
+/// what that walker adds (C204)
+///
+/// # Arguments
+///
+/// * `version` - The walker's version
+fn known_version(version: u32) -> anyhow::Result<()> {
+    if version > CODE_VERSION {
+        return Err(Unkeepable(format!(
+            "this code was read by walker version {version}, newer than this service's \
+             {CODE_VERSION}: upgrade reef-serve before ingesting with this reef"
+        ))
+        .into());
+    }
+    Ok(())
+}
 
 impl<B: Backend> Service<B> {
     /// Which of a commit's blobs a project's code lacks items for, and whether it keeps the
@@ -38,8 +58,9 @@ impl<B: Backend> Service<B> {
         project: &str,
         lacks: &CodeLacks,
     ) -> anyhow::Result<CodeLacking> {
-        // refused if the project isn't registered
+        // refused if the project isn't registered, or the walker is newer than this service's
         self.project_named(project).await?;
+        known_version(lacks.version)?;
         self.store.code_lacking(project, lacks).await
     }
 
@@ -55,8 +76,9 @@ impl<B: Backend> Service<B> {
         project: &str,
         add: &AddCodeBlobs,
     ) -> anyhow::Result<CodeBlobsAdded> {
-        // refused if the project isn't registered
+        // refused if the project isn't registered, or the walker is newer than this service's
         self.project_named(project).await?;
+        known_version(add.version)?;
         // a text past what a blob keeps is refused, as the ingest never sends one
         if let Some(blob) = add.blobs.iter().find(|blob| {
             blob.text
@@ -88,8 +110,9 @@ impl<B: Backend> Service<B> {
         add: AddCodeCommit,
         author: &Author,
     ) -> anyhow::Result<CodeCommitAdded> {
-        // refused if the project isn't registered
+        // refused if the project isn't registered, or the walker is newer than this service's
         self.project_named(project).await?;
+        known_version(add.commit.version)?;
         self.store
             .add_code_commit(project, add, author.clone())
             .await

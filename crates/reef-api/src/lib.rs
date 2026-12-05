@@ -110,7 +110,7 @@ pub use code::{
     CodeHead, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks, CodeNode, CodeOpen,
     CodeSource, CommitEdges, CommitEdgesAdded, EDGES_VERSION, EdgeEnd, EdgeKind, EdgeSet,
     EdgeSetsAdded, EdgesLacking, EdgesLacks, Fingerprint, ITEM_TESTS_MAX, ItemEdges,
-    ItemEdgesQuery, ItemSection, ItemTest, StoredCommit, Unread, Unresolved,
+    ItemEdgesQuery, ItemSection, ItemTest, Param, Signature, StoredCommit, Unread, Unresolved,
 };
 pub use comment::{
     COMMENT_BODY_MAX, Comment, Commented, MarkReview, MarkThread, Marked, NewReply, NewThread,

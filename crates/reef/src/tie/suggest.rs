@@ -238,6 +238,7 @@ impl Names {
     ///     span: Span { start: 1, end: 1 },
     ///     sig: Fingerprint(0),
     ///     body: Fingerprint(0),
+    ///     signature: None,
     /// };
     /// let mut names = Names::default();
     /// names.add("src/tie.rs", "reef::tie", &[item("Resolver::resolve")], |_| true);
@@ -1287,6 +1288,7 @@ mod tests {
             span: Span { start: 1, end: 1 },
             sig: Fingerprint(0),
             body: Fingerprint(0),
+            signature: None,
         }
     }
 

@@ -27,7 +27,11 @@ build on it ([Ties](#ties)), all kept with `reef link`.
   - its **body**: every token.
 
   An enum's variants and a struct's named fields are items of their own, so one can be watched
-  without its siblings.
+  without its siblings. A fn, a method or a trait's fn also keeps its signature as written
+  (C204): whether it is `async`, `const` or `unsafe`, each param's pattern and type in order,
+  and its return type, each type on one line, which the Code view's boxes and an item's panel
+  are served. A service refuses code read by a `reef` newer than itself, so upgrade the server
+  before its users' `reef`.
 - **A plan reads the newest commit ingested on the branch it follows,** the one `reef plan
   branch` names, else its project's own:
 

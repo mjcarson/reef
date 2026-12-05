@@ -655,6 +655,7 @@ impl Index {
             tied: badge.tied,
             flagged: badge.flagged,
             test: false,
+            signature: None,
         }
     }
 
@@ -688,10 +689,11 @@ impl Index {
             tied: badge.tied,
             flagged: badge.flagged,
             test: false,
+            signature: None,
         }
     }
 
-    /// An item's box
+    /// An item's box, a fn's carrying its signature (C204)
     ///
     /// # Arguments
     ///
@@ -715,6 +717,7 @@ impl Index {
             tied: badge.tied,
             flagged: badge.flagged,
             test: placed.test,
+            signature: placed.item.signature.clone(),
         }
     }
 
@@ -1072,6 +1075,7 @@ mod tests {
             },
             sig: Fingerprint(0),
             body: Fingerprint(0),
+            signature: None,
         }
     }
 

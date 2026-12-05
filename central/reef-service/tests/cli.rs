@@ -8762,6 +8762,171 @@ async fn an_impls_method_is_reached_through_its_traits_fn() -> anyhow::Result<()
     Ok(())
 }
 
+/// A crate whose fns write their signatures each their own way (C204)
+const SIGNED_LIB: &str = "\
+/// A store
+pub struct Store;
+
+impl Store {
+    /// Takes a row
+    pub async fn take(&mut self, mut row: u64, (a, _): (u8, u8)) -> Option<u64> {
+        row += a as u64;
+        Some(row)
+    }
+}
+
+/// Reads
+pub trait Reader {
+    /// Reads one
+    unsafe fn read(&self, at: usize) -> Vec<u8>;
+}
+
+impl Reader for Store {
+    unsafe fn read(&self, at: usize) -> Vec<u8> {
+        vec![0; at]
+    }
+}
+
+/// The limit
+pub const fn limit() -> usize {
+    8
+}
+";
+
+/// An ingest keeps each fn's signature, which a file's items, a level's boxes and an item's
+/// panel serve, and the service refuses code a walker newer than its own read (C204)
+#[tokio::test]
+async fn an_ingest_keeps_a_fns_signature_and_serves_it() -> anyhow::Result<()> {
+    use reef_api::code::{CODE_VERSION, CodeLacks, Param, Signature};
+    use reef_api::{AddCodeBlobs, AddCodeCommit, CodeKind, CodeOpen};
+    let cx = Cx::new("signatures").await?;
+    let repo = cx.repo("signed")?;
+    commit_file(&repo, "Cargo.toml", "[package]\nname = \"signed\"\n")?;
+    let head = commit_file(&repo, "src/lib.rs", SIGNED_LIB)?;
+    cx.reef(&repo, &["project", "add", "signed"]).await?;
+    cx.reef(&repo, &["plan", "new", "central"]).await?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    // the signature each fn keeps, and the items that keep none
+    let take = Signature {
+        is_async: true,
+        params: vec![
+            Param::new("&mut self", None),
+            Param::new("mut row", Some("u64")),
+            Param::new("(a, _)", Some("(u8, u8)")),
+        ],
+        returns: Some("Option<u64>".to_string()),
+        ..Signature::default()
+    };
+    let read = Signature {
+        is_unsafe: true,
+        params: vec![Param::new("&self", None), Param::new("at", Some("usize"))],
+        returns: Some("Vec<u8>".to_string()),
+        ..Signature::default()
+    };
+    let limit = Signature {
+        is_const: true,
+        returns: Some("usize".to_string()),
+        ..Signature::default()
+    };
+    let kept = [
+        ("Store::take", Some(&take)),
+        ("Reader::read", Some(&read)),
+        ("<Store as Reader>::read", Some(&read)),
+        ("limit", Some(&limit)),
+        ("Store", None),
+        ("impl Store", None),
+        ("Reader", None),
+    ];
+    // the ingest kept each, as the file's items read
+    let client = cx.client()?;
+    let items = client.code_items("signed", &head, "src/lib.rs").await?;
+    for (name, signature) in kept {
+        let item = items
+            .items
+            .iter()
+            .find(|item| item.name == name)
+            .unwrap_or_else(|| panic!("no {name}"));
+        assert_eq!(item.signature.as_ref(), signature, "{name}");
+    }
+    // a level's boxes serve them, once the crate and its module are open
+    let service = &cx.ax.service;
+    let plan = PlanName::new("signed", "central")?;
+    let mut open = CodeOpen::default();
+    for kind in [CodeKind::Crate, CodeKind::Module] {
+        let graph = service
+            .code_graph(&plan, &open, reef_service::Asker::default())
+            .await?
+            .expect("ingested");
+        let opened = graph
+            .nodes
+            .iter()
+            .find(|node| node.kind == kind)
+            .unwrap_or_else(|| panic!("no {kind:?}"));
+        match kind {
+            CodeKind::Crate => open.crates.insert(opened.id.clone()),
+            _ => open.modules.insert(opened.id.clone()),
+        };
+    }
+    let graph = service
+        .code_graph(&plan, &open, reef_service::Asker::default())
+        .await?
+        .expect("ingested");
+    // an impl of a type the module holds is drawn as the type's box, so has none of its own
+    for (name, signature) in kept.iter().filter(|(name, _)| !name.starts_with("impl ")) {
+        let signature = *signature;
+        let node = graph
+            .nodes
+            .iter()
+            .find(|node| node.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("no box for {name}"));
+        assert_eq!(node.signature.as_ref(), signature, "{name}");
+    }
+    // a crate's box and a module's keep none
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .filter(|node| node.kind.opens())
+            .all(|node| node.signature.is_none())
+    );
+    // and an item's panel serves its signature
+    let panel = service
+        .code_item(
+            &plan,
+            &head,
+            "src/lib.rs",
+            "Store::take",
+            reef_service::Asker::default(),
+        )
+        .await?;
+    assert_eq!(panel.item.signature.as_ref(), Some(&take));
+    // a walker newer than the service's is refused at each step of an ingest, keeping nothing
+    let newer = CODE_VERSION + 1;
+    let lacks = CodeLacks {
+        version: newer,
+        commit: head.clone(),
+        blobs: Vec::new(),
+    };
+    let refused = client.code_lacks("signed", &lacks).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("upgrade reef-serve"),
+        "{refused:#}"
+    );
+    let blobs = AddCodeBlobs {
+        version: newer,
+        blobs: Vec::new(),
+    };
+    assert!(client.add_code_blobs("signed", &blobs).await.is_err());
+    let mut commit = client.code_commit("signed", &head).await?.unwrap().commit;
+    commit.version = newer;
+    let add = AddCodeCommit {
+        commit,
+        branch: Some("main".to_string()),
+    };
+    assert!(client.add_code_commit("signed", &add).await.is_err());
+    Ok(())
+}
+
 /// Each ingest keeps each test fn's reach for the commit it makes its branch's newest, letting
 /// go of the commit's before, and an item's tests are read from what was kept (C195)
 #[tokio::test]

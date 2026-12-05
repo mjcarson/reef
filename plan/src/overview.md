@@ -3155,16 +3155,75 @@ nodes:
   - id: C204
     kind: feature
     title: A fn's signature kept
+    status: done
     docs:
     - design/code-view.md#signatures
     description:
       why: An ingested fn keeps only its name, span and fingerprints, so nothing can say whether it is async, nor what it takes or returns.
       what: Each fn, method and trait fn keeps its async, const and unsafe, its params in order with their types, and its return type, served with its item and in the graph.
+      details: |
+        Settled with the user in this node's plan: a service refuses code read by a walker newer
+        than its own (`known_version`), since an older service keeps a newer walker's items without
+        what it adds, under the newer version, so the upgraded service would never be sent them.
+
+        As built ([As built](../../../design/code-view.md#as-built-1)): the walker's `signature` reads
+        each `function_item` and `function_signature_item` into `CodeItem`'s `signature`
+        (`Signature`, `Param` in `crates/reef-api/src/code.rs`), each type on one line; the facts'
+        walk reads none. `CODE_VERSION` is 2. `Index::item_node` gives a fn's `CodeNode` its
+        signature, and a file's items and an item's panel carry the kept `CodeItem`. Every item's
+        fingerprints are pinned as they were before the change.
+    performance:
+      labels:
+      - Before
+      - With signatures
+      metrics:
+      - name: One commit's ingest, ms
+        key: code-ingest-ms
+        unit: ms
+        before:
+        - 121.3
+        - 84.2
+        - 174.6
+        after:
+        - 127.0
+        - 97.3
+        - 162.6
+      - name: A whole ingest of this repo, ms
+        key: code-ingest-whole-ms
+        unit: ms
+        before:
+        - 1510.8
+        - 1471.5
+        - 1527.4
+        after:
+        - 1510.8
+        - 1507.3
+        - 1513.5
+      note: |
+        One sitting on an AMD Ryzen 9 9950X, as C186 and C192 measured: a release `reef-serve`
+        built with `embedded` on scratch data, shoal in-process on one core, `[search] semantic =
+        false`, and a release `reef` built at C204's start (before) and with it (after), each
+        ingest timed from the process's start to its answer. Whole: this repo at 7a66983 (452 Rust
+        files, all sent, 56,680 edges), three rounds, each a fresh clone in a project of its own.
+        One commit: ten commits each appending a fn to one file of a fresh clone already ingested
+        (`cli.rs`, `api.rs`, `outline/rust.rs`, `client.rs`, reef-model's and reef-api's `lib.rs`,
+        `store.rs`, `git.rs`, `book.rs`, `service.rs`), one blob and one edge set sent each, 1 to
+        3,506 of 154,709 references resolved again. A second run of the new `reef` over the same
+        ten in another clone gave 133.4 ms (71.9 to 175.7): the spread between commits is far wider
+        than the change. C192 measured 120.1 ms (64.0 to 133.3) over ten commits of its own.
     acceptance:
     - unit: The walker reads async, const, unsafe, each param's pattern and type in order, and the return type, for free fns, methods, trait fns and trait impls' fns
+      status: met
+      test: crates/reef/src/outline/rust/code.rs::tests::a_fns_signature_is_kept_as_written, crates/reef/src/outline/rust/code.rs::tests::a_type_reads_on_one_line, crates/reef-api/src/code.rs::tests::a_signature_reads_back
     - integration: An ingest keeps a fn's signature, and a level's boxes and its panel serve it
+      status: met
+      test: central/reef-service/tests/cli.rs::an_ingest_keeps_a_fns_signature_and_serves_it
     - unit: Every item's fingerprints are as before, so no tie moves
+      status: met
+      test: crates/reef/src/outline/rust/code.rs::tests::every_items_fingerprints_are_as_before, crates/reef/src/outline/rust/code.rs::tests::fingerprints_are_stable
     - perf: One commit's ingest stays within 250 ms (code-ingest-ms)
+      metric: code-ingest-ms
+      at-most: 250.0
   - id: C205
     kind: feature
     title: Signatures and async drawn

@@ -30,6 +30,11 @@ sudo systemctl start reef
   `cargo install` isn't stamped, so its user runs `reef update` once, or upgrades it by hand.
   By hand, the server hands out the client `[client] reef` names, if it is stamped
   ([Configuring](../deploy/config.md)): install the new one there before the restart.
+- **Code read by a newer `reef` is refused** (C204). A server keeps a commit's code under the
+  version of the `reef` that read it, and refuses code a `reef` newer than itself read, which it
+  would keep without what that `reef` adds, so a `reef` built ahead of its server, such as a
+  checkout's own, is told to upgrade the server. A release that moves the version sends each
+  project's blobs again on its next ingest, once.
 - **When the skill changed,** users run `reef claude install` again in each repo. It changes
   only what is out of date, and the skill it writes names the tools of the `reef` that wrote
   it. Commit the changed skill.

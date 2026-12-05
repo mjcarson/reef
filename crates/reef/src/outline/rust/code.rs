@@ -21,7 +21,7 @@
 //! Macro calls where an item goes are left out: they name nothing a link could.
 
 use super::{field, is_comment, last_row, start_row, type_name};
-use reef_api::code::{CodeItem, Fingerprint};
+use reef_api::code::{CodeItem, Fingerprint, Param, Signature};
 use reef_api::outline::{ItemKind, Span};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -65,7 +65,7 @@ pub(super) struct Items {
     pub items: Vec<CodeItem>,
     /// Each item's node's id in the tree, the file's own module's being the root's
     pub ids: Vec<usize>,
-    /// Whether items are fingerprinted, which facts alone never need
+    /// Whether items are fingerprinted and fns' signatures read, which facts alone never need
     prints: bool,
 }
 
@@ -88,6 +88,15 @@ impl Items {
     /// * `take` - Takes the fingerprint
     fn print(&self, take: impl FnOnce() -> Fingerprint) -> Fingerprint {
         if self.prints { take() } else { Fingerprint(0) }
+    }
+
+    /// A fn's signature read, or `None` where items aren't fingerprinted (C204)
+    ///
+    /// # Arguments
+    ///
+    /// * `read` - Reads the signature
+    fn signed(&self, read: impl FnOnce() -> Signature) -> Option<Signature> {
+        self.prints.then(read)
     }
 }
 
@@ -119,6 +128,7 @@ pub(super) fn items_of(root: Node, text: &str, prints: bool) -> Items {
             },
             sig: found.print(|| module_sig(root, src)),
             body: found.print(|| tokens(root, src, &|_| false)),
+            signature: None,
         },
         root,
     );
@@ -393,7 +403,7 @@ impl Scope {
     }
 }
 
-/// Adds an item, its span and fingerprints taken from its node
+/// Adds an item, its span and fingerprints taken from its node, and a fn's signature (C204)
 ///
 /// # Arguments
 ///
@@ -420,6 +430,10 @@ fn push(
             span: span(node),
             sig: found.print(|| sig(node, src)),
             body: found.print(|| tokens(node, src, &|_| false)),
+            signature: match kind {
+                ItemKind::Fn => found.signed(|| signature(node, src)),
+                _ => None,
+            },
         },
         node,
     );
@@ -435,6 +449,136 @@ fn span(node: Node) -> Span {
         start: start_row(node) as u32 + 1,
         end: last_row(node) as u32 + 1,
     }
+}
+
+/// A fn's signature as it is written (C204): its qualifiers, its params in order, attributes
+/// and comments among them left out, and its return type, each type on one line
+///
+/// # Arguments
+///
+/// * `node` - The fn's node, a `function_item` or a `function_signature_item`
+/// * `src` - The file's bytes
+fn signature(node: Node, src: &[u8]) -> Signature {
+    let mut signature = Signature::default();
+    // its qualifiers, each a token among its modifiers
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() != "function_modifiers" {
+            continue;
+        }
+        let mut inner = child.walk();
+        for modifier in child.children(&mut inner) {
+            match modifier.kind() {
+                "async" => signature.is_async = true,
+                "const" => signature.is_const = true,
+                "unsafe" => signature.is_unsafe = true,
+                _ => {}
+            }
+        }
+    }
+    // its params in order
+    if let Some(params) = node.child_by_field_name("parameters") {
+        let mut cursor = params.walk();
+        signature.params = params
+            .named_children(&mut cursor)
+            .filter_map(|param| param_of(param, src))
+            .collect();
+    }
+    // and what it returns, if it writes it
+    signature.returns = node
+        .child_by_field_name("return_type")
+        .map(|ret| written(ret, src));
+    signature
+}
+
+/// One param of a fn as it is written, or `None` for an attribute or a comment among them
+///
+/// # Arguments
+///
+/// * `param` - A named child of the fn's `parameters`
+/// * `src` - The file's bytes
+fn param_of(param: Node, src: &[u8]) -> Option<Param> {
+    // an attribute or a comment is no param
+    if dropped(param) {
+        return None;
+    }
+    let param = match param.kind() {
+        // `self`, `&'a mut self` and the like are a pattern alone
+        "self_parameter" => Param {
+            pattern: written(param, src),
+            ty: None,
+        },
+        // a pattern and its type, the pattern read from the param's start so a `mut` stays
+        "parameter" => {
+            let end = param
+                .child_by_field_name("pattern")
+                .map_or(param.start_byte(), |pattern| pattern.end_byte());
+            let pattern = std::str::from_utf8(&src[param.start_byte()..end]).unwrap_or_default();
+            Param {
+                pattern: one_line(pattern),
+                ty: param.child_by_field_name("type").map(|ty| written(ty, src)),
+            }
+        }
+        // a C variadic's `...`, named or not
+        "variadic_parameter" => Param {
+            pattern: param
+                .child_by_field_name("pattern")
+                .map(|pattern| written(pattern, src))
+                .unwrap_or_default(),
+            ty: Some("...".to_string()),
+        },
+        // an edition-2015 trait fn's bare type
+        _ => Param {
+            pattern: String::new(),
+            ty: Some(written(param, src)),
+        },
+    };
+    Some(param)
+}
+
+/// A node's text as it is written, on one line
+///
+/// # Arguments
+///
+/// * `node` - The node
+/// * `src` - The file's bytes
+fn written(node: Node, src: &[u8]) -> String {
+    one_line(node.utf8_text(src).unwrap_or_default())
+}
+
+/// Text on one line: each run of whitespace one space, none just inside a bracket, and a comma
+/// a line break left before a closing bracket dropped, so a type rustfmt broke over lines reads
+/// as it would on one, while `(u8,)` keeps its comma
+///
+/// # Arguments
+///
+/// * `text` - The text
+fn one_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if !c.is_whitespace() {
+            line.push(c);
+            continue;
+        }
+        // the whole run of whitespace, and whether it breaks a line
+        let mut broke = c == '\n';
+        while let Some(next) = chars.next_if(|next| next.is_whitespace()) {
+            broke |= next == '\n';
+        }
+        let next = chars.peek().copied();
+        let closes = matches!(next, Some(')' | '>' | ']'));
+        // a trailing comma left by a line break goes with it
+        if closes && broke && line.ends_with(',') {
+            line.pop();
+        }
+        // and a space is kept only between two words, not inside a bracket nor at either end
+        let opened = line.is_empty() || line.ends_with(['(', '<', '[']);
+        if !(opened || closes || next.is_none()) {
+            line.push(' ');
+        }
+    }
+    line
 }
 
 /// Adds each variant of an enum, or each named field of a struct or a union, as an item of its
@@ -471,6 +615,7 @@ fn members(found: &mut Items, owner: &str, node: Node, src: &[u8]) {
                 span: span(member),
                 sig: every,
                 body: every,
+                signature: None,
             },
             member,
         );
@@ -630,7 +775,7 @@ fn walk(container: Node, src: &[u8], scope: &Scope, found: &mut Items) {
 #[cfg(test)]
 mod tests {
     use super::code;
-    use reef_api::code::{CodeItem, Fingerprint};
+    use reef_api::code::{CodeItem, Fingerprint, Param, Signature};
     use reef_api::outline::ItemKind;
 
     /// An item as a test compares it: its name, kind, owner, trait and lines
@@ -957,6 +1102,247 @@ pub struct S {
         );
         // and the same tokens written otherwise print the same
         assert_eq!(pinned.body, item("pub fn  a ( ) { }", "a").body);
+    }
+
+    /// A file holding fns of every kind among the items around them, each fn's signature
+    /// written its own way (C204)
+    const SIGNED: &str = "\
+//! Fns of every kind, and the items around them
+use std::future::Future;
+
+/// Reads the raw bytes
+pub(crate) const unsafe fn raw(ptr: *const u8, len: usize) -> &'static [u8] {
+    unsafe { std::slice::from_raw_parts(ptr, len) }
+}
+
+/// Waits for nothing
+pub async fn wait(mut count: u32, (a, _): (u8, u8), _: u8) -> impl Future<Output = ()> + Send {
+    count += a as u32;
+    async {}
+}
+
+/// A store
+pub struct Store<'a> {
+    pub name: &'a str,
+    seq: u64,
+}
+
+/// What a store reads
+pub enum Read {
+    Whole,
+    Part(u32),
+}
+
+pub const LIMIT: usize = 8;
+
+impl<'a> Store<'a> {
+    /// Takes a row
+    pub fn take(
+        &'a mut self,
+        #[allow(unused)] row: u64,
+        // the rows read so far
+        seen: Result<
+            Vec<u64>,
+            String,
+        >,
+    ) -> Option<(u64,)> {
+        None
+    }
+
+    fn boxed(self: Box<Self>) {}
+}
+
+/// Reads stores
+pub trait Reader {
+    /// Reads one
+    fn read(&self, read: Read) -> Vec<u8>;
+
+    /// Reads them all
+    async fn all(&mut self) -> Vec<u8> {
+        Vec::new()
+    }
+}
+
+impl Reader for Store<'_> {
+    fn read(&self, read: Read) -> Vec<u8> {
+        Vec::new()
+    }
+}
+
+mod inner {
+    pub fn plain() {}
+}
+";
+
+    /// Every item's fingerprints are as they were before fns kept their signatures (C204), so
+    /// no tie stamped before moves
+    #[test]
+    fn every_items_fingerprints_are_as_before() {
+        // each item's name, then its signature's fingerprint and its body's
+        let found: Vec<(String, String, String)> = code(SIGNED)
+            .expect("parses")
+            .into_iter()
+            .map(|item| (item.name, item.sig.to_string(), item.body.to_string()))
+            .collect();
+        // as the walker printed them at C204's start, before it read any signature
+        let pinned = [
+            ("", "c959776975e88fc1", "347506e5a7bf0fad"),
+            ("raw", "944a1c52921a1676", "4ace1e4140ae75ee"),
+            ("wait", "516ba146d09f8d7d", "3b7431b968ba2ac8"),
+            ("Store", "5c41b8b28af31f3b", "d1338248cf3ab1ed"),
+            ("Store::name", "553ec429d8c20615", "553ec429d8c20615"),
+            ("Store::seq", "2131508f1eaad06b", "2131508f1eaad06b"),
+            ("Read", "463fea1b9443f23d", "463fea1b9443f23d"),
+            ("Read::Whole", "813981b3d2c47c1e", "813981b3d2c47c1e"),
+            ("Read::Part", "db8b8783f846b0de", "db8b8783f846b0de"),
+            ("LIMIT", "9d5531fb9bba4ef7", "04939dccc8f76fdc"),
+            ("impl Store", "7cbba071388dc011", "d30a89f7e2d1c274"),
+            ("Store::take", "b08398355bf284d6", "b6c5826bf6d313b9"),
+            ("Store::boxed", "a463ff8d071a0309", "bbe33d49d44955b5"),
+            ("Reader", "47577a38784b1837", "e168aed03d2cdf54"),
+            ("Reader::read", "d1afc6029048cf7c", "d1afc6029048cf7c"),
+            ("Reader::all", "af8401974f2594bd", "25928bae046cf4db"),
+            (
+                "impl Reader for Store",
+                "4680c1ea64f8274b",
+                "7fcfb138176ee4e7",
+            ),
+            (
+                "<Store as Reader>::read",
+                "854e38a7977aea75",
+                "b169818ec6c485df",
+            ),
+            ("inner", "1200879dbcc18f2f", "67e6a73cdd15edfa"),
+            ("inner::plain", "6df9cff6e4d22de5", "5547a58d0da62ecf"),
+        ]
+        .map(|(name, sig, body)| (s(name), s(sig), s(body)));
+        assert_eq!(found, pinned);
+    }
+
+    /// Each fn, method and trait fn keeps its qualifiers, its params in order, each a pattern
+    /// and a type as written, and its return type, each on one line; no other item keeps one
+    /// (C204)
+    #[test]
+    fn a_fns_signature_is_kept_as_written() {
+        let found = code(SIGNED).expect("parses");
+        let signature = |name: &str| {
+            found
+                .iter()
+                .find(|item| item.name == name)
+                .unwrap_or_else(|| panic!("no {name}"))
+                .signature
+                .clone()
+        };
+        // a signature of qualifiers, params and a return type
+        let signed = |(is_async, is_const, is_unsafe): (bool, bool, bool),
+                      params: &[(&str, Option<&str>)],
+                      returns: Option<&str>| {
+            Some(Signature {
+                is_async,
+                is_const,
+                is_unsafe,
+                params: params
+                    .iter()
+                    .map(|(pattern, ty)| Param::new(*pattern, *ty))
+                    .collect(),
+                returns: returns.map(str::to_string),
+            })
+        };
+        let plain = (false, false, false);
+        // a free fn's qualifiers, where a pointer's `const` is its param's type's
+        assert_eq!(
+            signature("raw"),
+            signed(
+                (false, true, true),
+                &[("ptr", Some("*const u8")), ("len", Some("usize"))],
+                Some("&'static [u8]")
+            )
+        );
+        // an async fn's `mut`, tuple and `_` patterns, and a bounded return type
+        assert_eq!(
+            signature("wait"),
+            signed(
+                (true, false, false),
+                &[
+                    ("mut count", Some("u32")),
+                    ("(a, _)", Some("(u8, u8)")),
+                    ("_", Some("u8"))
+                ],
+                Some("impl Future<Output = ()> + Send")
+            )
+        );
+        // a method's `self` whole, an attribute and a comment left out, and a type rustfmt
+        // broke over lines read on one, while a one-tuple keeps its comma
+        assert_eq!(
+            signature("Store::take"),
+            signed(
+                plain,
+                &[
+                    ("&'a mut self", None),
+                    ("row", Some("u64")),
+                    ("seen", Some("Result<Vec<u64>, String>"))
+                ],
+                Some("Option<(u64,)>")
+            )
+        );
+        // a typed `self`, returning nothing written
+        assert_eq!(
+            signature("Store::boxed"),
+            signed(plain, &[("self", Some("Box<Self>"))], None)
+        );
+        // a trait's fn with no body and one with a default, and an impl's of the trait
+        let read = signed(
+            plain,
+            &[("&self", None), ("read", Some("Read"))],
+            Some("Vec<u8>"),
+        );
+        assert_eq!(signature("Reader::read"), read);
+        assert_eq!(signature("<Store as Reader>::read"), read);
+        assert_eq!(
+            signature("Reader::all"),
+            signed(
+                (true, false, false),
+                &[("&mut self", None)],
+                Some("Vec<u8>")
+            )
+        );
+        // a fn in an inline module, of nothing, returning nothing
+        assert_eq!(signature("inner::plain"), Some(Signature::default()));
+        // and no other kind of item keeps one
+        for item in &found {
+            assert_eq!(
+                item.signature.is_some(),
+                item.kind == ItemKind::Fn,
+                "{}",
+                item.name
+            );
+        }
+        // nor does a walk for facts alone, which reads no signature
+        let tree = super::parse(SIGNED).expect("parses");
+        let facts = super::items_of(tree.root_node(), SIGNED, false);
+        assert!(facts.items.iter().all(|item| item.signature.is_none()));
+    }
+
+    /// A type broken over lines reads as on one: whitespace a space, none inside a bracket, and
+    /// a trailing comma a line break left dropped (C204)
+    #[test]
+    fn a_type_reads_on_one_line() {
+        let cases = [
+            ("u8", "u8"),
+            ("  Vec<u8>  ", "Vec<u8>"),
+            (
+                "Result<\n    Vec<u64>,\n    String,\n>",
+                "Result<Vec<u64>, String>",
+            ),
+            ("(u8,)", "(u8,)"),
+            ("( u8 , u16 )", "(u8 , u16)"),
+            ("impl Fn(u8) -> u8 + Send", "impl Fn(u8) -> u8 + Send"),
+            ("[\n    u8;\n    4\n]", "[u8; 4]"),
+            ("&'a   mut\n    self", "&'a mut self"),
+        ];
+        for (text, line) in cases {
+            assert_eq!(super::one_line(text), line, "{text:?}");
+        }
     }
 
     /// A string, owned

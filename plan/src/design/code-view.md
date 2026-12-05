@@ -92,6 +92,34 @@ their calls' lines.
 - **Async marked** in its box and its panel's heading, as const and unsafe are.
 - **Through `Boxes`, with a default,** so the plan draws as before and reef.js is unchanged.
 
+### As built
+
+[C204](../overview.md) keeps and serves the signatures, which [C205](../overview.md) draws:
+
+- **Read by the walker**
+  ([`signature`](code:crates/reef/src/outline/rust/code.rs::signature)) for each
+  `function_item` and `function_signature_item` it names, so a free fn, a method, a trait's fn
+  with or without a body and a trait impl's fn alike, into
+  [`Signature`](code:crates/reef-api/src/code.rs::Signature), [`CodeItem`](code:crates/reef-api/src/code.rs::CodeItem)'s `signature`: `async`,
+  `const` and `unsafe` from its modifiers, each param's pattern and type in order, and its return
+  type. A pattern keeps its `mut`, and a `self` param is a pattern whole, such as
+  `&'a mut self`. Attributes and comments among the params are left out, and each type reads on
+  one line, so one rustfmt broke over lines reads `Result<Vec<u64>, String>`. The facts' walk
+  reads none, so edges cost nothing more.
+- **[`CODE_VERSION`](code:crates/reef-api/src/code.rs::CODE_VERSION) is 2,** so each project's next ingest sends its blobs again, once, kept beside
+  version 1's. A service refuses code a walker newer than its own read
+  ([`known_version`](code:central/reef-service/src/service/code.rs::known_version)), since it
+  would keep that walker's items without what it adds, under the newer version, never to be sent
+  them again.
+- **Served whole.** A file's items and an item's panel carry the `CodeItem` kept, and a fn's box
+  its signature, in [`CodeNode`](code:crates/reef-api/src/code.rs::CodeNode)'s `signature`
+  ([`Index::item_node`](code:central/reef-service/src/code_graph.rs::Index::item_node)).
+- **Fingerprints unchanged:** a file of every kind of item prints as it did before
+  (`every_items_fingerprints_are_as_before`).
+- **No slower to ingest.** One commit's ingest took 127.0 ms (97.3 to 162.6) against 121.3 ms
+  (84.2 to 174.6) before, in one sitting over the same ten commits, the spread between commits
+  far wider than the change, and a whole ingest of this repo 1,510.8 ms both ways.
+
 ## Code search
 
 ### Design choices

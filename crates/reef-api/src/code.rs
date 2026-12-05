@@ -8,7 +8,10 @@
 //! - **An item's crate path** is its file's module path then its own name in the file, such as
 //!   `reef::outline::rust::Rust::items` ([`CodeItem::path`]).
 //! - **A walker's version** ([`CODE_VERSION`]) keys each blob's items, so a walker that finds or
-//!   prints differently sends its blobs again rather than read what an older one kept.
+//!   prints differently sends its blobs again rather than read what an older one kept. A service
+//!   refuses a version newer than its own, which it would keep without what that walker adds.
+//! - **A fn keeps its signature as written** ([`Signature`], C204): its `async`, `const` and
+//!   `unsafe`, its params in order and its return type, for the Code view to draw.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -22,8 +25,9 @@ use crate::user::Author;
 pub use reef_model::code::Fingerprint;
 
 /// The version of the walker that finds a file's items and prints them, which keys the items
-/// kept for a blob, so a walker that changes sends its blobs again
-pub const CODE_VERSION: u32 = 1;
+/// kept for a blob, so a walker that changes sends its blobs again: 2 since fns keep their
+/// signatures (C204)
+pub const CODE_VERSION: u32 = 2;
 
 /// The most text a file's blob keeps, past which it is kept unread, as a file's outline is
 pub const CODE_TEXT_MAX: usize = 1 << 20;
@@ -55,6 +59,68 @@ pub struct CodeItem {
     pub sig: Fingerprint,
     /// The fingerprint of its every token
     pub body: Fingerprint,
+    /// A fn's signature as it is written (C204), where `sig` is its fingerprint; `None` for
+    /// every other kind of item, and for a fn a walker older than C204 found
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<Signature>,
+}
+
+/// A fn's signature as it is written: whether it is `async`, `const` or `unsafe`, its params in
+/// order and its return type (C204)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signature {
+    /// Whether it is `async`
+    #[serde(rename = "async", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_async: bool,
+    /// Whether it is `const`
+    #[serde(rename = "const", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_const: bool,
+    /// Whether it is `unsafe`
+    #[serde(rename = "unsafe", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_unsafe: bool,
+    /// Its params in order, a `self` among them
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<Param>,
+    /// Its return type as written, or `None` where it writes none
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returns: Option<String>,
+}
+
+/// One param of a fn as it is written, on one line (C204)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Param {
+    /// Its pattern, such as `path`, `mut count`, `(a, _)` or `self`, or a `self` param whole,
+    /// such as `&'a mut self`; empty for an edition-2015 trait fn's bare type
+    pub pattern: String,
+    /// Its type, or `None` for a `self` written without one
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub ty: Option<String>,
+}
+
+impl Param {
+    /// A param of a pattern and a type
+    ///
+    /// # Arguments
+    ///
+    /// * `pattern` - Its pattern
+    /// * `ty` - Its type, if it writes one
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::code::Param;
+    ///
+    /// let param = Param::new("mut count", Some("u32"));
+    /// assert_eq!(param.pattern, "mut count");
+    /// assert_eq!(param.ty.as_deref(), Some("u32"));
+    /// assert_eq!(Param::new("&self", None).ty, None);
+    /// ```
+    pub fn new<P: Into<String>>(pattern: P, ty: Option<&str>) -> Self {
+        Param {
+            pattern: pattern.into(),
+            ty: ty.map(str::to_string),
+        }
+    }
 }
 
 impl CodeItem {
@@ -74,6 +140,7 @@ impl CodeItem {
     ///     span: Span { start: 1, end: 1 },
     ///     sig: Fingerprint(0),
     ///     body: Fingerprint(0),
+    ///     signature: None,
     /// };
     /// assert_eq!(item("<Rust as Grammar>::items").plain(), "Rust::items");
     /// assert_eq!(item("<B as From<A>>::from#2").plain(), "B::from#2");
@@ -103,6 +170,7 @@ impl CodeItem {
     ///     span: Span { start: 1, end: 1 },
     ///     sig: Fingerprint(0),
     ///     body: Fingerprint(0),
+    ///     signature: None,
     /// };
     /// let module = "reef::outline::rust";
     /// assert_eq!(item("<Rust as Grammar>::items").path(module), "reef::outline::rust::Rust::items");
@@ -139,6 +207,7 @@ impl CodeItem {
     ///     span: Span { start: 2, end: 3 },
     ///     sig: Fingerprint(0),
     ///     body: Fingerprint(0),
+    ///     signature: None,
     /// };
     /// assert_eq!(item.source("fn a() {}\nfn b() {\n}\n"), "fn b() {\n}\n");
     /// ```
@@ -300,6 +369,7 @@ impl std::error::Error for Unresolved {}
 ///     span: Span { start: 1, end: 1 },
 ///     sig: Fingerprint(0),
 ///     body: Fingerprint(0),
+///     signature: None,
 /// };
 /// let items = vec![item(""), item("<Rust as Grammar>::items")];
 /// let link = CodeLink::parse("code:src/rust.rs::Rust::items").unwrap();
@@ -1031,6 +1101,9 @@ pub struct CodeNode {
     /// Whether it is a test fn
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test: bool,
+    /// A fn's signature as it is written, for its box to draw (C204)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<Signature>,
 }
 
 /// An arrow of a code graph, from one box to another: the nearest shown boxes holding the ends
@@ -1354,6 +1427,7 @@ mod tests {
             span: Span { start: 1, end: 1 },
             sig: Fingerprint(1),
             body: Fingerprint(2),
+            signature: None,
         }
     }
 
@@ -1471,5 +1545,40 @@ mod tests {
         let json = serde_json::to_string(&item).unwrap();
         assert!(json.contains("\"sig\":\"0000000000000001\""), "{json}");
         assert_eq!(serde_json::from_str::<CodeItem>(&json).unwrap(), item);
+        // an item with no signature writes none, so what an older walker kept reads alike
+        assert!(!json.contains("signature"), "{json}");
+    }
+
+    /// A fn's signature reads back as it was written, its qualifiers and a `self` param's
+    /// missing type left out (C204)
+    #[test]
+    fn a_signature_reads_back() {
+        // an async fn of a `self` and a typed param, returning a type
+        let signed = CodeItem {
+            signature: Some(Signature {
+                is_async: true,
+                params: vec![Param::new("&self", None), Param::new("mut n", Some("u32"))],
+                returns: Some("Vec<u8>".to_string()),
+                ..Signature::default()
+            }),
+            ..item("works")
+        };
+        let json = serde_json::to_string(&signed).unwrap();
+        assert!(
+            json.contains(
+                "\"signature\":{\"async\":true,\"params\":[{\"pattern\":\"&self\"},\
+                 {\"pattern\":\"mut n\",\"type\":\"u32\"}],\"returns\":\"Vec<u8>\"}"
+            ),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<CodeItem>(&json).unwrap(), signed);
+        // and a fn of no params, returning nothing, writes an empty signature
+        let bare = CodeItem {
+            signature: Some(Signature::default()),
+            ..item("bare")
+        };
+        let json = serde_json::to_string(&bare).unwrap();
+        assert!(json.contains("\"signature\":{}"), "{json}");
+        assert_eq!(serde_json::from_str::<CodeItem>(&json).unwrap(), bare);
     }
 }

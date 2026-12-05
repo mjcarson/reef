@@ -44,6 +44,7 @@ fn blob(id: &str, name: &str) -> CodeBlob {
             span: Span { start: 1, end: 1 },
             sig: Fingerprint(1),
             body: Fingerprint(2),
+            signature: None,
         }],
         text: Some(text),
         unread: None,
