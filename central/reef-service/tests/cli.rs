@@ -10,10 +10,11 @@
 mod common;
 
 use reef_model::spec::parse_node_file;
-use reef_model::{Payload, PlanName};
+use reef_model::{NoteLink, Payload, PlanName};
 use reef_render::ROOT;
-use reef_render::book::{Plan, book_attachments, read_nodes};
+use reef_render::book::{Plan, book_attachments, book_notes, read_nodes};
 use reef_render::markdown::ATTACHED;
+use reef_render::notes::note_path;
 use reef_render::paths;
 use reef_service::MemoryBackend;
 use serde_json::Value;
@@ -3087,7 +3088,8 @@ struct Served<'a> {
     attachments: &'a str,
     /// The book's `src`, from the repo's root
     prefix: &'a str,
-    /// The book's pages, by their paths from its `src`, which the plan keeps at the same paths
+    /// The book's pages and its notes' files, by their paths from its `src`, which the plan
+    /// serves at the same paths
     pages: &'a HashSet<String>,
     /// The id of the node heading each of the book's node files, by the file's path from its
     /// `src`
@@ -3096,8 +3098,8 @@ struct Served<'a> {
 
 /// Text with each link a book's payload writes from its root made to lead where the service's
 /// payload links lead: under its plan's docs, to the plan's page if the link names one of the
-/// book's pages, to its node's box if it is a markdown link into a node's file, and from the
-/// repo's root otherwise
+/// book's pages or notes, to its node's box if it is a markdown link into a node's file, and
+/// from the repo's root otherwise
 ///
 /// A link is a field that starts with the root, or an `href` or `src` that does. The root named
 /// anywhere else is prose, such as a node's text quoting it, which the service swaps for its
@@ -3203,9 +3205,16 @@ async fn draws_as_the_book(cx: &Cx, book: &Path, prefix: &str) -> anyhow::Result
     let docs = reef_api::paths::docs(&cx.ax.plan);
     let attachments = reef_api::paths::attachments(&cx.ax.plan);
     let (files, _) = read_nodes(&opened.src, &opened.config.roots);
-    let pages: HashSet<String> = reef::import::pages_of(&opened.src, &files)?
+    // the book's pages, and each note's file, which the plan serves at the same path as a page
+    let mut pages: HashSet<String> = reef::import::pages_of(&opened.src, &files)?
         .into_iter()
         .collect();
+    pages.extend(
+        book_notes(&opened.src)
+            .0
+            .iter()
+            .map(|note| note_path(&note.name)),
+    );
     let nodes: HashMap<String, String> = files
         .iter()
         .map(|file| (file.rel.clone(), file.spec.id.clone()))
@@ -4494,8 +4503,8 @@ async fn imported_pages_outlive_the_book() -> anyhow::Result<()> {
 }
 
 /// Copies this repo's plan, its `book.toml` and its `src`, into a repo, with each file outside
-/// the book that its nodes' docs link at its path from the repo's root, returning where the
-/// book is
+/// the book that its nodes' docs or its notes link at its path from the repo's root, returning
+/// where the book is
 ///
 /// # Arguments
 ///
@@ -4507,8 +4516,13 @@ fn this_plan(repo: &Path) -> anyhow::Result<PathBuf> {
     let book = repo.join("plan");
     copy_dir(&plan_book.join("src"), &book.join("src"))?;
     std::fs::copy(plan_book.join("book.toml"), book.join("book.toml"))?;
-    // and each file outside the book a node's docs link, so the copy checks as the plan does
-    for path in docs_outside(&book.join("src"), "plan/src") {
+    // and each file outside the book a node's docs or a note links, so the copy checks as the
+    // plan does
+    let src = book.join("src");
+    for path in docs_outside(&src, "plan/src")
+        .into_iter()
+        .chain(notes_outside(&src))
+    {
         let to = repo.join(&path);
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)?;
@@ -4543,6 +4557,31 @@ fn docs_outside(src: &Path, prefix: &str) -> HashSet<String> {
                 {
                     linked.insert(path);
                 }
+            }
+        }
+    }
+    linked
+}
+
+/// The files of a repo outside a book that the book's notes link as docs, each by its path from
+/// the repo's root, which a note's link leads from
+///
+/// Only a link that ends `.md` is checked against the file it names, so only those are
+/// returned: a note's other links to the repo are kept as written.
+///
+/// # Arguments
+///
+/// * `src` - The book's `src`
+fn notes_outside(src: &Path) -> HashSet<String> {
+    let mut linked = HashSet::new();
+    // each note the book holds
+    for note in book_notes(src).0 {
+        for link in &note.links {
+            // a doc that isn't one of the book's files, so is one of the repo's
+            if let NoteLink::Page { path, .. } = NoteLink::of(link.trim())
+                && !src.join(path).is_file()
+            {
+                linked.insert(path.to_string());
             }
         }
     }

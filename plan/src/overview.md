@@ -2002,6 +2002,7 @@ nodes:
   - id: C201
     kind: issue
     title: A node's note link draws apart in its book and its plan
+    status: done
     optional: true
     needs:
     - C167
@@ -2021,8 +2022,23 @@ nodes:
         stop earlier, at the import, which is refused since note `ingest-timing` links
         `docs/src/central/deploy/config.md`, a repo doc the test's twin repo lacks ("doc ... not
         found"). The note came with C192's export (273e07d).
+
+        As fixed (2026-12-05): reef drew the link the same in both. The book and the service both
+        draw it with `note_anchor` as `reef-root:/notes/<name>.html`, which is the note's page from a
+        book's root and from a plan's docs. The test was wrong in two places, both in `cli.rs`.
+        `served` counted only `pages_of`'s pages as served at the same path, and `pages_of` leaves
+        notes out, so the test put a note link under the book's `src`. Its `draws_as_the_book` now
+        counts each note's file as a page too. And `this_plan` copied into the twin repo only the
+        repo files that nodes' docs link, so a new `notes_outside` copies each `.md` file a note
+        links, the only note links checked against a file. A third failure showed once those passed:
+        the committed `plan/` held `code:` links mangled into `../../../design/code:…`, because C185's
+        `reef export plan --replace` ran on the installed reef (306b94f), which is older than C187's
+        `code:` links. Exported again with this checkout's build, the book round-trips (note
+        `plan-export-from-checkout`).
     acceptance:
     - integration: The CLI suite's two book tests pass, with a node that links a note in the book
+      status: met
+      test: central/reef-service/tests/cli.rs::imported_pages_outlive_the_book
 - id: M19
   kind: milestone
   title: A tidier plan bar
