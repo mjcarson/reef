@@ -23,7 +23,7 @@ use dioxus::prelude::*;
 use reef_draw::markup::{
     CHEV_W, HEADER_H, KIND_GAP, KIND_HEAD_Y, KindBadge, LINE_H, PAD_X, PAD_Y, PILL_H,
 };
-use reef_draw::{Boxes, Scene};
+use reef_draw::{BoxRows, Boxes, Scene};
 use reef_layout::{Dir, svg_path};
 use reef_model::EdgeKind;
 use std::collections::HashSet;
@@ -85,6 +85,9 @@ pub struct Drawing {
     pub graph: Rc<dyn Boxes>,
     /// What is visible, each box's size, and where each goes
     pub scene: Scene,
+    /// The rows each visible item lists under its pills, in `scene.vis.items` order, such as a
+    /// fn's params, or none at all, as a plan's boxes list none (C205)
+    pub rows: Vec<BoxRows>,
     /// Which way the arrows run
     pub dir: Dir,
     /// The group the view is of, if any
@@ -104,6 +107,7 @@ impl std::fmt::Debug for Drawing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Drawing")
             .field("scene", &self.scene)
+            .field("rows", &self.rows)
             .field("dir", &self.dir)
             .field("root", &self.root)
             .field("ms", &self.ms)
@@ -817,6 +821,8 @@ fn NodeBox(
         px += pw + PILL_GAP;
     }
     let (pty, x, y, w, h) = (py + 11.0, r.x, r.y, r.w, r.h);
+    // the rows it lists under its pills, if any, as reef-draw's `rows_svg` draws them (C205)
+    let rows = d.0.rows.get(i).filter(|rows| !rows.is_empty()).cloned();
     // a collapsed group's progress bar and count
     let collapsed = it.collapsed;
     let (pdone, ptotal) = g.count(it.node);
@@ -874,6 +880,9 @@ fn NodeBox(
                         "{pill.text}"
                     }
                 }
+            }
+            if let Some(rows) = rows {
+                Rows { rows, w }
             }
             if collapsed {
                 g {
@@ -940,6 +949,43 @@ fn NodeBox(
                 y: 0.0,
                 room: w + BADGE_OVERHANG,
                 badges,
+            }
+        }
+    }
+}
+
+/// A box's rows under its pills: a rule across the box, then each row, its name and its value
+/// apart, with its whole text as its tooltip, as reef-draw's `rows_svg` draws them (C205)
+///
+/// # Arguments
+///
+/// * `rows` - The box's rows
+/// * `w` - The box's width
+#[component]
+fn Rows(rows: BoxRows, w: f64) -> Element {
+    let rule = rows.rule;
+    rsx! {
+        g { class: "reef-rows",
+            line {
+                class: "reef-rows-rule",
+                x1: "0",
+                y1: "{rule:.1}",
+                x2: "{w:.1}",
+                y2: "{rule:.1}",
+            }
+            for line in rows.lines {
+                text {
+                    class: "reef-row {line.class}",
+                    x: "{PAD_X:.1}",
+                    y: "{line.y:.1}",
+                    svgtitle { {line.whole} }
+                    if !line.name.is_empty() {
+                        tspan { class: "reef-row-name", {line.name} }
+                    }
+                    if !line.value.is_empty() {
+                        tspan { class: "reef-row-value", {line.value} }
+                    }
+                }
             }
         }
     }

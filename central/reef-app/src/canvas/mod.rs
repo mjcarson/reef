@@ -1028,6 +1028,7 @@ fn use_view(
         Some(Shown(Rc::new(Drawing {
             graph: g.clone(),
             scene,
+            rows: Vec::new(),
             dir,
             root,
             ms: dom::now() - started,

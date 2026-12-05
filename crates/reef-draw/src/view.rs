@@ -2,7 +2,7 @@
 
 use crate::accept::{self, Filter};
 use crate::boxes::{Boxes, Pill};
-use crate::markup::{self, BoxSize, HEADER_H};
+use crate::markup::{self, BoxRows, BoxSize, HEADER_H};
 use reef_layout::{Dir, Input, LEdge, LNode, Output, Rect, Spacing};
 use reef_model::{Graph, Visible};
 use std::collections::HashSet;
@@ -414,6 +414,85 @@ pub fn search_where<G: Boxes + ?Sized>(
     // the best few, in plan order within a rank
     hits.sort();
     hits.into_iter().take(RESULTS).map(|h| h.1).collect()
+}
+
+// What follows lays out a view whose boxes list rows under their pills (C205). It sits after
+// everything reef-view lays out with, and `Scene::of` keeps its own copy of the layout's input,
+// since moving or changing that code changes reef.js.
+
+impl Scene {
+    /// Lays out what a view of any graph shows, as [`Scene::of`] does, each box drawn as itself
+    /// made room for the rows its graph lists under its pills (C205)
+    ///
+    /// # Arguments
+    ///
+    /// * `g` - The graph, which gives each box its rows
+    /// * `root` - The group the view is of, or `None` for the whole graph
+    /// * `ghosts` - Whether the root's outside neighbours are drawn faded around it
+    /// * `expanded` - The groups open, by index
+    /// * `pills` - The pills a box shows, given its index and whether it is drawn collapsed,
+    ///   counting its members'
+    /// * `dir` - Which way the arrows run
+    /// * `measure` - How wide a string is in the boxes' 13px font
+    pub fn with_rows<G: Boxes + ?Sized>(
+        g: &G,
+        root: Option<usize>,
+        ghosts: bool,
+        expanded: &HashSet<usize>,
+        pills: &dyn Fn(usize, bool) -> Vec<Pill>,
+        dir: Dir,
+        measure: &dyn Fn(&str) -> f64,
+    ) -> (Scene, Vec<BoxRows>) {
+        // what is visible, how big each box is, and the room its rows take
+        let vis = g.visible(root, ghosts, expanded);
+        let mut sizes = markup::sizes(g, &vis, pills, measure);
+        let rows = markup::rows_sized(g, &vis, &mut sizes);
+        // laid out as `of` lays a view out
+        let out = laid_out(&vis, &sizes, dir);
+        (Scene { vis, sizes, out }, rows)
+    }
+}
+
+/// Where the layout puts what a view shows, given each box's size, with room for each open
+/// group's header, as [`Scene::of`] lays it out
+///
+/// # Arguments
+///
+/// * `vis` - What the view shows
+/// * `sizes` - Each visible item's size
+/// * `dir` - Which way the arrows run
+fn laid_out(vis: &Visible, sizes: &[BoxSize], dir: Dir) -> Output {
+    // each item as a box of its size, an open group as a container
+    let nodes = vis
+        .items
+        .iter()
+        .zip(sizes)
+        .map(|(it, s)| LNode {
+            parent: it.parent,
+            w: s.w,
+            h: s.h,
+            container: it.open,
+        })
+        .collect();
+    // each arrow between two of them
+    let edges = vis
+        .edges
+        .iter()
+        .map(|e| LEdge {
+            from: e.from,
+            to: e.to,
+        })
+        .collect();
+    let input = Input {
+        dir,
+        nodes,
+        edges,
+        spacing: Spacing {
+            header: HEADER_H,
+            ..Spacing::default()
+        },
+    };
+    reef_layout::layout(&input)
 }
 
 #[cfg(test)]

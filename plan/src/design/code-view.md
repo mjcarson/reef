@@ -120,6 +120,36 @@ their calls' lines.
   (84.2 to 174.6) before, in one sitting over the same ten commits, the spread between commits
   far wider than the change, and a whole ingest of this repo 1,510.8 ms both ways.
 
+[C205](../overview.md) draws them:
+
+- **Rows through `Boxes`.** A box's graph gives its rows
+  ([`Boxes::rows`](code:crates/reef-draw/src/boxes.rs::Boxes::rows)), none by default, so a
+  plan lists none.
+  [`Scene::with_rows`](code:crates/reef-draw/src/view.rs::Scene::with_rows) lays a view out as
+  [`Scene::of`](code:crates/reef-draw/src/view.rs::Scene::of) does once [`rows_sized`](code:crates/reef-draw/src/markup.rs::rows_sized) has made
+  each box room for its rows. It returns the rows beside the scene, a
+  [`BoxRows`](code:crates/reef-draw/src/markup.rs::BoxRows) a box, since a field on [`BoxSize`](code:crates/reef-draw/src/markup.rs::BoxSize)
+  or [`Scene`](code:crates/reef-draw/src/view.rs::Scene) would change the wasm reef-view builds. `Scene::of`, `sizes` and `diagram` are
+  as they were, and so is reef.js.
+- **Under the pills, after a rule.** A fn's box draws its name, its kind's badge and its pills
+  as before. A rule across the box follows, then a row for each param, its pattern and its type
+  (`path: &Path`, with a `self` param written whole and alone), then `→` and the return type,
+  in 11 px monospace. A row is sized by its characters, at 6.6 px each, and widens its box to
+  at most 40 characters. A longer row's type is cut with `…`, and its whole text is its
+  tooltip. The canvas draws the rows as
+  [`rows_svg`](code:crates/reef-draw/src/markup.rs::rows_svg) does.
+- **Async marked by a pill.** `async`, `const` and `unsafe` come first among a fn's pills, and
+  the item panel's heading shows the same words before its path
+  ([`marks`](code:central/reef-app/src/code_graph/mod.rs::marks)).
+- **A toggle hides them.** The bar's **Signatures** toggle lays the graph out with `Scene::of`
+  and no rows. The choice is kept per plan as
+  [`CodeKept`](code:central/reef-app/src/code_graph/mod.rs::CodeKept)'s `hide_signatures`.
+- **No slower to lay out.** This repo's crates with its three largest modules open
+  (`reef_service::schema`, `reef_api::code` and `reef::cli`) draw as 1,241 boxes, 3,429 arrows
+  and 354 signature rows. They lay out in 16.9 ms (16.3 to 18.1) with signatures drawn against
+  16.7 ms (16.4 to 17.6) hidden, in a release build of the app
+  (`check.py`'s `c205_signatures_drawn_lay_out`), and in 14.2 ms both ways natively.
+
 ## Code search
 
 ### Design choices

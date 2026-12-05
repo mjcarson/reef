@@ -25,9 +25,9 @@ pub mod web;
 pub mod zoom;
 
 pub use accept::Filter;
-pub use boxes::{Boxes, Pill};
+pub use boxes::{Boxes, Pill, Row};
 pub use kinds::KindFilter;
-pub use markup::BoxSize;
+pub use markup::{BoxRows, BoxSize, RowLine};
 pub use view::{
     Camera, MAX_K, MIN_K, Scene, groups_from_stored, groups_to_stored, plan_key, search,
     search_where, side_w_key,

@@ -3227,19 +3227,76 @@ nodes:
   - id: C205
     kind: feature
     title: Signatures and async drawn
+    status: done
     needs:
     - C204
     docs:
     - design/code-view.md#signatures
     description:
       why: A fn's box shows its name alone, so what goes in and out of it, and whether it is async, takes opening its source.
-      what: Each fn's box lists its params' names and types and its return type under its name, and an async fn is marked async in its box and its panel.
+      what: Each fn's box lists its params' names and types and its return type under its pills, which a toggle hides, and an async, const or unsafe fn is marked by a pill in its box and in its panel's heading.
+      details: |
+        Settled with the user in this node's plan: the rows sit **below the pill row**, after a rule
+        across the box, so the name, the kind's badge and the pills draw exactly as before, and
+        async, const and unsafe are **pills**, which stay when the toggle hides the rows.
+
+        As built ([As built](../../../design/code-view.md#signatures)): `Boxes::rows` gives a box's rows,
+        none by default, and `Scene::with_rows` lays a view out as `Scene::of` does once
+        `markup::rows_sized` has made each box room for its rows, returning them beside the scene.
+        Rows are sized by their characters in 11 px monospace, widen a box to at most 40, and a
+        longer row's type is cut with `…`, its whole text its tooltip. The app's canvas draws them as
+        `markup::rows_svg` does. reef-view's code (`Scene::of`, `sizes`, `diagram`, `BoxSize`,
+        `Scene`) is unchanged, and so is reef.js, byte for byte.
+    performance:
+      labels:
+      - Signatures hidden
+      - Signatures drawn
+      metrics:
+      - name: This repo's crates with its three largest modules open, laid out, ms
+        key: code-graph-open-ms
+        unit: ms
+        before:
+        - 16.7
+        - 16.4
+        - 17.6
+        after:
+        - 16.9
+        - 16.3
+        - 18.1
+      note: |
+        `check.py --release --only=c203_the_largest,c205` against a release build of the app on an
+        AMD Ryzen 9 9950X, headless Chromium: this repo at C205's start (f12fb76, 16,500 items, 83
+        crates, 695 modules) cloned and ingested, its three largest modules by items
+        (`reef_service::schema` 282, `reef_api::code` 277, `reef::cli` 275) kept open with their
+        three crates, drawn as 1,241 boxes and 3,429 arrows, 354 signature rows when drawn. The page
+        was opened ten times afresh with signatures hidden, then ten with them drawn, in one
+        sitting, each layout's `data-layout-ms` read (`c205_signatures_drawn_lay_out`). C203's own
+        check in the same run gave 17.4 ms (16.7 to 26.2) with them drawn. Natively
+        (`cargo run --release -p reef-app --example code_layout` on the same answer), both take
+        14.2 ms (14.1 to 14.4 hidden, 14.2 to 14.3 drawn).
     acceptance:
     - feature: Each fn's box lists its params' names and types and its return type, and a toggle hides them
+      status: met
+      test: central/reef-app/check.py::c205_fn_boxes_list_their_signatures, central/reef-app/tests/diagram.rs::the_code_graph_draws_signatures_as_reef_draw_does
+      evidence:
+      - reef-app-c205-signatures-light.png
+      - reef-app-c205-signatures-dark.png
+      - reef-app-c205-hidden.png
     - feature: An async fn is marked async in its box and its panel's heading, as const and unsafe fns are
-    - unit: reef-draw sizes and draws a box's rows under its label, and a plan's boxes draw as before
+      status: met
+      test: central/reef-app/check.py::c205_fn_boxes_list_their_signatures, central/reef-app/tests/diagram.rs::the_code_graph_draws_signatures_as_reef_draw_does, central/reef-app/src/code_graph/mod.rs::marks
+      evidence:
+      - reef-app-c205-async-panel.png
+    - unit: reef-draw sizes and draws a box's rows under its pills, and a plan's boxes draw as before
+      status: met
+      test: crates/reef-draw/src/boxes.rs::tests::a_boxs_rows_are_sized_and_drawn_under_its_pills, crates/reef-draw/src/boxes.rs::tests::a_plans_boxes_draw_as_before
     - feature: The plan canvas draws as before (`central/reef-app/check.py`), and reef.js is unchanged
-    - perf: This repo's largest module with signatures drawn lays out in at most 100 ms (code-graph-layout-ms)
+      status: met
+      test: 'central/reef-app/check.py (full run: 216 pass, C165''s known C199 failure aside), central/reef-app/tests/diagram.rs::every_view_draws_as_reef_view_does, cargo xtask wasm (reef.js byte-identical)'
+    - perf: This repo's crates with its three largest modules open, signatures drawn, lay out in at most 100 ms (code-graph-open-ms)
+      test: central/reef-app/check.py::c205_signatures_drawn_lay_out
+      metric: code-graph-open-ms
+      at-most: 100.0
   - id: X11
     kind: spike
     title: A model for searching code, priced

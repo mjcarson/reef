@@ -4,12 +4,12 @@
 //!
 //! A section opens in the docs beside the graph, as a note or a search hit does, and a test or
 //! an edge's other end opens its crate and module in place, closing nothing, with it selected
-//! (C203).
+//! (C203). Its heading marks an async, const or unsafe fn as its box does (C205).
 
 use dioxus::prelude::*;
 use reef_api::{CodeItemView, EdgeEnd, EdgeKind, ItemSection, ItemTest};
 
-use super::CodeView;
+use super::{CodeView, marks};
 use crate::calls;
 use crate::code::short;
 use crate::panes::Open;
@@ -107,10 +107,23 @@ pub fn ItemPanel() -> Element {
         Some(path) => path,
         None => split_id(&selected).1.to_string(),
     };
+    // the words its signature marks it with, once it is read, as its box's pills mark it
+    let marked: Vec<(&'static str, &'static str)> = match &*item.read() {
+        Some(Ok(view)) => view.item.signature.as_ref().map(marks).unwrap_or_default(),
+        _ => Vec::new(),
+    };
     rsx! {
         aside { class: "reef-app-code-item", "data-item": selected.clone(),
             div { class: "reef-app-code-head",
                 span { class: "reef-app-code-label", "Item" }
+                for (word, said) in marked {
+                    span {
+                        class: "reef-app-code-mark k-{word}",
+                        "data-mark": word,
+                        title: said,
+                        {word}
+                    }
+                }
                 strong { class: "reef-app-code-title", title: title.clone(), {title.clone()} }
                 button {
                     class: "reef-close",

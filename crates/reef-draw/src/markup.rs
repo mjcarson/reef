@@ -3,7 +3,7 @@
 
 use reef_layout::{Dir, Output, svg_path};
 use crate::accept::{self, Filter};
-use crate::boxes::{Boxes, Pill};
+use crate::boxes::{Boxes, Pill, Row};
 use reef_model::{EdgeKind, Graph, NodeKind, Status, Visible};
 use std::fmt::Write;
 
@@ -634,6 +634,210 @@ pub fn kind_html(kind: &NodeKind) -> String {
         let _ = write!(s, r#"<span class="reef-kind-num">{number}</span>"#);
     }
     s.push_str("</span>");
+    s
+}
+
+// What follows sizes and draws the rows a box lists under its pills (C205). It sits after
+// everything reef-view draws with, since moving that code changes reef.js.
+
+/// How tall each of a box's rows is
+pub const ROW_H: f64 = 15.0;
+
+/// How wide each character of a row is, in its 11px monospace font at 0.6em a character
+pub const ROW_CHAR_W: f64 = 6.6;
+
+/// The widest a box's rows widen it to, its padding aside: 40 characters
+pub const ROW_MAX_W: f64 = 264.0;
+
+/// How far below what a box drew before its rows the rule over them is
+const ROW_RULE_GAP: f64 = 4.0;
+
+/// How far below the rule the first row's top is
+const ROW_TOP: f64 = 3.0;
+
+/// How far below a row's top its baseline is
+const ROW_BASE: f64 = 11.0;
+
+/// The room under a box's last row
+const ROW_FOOT: f64 = PAD_Y - 2.0;
+
+/// A row as a box draws it, cut to fit, with its whole text for its tooltip (C205)
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowLine {
+    /// Its class beside `reef-row`, as its graph gave it
+    pub class: String,
+    /// What it names, cut with `…` only if it alone is too wide
+    pub name: String,
+    /// What it says of it, cut with `…` to the box's width
+    pub value: String,
+    /// Its whole text, uncut, which its tooltip shows
+    pub whole: String,
+    /// Its baseline, from its box's top
+    pub y: f64,
+}
+
+/// The rows a box lists under its pills, as drawn: the rule over them and each row, or none
+/// (C205)
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BoxRows {
+    /// Where the rule over the rows is, from the box's top
+    pub rule: f64,
+    /// Each row, in order
+    pub lines: Vec<RowLine>,
+}
+
+impl BoxRows {
+    /// Whether the box lists no rows
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+}
+
+/// How many characters a text is, as a row's monospace font draws it
+///
+/// # Arguments
+///
+/// * `text` - The text
+fn row_chars(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// A text's first characters, as many as asked, and an ellipsis after them
+///
+/// # Arguments
+///
+/// * `text` - The text
+/// * `keep` - How many of its characters to keep
+fn cut(text: &str, keep: usize) -> String {
+    let mut kept: String = text.chars().take(keep).collect();
+    kept.push('…');
+    kept
+}
+
+/// A row cut to a number of characters: its value cut first, keeping its name whole, and its
+/// name cut, with no value, only if it alone is too wide
+///
+/// # Arguments
+///
+/// * `row` - The row
+/// * `room` - How many characters fit
+/// * `y` - Its baseline, from its box's top
+fn row_line(row: &Row, room: usize, y: f64) -> RowLine {
+    let whole = format!("{}{}", row.name, row.value);
+    let (name_n, value_n) = (row_chars(&row.name), row_chars(&row.value));
+    // a row that fits is drawn whole, one whose name fits has its value cut, and one whose name
+    // alone is too wide has its name cut and no value
+    let (name, value) = if name_n + value_n <= room {
+        (row.name.clone(), row.value.clone())
+    } else if name_n < room {
+        (row.name.clone(), cut(&row.value, room - name_n - 1))
+    } else {
+        (cut(&row.name, room.saturating_sub(1)), String::new())
+    };
+    RowLine {
+        class: row.class.clone(),
+        name,
+        value,
+        whole,
+        y,
+    }
+}
+
+/// The rows each box lists under its pills, cut to fit, each box made room for: widened to its
+/// widest row, up to [`ROW_MAX_W`], and made taller for a rule and its rows (C205)
+///
+/// Only a box drawn as itself lists rows; an open group's frame and a collapsed group list
+/// none, and a box whose graph gives it none keeps its size.
+///
+/// # Arguments
+///
+/// * `g` - The graph, which gives each box its rows
+/// * `vis` - What the view shows of it
+/// * `sizes` - Each item's size, as [`sizes`] gave it, made room for its rows
+pub fn rows_sized<G: Boxes + ?Sized>(g: &G, vis: &Visible, sizes: &mut [BoxSize]) -> Vec<BoxRows> {
+    vis.items
+        .iter()
+        .zip(sizes.iter_mut())
+        .map(|(it, size)| {
+            // an open group's frame and a collapsed group list no rows
+            if it.open || it.collapsed {
+                return BoxRows::default();
+            }
+            let rows = g.rows(it.node);
+            if rows.is_empty() {
+                return BoxRows::default();
+            }
+            // the box widened to its widest row, up to the most rows widen it
+            let widest = rows
+                .iter()
+                .map(|row| (row_chars(&row.name) + row_chars(&row.value)) as f64 * ROW_CHAR_W)
+                .fold(0.0, f64::max);
+            size.w = size.w.max(widest.min(ROW_MAX_W) + 2.0 * PAD_X).ceil();
+            // as many characters as fit its width, inside its padding, a width of whole
+            // characters counting them all however it rounds
+            let room = ((size.w - 2.0 * PAD_X) / ROW_CHAR_W + 1e-6)
+                .floor()
+                .max(1.0) as usize;
+            // the rule under what the box drew before, then each row under it
+            let rule = size.h - PAD_Y + ROW_RULE_GAP;
+            let top = rule + ROW_TOP;
+            let lines: Vec<RowLine> = rows
+                .iter()
+                .enumerate()
+                .map(|(n, row)| row_line(row, room, top + n as f64 * ROW_H + ROW_BASE))
+                .collect();
+            // and the box made taller for them
+            size.h = (top + lines.len() as f64 * ROW_H + ROW_FOOT).ceil();
+            BoxRows { rule, lines }
+        })
+        .collect()
+}
+
+/// A box's rows as SVG, inside its box's own translated group: the rule across it, then each
+/// row with its whole text as its tooltip, as the app's canvas draws them (C205)
+///
+/// # Arguments
+///
+/// * `rows` - The box's rows
+/// * `w` - The box's width
+pub fn rows_svg(rows: &BoxRows, w: f64) -> String {
+    // a box with no rows draws none
+    if rows.is_empty() {
+        return String::new();
+    }
+    let mut s = String::with_capacity(rows.lines.len() * 160 + 120);
+    // the rule across the box
+    let _ = write!(
+        s,
+        r#"<g class="reef-rows"><line class="reef-rows-rule" x1="0" y1="{y:.1}" x2="{w:.1}" y2="{y:.1}"/>"#,
+        y = rows.rule,
+    );
+    // each row, its name and its value apart, either left out where it is empty
+    for line in &rows.lines {
+        let _ = write!(
+            s,
+            r#"<text class="reef-row {class}" x="{PAD_X:.1}" y="{y:.1}"><title>{whole}</title>"#,
+            class = esc(&line.class),
+            y = line.y,
+            whole = esc(&line.whole),
+        );
+        if !line.name.is_empty() {
+            let _ = write!(
+                s,
+                r#"<tspan class="reef-row-name">{}</tspan>"#,
+                esc(&line.name)
+            );
+        }
+        if !line.value.is_empty() {
+            let _ = write!(
+                s,
+                r#"<tspan class="reef-row-value">{}</tspan>"#,
+                esc(&line.value)
+            );
+        }
+        s.push_str("</text>");
+    }
+    s.push_str("</g>");
     s
 }
 

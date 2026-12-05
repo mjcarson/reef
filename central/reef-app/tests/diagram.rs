@@ -8,7 +8,8 @@
 //! queue spot and its open threads, are the app's own, and the rest of a diagram that draws them
 //! still draws as reef-view does. So are the items the search's who and when filters light
 //! (C183), each classed `sifted`. A graph that isn't a plan, whose boxes give their own label,
-//! kind and pills, draws alike too (C193).
+//! kind and pills, draws alike too (C193), and so do the rows a fn's box lists under its pills,
+//! as reef-draw's `rows_svg` draws them (C205).
 
 use dioxus::prelude::*;
 use reef_api::RunState;
@@ -143,6 +144,7 @@ fn drawing(g: &Rc<Graph>, spec: &ViewSpec, selected: Option<&str>) -> (Rc<Drawin
     let d = Drawing {
         graph: g.clone(),
         scene,
+        rows: Vec::new(),
         dir,
         root,
         ms: 0.0,
@@ -1313,6 +1315,7 @@ fn a_graph_that_isnt_a_plan_draws_as_reef_view_does() {
         let d = Drawing {
             graph: code.clone(),
             scene,
+            rows: Vec::new(),
             dir: Dir::TB,
             root: None,
             ms: 0.0,
@@ -1486,6 +1489,7 @@ fn the_code_graph_draws_open_crates_and_counted_arrows() {
     let d = Drawing {
         graph: code.clone(),
         scene,
+        rows: Vec::new(),
         dir: Dir::TB,
         root: None,
         ms: 0.0,
@@ -1494,6 +1498,205 @@ fn the_code_graph_draws_open_crates_and_counted_arrows() {
     let drawn = native(Rc::new(d), None);
     assert_eq!(
         parse(&drawn),
+        parse(&reference),
+        "--- dioxus\n{drawn}\n--- markup\n{reference}"
+    );
+}
+
+/// A drawing's trees with each box's rows taken out of it, and the rows taken, by the box's
+/// item
+///
+/// # Arguments
+///
+/// * `trees` - The drawing's trees, a box a `g` of its own at the top
+fn without_rows(trees: Vec<Tree>) -> (Vec<Tree>, Vec<(String, Tree)>) {
+    let mut taken = Vec::new();
+    let kept = trees
+        .into_iter()
+        .map(|tree| match tree {
+            // a box's rows are a `g.reef-rows` among its children
+            Tree::El(name, attrs, kids) if name == "g" && attrs.contains_key("data-item") => {
+                let item = attrs["data-item"].clone();
+                let mut rest = Vec::with_capacity(kids.len());
+                for kid in kids {
+                    match &kid {
+                        Tree::El(kid_name, kid_attrs, _)
+                            if kid_name == "g"
+                                && kid_attrs.get("class").map(String::as_str)
+                                    == Some("reef-rows") =>
+                        {
+                            taken.push((item.clone(), kid));
+                        }
+                        _ => rest.push(kid),
+                    }
+                }
+                Tree::El(name, attrs, rest)
+            }
+            tree => tree,
+        })
+        .collect();
+    (kept, taken)
+}
+
+/// A fn's box lists its params and its return type under its pills, each row cut to fit with
+/// its whole text as its tooltip, and an async fn is marked by a pill: Dioxus draws the rows as
+/// reef-draw's `rows_svg` does, and the rest of the graph as its markup does (C205)
+#[test]
+fn the_code_graph_draws_signatures_as_reef_draw_does() {
+    use reef_api::{CodeArrow, CodeGraph, CodeKind, CodeOpen, ItemKind, Param, Signature};
+    use reef_app::code_graph::CodeBoxes;
+    // crate `a` open around module `a`, which holds `fetch`, async, `merge`, whose param's type
+    // is long, and `S`, whose method `get` takes `&self`
+    let long = "HashMap<String, BTreeMap<u64, Vec<(String, Option<u32>)>>>";
+    let item = |kind| CodeKind::Item(kind);
+    let mut fetch = code_node(
+        "src/lib.rs::fetch",
+        "fetch",
+        item(ItemKind::Fn),
+        Some(1),
+        (1, 0),
+    );
+    fetch.signature = Some(Signature {
+        is_async: true,
+        params: vec![
+            Param::new("url", Some("&str")),
+            Param::new("tries", Some("u32")),
+        ],
+        returns: Some("Result<Vec<u8>, String>".to_string()),
+        ..Signature::default()
+    });
+    let mut merge = code_node(
+        "src/lib.rs::merge",
+        "merge",
+        item(ItemKind::Fn),
+        Some(1),
+        (0, 0),
+    );
+    merge.signature = Some(Signature {
+        params: vec![Param::new("mut into", Some(long))],
+        ..Signature::default()
+    });
+    let mut get = code_node(
+        "src/lib.rs::S::get",
+        "get",
+        item(ItemKind::Fn),
+        Some(4),
+        (0, 0),
+    );
+    get.signature = Some(Signature {
+        params: vec![Param::new("&self", None)],
+        returns: Some("u8".to_string()),
+        ..Signature::default()
+    });
+    let nodes = vec![
+        code_node("crate:#a", "a", CodeKind::Crate, None, (1, 0)),
+        code_node("mod:#a", "a", CodeKind::Module, Some(0), (1, 0)),
+        fetch,
+        merge,
+        code_node(
+            "src/lib.rs::S",
+            "S",
+            item(ItemKind::Struct),
+            Some(1),
+            (0, 0),
+        ),
+        get,
+    ];
+    // `fetch` calls `merge` and `get`
+    let arrows = vec![
+        CodeArrow {
+            from: 2,
+            to: 3,
+            calls: true,
+            count: 1,
+        },
+        CodeArrow {
+            from: 2,
+            to: 5,
+            calls: true,
+            count: 1,
+        },
+    ];
+    let graph = CodeGraph {
+        commit: "c".repeat(40),
+        branch: "main".to_string(),
+        open: CodeOpen::default(),
+        nodes,
+        arrows,
+    };
+    let code = Rc::new(CodeBoxes::new(graph));
+    // laid out as the code graph is with signatures shown, every group open
+    let open = HashSet::from([0, 1, 4]);
+    let pills = |i: usize, deep: bool| code.pills(i, deep);
+    let (mut scene, rows) = Scene::with_rows(&*code, None, false, &open, &pills, Dir::TB, &measure);
+    code.count_arrows(&mut scene);
+    let at = |node: usize| scene.own_item(node).unwrap();
+    let wholes =
+        |i: usize| -> Vec<String> { rows[i].lines.iter().map(|l| l.whole.clone()).collect() };
+    // `fetch` lists each param and its return type, and is marked async before its ties
+    assert_eq!(
+        wholes(at(2)),
+        [
+            "url: &str",
+            "tries: u32",
+            "\u{2192} Result<Vec<u8>, String>"
+        ]
+    );
+    let marked: Vec<&str> = scene.sizes[at(2)]
+        .pills
+        .iter()
+        .map(|(pill, _)| pill.text.as_str())
+        .collect();
+    assert_eq!(marked, ["async", "ties 1"]);
+    // `merge`'s long type is cut to fit, its whole kept for its tooltip
+    let cut = &rows[at(3)].lines[0];
+    assert_eq!(cut.name, "mut into: ");
+    assert!(cut.value.ends_with('\u{2026}'), "{cut:?}");
+    assert_eq!(cut.whole, format!("mut into: {long}"));
+    // `get` lists its `&self` alone, then what it returns
+    assert_eq!(wholes(at(5)), ["&self", "\u{2192} u8"]);
+    // the crate, the module and the struct list none
+    for node in [0, 1, 4] {
+        assert!(rows[at(node)].is_empty(), "{node}: {:?}", rows[at(node)]);
+    }
+    let reference = markup::diagram(
+        &*code,
+        &scene.vis,
+        &scene.out,
+        &scene.sizes,
+        Dir::TB,
+        UID,
+        None,
+    );
+    assert!(
+        reference.contains(r#"<g class="reef-code-pill k-async"><title>An async fn</title>"#),
+        "{reference}"
+    );
+    // each box's rows as reef-draw draws them, inside its box
+    let listed: Vec<(String, Tree)> = (0..scene.vis.items.len())
+        .filter(|&i| !rows[i].is_empty())
+        .map(|i| {
+            let mut svg = parse(&markup::rows_svg(&rows[i], scene.out.rects[i].w));
+            assert_eq!(svg.len(), 1, "{i}");
+            (i.to_string(), svg.remove(0))
+        })
+        .collect();
+    assert_eq!(listed.len(), 3);
+    // and Dioxus draws them alike, and the rest as the markup does
+    let d = Drawing {
+        graph: code.clone(),
+        scene,
+        rows,
+        dir: Dir::TB,
+        root: None,
+        ms: 0.0,
+        draws: 1,
+    };
+    let drawn = native(Rc::new(d), None);
+    let (ours, our_rows) = without_rows(parse(&drawn));
+    assert_eq!(our_rows, listed, "--- dioxus\n{drawn}");
+    assert_eq!(
+        ours,
         parse(&reference),
         "--- dioxus\n{drawn}\n--- markup\n{reference}"
     );

@@ -102,6 +102,20 @@ pub trait Boxes: Shape {
     ///
     /// * `i` - The group
     fn count(&self, i: usize) -> (usize, usize);
+
+    /// The rows a box lists under its pills, such as a fn's params and return type, or none,
+    /// as a plan's boxes have (C205)
+    ///
+    /// Only [`Scene::with_rows`](crate::Scene::with_rows) sizes and places them, so a view laid
+    /// out with [`Scene::of`](crate::Scene::of) draws its boxes as it always has.
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn rows(&self, i: usize) -> Vec<Row> {
+        let _ = i;
+        Vec::new()
+    }
 }
 
 /// The plan's boxes: each node's id, title, kind and status
@@ -204,6 +218,18 @@ impl Boxes for Graph {
     }
 }
 
+/// A row a box lists under its pills, as its graph gives it, before it is cut to fit: a name
+/// and what it says of it, such as a fn's param and its type (C205)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// Its class beside `reef-row`, such as `k-param` or `k-returns`
+    pub class: String,
+    /// What it names, drawn first, such as `path: ` or `→ `
+    pub name: String,
+    /// What it says of it, drawn after, such as `&Path`, or nothing
+    pub value: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +256,8 @@ mod tests {
         callers: Vec<Vec<usize>>,
         /// How many sections are tied to each item
         ties: Vec<usize>,
+        /// The rows each item lists under its pills, such as a fn's params (C205)
+        rows: Vec<Vec<Row>>,
     }
 
     impl Code {
@@ -257,6 +285,7 @@ mod tests {
                 roots: Vec::new(),
                 callers: vec![Vec::new(); items.len()],
                 ties: vec![0, 0, 2, 0, 0, 1, 0],
+                rows: vec![Vec::new(); items.len()],
             };
             // index each item under its parent, or as a root
             for (i, it) in items.iter().enumerate() {
@@ -428,6 +457,30 @@ mod tests {
             let tied = fns.iter().filter(|&&f| self.ties[f] > 0).count();
             (tied, fns.len())
         }
+
+        /// The rows an item lists, as it was given them
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn rows(&self, i: usize) -> Vec<Row> {
+            self.rows[i].clone()
+        }
+    }
+
+    /// A row of a class, a name and a value
+    ///
+    /// # Arguments
+    ///
+    /// * `class` - Its class
+    /// * `name` - What it names
+    /// * `value` - What it says of it
+    fn row(class: &str, name: &str, value: &str) -> Row {
+        Row {
+            class: class.to_string(),
+            name: name.to_string(),
+            value: value.to_string(),
+        }
     }
 
     /// A label's width at 7px a character
@@ -595,5 +648,159 @@ mod tests {
         // a badge with no number is as wide as its name's half alone
         let fn_badge = KindBadge::of("fn", "fn", None, &measure);
         assert_eq!(fn_badge.width(), fn_badge.label_w);
+    }
+
+    /// A box whose graph lists rows under its pills is made room for them, widened to its
+    /// widest row up to the most rows widen a box, each row cut to fit with its whole text
+    /// kept, and drawn under its pills, while every other box keeps the size `Scene::of` gives
+    /// it (C205)
+    #[test]
+    fn a_boxs_rows_are_sized_and_drawn_under_its_pills() {
+        use crate::markup::{BoxRows, LINE_H, PAD_X, PAD_Y, PILL_H, ROW_CHAR_W, ROW_H, ROW_MAX_W};
+        // `parse` takes a path and returns a result, `draw` takes a scene of a long type, and
+        // `layout` takes `&self` alone
+        let mut code = Code::new();
+        let long = "HashMap<String, BTreeMap<u64, Vec<(String, Option<u32>)>>>";
+        let (parse, draw, layout) = (code.at("parse"), code.at("draw"), code.at("layout"));
+        code.rows[parse] = vec![
+            row("k-param", "path: ", "&Path"),
+            row("k-returns", "→ ", "Result<Outline, Error>"),
+        ];
+        code.rows[draw] = vec![row("k-param", "scene: ", long)];
+        code.rows[layout] = vec![row("k-param", "&self", "")];
+        let pills = |i: usize, deep: bool| code.pills(i, deep);
+        // laid out with the crate and both modules open, plain and with the rows
+        let open = HashSet::from([code.at("reef"), code.at("outline"), code.at("graph")]);
+        let plain = Scene::of(&code, None, false, &open, &pills, Dir::TB, &measure);
+        let (scene, rows) = Scene::with_rows(&code, None, false, &open, &pills, Dir::TB, &measure);
+        assert_eq!(scene.vis.items.len(), plain.vis.items.len());
+        assert_eq!(rows.len(), scene.vis.items.len());
+        let item = |name: &str| scene.own_item(code.at(name)).unwrap();
+        // a box with no rows, and every group's frame, keeps its size and lists nothing
+        for name in ["reef", "outline", "items", "graph"] {
+            let i = item(name);
+            assert_eq!(scene.sizes[i], plain.sizes[i], "{name}");
+            assert!(rows[i].is_empty(), "{name}");
+        }
+        // `parse` keeps its label, badge and pills, and lists its param and its return type
+        // whole, a row apart, under its pills
+        let (sized, was) = (&scene.sizes[item("parse")], &plain.sizes[item("parse")]);
+        assert_eq!(
+            (&sized.lines, &sized.kind, &sized.pills),
+            (&was.lines, &was.kind, &was.pills)
+        );
+        let listed = &rows[item("parse")];
+        let lines: Vec<(&str, &str, &str)> = listed
+            .lines
+            .iter()
+            .map(|l| (l.name.as_str(), l.value.as_str(), l.whole.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("path: ", "&Path", "path: &Path"),
+                ("→ ", "Result<Outline, Error>", "→ Result<Outline, Error>"),
+            ]
+        );
+        let pills_foot = PAD_Y + was.lines.len() as f64 * LINE_H + 3.0 + PILL_H;
+        assert!(listed.rule > pills_foot, "{listed:?} under {pills_foot}");
+        assert!(listed.lines[0].y > listed.rule, "{listed:?}");
+        assert_eq!(listed.lines[1].y - listed.lines[0].y, ROW_H);
+        // made taller for its rows, as wide as its widest row, and laid out at that size
+        assert!(sized.h > was.h + 2.0 * ROW_H, "{sized:?} from {was:?}");
+        assert!(sized.h > listed.lines[1].y, "{sized:?}");
+        assert_eq!(sized.w, (24.0 * ROW_CHAR_W + 2.0 * PAD_X).ceil().max(was.w));
+        let laid = scene.out.rects[item("parse")];
+        assert_eq!((laid.w, laid.h), (sized.w, sized.h));
+        // `draw` is widened only as far as the most rows widen a box, its type cut to fit with
+        // an ellipsis and its whole text kept for its tooltip
+        let (sized, drawn) = (&scene.sizes[item("draw")], &rows[item("draw")]);
+        assert_eq!(sized.w, ROW_MAX_W + 2.0 * PAD_X);
+        let cut = &drawn.lines[0];
+        assert_eq!(cut.name, "scene: ");
+        assert_eq!(cut.value, format!("{}…", &long[..32]));
+        assert_eq!(cut.name.chars().count() + cut.value.chars().count(), 40);
+        assert_eq!(cut.whole, format!("scene: {long}"));
+        // each fn is still laid out inside its module's frame
+        for (fname, module) in [("parse", "outline"), ("draw", "graph"), ("layout", "graph")] {
+            let (inner, outer) = (scene.out.rects[item(fname)], scene.out.rects[item(module)]);
+            assert!(
+                within(inner, outer),
+                "{fname} in {module}: {inner:?} {outer:?}"
+            );
+        }
+        // drawn as a rule across the box, then each row with its whole text as its tooltip
+        let svg = markup::rows_svg(drawn, sized.w);
+        assert!(
+            svg.starts_with(r#"<g class="reef-rows"><line class="reef-rows-rule" x1="0" y1=""#),
+            "{svg}"
+        );
+        assert!(svg.contains(r#"x2="288.0""#), "{svg}");
+        assert!(
+            svg.contains(r#"<text class="reef-row k-param" x="12.0" y=""#),
+            "{svg}"
+        );
+        assert!(
+            svg.contains("<title>scene: HashMap&lt;String, BTreeMap&lt;u64, Vec&lt;(String, Option&lt;u32&gt;)&gt;&gt;&gt;</title>"),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r#"<tspan class="reef-row-name">scene: </tspan><tspan class="reef-row-value">HashMap&lt;String, BTreeMap&lt;u64, Ve…</tspan>"#),
+            "{svg}"
+        );
+        // a row with no value draws its name alone, and a box with no rows draws none
+        let selfish = markup::rows_svg(&rows[item("layout")], scene.sizes[item("layout")].w);
+        assert!(
+            selfish.contains(r#"<tspan class="reef-row-name">&amp;self</tspan></text>"#),
+            "{selfish}"
+        );
+        assert!(!selfish.contains("reef-row-value"), "{selfish}");
+        assert_eq!(markup::rows_svg(&BoxRows::default(), 100.0), "");
+        // with the modules collapsed, no box lists a row, and each is sized as before
+        let shut = HashSet::from([code.at("reef")]);
+        let plain = Scene::of(&code, None, false, &shut, &pills, Dir::TB, &measure);
+        let (scene, rows) = Scene::with_rows(&code, None, false, &shut, &pills, Dir::TB, &measure);
+        assert!(rows.iter().all(BoxRows::is_empty), "{rows:?}");
+        assert_eq!(scene.sizes, plain.sizes);
+    }
+
+    /// A plan's boxes list no rows, so a plan laid out to list them draws as it always has,
+    /// collapsed and open (C205)
+    #[test]
+    fn a_plans_boxes_draw_as_before() {
+        use crate::accept::{Filter, box_pills};
+        use reef_model::Node;
+        // a group holding two nodes, one needing the other, and a node needing the group
+        let node = |id: &str, parent: Option<&str>, needs: &[&str]| Node {
+            id: id.into(),
+            title: format!("{id} does its work, more than fits on one line"),
+            parent: parent.map(Into::into),
+            needs: needs.iter().map(|s| s.to_string()).collect(),
+            ..Node::default()
+        };
+        let (g, problems) = Graph::build(vec![
+            node("g", None, &[]),
+            node("a", Some("g"), &[]),
+            node("b", Some("g"), &["a"]),
+            node("c", None, &["g"]),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let filter = Filter::default();
+        let pills = |i: usize, deep: bool| box_pills(&g, i, &filter, deep);
+        let group = g.index_of("g").unwrap();
+        for expanded in [HashSet::new(), HashSet::from([group])] {
+            // laid out as a plan's view lays it out, and to list rows
+            let plain = Scene::build(&g, None, false, &expanded, &filter, Dir::TB, &measure);
+            let (scene, rows) =
+                Scene::with_rows(&g, None, false, &expanded, &pills, Dir::TB, &measure);
+            // no box lists a row, each is the same size in the same place, and it draws alike
+            assert!(rows.iter().all(|r| r.is_empty()), "{rows:?}");
+            assert_eq!(scene.sizes, plain.sizes);
+            assert_eq!(scene.out.rects, plain.out.rects);
+            assert_eq!(scene.out.edges, plain.out.edges);
+            let drawn =
+                |s: &Scene| markup::diagram(&g, &s.vis, &s.out, &s.sizes, Dir::TB, "u", None);
+            assert_eq!(drawn(&scene), drawn(&plain));
+        }
     }
 }

@@ -662,6 +662,7 @@ strong.reef-app-code-crumb { color: inherit; cursor: default; }
 .reef-app-code-sep { color: var(--muted); }
 .reef-app-code-at { font-size: 0.78rem; color: var(--muted); }
 .reef-app-code-search { margin-left: auto; width: 11rem; font: inherit; padding: 2px 6px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+.reef-app-code-bar .reef-app-code-signatures[aria-pressed="true"] { background: var(--panel); border-color: var(--fg); font-weight: 600; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18); }
 .reef-app-code-body-row { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
 .reef-app-code { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .reef-app-code > .reef-svg { position: absolute; inset: 0; }
@@ -702,10 +703,30 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-code-pill.k-test rect { stroke: #1a7f37; }
 .reef-code-pill.k-test text { fill: #1a7f37; }
 .reef-node.s-code.flagged .reef-box { stroke: var(--reef-progress); stroke-width: 2.4px; }
+.reef-code-pill.k-async rect { stroke: #8250df; }
+.reef-code-pill.k-async text { fill: #8250df; }
+.reef-code-pill.k-const rect, .reef-code-pill.k-unsafe rect { stroke: #bc4c00; }
+.reef-code-pill.k-const text, .reef-code-pill.k-unsafe text { fill: #bc4c00; }
+.reef-code-pill.k-unsafe rect { stroke-dasharray: 3 2; }
+.reef-rows-rule { stroke: var(--reef-border); stroke-width: 1px; }
+.reef-row { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 11px; white-space: pre; }
+.reef-row-name { fill: var(--reef-muted); }
+.reef-row-value { fill: var(--fg); }
+.reef-row.k-returns .reef-row-name { fill: var(--reef-kind-fn, var(--reef-muted)); font-weight: 700; }
+.reef-app-code-mark { flex: none; padding: 0 0.4rem; border: 1px solid currentColor; border-radius: 999px; font-family: monospace; font-size: 0.72rem; font-weight: 600; line-height: 1.4; }
+.reef-app-code-mark.k-async { color: #8250df; }
+.reef-app-code-mark.k-const, .reef-app-code-mark.k-unsafe { color: #bc4c00; }
+.reef-app-code-mark.k-unsafe { border-style: dashed; }
 @media (prefers-color-scheme: dark) {
   .reef-app-code { --reef-kind-crate: #6e6cd8; --reef-kind-mod: #6e8299; --reef-kind-fn: #1f6feb; --reef-kind-type: #1d8a91; --reef-kind-trait: #8957e5; --reef-kind-impl: #6e7681; --reef-kind-value: #c4561a; --reef-kind-macro: #c03d8f; --reef-kind-member: #6e7681; }
   .reef-code-pill.k-test rect { stroke: #56d364; }
   .reef-code-pill.k-test text { fill: #56d364; }
+  .reef-code-pill.k-async rect { stroke: #bc8cff; }
+  .reef-code-pill.k-async text { fill: #bc8cff; }
+  .reef-code-pill.k-const rect, .reef-code-pill.k-unsafe rect { stroke: #f0883e; }
+  .reef-code-pill.k-const text, .reef-code-pill.k-unsafe text { fill: #f0883e; }
+  .reef-app-code-mark.k-async { color: #bc8cff; }
+  .reef-app-code-mark.k-const, .reef-app-code-mark.k-unsafe { color: #f0883e; }
 }
 .reef-app-note-code { margin-block-start: 2.5em; }
 .reef-app-note-code > h2 { margin-block-start: 0; }

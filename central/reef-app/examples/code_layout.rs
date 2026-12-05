@@ -1,8 +1,9 @@
-//! Times the code graph's layout, as the app lays it out (C194, C203)
+//! Times the code graph's layout, as the app lays it out (C194, C203, C205)
 //!
 //! Reads a graph as `/app/code-graph` answers it, from a JSON file, and lays it out as the code
 //! graph does, every group open, each arrow counting its edges, a label measured at 7 pixels a
-//! character, then prints the layout's milliseconds over a number of rounds.
+//! character, then prints the layout's milliseconds over a number of rounds, with each fn's
+//! signature hidden and with it drawn under its pills.
 //!
 //! ```sh
 //! cargo run --release -p reef-app --example code_layout -- open.json 10
@@ -10,14 +11,29 @@
 
 use reef_api::CodeGraph;
 use reef_app::code_graph::CodeBoxes;
-use reef_draw::Scene;
+use reef_draw::{BoxRows, Scene};
 use reef_layout::Dir;
 use reef_model::Shape;
 use std::collections::HashSet;
 use std::time::Instant;
 
-/// Lays out the graph in a file a number of times, printing each round's milliseconds, then the
-/// median, the fastest and the slowest
+/// The median, the fastest and the slowest of a number of times, sorted
+///
+/// # Arguments
+///
+/// * `times` - The times, in milliseconds
+fn spread(times: &mut [f64]) -> String {
+    times.sort_by(f64::total_cmp);
+    format!(
+        "median {:.1} ms, lo {:.1}, hi {:.1}",
+        times[times.len() / 2],
+        times[0],
+        times[times.len() - 1]
+    )
+}
+
+/// Lays out the graph in a file a number of times, with signatures hidden then drawn, printing
+/// each round's milliseconds, then the median, the fastest and the slowest of each
 fn main() -> anyhow::Result<()> {
     // the graph, and how many rounds to time
     let mut args = std::env::args().skip(1);
@@ -31,26 +47,30 @@ fn main() -> anyhow::Result<()> {
     let open: HashSet<usize> = (0..boxes.len()).filter(|&i| boxes.is_group(i)).collect();
     let pills = |i: usize, deep: bool| boxes.pills(i, deep);
     let measure = |s: &str| s.chars().count() as f64 * 7.0;
-    let mut times = Vec::with_capacity(rounds);
+    let (mut hidden, mut drawn) = (Vec::with_capacity(rounds), Vec::with_capacity(rounds));
     for round in 0..rounds {
+        // laid out with signatures hidden, as C203 laid it out
         let started = Instant::now();
         let mut scene = Scene::of(&boxes, None, false, &open, &pills, Dir::TB, &measure);
         boxes.count_arrows(&mut scene);
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        let bare = started.elapsed().as_secs_f64() * 1000.0;
+        // and with each fn's signature drawn under its pills (C205)
+        let started = Instant::now();
+        let (mut scene, rows) =
+            Scene::with_rows(&boxes, None, false, &open, &pills, Dir::TB, &measure);
+        boxes.count_arrows(&mut scene);
+        let signed = started.elapsed().as_secs_f64() * 1000.0;
+        let listed: usize = rows.iter().map(|rows: &BoxRows| rows.lines.len()).sum();
         println!(
-            "round {round}: {ms:.1} ms, {} boxes, {} arrows",
+            "round {round}: {bare:.1} ms hidden, {signed:.1} ms drawn, {} boxes, {} arrows, {listed} rows",
             scene.vis.items.len(),
             scene.vis.edges.len()
         );
-        times.push(ms);
+        hidden.push(bare);
+        drawn.push(signed);
     }
-    // the median, the fastest and the slowest
-    times.sort_by(f64::total_cmp);
-    println!(
-        "median {:.1} ms, lo {:.1}, hi {:.1}",
-        times[times.len() / 2],
-        times[0],
-        times[times.len() - 1]
-    );
+    // the median, the fastest and the slowest of each
+    println!("signatures hidden: {}", spread(&mut hidden));
+    println!("signatures drawn: {}", spread(&mut drawn));
     Ok(())
 }

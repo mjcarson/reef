@@ -5654,10 +5654,15 @@ SELF = "/plans/reefself/self"
 LAYOUT_ROUNDS = 10
 
 
-def c203_the_largest_modules_open_lay_out(page):
-    """C203: this repo's crates, with its three largest modules by their items open in their crates, lay out in the
-    code graph, timed as the plan's layout is (`data-layout-ms`) over ten openings, within 100 ms in a release build
-    (code-graph-open-ms)."""
+SELF_MADE = []
+
+
+def self_ingested(page):
+    """This repo cloned at HEAD and ingested as project `reefself` once, then its three largest modules by items read,
+    returning what the code graph keeps to open them in their crates, those modules, the commit's sizes, and how long
+    the ingest took (C203, C205)."""
+    if SELF_MADE:
+        return SELF_MADE[0]
     if SELF_REPO.exists():
         shutil.rmtree(SELF_REPO)
     run("git", "clone", "-q", "--local", str(REEF), str(SELF_REPO))
@@ -5692,8 +5697,17 @@ def c203_the_largest_modules_open_lay_out(page):
         return answer.text();
     }""", crates + [m["id"] for m in top])
     (WORK / "c203-open.json").write_text(answer)
+    SELF_MADE.append((kept, top, largest, ingested))
+    return SELF_MADE[0]
+
+
+def timed_openings(page, kept, label):
+    """Opens `reefself`'s code graph afresh LAYOUT_ROUNDS times with what the browser keeps set to `kept`, reading each
+    layout's `data-layout-ms` once its answer has every crate and module kept open; returns the figures, sorted, and
+    the boxes, arrows and signature rows the last one drew (C203, C205)."""
     key = "reef-app-code:reefself/self"
-    figures, boxes = [], None
+    opened = str(len(kept["open"]["crates"]) + len(kept["open"]["modules"]))
+    figures, drawn = [], None
     for _ in range(LAYOUT_ROUNDS):
         # the modules kept open in their crates, and the page opened afresh on them
         page.evaluate("([key, kept]) => localStorage.setItem(key, JSON.stringify(kept))", [key, kept])
@@ -5702,21 +5716,37 @@ def c203_the_largest_modules_open_lay_out(page):
         try:
             page.wait_for_function("(n) => { const b = document.querySelector('.reef-app-code');"
                                    " return b?.dataset.open === n && b?.dataset.layoutMs !== undefined; }",
-                                   arg=str(len(crates) + len(top)), timeout=60000)
+                                   arg=opened, timeout=60000)
         except PlaywrightTimeout:
             pass
         laid = page.evaluate("(s) => { const b = document.querySelector(s)?.closest('.reef-app-code');"
                              " return b ? [b.dataset.layoutMs, b.dataset.boxes, b.dataset.open,"
-                             " document.querySelectorAll(s + ' .reef-edge').length] : null; }", CODE_SVG)
-        if laid and laid[0] is not None and laid[2] == str(len(crates) + len(top)):
+                             " document.querySelectorAll(s + ' .reef-edge').length,"
+                             " document.querySelectorAll(s + ' .reef-rows .reef-row').length] : null; }", CODE_SVG)
+        if laid and laid[0] is not None and laid[2] == opened:
             figures.append(float(laid[0]))
-            boxes = [int(laid[1]), laid[3]]
-        print(f"C203 {[m['path'] for m in top]} laid out: {laid}")
-    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c203-largest.png"))
+            drawn = [int(laid[1]), laid[3], laid[4]]
+        print(f"{label} laid out: {laid}")
     figures.sort()
+    return figures, drawn
+
+
+def spread(figures):
+    """Sorted figures' median, lowest and highest, or None for none."""
+    return [figures[len(figures) // 2], figures[0], figures[-1]] if figures else None
+
+
+def c203_the_largest_modules_open_lay_out(page):
+    """C203: this repo's crates, with its three largest modules by their items open in their crates, lay out in the
+    code graph, timed as the plan's layout is (`data-layout-ms`) over ten openings, within 100 ms in a release build
+    (code-graph-open-ms)."""
+    kept, top, largest, ingested = self_ingested(page)
+    figures, boxes = timed_openings(page, kept, f"C203 {[m['path'] for m in top]}")
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c203-largest.png"))
     median = figures[len(figures) // 2] if figures else None
-    timing = {"code-graph-open-ms": [median, figures[0], figures[-1]] if figures else None,
-              "modules": top, "boxes, arrows": boxes, "rounds": len(figures), "ingest-s": round(ingested, 1),
+    timing = {"code-graph-open-ms": spread(figures),
+              "modules": top, "boxes, arrows": boxes[:2] if boxes else None, "rounds": len(figures),
+              "ingest-s": round(ingested, 1),
               "crates": largest["crates"], "all modules": largest["modules"], "items": largest["items"],
               "build": "release" if RELEASE else "debug"}
     print("C203 timing:", json.dumps(timing))
@@ -5724,6 +5754,196 @@ def c203_the_largest_modules_open_lay_out(page):
     check("C203 this repo's crates with its three largest modules open lay out in the code graph"
           + (" within 100 ms" if RELEASE else " (timed in a release build alone)"),
           in_time and len(figures) == LAYOUT_ROUNDS, timing)
+
+
+def c205_signatures_drawn_lay_out(page):
+    """C205: this repo's crates, with its three largest modules open in their crates, lay out within 100 ms in a release
+    build with each fn's signature drawn under its pills, timed as C203 times them, beside the same with signatures
+    hidden, ten openings each (code-graph-open-ms)."""
+    kept, top, largest, _ = self_ingested(page)
+    hidden, bare = timed_openings(page, {**kept, "hide_signatures": True}, "C205 signatures hidden")
+    drawn, signed = timed_openings(page, {**kept, "hide_signatures": False}, "C205 signatures drawn")
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c205-largest.png"))
+    timing = {"hidden": spread(hidden), "drawn": spread(drawn),
+              "boxes, arrows, rows hidden": bare, "boxes, arrows, rows drawn": signed,
+              "rounds": [len(hidden), len(drawn)], "modules": [m["path"] for m in top],
+              "items": largest["items"], "build": "release" if RELEASE else "debug"}
+    print("C205 timing:", json.dumps(timing))
+    median = drawn[len(drawn) // 2] if drawn else None
+    in_time = median is not None and median <= 100 if RELEASE else median is not None
+    check("C205 this repo's crates with its three largest modules open lay out with signatures drawn"
+          + (" within 100 ms" if RELEASE else " (timed in a release build alone)"),
+          in_time and len(drawn) == LAYOUT_ROUNDS and len(hidden) == LAYOUT_ROUNDS
+          and bool(signed) and signed[2] > 0 and bool(bare) and bare[2] == 0,
+          timing)
+
+
+# C205's project, `signed`: a repo of its own holding a crate whose fns are async, const, unsafe, plain with a type too
+# long for its box, and a method of a struct, its code ingested, in its plan `sig`
+SIGNED_LIB = """/// Fetches a page
+pub async fn fetch(url: &str, tries: u32) -> Result<Vec<u8>, String> {
+    let _ = (url, tries);
+    Ok(Vec::new())
+}
+
+/// A width known while compiling
+pub const fn width() -> usize {
+    3
+}
+
+/// Reads a byte through a pointer
+///
+/// # Safety
+///
+/// The pointer must be valid.
+pub unsafe fn raw(p: *const u8) -> u8 {
+    unsafe { *p }
+}
+
+/// Clears a map and counts what came with it
+pub fn merge(mut into: std::collections::HashMap<String, std::collections::BTreeMap<u64, Vec<(String, Option<u32>)>>>, from: Vec<u64>) -> usize {
+    into.clear();
+    from.len()
+}
+
+pub struct S {
+    pub n: u8,
+}
+
+impl S {
+    pub fn get(&self, at: usize) -> Option<u8> {
+        (at == 0).then_some(self.n)
+    }
+}
+"""
+SIGNED_LONG = ("mut into: std::collections::HashMap<String, std::collections::BTreeMap<u64, "
+               "Vec<(String, Option<u32>)>>>")
+SIGNED_REPO = WORK / "signed"
+SIGNED_MADE = []
+SIGNED = "/plans/signed/sig"
+SIGNED_KEPT = "reef-app-code:signed/sig"
+
+
+def signed_plan():
+    """C205's project and plan, made once: the crate committed and its code ingested."""
+    if SIGNED_MADE:
+        return
+    if SIGNED_REPO.exists():
+        shutil.rmtree(SIGNED_REPO)
+    SIGNED_REPO.mkdir(parents=True)
+    git = lambda *args: run("git", "-C", SIGNED_REPO, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+                            "-c", "init.defaultBranch=main", *args)
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "start")
+    reef("project", "add", "signed", "--repo", str(SIGNED_REPO), cwd=SIGNED_REPO)
+    reef("plan", "new", "sig", cwd=SIGNED_REPO)
+    (SIGNED_REPO / "src").mkdir()
+    (SIGNED_REPO / "Cargo.toml").write_text('[package]\nname = "signed"\n')
+    (SIGNED_REPO / "src/lib.rs").write_text(SIGNED_LIB)
+    git("add", "-A")
+    git("commit", "-q", "-m", "a crate")
+    reef("code", "ingest", cwd=SIGNED_REPO)
+    SIGNED_MADE.append(True)
+
+
+def signed_boxes(page):
+    """Each fn's box on C205's code graph, by its label: each row's whole text from its tooltip and its text as drawn,
+    its pills, and its height."""
+    return page.evaluate("""(svg) => Object.fromEntries([...document.querySelectorAll(svg + ' .reef-node')].map((b) => [
+        b.querySelector('.reef-label tspan')?.textContent ?? '',
+        {rows: [...b.querySelectorAll('.reef-rows .reef-row')].map((r) => [r.querySelector('title')?.textContent ?? '',
+                [...r.querySelectorAll('tspan')].map((t) => t.textContent).join('')]),
+         pills: [...b.querySelectorAll('.reef-code-pill text')].map((t) => t.textContent),
+         h: parseFloat(b.querySelector('.reef-box')?.getAttribute('height') ?? '0')}]))""", CODE_SVG)
+
+
+def signatures_toggle(page, pressed):
+    """Clicks the code graph's Signatures toggle until it reads pressed or not as asked, since a click before the page
+    is live does nothing, then waits for the rows to show or go."""
+    toggle = CODE_MAIN + " .reef-app-code-bar [data-act=code-signatures]"
+    for _ in range(40):
+        if page.get_attribute(toggle, "aria-pressed") == str(pressed).lower():
+            break
+        page.click(toggle)
+        page.wait_for_timeout(250)
+    try:
+        page.wait_for_function("([svg, shown]) => !!document.querySelector(svg + ' .reef-rows') === shown",
+                               arg=[CODE_SVG, pressed], timeout=10000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+
+
+def c205_fn_boxes_list_their_signatures(page):
+    """C205: each fn's box lists its params' names and types and its return type under its pills, a type too long for
+    its box cut with an ellipsis and shown whole on hover; an async, const or unsafe fn is marked by a pill, and an
+    async fn's panel heading says so; the bar's Signatures toggle hides every row, which stays so across a reload,
+    and shows them again."""
+    signed_plan()
+    page.goto(URL + SIGNED)
+    page.evaluate("([key, kept]) => localStorage.setItem(key, JSON.stringify(kept))",
+                  [SIGNED_KEPT, {"open": {"crates": ["crate:#signed"], "modules": ["mod:#signed"]}}])
+    page.goto(URL + SIGNED)
+    show_code(page)
+    wait_code_open(page, [["signed", "crate"], ["signed", "mod"], ["S", "struct"]])
+    boxes = signed_boxes(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c205-signatures-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    wholes = lambda label: [whole for whole, _ in boxes.get(label, {}).get("rows", [])]
+    merged = boxes.get("merge", {}).get("rows", [])
+    # the async fn opened in its panel, its heading marked
+    code_box(page, "fetch").click()
+    item = CODE_MAIN + ' .reef-app-code-item[data-item="src/lib.rs::fetch"]'
+    try:
+        page.wait_for_selector(item + " .reef-app-code-head .reef-app-code-mark", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    heading = page.evaluate("""(item) => [...document.querySelectorAll(item + ' .reef-app-code-head .reef-app-code-mark')]
+        .map((m) => m.textContent)""", item)
+    page.locator(item).screenshot(path=str(SHOTS / "reef-app-c205-async-panel.png"))
+    page.locator(CODE_MAIN).press("Escape")
+    page.wait_for_timeout(300)
+    # the toggle hides every row, across a reload, and shows them again
+    signatures_toggle(page, False)
+    hidden = signed_boxes(page)
+    page.goto(URL + SIGNED)
+    show_code(page)
+    wait_code_open(page, [["signed", "crate"], ["signed", "mod"], ["S", "struct"]])
+    reloaded = {"boxes": signed_boxes(page),
+                "pressed": page.get_attribute(CODE_MAIN + " [data-act=code-signatures]", "aria-pressed"),
+                "kept": page.evaluate("(key) => JSON.parse(localStorage.getItem(key) ?? '{}').hide_signatures ?? null",
+                                      SIGNED_KEPT)}
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c205-hidden.png"))
+    signatures_toggle(page, True)
+    shown = signed_boxes(page)
+    check("C205 each fn's box lists its params' names and types and its return type under its pills",
+          wholes("fetch") == ["url: &str", "tries: u32", "→ Result<Vec<u8>, String>"]
+          and wholes("width") == ["→ usize"] and wholes("raw") == ["p: *const u8", "→ u8"]
+          and wholes("get") == ["&self", "at: usize", "→ Option<u8>"]
+          and [drawn for _, drawn in boxes.get("fetch", {}).get("rows", [])] == wholes("fetch"),
+          boxes)
+    check("C205 a type too long for its box is cut with an ellipsis and shown whole on hover",
+          [whole for whole, _ in merged] == [SIGNED_LONG, "from: Vec<u64>", "→ usize"]
+          and merged[0][1].endswith("…") and len(merged[0][1]) < len(SIGNED_LONG)
+          and SIGNED_LONG.startswith(merged[0][1][:-1]),
+          merged)
+    check("C205 an async, const or unsafe fn is marked by a pill, and an async fn's panel heading says so",
+          boxes.get("fetch", {}).get("pills", [])[:1] == ["async"]
+          and boxes.get("width", {}).get("pills", [])[:1] == ["const"]
+          and boxes.get("raw", {}).get("pills", [])[:1] == ["unsafe"]
+          and not any(p in ("async", "const", "unsafe") for p in boxes.get("merge", {}).get("pills", []))
+          and heading == ["async"],
+          {"pills": {label: b["pills"] for label, b in boxes.items()}, "heading": heading})
+    check("C205 the Signatures toggle hides every row, shorter boxes, across a reload, and shows them again",
+          all(not b["rows"] for b in hidden.values())
+          and hidden.get("fetch", {}).get("h", 0) < boxes.get("fetch", {}).get("h", 0)
+          and all(not b["rows"] for b in reloaded["boxes"].values())
+          and reloaded["pressed"] == "false" and reloaded["kept"] is True
+          and wholes("fetch") == [whole for whole, _ in shown.get("fetch", {}).get("rows", [])],
+          {"hidden": hidden, "reloaded": reloaded, "shown": shown})
 
 
 def c173_a_nodes_sidebar_lists_its_notes(page):
@@ -9807,6 +10027,8 @@ def main():
                 c203_going_to_an_item_opens_its_way,
                 c203_a_selection_lights_its_arrows,
                 c203_the_largest_modules_open_lay_out,
+                c205_signatures_drawn_lay_out,
+                c205_fn_boxes_list_their_signatures,
                 c182_one_search_field,
                 c174_the_review_panel_promotes_and_leaves,
                 c184_a_menu_under_the_users_name,

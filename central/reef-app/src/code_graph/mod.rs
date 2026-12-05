@@ -19,19 +19,23 @@
 //!   **Find**, opens its crate and module, closing nothing, selects it and centres on it.
 //! - **A selection lights its edges.** A selected item's arrows and the boxes at their ends are
 //!   drawn full and the rest faded.
+//! - **Signatures drawn (C205).** Each fn's box lists its params and its return type under its
+//!   pills, laid out by reef-draw's `Scene::with_rows`, and a toggle hides them. An async, const
+//!   or unsafe fn is marked by a pill in its box and in its panel's heading.
 //! - **One state for both panes.** It is made once for a plan's page by [`use_code_view`], so
 //!   what is open, the camera and the selection carry over as it moves between the main area
 //!   and the sidebar, as the plan's graph does.
-//! - **Kept per plan.** The browser keeps what is open, the camera and the item selected under
-//!   `reef-app-code:{project}/{plan}`, so a reload shows them as they were.
+//! - **Kept per plan.** The browser keeps what is open, the camera, the item selected and
+//!   whether signatures are hidden under `reef-app-code:{project}/{plan}`, so a reload shows
+//!   them as they were.
 //! - **Read on first showing.** Nothing is read until the view first shows.
 
 mod board;
 mod item;
 
 use dioxus::prelude::*;
-use reef_api::{CodeFound, CodeGraph, CodeKind, CodeNode, CodeOpen};
-use reef_draw::{Boxes, Camera, Pill, Scene};
+use reef_api::{CodeFound, CodeGraph, CodeKind, CodeNode, CodeOpen, Signature};
+use reef_draw::{Boxes, Camera, Pill, Row, Scene};
 use reef_layout::{Dir, Rect};
 use reef_model::{EdgeKind, Shape};
 use serde::{Deserialize, Serialize};
@@ -133,8 +137,9 @@ impl CodeBoxes {
         (items, tied, flagged)
     }
 
-    /// A box's pills: how many items a crate or a module holds, how many ties name it and how
-    /// many of those are flagged, and whether it is a test
+    /// A box's pills: whether a fn is async, const or unsafe, how many items a crate or a
+    /// module holds, how many ties name it and how many of those are flagged, and whether it is
+    /// a test
     ///
     /// # Arguments
     ///
@@ -143,6 +148,16 @@ impl CodeBoxes {
     pub fn pills(&self, i: usize, deep: bool) -> Vec<Pill> {
         let (items, tied, flagged) = self.counts(i, deep);
         let mut pills = Vec::new();
+        // a fn's async, const and unsafe first, as its signature was written (C205)
+        if let Some(signature) = &self.node(i).signature {
+            for (mark, title) in marks(signature) {
+                pills.push(Pill {
+                    class: format!("reef-code-pill k-{mark}"),
+                    title: title.to_string(),
+                    text: mark.to_string(),
+                });
+            }
+        }
         if self.node(i).kind.opens() {
             pills.push(Pill {
                 class: "reef-code-pill k-items".to_string(),
@@ -219,6 +234,40 @@ fn plural(n: u32, one: &str, many: &str) -> String {
         1 => format!("1 {one}"),
         _ => format!("{n} {many}"),
     }
+}
+
+/// The words a fn's signature marks it with, `async`, `const` and `unsafe`, each it was written
+/// with, in that order, beside what each says (C205)
+///
+/// # Arguments
+///
+/// * `signature` - The fn's signature
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::Signature;
+/// use reef_app::code_graph::marks;
+///
+/// let signature = Signature {
+///     is_async: true,
+///     is_unsafe: true,
+///     ..Signature::default()
+/// };
+/// let words: Vec<&str> = marks(&signature).into_iter().map(|(word, _)| word).collect();
+/// assert_eq!(words, ["async", "unsafe"]);
+/// assert!(marks(&Signature::default()).is_empty());
+/// ```
+pub fn marks(signature: &Signature) -> Vec<(&'static str, &'static str)> {
+    [
+        (signature.is_async, "async", "An async fn"),
+        (signature.is_const, "const", "A const fn"),
+        (signature.is_unsafe, "unsafe", "An unsafe fn"),
+    ]
+    .into_iter()
+    .filter(|(on, _, _)| *on)
+    .map(|(_, word, title)| (word, title))
+    .collect()
 }
 
 impl Shape for CodeBoxes {
@@ -344,6 +393,43 @@ impl Boxes for CodeBoxes {
         let tied = members.iter().filter(|&&m| self.node(m).tied > 0).count();
         (tied, members.len())
     }
+
+    /// A fn's rows under its pills, as its signature was written: each param, its pattern and
+    /// its type, then the type it returns, or none for anything that isn't a fn (C205)
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn rows(&self, i: usize) -> Vec<Row> {
+        // only a fn keeps a signature
+        let Some(signature) = &self.node(i).signature else {
+            return Vec::new();
+        };
+        let mut rows = Vec::with_capacity(signature.params.len() + 1);
+        // each param: its pattern and its type, a `self` written whole alone, or an
+        // edition-2015 trait fn's bare type alone
+        for param in &signature.params {
+            let (name, value) = match (&param.ty, param.pattern.is_empty()) {
+                (Some(ty), false) => (format!("{}: ", param.pattern), ty.clone()),
+                (Some(ty), true) => (String::new(), ty.clone()),
+                (None, _) => (param.pattern.clone(), String::new()),
+            };
+            rows.push(Row {
+                class: "k-param".to_string(),
+                name,
+                value,
+            });
+        }
+        // then what it returns, where it writes it
+        if let Some(returns) = &signature.returns {
+            rows.push(Row {
+                class: "k-returns".to_string(),
+                name: "\u{2192} ".to_string(),
+                value: returns.clone(),
+            });
+        }
+        rows
+    }
 }
 
 /// A graph's boxes, shared, and compared by identity, so a memo over them sees each new answer
@@ -403,7 +489,7 @@ impl From<KeptCamera> for Camera {
 }
 
 /// What the browser keeps of a plan's code graph: the crates and modules open, the item
-/// selected and the camera (C203)
+/// selected, the camera (C203), and whether fns' signatures are hidden (C205)
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodeKept {
@@ -413,6 +499,8 @@ pub struct CodeKept {
     pub selected: Option<String>,
     /// The camera, once it has been fitted or moved
     pub camera: Option<KeptCamera>,
+    /// Whether each fn's params and return type are hidden, which they aren't at first (C205)
+    pub hide_signatures: bool,
 }
 
 impl CodeKept {
@@ -445,8 +533,12 @@ impl CodeKept {
     ///     open,
     ///     selected: Some("a/src/b.rs::f".to_string()),
     ///     camera: Some(KeptCamera { k: 0.5, tx: 10.0, ty: -4.0 }),
+    ///     hide_signatures: true,
     /// };
     /// assert_eq!(CodeKept::from_stored(&kept.to_stored()), kept);
+    /// // what C203 kept shows the signatures
+    /// let open = r#"{"open":{"crates":["crate:a#a"],"modules":[]}}"#;
+    /// assert!(!CodeKept::from_stored(open).hide_signatures);
     /// assert_eq!(CodeKept::from_stored("not what was kept"), CodeKept::default());
     /// let level = r#"{"level":{"level":"module","id":"mod:a#a::b"}}"#;
     /// assert_eq!(CodeKept::from_stored(level), CodeKept::default());
@@ -495,6 +587,8 @@ pub struct CodeView {
     pub open: Signal<CodeOpen>,
     /// The item selected, by its id
     pub selected: Signal<Option<String>>,
+    /// Whether each fn's box lists its params and its return type (C205)
+    pub signatures: Signal<bool>,
     /// Whether the view has shown, so its graph is read
     wanted: Signal<bool>,
     /// The graph as read, once it has been
@@ -542,6 +636,7 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
     let plan = use_signal(|| plan);
     let mut open = use_signal(CodeOpen::default);
     let mut selected = use_signal(|| None::<String>);
+    let mut signatures = use_signal(|| true);
     let mut camera = use_signal(Camera::default);
     let mut fitted = use_signal(|| false);
     let wanted = use_signal(|| false);
@@ -552,6 +647,7 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
             .unwrap_or_default();
         open.set(kept.open);
         selected.set(kept.selected);
+        signatures.set(!kept.hide_signatures);
         if let Some(kept) = kept.camera {
             camera.set(kept.into());
             fitted.set(true);
@@ -574,8 +670,9 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
     let measure = use_signal(|| None::<Rc<Measure>>);
     // how many layouts it has done
     let draws = use_hook(|| Rc::new(Cell::new(0u64)));
-    // what is drawn: laid out again when the answer, the types folded or the font change, every
-    // other group open and each arrow counting the edges it stands for
+    // what is drawn: laid out again when the answer, the types folded, the font or whether
+    // signatures show change, every other group open, each fn listing its signature while they
+    // show, and each arrow counting the edges it stands for
     let shown = use_memo(move || {
         let Boxed(boxes) = boxes.read().clone()?;
         let measure = measure.read().clone()?;
@@ -586,14 +683,20 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
         // time the layout, as the plan's is, and count it
         let started = dom::now();
         let pills = |i: usize, deep: bool| boxes.pills(i, deep);
-        let mut scene = Scene::of(&*boxes, None, false, &open, &pills, Dir::TB, &|s| {
-            measure.width(s)
-        });
+        let width = |s: &str| measure.width(s);
+        let (mut scene, rows) = match *signatures.read() {
+            true => Scene::with_rows(&*boxes, None, false, &open, &pills, Dir::TB, &width),
+            false => (
+                Scene::of(&*boxes, None, false, &open, &pills, Dir::TB, &width),
+                Vec::new(),
+            ),
+        };
         boxes.count_arrows(&mut scene);
         draws.set(draws.get() + 1);
         Some(Shown(Rc::new(Drawing {
             graph: boxes.clone(),
             scene,
+            rows,
             dir: Dir::TB,
             root: None,
             ms: dom::now() - started,
@@ -606,6 +709,7 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
         plan,
         open,
         selected,
+        signatures,
         wanted,
         answer,
         boxes,
@@ -662,8 +766,17 @@ impl CodeView {
                 .fitted
                 .peek()
                 .then(|| KeptCamera::from(*self.camera.peek())),
+            hide_signatures: !*self.signatures.peek(),
         };
         dom::store(&CodeKept::key(&self.name.peek()), &kept.to_stored());
+    }
+
+    /// Shows each fn's params and return type in its box, or hides them, and keeps the choice
+    /// for the plan (C205)
+    fn flip_signatures(mut self) {
+        let shown = !*self.signatures.peek();
+        self.signatures.set(shown);
+        self.keep();
     }
 
     /// Opens a crate or a module that is closed, or closes one that is open, keeping its box
@@ -1081,7 +1194,7 @@ fn CodeStage() -> Element {
 }
 
 /// The code graph's head: the commit it was read at, a search of the commit's crates, modules
-/// and items by name and path, and zoom and fit
+/// and items by name and path, a toggle of fns' signatures (C205), and zoom and fit
 ///
 /// # Arguments
 ///
@@ -1095,6 +1208,12 @@ fn CodeHead(#[props(default)] side: bool) -> Element {
             boxed.0.graph.branch.clone(),
         )
     });
+    // whether each fn's box lists its signature, which the toggle flips
+    let signed = *code.signatures.read();
+    let signed_title = match signed {
+        true => "Hide each fn's params and return type",
+        false => "Show each fn's params and return type",
+    };
     rsx! {
         div { class: if side { "reef-app-code-bar side" } else { "reef-app-code-bar" },
             if let Some((commit, branch)) = at {
@@ -1116,6 +1235,14 @@ fn CodeHead(#[props(default)] side: bool) -> Element {
                         code.find();
                     }
                 },
+            }
+            button {
+                class: "reef-button reef-app-code-signatures",
+                "data-act": "code-signatures",
+                "aria-pressed": "{signed}",
+                title: signed_title,
+                onclick: move |_| code.flip_signatures(),
+                "Signatures"
             }
             div { class: "reef-app-side-zoom", role: "group", "aria-label": "Zoom the code graph",
                 button {
