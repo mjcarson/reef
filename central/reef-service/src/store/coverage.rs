@@ -11,7 +11,7 @@
 //!   project.
 
 use reef_api::Author;
-use reef_api::code::{CoverageKept, CoverageMap, CoveredItem, KeptCoverage, TestCoverage};
+use reef_api::code::{CoverageKept, CoverageMap, CoveredItem, KeptCoverage, MapAt, TestCoverage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tracing::instrument;
@@ -245,6 +245,49 @@ impl<B: Backend> Store<B> {
                 tests,
             },
         }))
+    }
+
+    /// Each coverage map a project keeps, as its own row says it was made, in no set order
+    /// (C197)
+    ///
+    /// Each branch keeps its newest map alone, so the maps are about one a branch.
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    #[instrument(name = "Store::coverage_heads", skip_all, err(Debug))]
+    pub async fn coverage_heads(&self, project: &str) -> anyhow::Result<Vec<MapAt>> {
+        // the project's rows by their keys alone, the commits' own rows among them
+        let owns: BTreeSet<String> = self
+            .backend
+            .code_coverage_keys(project)
+            .await?
+            .into_iter()
+            .filter(|key| key.project == project && !key.key.contains('\n'))
+            .map(|key| key.key)
+            .collect();
+        // each own row read, one a commit, as it says the map was made
+        let mut heads = Vec::with_capacity(owns.len());
+        for own in owns {
+            let row = self
+                .backend
+                .code_coverage(project, (own.clone(), format!("{own}\u{1}")))
+                .await?
+                .into_iter()
+                .find(|row| row.project == project && row.key == own);
+            let Some(row) = row else {
+                continue;
+            };
+            let head: CoverageHead = serde_json::from_str(&row.record)?;
+            heads.push(MapAt {
+                commit: own,
+                branch: head.branch,
+                dirty: head.dirty,
+                at: head.at,
+                tests: head.tests,
+            });
+        }
+        Ok(heads)
     }
 
     /// Lets go of every map of a project that a branch kept, but one commit's, returning the

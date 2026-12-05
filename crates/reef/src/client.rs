@@ -20,7 +20,9 @@
 //! newer one than this stamped build starts its updater in the background
 //! ([`update`](crate::update)).
 
-use reef_api::code::{CoverageKept, CoverageMap, KeptCoverage};
+use reef_api::code::{
+    CodeMaps, CoverageKept, CoverageMap, KeptCoverage, MapsQuery, ReachingQuery, TestsReaching,
+};
 use reef_api::{ActivityPage, HistoryPage};
 use reef_api::{
     AddCapture, AddedPlan, AddedProject, ApiError, Attach, Branched, Captured, Checked, Commented,
@@ -1402,7 +1404,8 @@ impl Client {
         self.send_if_served(request, &path).await
     }
 
-    /// Gets the coverage map kept at a commit, or `None` if none is (C196)
+    /// Gets the coverage map kept at a commit, or `None` if none is, or from a service older
+    /// than maps (C196)
     ///
     /// # Arguments
     ///
@@ -1413,8 +1416,45 @@ impl Client {
         project: &str,
         commit: &str,
     ) -> anyhow::Result<Option<KeptCoverage>> {
-        let path = paths::code_commit_coverage(project, commit);
-        self.send(self.http.get(self.url(&path)), &path).await
+        self.get_if_served(&paths::code_commit_coverage(project, commit))
+            .await
+    }
+
+    /// Gets the maps that stand for a commit, its own else its branches' newest, or `None` from
+    /// a service older than `reef test --affected`, which has no route for it (C197)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `query` - The commit and its branches, in the order their maps stand in
+    pub async fn code_maps(
+        &self,
+        project: &str,
+        query: &MapsQuery,
+    ) -> anyhow::Result<Option<CodeMaps>> {
+        let path = paths::code_maps(project);
+        let request = self.http.post(self.url(&path)).json(query);
+        self.send_if_served(request, &path).await
+    }
+
+    /// Gets the tests that reach any of a set of items at an ingested commit, by reach, with
+    /// every test fn of it, or `None` if it isn't ingested or the service is older than
+    /// `reef test --affected` (C197)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit's full id
+    /// * `query` - The items
+    pub async fn tests_reaching(
+        &self,
+        project: &str,
+        commit: &str,
+        query: &ReachingQuery,
+    ) -> anyhow::Result<Option<TestsReaching>> {
+        let path = paths::code_commit_reaching(project, commit);
+        let request = self.http.post(self.url(&path)).json(query);
+        self.send_if_served(request, &path).await
     }
 
     /// Gets an item's edges both ways at an ingested commit, or its file's module's

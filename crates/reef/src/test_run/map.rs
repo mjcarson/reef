@@ -1062,7 +1062,7 @@ impl<'a> Items<'a> {
 ///
 /// * `binary` - Its binary's id, such as `reef-service::cli`
 /// * `test` - Its name in its binary
-fn nextest_result(binary: &str, test: &str) -> TestResult {
+pub(crate) fn nextest_result(binary: &str, test: &str) -> TestResult {
     // a binary's id is its package, then its target where it isn't the library's
     let (package, target) = binary.split_once("::").unwrap_or((binary, ""));
     TestResult {
@@ -1082,7 +1082,7 @@ fn nextest_result(binary: &str, test: &str) -> TestResult {
 ///
 /// * `items` - A file's items, in the order they are written
 /// * `line` - The line, 1-based
-fn innermost(items: &[CodeItem], line: u32) -> Option<&CodeItem> {
+pub(crate) fn innermost(items: &[CodeItem], line: u32) -> Option<&CodeItem> {
     // from the last written, so the first of the fewest found is the later of two alike, as a
     // fn is after the file's own module where it spans the whole file
     items

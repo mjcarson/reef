@@ -2967,6 +2967,7 @@ nodes:
   - id: C197
     kind: feature
     title: Only the tests a change needs
+    status: done
     needs:
     - C195
     - C196
@@ -2974,30 +2975,78 @@ nodes:
     - design/code-ties.md#tests-and-the-code-they-reach
     description:
       why: A change to one fn reruns the whole suite.
-      what: '`reef test --affected` runs only the tests whose coverage or reach holds an item changed since the base, with safety fallbacks, and says which map it used.'
+      what: '`reef test --affected` runs under nextest only the tests whose reach or coverage holds an item changed since the base, with fallbacks by package, and says which maps it read and how old each is.'
       details: |
-        It always runs:
-        - the tests in changed test files
-        - new tests
-        - the whole suite, when a changed file has no map
+        Settled with the user in this node's plan:
+        - **Changed tests only,** not every test of a changed test file: a test whose own fn
+          changed or is new runs, a changed helper reaches its tests through the maps, and a test
+          no map knows always runs.
+        - **The fallback by package:** a changed file no map speaks for runs its package's tests
+          and its dependents'; a cargo file runs the whole suite; a file outside every package the
+          run builds, such as `docs/` and `plan/`, is left out.
+        - **Safety by replay, coverage as the truth:** this repo's commits were each committed
+          green, so whole runs at them would fail almost nothing. So at each of the last 100,
+          `reef-api` is mapped, and each test that ran an item the commit changed must be chosen
+          from its parent, by reach and the parent's map.
 
-        It says which map it used and how old that map is.
-
-        What [C196](overview.md) leaves it:
-        - **A map keeps innermost items only:** a method, not its impl nor its module. So a
-          changed item is widened to the items it holds before the maps are read, as a changed
-          impl head must run the tests that ran its methods.
-        - **A map's tests are keyed by nextest's binary id and name,** each with its own fn's file
-          and name where found, which is how reach names a test, so the two maps join on it. A
-          test with no fn found is run whenever any map is.
-        - **Each branch keeps its newest map,** read by its commit (`GET .../coverage`); finding a
-          branch's map without its commit needs a read of its own, still to add. A map's age is
-          the commits between its commit and the base, and every run now names its commit.
+        As built ([Affected as built](../../../design/code-ties.md#affected-as-built)):
+        - **The client** (`crates/reef/src/test_run/affected.rs`): the base is `--affected=`'s,
+          else the node's start carried forward, else HEAD. Each changed line names its innermost
+          item on its side; a field names its type, a holder's own line every item it holds, blank
+          lines and comments nothing. nextest lists the tests, the user's filters applied, and one
+          filterset runs those chosen.
+        - **Each map is read against its own commit too,** so an older map runs more, never fewer.
+        - **The service** answers `POST …/code/maps`, the reach and the coverage map that stand
+          for HEAD, its own else its branch's newest, and `POST …/code/commits/{commit}/reaching`,
+          the tests reaching a set of items, with every test fn (`service/affected.rs`). No table.
+        - **A changed macro's definition falls back to its package,** found in the replay: a test
+          macro's edit, `suite!` in `tests/store.rs`, had run both workspaces whole.
+        - **Replayed** over the 100 commits from 5dfab76 to aefcc7d
+          ([affected-replay](note:affected-replay)): 35 changed an item a `reef-api` test ran,
+          253 such tests, and none was left out; reach alone left out 8, serde tagging tests whose
+          code a derive writes, which the parent's map chose.
+    performance:
+      labels:
+      - Every test
+      - Affected
+      metrics:
+      - name: The repo's test fns run on the median commit, %
+        key: affected-share
+        unit: '%'
+        before: 100.0
+        after:
+        - 26.4
+        - 0.0
+        - 70.0
+      - name: reef-api's tests run on the median commit, %
+        key: affected-share-reef-api
+        unit: '%'
+        before: 100.0
+        after:
+        - 0.0
+        - 0.0
+        - 23.8
+      note: |
+        `the_last_100_commits_replayed` (`central/reef-service/tests/cli.rs`) over this repo's 100
+        commits from 5dfab76 to aefcc7d, each chosen from its parent: before, `reef test` ran every
+        test; after, each figure is `[median, p10, p90]` over the commits. The repo's are test fns of
+        both workspaces' members chosen by reach and the fallbacks, the whole suite on 8 commits
+        (7 a `Cargo.lock`, one a package's `Cargo.toml`), mean 34.5%. `reef-api`'s are its tests
+        chosen with reach and the parent's map, mean 11.7%, and a median of 11.1% on the 35 commits
+        that changed an item one of them ran. 631 s in a debug build, 2026-12-05.
     acceptance:
     - integration: A change to one fn runs only the tests that reach it
-    - integration: A changed file with no map runs the whole suite
-    - integration: Replaying the last 100 commits leaves out no test that failed on a whole run
-    - perf: It runs at most half the tests on the median commit (affected-share)
+      status: met
+      test: central/reef-service/tests/test_runs.rs::a_change_to_one_fn_runs_only_the_tests_that_reach_it (ignored without cargo-nextest; run with -- --include-ignored), central/reef-service/tests/cli.rs::the_tests_reaching_an_item_are_read, crates/reef/src/test_run/affected.rs::tests::a_fns_line_names_the_fn
+    - integration: A changed file with no map runs its package's tests and its dependents', a cargo file the whole suite
+      status: met
+      test: central/reef-service/tests/test_runs.rs::a_changed_file_with_no_map_runs_the_whole_suite (ignored without cargo-nextest; run with -- --include-ignored), crates/reef/src/test_run/affected.rs::tests::unmapped_files_fall_back_by_package, crates/reef/src/test_run/affected.rs::tests::a_macros_definition_falls_back_to_its_package
+    - integration: Replaying the last 100 commits leaves out no test that ran an item the commit changed, by `reef-api`'s maps at it and its parent
+      status: met
+      test: 'central/reef-service/tests/cli.rs::the_last_100_commits_replayed (ignored: needs cargo-nextest, llvm-tools and shoal beside reef; run with -- --ignored --nocapture), central/reef-service/tests/test_runs.rs::a_map_selects_what_reach_misses'
+    - perf: It runs at most half of the repo's test fns on the median commit (affected-share)
+      metric: affected-share
+      at-most: 50.0
 ---
 # Centralized reef
 

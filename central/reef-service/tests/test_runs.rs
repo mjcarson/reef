@@ -235,6 +235,79 @@ impl Tx {
         }
     }
 
+    /// What `reef test --affected` is asked: `cargo nextest run` of only the tests a change
+    /// needs, from the repo, building into the case's target dir (C197)
+    fn affected(&self) -> Tests {
+        let target = self.target.to_string_lossy().into_owned();
+        let args = ["--affected", "--target-dir", target.as_str()]
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        Tests {
+            conf: Some(self.conf.clone()),
+            credentials: Some(self.credentials.clone()),
+            cwd: self.ax.repo.clone(),
+            args,
+            mode: Mode::Pipes,
+            llvm: None,
+        }
+    }
+
+    /// The map's crate committed with its lock file, so a build leaves the worktree clean, and
+    /// its code ingested, its tests' reach kept, returning the commit (C197)
+    async fn ingested(&self) -> anyhow::Result<String> {
+        std::fs::write(self.ax.repo.join("src/lib.rs"), MAP_LIB)?;
+        std::fs::write(self.ax.repo.join("tests/more.rs"), MAP_MORE)?;
+        let locked = std::process::Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&self.ax.repo)
+            .output()?;
+        anyhow::ensure!(
+            locked.status.success(),
+            "cargo generate-lockfile failed: {}",
+            String::from_utf8_lossy(&locked.stderr)
+        );
+        let head = self.commit_all("the crate to choose tests of")?;
+        self.reef(&["code", "ingest"]).await?;
+        self.ax.service.reach_settled().await;
+        Ok(head)
+    }
+
+    /// Runs `reef test --affected`, returning what it said, and the tests the run it told
+    /// ran, by name, or none where it told no run (C197)
+    async fn affected_run(&self) -> anyhow::Result<(String, Option<Vec<String>>)> {
+        let before = self.runs().await?.len();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let ran = reef::test_run::run(self.affected(), &mut out, &mut err).await;
+        let said = String::from_utf8_lossy(&out).into_owned() + &String::from_utf8_lossy(&err);
+        ran.map_err(|error| anyhow::anyhow!("{error:#}: {said}"))?;
+        // the run it told, if it told one, and the tests it ran
+        let runs = self.runs().await?;
+        if runs.len() == before {
+            return Ok((said, None));
+        }
+        let run = self.run(&runs[0].id).await?;
+        assert_eq!(run.command[..4], ["cargo", "nextest", "run", "--affected"]);
+        assert_eq!(run.state, RunState::Passed, "{said}");
+        let mut ran: Vec<String> = said
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("PASS ["))
+            .filter_map(|line| line.split_once("] ").map(|(_, rest)| rest))
+            .map(|rest| {
+                // past a `(i/n)` count, the binary's id and the test's name
+                let rest = rest.trim_start();
+                let rest = match rest.starts_with('(') {
+                    true => rest.split_once(") ").map_or(rest, |(_, rest)| rest),
+                    false => rest,
+                };
+                rest.trim().to_string()
+            })
+            .collect();
+        ran.sort();
+        Ok((said, Some(ran)))
+    }
+
     /// Commits everything in the repo, returning the commit
     ///
     /// # Arguments
@@ -833,6 +906,133 @@ async fn the_map_is_kept() -> anyhow::Result<()> {
     // and no profile is left behind
     let profiles = tx.target.join("reef-map/profiles");
     assert_eq!(std::fs::read_dir(&profiles)?.count(), 0, "{profiles:?}");
+    Ok(())
+}
+
+/// `reef test --affected` runs only the tests that reach a changed fn, by the reach of HEAD's
+/// ingest, saying which map it read; with nothing changed it runs none (C197)
+#[tokio::test]
+#[ignore = "needs cargo-nextest: cargo install --locked cargo-nextest"]
+async fn a_change_to_one_fn_runs_only_the_tests_that_reach_it() -> anyhow::Result<()> {
+    let tx = Tx::new("affected-one").await?;
+    let head = tx.ingested().await?;
+    let short: String = head.chars().take(7).collect();
+    // nothing changed since HEAD, so nothing runs
+    let (said, ran) = tx.affected_run().await?;
+    assert_eq!(ran, None, "{said}");
+    assert!(said.contains("nothing a test notices changed"), "{said}");
+    // `add`'s body changed: the lib's test of it and the integration test that calls it run
+    let edited = MAP_LIB.replace("    a + b\n", "    b + a\n");
+    assert_ne!(edited, MAP_LIB);
+    std::fs::write(tx.ax.repo.join("src/lib.rs"), &edited)?;
+    let (said, ran) = tx.affected_run().await?;
+    assert_eq!(
+        ran,
+        Some(vec![
+            "fixture tests::adds".to_string(),
+            "fixture::more more_adds".to_string()
+        ]),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "reef: --affected since HEAD ({short}): 1 item in 1 file changed; reach at {short} (HEAD); running 2 of 4 tests"
+        )),
+        "{said}"
+    );
+    // a comment alone is nothing a test notices
+    let commented = MAP_LIB.replace("    a + b\n", "    // the sum\n    a + b\n");
+    std::fs::write(tx.ax.repo.join("src/lib.rs"), &commented)?;
+    let (said, ran) = tx.affected_run().await?;
+    assert_eq!(ran, None, "{said}");
+    Ok(())
+}
+
+/// A changed file no map speaks for runs its package's tests, here the whole suite, and a
+/// changed cargo file the whole suite, saying why (C197)
+#[tokio::test]
+#[ignore = "needs cargo-nextest: cargo install --locked cargo-nextest"]
+async fn a_changed_file_with_no_map_runs_the_whole_suite() -> anyhow::Result<()> {
+    let tx = Tx::new("affected-whole").await?;
+    tx.ingested().await?;
+    let every = Some(vec![
+        "fixture tests::adds".to_string(),
+        "fixture tests::speaks".to_string(),
+        "fixture tests::sums".to_string(),
+        "fixture::more more_adds".to_string(),
+    ]);
+    // a data file of the package's own runs its tests
+    std::fs::create_dir_all(tx.ax.repo.join("assets"))?;
+    std::fs::write(tx.ax.repo.join("assets/data.txt"), "data\n")?;
+    let (said, ran) = tx.affected_run().await?;
+    assert_eq!(ran, every, "{said}");
+    assert!(
+        said.contains("assets/data.txt runs fixture's tests, its dependents' too"),
+        "{said}"
+    );
+    std::fs::remove_dir_all(tx.ax.repo.join("assets"))?;
+    // and a changed manifest the whole suite
+    let manifest = tx.ax.repo.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest)?;
+    std::fs::write(&manifest, format!("{text}\n# a note\n"))?;
+    let (said, ran) = tx.affected_run().await?;
+    assert_eq!(ran, every, "{said}");
+    assert!(
+        said.contains("running the whole suite: Cargo.toml changed"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// A coverage map chooses a test that ran a changed item reach can't see, an operator's impl,
+/// which reach alone leaves out (C197)
+#[tokio::test]
+#[ignore = "needs cargo-nextest: cargo install --locked cargo-nextest"]
+async fn a_map_selects_what_reach_misses() -> anyhow::Result<()> {
+    use reef_api::code::{COVERAGE_VERSION, CoverageMap, CoveredItem, TestCoverage};
+    let tx = Tx::new("affected-map").await?;
+    let head = tx.ingested().await?;
+    let short: String = head.chars().take(7).collect();
+    // the operator's body changed, which no call of `tests::sums` names, so reach leaves it
+    // out, though a maybe call to a fn of the same name chooses the test that makes it
+    let edited = MAP_LIB.replace(
+        "        Money(self.0 + other.0)\n",
+        "        Money(other.0 + self.0)\n",
+    );
+    assert_ne!(edited, MAP_LIB);
+    std::fs::write(tx.ax.repo.join("src/lib.rs"), &edited)?;
+    let sums = "fixture tests::sums".to_string();
+    let (said, ran) = tx.affected_run().await?;
+    assert!(!ran.unwrap_or_default().contains(&sums), "{said}");
+    // a map at HEAD saying `tests::sums` ran it chooses that test
+    let item = |name: &str| CoveredItem {
+        file: "src/lib.rs".to_string(),
+        name: name.to_string(),
+    };
+    let map = CoverageMap {
+        version: COVERAGE_VERSION,
+        branch: Some("main".to_string()),
+        dirty: false,
+        run: None,
+        items: vec![item("tests::sums"), item("<Money as Add>::add")],
+        tests: vec![TestCoverage {
+            binary: "fixture".to_string(),
+            test: "tests::sums".to_string(),
+            test_fn: Some(0),
+            ran: vec![0, 1],
+        }],
+    };
+    let path = paths::code_commit_coverage("reef", &head);
+    let (status, _): (_, serde_json::Value) = tx.ax.client.put(&path, &map).await?;
+    assert!(status.is_success(), "{status}");
+    let (said, ran) = tx.affected_run().await?;
+    assert!(ran.unwrap_or_default().contains(&sums), "{said}");
+    assert!(
+        said.contains(&format!(
+            "reach at {short} (HEAD), coverage at {short} (HEAD)"
+        )),
+        "{said}"
+    );
     Ok(())
 }
 

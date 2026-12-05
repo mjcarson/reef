@@ -219,3 +219,53 @@ commit HEAD is at (C196). The run is read and reported as a nextest run, its com
   it ran by file. Keeping a map lets go of every other its branch kept; maps made on a detached
   HEAD stand for the branch none names. `GET …/coverage` reads one back, with its items in one
   table and each test's by their places in it.
+
+### Only what a change needs: `reef test --affected`
+
+`reef test --affected[=BASE] [ARGS]` (`crates/reef/src/test_run/affected.rs`) runs
+`cargo nextest run [ARGS]` of only the tests whose reach or coverage holds an item changed since
+a base (C197). It says what it read and chose on standard error before anything runs, such as
+`reef: --affected since C197's start (aefcc7d): 3 items in 2 files changed; reach at 1a2b3c4
+(HEAD), coverage at 9f8e7d6 (5 commits old, dirty); running 14 of 1,161 tests`. Its run's
+command is `cargo nextest run --affected …`, so its runs keep an estimate of their own.
+
+- **The base** is the one named after `=`, else the start of the node `reef work` finds here,
+  carried forward over its base branch as `reef link changed` reads it, else HEAD. The change
+  ends at the worktree's snapshot, untracked files included, since cargo builds them.
+- **Each changed line names its innermost item** on its own side, a removed line the base's and
+  an added line the worktree's, as `Grammar::code` reads each blob. Blank lines and `//`
+  comments name none. A field or a variant names its struct, enum or union too, since reach holds
+  types and not fields; a line an impl, a trait or a module holds itself, such as its head, a
+  `use` or a `mod`, names every item it holds. The file's own module holds all of the file's.
+- **Two maps choose the tests,** each read through central reef (`POST …/code/maps`): the reach
+  of the commit HEAD is at where it is ingested, else of its branch's newest ingested commit,
+  read by `POST …/code/commits/{commit}/reaching` with the items; and the coverage map kept at
+  HEAD, else its branch's newest, else the default branch's. Each map is read against what
+  changed since its own commit as well as since the base, so an older map runs more tests, never
+  fewer, and each is said with its age: HEAD, so many commits old, or not in HEAD's history.
+- **The tests are nextest's listing**, `cargo nextest list --message-format json` with the
+  command line's arguments but those only a run takes (`--no-fail-fast`, `--retries` and the
+  rest), so the user's filters choose among them first. Its build shows on standard error.
+- **A listed test runs,** for the first of these that holds:
+  - its own fn, found as a criterion's test is (`NamedTest::matches`), changed or is new;
+  - the coverage map holds it, and it ran an item that changed, or is one;
+  - reach finds its fn, and its fn reaches an item that changed;
+  - no map knows it, and anything changed;
+  - a file of its package, or of one it depends on, changed that no map speaks for.
+- **A changed file no map speaks for:** a file inside a package the run builds that is no Rust
+  source, or a build script, runs that package's tests and its dependents', from `cargo
+  metadata`'s resolve, every kind of dependency followed. So does a changed `macro_rules!`,
+  since no map sees what a macro writes, and a macro is expanded only in its own crate and those
+  that depend on it. A cargo file (a `Cargo.toml` of the workspace, of a package or of a
+  directory above them, the workspace's `Cargo.lock`, `.cargo/` or `rust-toolchain`) runs the
+  whole suite. A file outside every package the run builds, such as `docs/` and `plan/`, is
+  left out.
+- **The whole suite runs as typed,** saying why, where a cargo file changed, central reef
+  doesn't answer or keeps no map, or the checkout has no commit. Nothing changed that a test
+  notices, or no test chosen, runs nothing, opens no run, and exits 0.
+- **One filterset runs those chosen,** in place of any `-E` typed, since the listing applied it:
+  `(binary_id(=b) & (test(=x) | test(=y)))`, or `binary_id(=b)` where every test of a binary is
+  chosen and no filter left one out. Name filters typed stay, since nextest intersects them with
+  a filterset. A filterset past 100 KiB, which Linux would refuse as one argument, names each
+  binary of a chosen test whole instead.
+- **`--affected` with `--map` is refused,** since a map is made of the whole suite's run.

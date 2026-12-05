@@ -20,8 +20,12 @@
 //!   starts, since nextest runs every binary's tests at once ([`nextest`]).
 //! - **`reef test --map` runs it under coverage,** and keeps the items each test ran in central
 //!   reef at the commit HEAD is at ([`map`]).
+//! - **`reef test --affected` runs only the tests a change needs** under nextest, those whose
+//!   reach or coverage holds an item changed since a base, and says which maps it read
+//!   ([`affected`], C197).
 //! - **Each run records its commit,** the one its checkout's HEAD is at as it starts (C196).
 
+pub mod affected;
 pub mod cargo;
 pub mod libtest;
 pub mod map;
@@ -340,6 +344,17 @@ impl Shared {
 /// ```
 pub async fn run<W: Write, E: Write>(tests: Tests, out: &mut W, err: &mut E) -> anyhow::Result<()> {
     let args = Args::parse(tests.args.clone());
+    // only the tests a change needs, chosen before anything runs, or none at all (C197)
+    let args = match args.affected.is_some() {
+        true if args.map => anyhow::bail!(
+            "--affected and --map can't run together: a map is made of the whole suite's run"
+        ),
+        true => match affected::prepare(&tests, args, err).await? {
+            affected::Prepared::Run(args) => args,
+            affected::Prepared::Nothing => return Ok(()),
+        },
+        false => args,
+    };
     let id = runner_id();
     // a map's tools found and its files laid out first, so one that can't be made runs nothing
     let (mapping, args) = match args.map {

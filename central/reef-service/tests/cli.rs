@@ -8711,6 +8711,464 @@ async fn each_ingest_keeps_its_tests_reach() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `reef test --affected`'s reads: the maps that stand for a commit, its own else its branch's
+/// newest, and the tests that reach a change's items by reach, with every test fn (C197)
+#[tokio::test]
+async fn the_tests_reaching_an_item_are_read() -> anyhow::Result<()> {
+    use reef_api::code::{CoveredItem, MapsQuery, ReachingQuery};
+    let cx = Cx::new("reaching").await?;
+    let (repo, head) = speaking(&cx, "reaching").await?;
+    let client = cx.client()?;
+    let branch = git::run(&repo, &["branch", "--show-current"])?;
+    let item = |file: &str, name: &str| CoveredItem {
+        file: file.to_string(),
+        name: name.to_string(),
+    };
+    // the ingested commit's reach stands for itself, and no coverage map is kept yet
+    let query = MapsQuery {
+        commit: Some(head.clone()),
+        branches: vec![Some(branch.clone())],
+    };
+    let maps = client.code_maps("reaching", &query).await?.unwrap();
+    assert_eq!(maps.reach.map(|at| at.commit), Some(head.clone()));
+    assert_eq!(maps.coverage, None);
+    // a commit never ingested is stood for by its branch's newest
+    let unknown = "0".repeat(40);
+    let query = MapsQuery {
+        commit: Some(unknown.clone()),
+        branches: vec![None, Some(branch.clone())],
+    };
+    let maps = client.code_maps("reaching", &query).await?.unwrap();
+    let reach = maps.reach.unwrap();
+    assert_eq!(
+        (reach.commit.as_str(), reach.branch.as_deref()),
+        (head.as_str(), Some(branch.as_str()))
+    );
+    // `bark` is reached by both tests, through the trait's fn for one of them
+    let asked = ReachingQuery {
+        items: vec![item("src/lib.rs", "bark"), item("src/lib.rs", "gone")],
+    };
+    let reaching = client
+        .tests_reaching("reaching", &head, &asked)
+        .await?
+        .unwrap();
+    let tests: Vec<(&str, &str)> = reaching
+        .tests
+        .iter()
+        .map(|test| (test.file.as_str(), test.name.as_str()))
+        .collect();
+    assert_eq!(
+        tests,
+        [
+            ("src/lib.rs", "tests::loud_doubles"),
+            ("tests/calls.rs", "dog_speaks")
+        ]
+    );
+    assert_eq!((reaching.reaching, reaching.found), (vec![0, 1], 1));
+    // a test fn asked about reaches itself, and nothing else does
+    let asked = ReachingQuery {
+        items: vec![item("tests/calls.rs", "dog_speaks")],
+    };
+    let reaching = client
+        .tests_reaching("reaching", &head, &asked)
+        .await?
+        .unwrap();
+    assert_eq!(reaching.reaching, [1]);
+    // while a commit never ingested has none
+    assert_eq!(
+        client.tests_reaching("reaching", &unknown, &asked).await?,
+        None
+    );
+    // a coverage map kept on the branch stands for a commit of it that has none
+    let map = reef_api::code::CoverageMap {
+        version: reef_api::code::COVERAGE_VERSION,
+        branch: Some(branch.clone()),
+        dirty: true,
+        run: None,
+        items: vec![item("src/lib.rs", "bark")],
+        tests: vec![reef_api::code::TestCoverage {
+            binary: "speak::calls".to_string(),
+            test: "dog_speaks".to_string(),
+            test_fn: None,
+            ran: vec![0],
+        }],
+    };
+    client.put_coverage("reaching", &head, &map).await?.unwrap();
+    let maps = client.code_maps("reaching", &query).await?.unwrap();
+    let coverage = maps.coverage.unwrap();
+    assert_eq!(
+        (coverage.commit.as_str(), coverage.dirty, coverage.tests),
+        (head.as_str(), true, 1)
+    );
+    Ok(())
+}
+
+/// One commit replayed by [`the_last_100_commits_replayed`]
+#[derive(Debug, Default)]
+struct Replayed {
+    /// The commit, short
+    commit: String,
+    /// How many files it changed
+    files: usize,
+    /// Why it ran the whole suite, if it did
+    whole: Option<String>,
+    /// `reef-api`'s tests it ran at
+    listed: usize,
+    /// Those chosen with reach and the parent's map
+    chosen: usize,
+    /// Those chosen with reach alone
+    chosen_by_reach: usize,
+    /// Those that ran an item it changed, at it or its parent
+    truth: usize,
+    /// Those of the truth left out with reach and the parent's map
+    missed: Vec<String>,
+    /// Those of the truth left out with reach alone
+    missed_by_reach: Vec<String>,
+    /// The repo's test fns chosen by reach and the fallbacks, and all of them, both workspaces'
+    repo: (usize, usize),
+}
+
+/// The middle of some shares, the mean of the two in the middle for an even count
+///
+/// # Arguments
+///
+/// * `shares` - The shares
+fn median(mut shares: Vec<f64>) -> f64 {
+    if shares.is_empty() {
+        return 0.0;
+    }
+    shares.sort_by(f64::total_cmp);
+    let middle = shares.len() / 2;
+    match shares.len() % 2 {
+        0 => (shares[middle - 1] + shares[middle]) / 2.0,
+        _ => shares[middle],
+    }
+}
+
+/// The packages of a workspace of a checkout, from `cargo metadata` offline
+///
+/// # Arguments
+///
+/// * `checkout` - The checkout's root
+/// * `manifest` - The workspace's manifest, else the root's
+fn replay_packages(
+    checkout: &Path,
+    manifest: Option<&str>,
+) -> anyhow::Result<reef::test_run::affected::Packages> {
+    let mut command = std::process::Command::new("cargo");
+    command
+        .args(["metadata", "--format-version", "1", "--offline"])
+        .current_dir(checkout);
+    if let Some(manifest) = manifest {
+        command.args(["--manifest-path", manifest]);
+    }
+    let output = command.output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    reef::test_run::affected::Packages::from_metadata(&output.stdout, checkout)
+}
+
+/// The test fns of a workspace's members that reach and the fallbacks choose of a change, and
+/// all of them, as `reef test --affected` would count them in test fns
+///
+/// # Arguments
+///
+/// * `packages` - The workspace's packages
+/// * `changes` - What changed, read with those packages
+/// * `reaching` - The tests reaching it at the parent, with every test fn there
+fn repo_share(
+    packages: &reef::test_run::affected::Packages,
+    changes: &reef::test_run::affected::Changes,
+    reaching: &reef_api::code::TestsReaching,
+) -> (usize, usize) {
+    // the members' test fns, each with its package
+    let fns: Vec<(usize, &str)> = reaching
+        .tests
+        .iter()
+        .enumerate()
+        .filter_map(|(at, test)| Some((at, packages.package_of(&test.file)?)))
+        .filter(|(_, package)| packages.members.contains(*package))
+        .collect();
+    let all = fns.len();
+    if changes.is_empty() {
+        return (0, all);
+    }
+    if changes.whole().is_some() {
+        return (all, all);
+    }
+    // the packages a file no map speaks for runs, with their dependents
+    let fallen: BTreeSet<&str> = changes
+        .fallback_packages()
+        .into_iter()
+        .flat_map(|package| {
+            packages
+                .dependents
+                .get(package)
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .chain([package])
+        })
+        .collect();
+    let reached: HashSet<u32> = reaching.reaching.iter().copied().collect();
+    let chosen = fns
+        .iter()
+        .filter(|(at, package)| {
+            reached.contains(&(*at as u32))
+                || changes.fns.contains(&reaching.tests[*at])
+                || fallen.contains(package)
+        })
+        .count();
+    (chosen, all)
+}
+
+/// This repo's last 100 commits replayed: at each, what `reef test --affected` chooses from its
+/// parent, by reach at the parent and the parent's coverage map of `reef-api`, against the
+/// tests that ran an item it changed by `reef-api`'s maps at it and its parent, which must all
+/// be chosen; with the share of `reef-api`'s tests it runs, and of the repo's test fns reach and
+/// the fallbacks choose (C197); run it with `--ignored --nocapture`, and `C197_REPLAYS=<n>` for
+/// fewer commits
+#[tokio::test]
+#[ignore = "maps reef-api at each of this repo's last 100 commits: needs cargo-nextest and llvm-tools; run with --ignored --nocapture"]
+async fn the_last_100_commits_replayed() -> anyhow::Result<()> {
+    use reef::test_run::affected::{Changes, CoverageKnown, Known, Listed, ReachKnown, select};
+    use reef_api::code::{KeptCoverage, ReachingQuery};
+    let started = std::time::Instant::now();
+    let cx = Cx::new("affected-replay").await?;
+    // this repo at HEAD, cloned beside links to shoal and glommio, so central's manifest
+    // resolves as it does beside reef
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()?;
+    let clone = cx.ax.dir.join("self");
+    if clone.exists() {
+        std::fs::remove_dir_all(&clone)?;
+    }
+    for beside in ["shoal", "glommio"] {
+        let link = cx.ax.dir.join(beside);
+        if !link.exists() {
+            std::os::unix::fs::symlink(root.join("..").join(beside), &link)?;
+        }
+    }
+    let (from, into) = (root.to_str().unwrap(), clone.to_str().unwrap());
+    git::run(&cx.ax.dir, &["clone", "-q", "--local", from, into])?;
+    let clone = clone.canonicalize()?;
+    cx.reef(&clone, &["project", "add", "self", "--repo", "."])
+        .await?;
+    let client = cx.client()?;
+    let checkout = reef::git::Checkout::open(&clone)?;
+    let target = cx.ax.dir.join("target");
+    let target = target.to_str().unwrap().to_string();
+    // the last 101 commits on HEAD's first parents, oldest first, fewer where a quick try asks
+    let replays: usize = std::env::var("C197_REPLAYS")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(100);
+    let count = (replays + 1).to_string();
+    let mut commits: Vec<String> = git::run(
+        &clone,
+        &["rev-list", "--first-parent", "-n", &count, "HEAD"],
+    )?
+    .lines()
+    .map(str::to_string)
+    .collect();
+    commits.reverse();
+    let mut previous: Option<KeptCoverage> = None;
+    let mut replayed: Vec<Replayed> = Vec::new();
+    let mut skipped = 0;
+    for (at, commit) in commits.iter().enumerate() {
+        let short: String = commit.chars().take(7).collect();
+        // checked out clean and ingested, its workspaces' packages read
+        git::run(&clone, &["checkout", "-qf", "--detach", commit])?;
+        git::run(&clone, &["clean", "-fdq"])?;
+        cx.reef(&clone, &["code", "ingest"]).await?;
+        let packages = replay_packages(&clone, None)?;
+        let central = replay_packages(&clone, Some("central/Cargo.toml")).ok();
+        // what it changed from its parent, and the tests reaching that at the parent
+        let parent = (at > 0).then(|| commits[at - 1].clone());
+        let mut found = None;
+        if let Some(parent) = &parent {
+            let changes = Changes::between(&checkout, parent, commit, &packages)?;
+            let items = ReachingQuery {
+                items: changes.items.iter().cloned().collect(),
+            };
+            let reaching = client.tests_reaching("self", parent, &items).await?;
+            found = Some((changes, reaching));
+        }
+        // then reef-api mapped at it, for the next commit and as this one's truth
+        let tests = reef::test_run::Tests {
+            conf: Some(cx.conf.clone()),
+            credentials: Some(cx.credentials.clone()),
+            cwd: clone.clone(),
+            args: ["--map", "-p", "reef-api", "--target-dir", target.as_str()]
+                .map(Into::into)
+                .to_vec(),
+            mode: reef::test_run::Mode::Pipes,
+            llvm: None,
+        };
+        let mut err = Vec::new();
+        let _ = reef::test_run::run(tests, &mut Vec::new(), &mut err).await;
+        let kept = client.coverage("self", commit).await?;
+        let (Some((changes, reaching)), Some(map)) = (found, &kept) else {
+            if at > 0 {
+                skipped += 1;
+                println!(
+                    "C197 replay {short}: skipped, no map: {}",
+                    String::from_utf8_lossy(&err)
+                        .lines()
+                        .last()
+                        .unwrap_or_default()
+                );
+            }
+            previous = kept;
+            continue;
+        };
+        // reef-api's tests at it, as its map holds them
+        let listing: Vec<Listed> = map
+            .map
+            .tests
+            .iter()
+            .map(|test| Listed {
+                binary: test.binary.clone(),
+                package: test
+                    .binary
+                    .split("::")
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+                test: test.test.clone(),
+            })
+            .collect();
+        let key = |test: &Listed| format!("{} {}", test.binary, test.test);
+        // chosen with reach and the parent's map, and with reach alone
+        let choose = |known: &Known| -> BTreeSet<String> {
+            if changes.is_empty() {
+                return BTreeSet::new();
+            }
+            if changes.whole().is_some() {
+                return listing.iter().map(key).collect();
+            }
+            select(&listing, &changes, known, &packages)
+                .into_iter()
+                .map(|chosen| key(&listing[chosen.at]))
+                .collect()
+        };
+        let by_reach = Known {
+            reach: reaching.as_ref().map(ReachKnown::of),
+            coverage: None,
+        };
+        let both = Known {
+            coverage: previous
+                .as_ref()
+                .map(|map| CoverageKnown::of(map, &changes)),
+            ..by_reach.clone()
+        };
+        let chosen = choose(&both);
+        let chosen_by_reach = choose(&by_reach);
+        // the truth: each test of it that ran a changed item, at it or at its parent
+        let mut hit = CoverageKnown::of(map, &changes).hit;
+        if let Some(previous) = &previous {
+            hit.extend(CoverageKnown::of(previous, &changes).hit);
+        }
+        let listed: BTreeSet<String> = listing.iter().map(key).collect();
+        let truth: BTreeSet<String> = hit
+            .into_iter()
+            .map(|(binary, test)| format!("{binary} {test}"))
+            .filter(|test| listed.contains(test))
+            .collect();
+        // and the repo's test fns reach and the fallbacks choose, both workspaces'
+        let mut repo = (0, 0);
+        if let Some(reaching) = &reaching {
+            let root_share = repo_share(&packages, &changes, reaching);
+            repo = root_share;
+            if let Some(central) = &central {
+                let central_changes =
+                    Changes::between(&checkout, parent.as_deref().unwrap(), commit, central)?;
+                let central_share = repo_share(central, &central_changes, reaching);
+                repo = (repo.0 + central_share.0, repo.1 + central_share.1);
+            }
+        }
+        let row = Replayed {
+            commit: short.clone(),
+            files: changes.files.len(),
+            whole: changes.whole().map(str::to_string),
+            listed: listing.len(),
+            chosen: chosen.len(),
+            chosen_by_reach: chosen_by_reach.len(),
+            truth: truth.len(),
+            missed: truth.difference(&chosen).cloned().collect(),
+            missed_by_reach: truth.difference(&chosen_by_reach).cloned().collect(),
+            repo,
+        };
+        println!(
+            "C197 replay {short}: {} files, {} items; reef-api {}/{} chosen ({} by reach alone), truth {}, missed {:?} ({:?} by reach alone); repo {}/{}{}",
+            row.files,
+            changes.items.len(),
+            row.chosen,
+            row.listed,
+            row.chosen_by_reach,
+            row.truth,
+            row.missed,
+            row.missed_by_reach,
+            row.repo.0,
+            row.repo.1,
+            row.whole
+                .as_ref()
+                .map(|why| format!(", whole: {why}"))
+                .unwrap_or_default()
+        );
+        replayed.push(row);
+        previous = kept;
+    }
+    // the shares, the misses and the time, in one line
+    let share = |chosen: usize, all: usize| match all {
+        0 => 0.0,
+        _ => chosen as f64 / all as f64,
+    };
+    let api: Vec<f64> = replayed
+        .iter()
+        .map(|row| share(row.chosen, row.listed))
+        .collect();
+    let api_reach: Vec<f64> = replayed
+        .iter()
+        .map(|row| share(row.chosen_by_reach, row.listed))
+        .collect();
+    let repo: Vec<f64> = replayed
+        .iter()
+        .map(|row| share(row.repo.0, row.repo.1))
+        .collect();
+    let mean = |shares: &[f64]| shares.iter().sum::<f64>() / shares.len().max(1) as f64;
+    let missed: usize = replayed.iter().map(|row| row.missed.len()).sum();
+    let missed_by_reach: usize = replayed.iter().map(|row| row.missed_by_reach.len()).sum();
+    let whole: Vec<&str> = replayed
+        .iter()
+        .filter(|row| row.whole.is_some())
+        .map(|row| row.commit.as_str())
+        .collect();
+    println!(
+        "C197 replay: {} commits replayed, {skipped} skipped; {} with a test that ran a changed \
+         item ({} such tests); missed {missed} with the parent's map, {missed_by_reach} by reach \
+         alone; reef-api share median {:.3} (mean {:.3}), by reach alone {:.3}; repo test fns \
+         share median {:.3} (mean {:.3}); whole suite on {} commits {whole:?}; {} s",
+        replayed.len(),
+        replayed.iter().filter(|row| row.truth > 0).count(),
+        replayed.iter().map(|row| row.truth).sum::<usize>(),
+        median(api.clone()),
+        mean(&api),
+        median(api_reach),
+        median(repo.clone()),
+        mean(&repo),
+        whole.len(),
+        started.elapsed().as_secs()
+    );
+    assert!(!replayed.is_empty());
+    assert_eq!(missed, 0, "a test that ran a changed item was left out");
+    Ok(())
+}
+
 /// Keeping this repo's tests' reach, timed and sized: the repo cloned at HEAD and ingested
 /// whole, its reach kept after the ingest answers, then read back as a restarted service would
 /// (C195); run it with `--ignored --nocapture`

@@ -114,6 +114,7 @@ use crate::store::{
 use crate::tree::Docs;
 use knowledge::Touched;
 
+mod affected;
 mod attachments;
 mod branches;
 mod code;

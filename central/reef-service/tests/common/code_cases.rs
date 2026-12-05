@@ -586,6 +586,86 @@ pub async fn coverage_is_kept_for_a_commit_and_let_go<B: Reopen>(fx: Fx<B>) -> a
     Ok(())
 }
 
+/// Each map a project keeps is listed by its own row: its commit, branch, whether it was dirty
+/// and how many tests it holds, a detached HEAD's with no branch, one cut short left out, and
+/// none once its branch keeps another (C197)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_branchs_newest_coverage_is_found<B: Reopen>(fx: Fx<B>) -> anyhow::Result<()> {
+    let (first, second, third) = (id("10", '1'), id("20", '2'), id("30", '3'));
+    let author = Author::default();
+    // none listed before any is kept
+    assert!(fx.store.coverage_heads("reef").await?.is_empty());
+    // a map on main, a dirty one on another branch, and a detached HEAD's
+    fx.store
+        .keep_coverage(
+            "reef",
+            &first,
+            &coverage(Some("main"), &["sums", "adds"]),
+            7,
+            &author,
+        )
+        .await?;
+    let dirty = CoverageMap {
+        dirty: true,
+        ..coverage(Some("other"), &["sums"])
+    };
+    fx.store
+        .keep_coverage("reef", &second, &dirty, 8, &author)
+        .await?;
+    fx.store
+        .keep_coverage("reef", &third, &coverage(None, &["adds"]), 9, &author)
+        .await?;
+    // each listed by its own row, across a restart
+    let fx = fx.reopen().await?;
+    let mut heads = fx.store.coverage_heads("reef").await?;
+    heads.sort_by(|a, b| a.commit.cmp(&b.commit));
+    let listed: Vec<(&str, Option<&str>, bool, u64, usize)> = heads
+        .iter()
+        .map(|head| {
+            (
+                head.commit.as_str(),
+                head.branch.as_deref(),
+                head.dirty,
+                head.at,
+                head.tests,
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (first.as_str(), Some("main"), false, 7, 2),
+            (second.as_str(), Some("other"), true, 8, 1),
+            (third.as_str(), None, false, 9, 1),
+        ]
+    );
+    // a newer map on main stands in for main's, which is no longer listed
+    let fourth = id("40", '4');
+    fx.store
+        .keep_coverage(
+            "reef",
+            &fourth,
+            &coverage(Some("main"), &["adds"]),
+            10,
+            &author,
+        )
+        .await?;
+    let commits: BTreeSet<String> = fx
+        .store
+        .coverage_heads("reef")
+        .await?
+        .into_iter()
+        .map(|head| head.commit)
+        .collect();
+    assert_eq!(commits, BTreeSet::from([second, third, fourth]));
+    // and another project's are none of this one's
+    assert!(fx.store.coverage_heads("other").await?.is_empty());
+    Ok(())
+}
+
 /// A commit's reach of test fns in `src/lib.rs` and `tests/b.rs`, each reaching `f` a step away
 /// and `S` two
 ///

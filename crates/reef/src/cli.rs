@@ -476,6 +476,13 @@ pub enum Command {
     /// `reef test --map [ARGS]` runs `cargo nextest run [ARGS]` under coverage, and keeps the
     /// items each test ran in central reef at the commit HEAD is at. It needs the toolchain's
     /// llvm-tools (`rustup component add llvm-tools`).
+    ///
+    /// `reef test --affected[=BASE] [ARGS]` runs `cargo nextest run [ARGS]` of only the tests
+    /// whose reach or coverage holds an item changed since BASE, else since the start of the
+    /// node this worktree is on, else since HEAD. A changed or new test always runs, as does
+    /// one no map knows; a changed file no map speaks for, or a macro's definition, runs its
+    /// package's tests and its dependents', and a cargo file the whole suite. It says which maps
+    /// it read, and how old each is.
     Test {
         /// Run `cargo nextest run` rather than `cargo test`, read from nextest's own lines; it
         /// goes first, before cargo's arguments
@@ -485,6 +492,10 @@ pub enum Command {
         /// commit; it goes first, before cargo's arguments
         #[arg(long)]
         map: bool,
+        /// Run `cargo nextest run` of only the tests a change since BASE needs, else since the
+        /// node's start, else since HEAD; it goes first, before cargo's arguments
+        #[arg(long, value_name = "BASE", num_args = 0..=1, require_equals = true)]
+        affected: Option<Option<String>>,
         /// cargo test's arguments, `--` and libtest's after it included, as typed
         #[arg(
             trailing_var_arg = true,

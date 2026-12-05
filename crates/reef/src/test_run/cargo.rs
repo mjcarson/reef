@@ -14,6 +14,8 @@
 //!   shown in place of the run's own, which times a build that found everything built.
 //! - **A leading `--nextest` runs `cargo nextest run` instead,** as typed, with nothing built or
 //!   listed first, since nextest says how many tests it runs before it runs them.
+//! - **A leading `--affected` runs `cargo nextest run` too,** of only the tests a change needs
+//!   (C197), its base after `=` where one is named.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -23,6 +25,36 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use super::libtest::{Listed, Planned, visible, waiting};
+
+/// Arguments with some options left out, each alone, with its value after `=`, or with the
+/// argument after it where it takes a value
+///
+/// # Arguments
+///
+/// * `args` - The arguments
+/// * `options` - The options left out, each with whether it takes a value
+fn without(args: &[OsString], options: &[(&str, bool)]) -> Vec<OsString> {
+    let mut kept = Vec::with_capacity(args.len());
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy();
+        let found = options.iter().find(|(option, _)| {
+            text == *option
+                || text
+                    .strip_prefix(option)
+                    .is_some_and(|rest| rest.starts_with('='))
+        });
+        match found {
+            // an option alone that takes a value takes the next argument with it
+            Some((option, true)) if text == *option => {
+                args.next();
+            }
+            Some(_) => {}
+            None => kept.push(arg.clone()),
+        }
+    }
+    kept
+}
 
 /// How long one binary's listing may take before its count is left a guess
 const LIST_WAIT: Duration = Duration::from_secs(10);
@@ -59,6 +91,38 @@ pub const NEXTEST: &str = "--nextest";
 /// and keeps the items each test ran (C196)
 pub const MAP: &str = "--map";
 
+/// reef's own flag, first after `test`, that runs with cargo-nextest only the tests whose maps
+/// hold an item changed since a base, named after `=` if not the default (C197)
+pub const AFFECTED: &str = "--affected";
+
+/// nextest's options for running tests that its listing takes none of, each with whether it
+/// takes a value, so a listing of what a run would run leaves them out (C197)
+pub const RUN_ONLY: &[(&str, bool)] = &[
+    ("--no-fail-fast", false),
+    ("--fail-fast", false),
+    ("--max-fail", true),
+    ("--retries", true),
+    ("--test-threads", true),
+    ("-j", true),
+    ("--no-capture", false),
+    ("--nocapture", false),
+    ("--failure-output", true),
+    ("--success-output", true),
+    ("--status-level", true),
+    ("--final-status-level", true),
+    ("--hide-progress-bar", false),
+    ("--show-progress", true),
+    ("--no-tests", true),
+    ("--stress-count", true),
+    ("--stress-duration", true),
+    ("--debugger", true),
+    ("--tracer", true),
+    ("--no-run", false),
+];
+
+/// nextest's option that names a filterset, which `--affected` gives its own (C197)
+pub const FILTERSET: &[&str] = &["-E", "--filterset"];
+
 /// What runs the tests
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Runner {
@@ -77,6 +141,9 @@ pub struct Args {
     pub runner: Runner,
     /// Whether a leading `--map` runs them under coverage, to keep the items each test ran
     pub map: bool,
+    /// Whether a leading `--affected` runs only the tests a change needs, with the base it
+    /// names after `=` if it names one (C197)
+    pub affected: Option<Option<String>>,
     /// The toolchain a leading `+toolchain` names, which goes before `test`
     pub toolchain: Option<OsString>,
     /// cargo's own arguments, before any `--`
@@ -106,14 +173,18 @@ impl Args {
     /// // and a leading `--map` runs it under coverage
     /// let args = Args::parse(["--map", "-p", "reef"].map(Into::into).to_vec());
     /// assert_eq!((args.runner, args.map, args.cargo.len()), (Runner::Nextest, true, 2));
+    /// // and a leading `--affected` only what a change needs, since a base if it names one
+    /// let args = Args::parse(["--affected=main", "-p", "reef"].map(Into::into).to_vec());
+    /// assert_eq!((args.runner, args.affected), (Runner::Nextest, Some(Some("main".to_string()))));
     /// ```
     pub fn parse(typed: Vec<OsString>) -> Args {
         let mut typed = typed.into_iter().peekable();
         let mut runner = Runner::Cargo;
         let mut map = false;
+        let mut affected = None;
         let mut toolchain = None;
-        // a toolchain comes first, as it does after `cargo`, and `--nextest` or `--map` before
-        // or after it, a map run by nextest
+        // a toolchain comes first, as it does after `cargo`, and `--nextest`, `--map` or
+        // `--affected` before or after it, a map and what a change needs run by nextest
         loop {
             if runner == Runner::Cargo && typed.next_if(|arg| arg == NEXTEST).is_some() {
                 runner = Runner::Nextest;
@@ -121,6 +192,25 @@ impl Args {
             }
             if !map && typed.next_if(|arg| arg == MAP).is_some() {
                 (runner, map) = (Runner::Nextest, true);
+                continue;
+            }
+            if affected.is_none()
+                && let Some(arg) = typed.next_if(|arg| {
+                    let arg = arg.to_string_lossy();
+                    arg == AFFECTED
+                        || arg
+                            .strip_prefix(AFFECTED)
+                            .is_some_and(|rest| rest.starts_with('='))
+                })
+            {
+                // its base, after `=`, if it names one
+                let arg = arg.to_string_lossy();
+                let base = arg
+                    .strip_prefix(AFFECTED)
+                    .and_then(|rest| rest.strip_prefix('='))
+                    .filter(|base| !base.is_empty())
+                    .map(str::to_string);
+                (runner, affected) = (Runner::Nextest, Some(base));
                 continue;
             }
             if toolchain.is_none() {
@@ -139,6 +229,7 @@ impl Args {
         Args {
             runner,
             map,
+            affected,
             toolchain,
             cargo,
             rest: typed.collect(),
@@ -158,8 +249,9 @@ impl Args {
         }
     }
 
-    /// The command as a run names it: cargo, its toolchain, its subcommand, `--map` for a map,
-    /// so its slower runs keep a history of their own, then the arguments
+    /// The command as a run names it: cargo, its toolchain, its subcommand, `--map` for a map
+    /// and `--affected` for only what a change needs, so their runs keep histories of their
+    /// own, then the arguments
     pub fn command(&self) -> Vec<String> {
         let mut command = vec!["cargo".to_string()];
         command.extend(
@@ -170,6 +262,9 @@ impl Args {
         command.extend(self.subcommand().iter().map(|word| word.to_string()));
         if self.map {
             command.push(MAP.to_string());
+        }
+        if self.affected.is_some() {
+            command.push(AFFECTED.to_string());
         }
         command.extend(
             self.cargo
@@ -187,6 +282,54 @@ impl Args {
         args.extend(self.subcommand().iter().map(OsString::from));
         args.extend(self.cargo.iter().chain(&self.rest).cloned());
         args
+    }
+
+    /// The arguments cargo is run with to list, as JSON, what nextest would run: its run's
+    /// arguments, those only a run takes left out (C197)
+    pub fn nextest_list_args(&self) -> Vec<OsString> {
+        let mut args: Vec<OsString> = self.toolchain.iter().cloned().collect();
+        args.extend(["nextest", "list", "--message-format", "json"].map(OsString::from));
+        args.extend(without(&self.cargo, RUN_ONLY));
+        args.extend(self.rest.iter().cloned());
+        args
+    }
+
+    /// The command line with nextest's filterset its own: every `-E` typed left out, and this
+    /// one given (C197)
+    ///
+    /// # Arguments
+    ///
+    /// * `filterset` - The filterset
+    pub fn with_filterset(mut self, filterset: &str) -> Args {
+        let typed: Vec<(&str, bool)> = FILTERSET.iter().map(|flag| (*flag, true)).collect();
+        self.cargo = without(&self.cargo, &typed);
+        self.cargo.push("-E".into());
+        self.cargo.push(filterset.into());
+        self
+    }
+
+    /// The filtersets typed with `-E` or `--filterset`, in order (C197)
+    pub fn filtersets(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut args = self.cargo.iter();
+        // each mention, its value after `=` or the argument after it
+        while let Some(arg) = args.next() {
+            let text = arg.to_string_lossy();
+            for flag in FILTERSET {
+                if text == *flag {
+                    found.extend(
+                        args.next()
+                            .map(|value| value.to_string_lossy().into_owned()),
+                    );
+                } else if let Some(value) = text
+                    .strip_prefix(flag)
+                    .and_then(|rest| rest.strip_prefix('='))
+                {
+                    found.push(value.to_string());
+                }
+            }
+        }
+        found
     }
 
     /// The arguments cargo is run with to build and name the test binaries
@@ -1042,6 +1185,96 @@ mod tests {
         let later = args(&["-p", "reef", "--nextest"]);
         assert_eq!(later.runner, Runner::Cargo);
         assert_eq!(later.cargo, ["-p", "reef", "--nextest"]);
+    }
+
+    /// A leading `--affected`, with or without a base, runs `cargo nextest run` as typed, its
+    /// command marked so; its listing leaves out what only a run takes, and its filterset
+    /// takes the place of any typed (C197)
+    #[test]
+    fn an_affected_command_line_runs_cargo_nextest() {
+        let split = args(&[
+            "--affected",
+            "+nightly",
+            "-p",
+            "reef",
+            "--no-fail-fast",
+            "--",
+            "scan",
+        ]);
+        assert_eq!(
+            (split.runner, split.affected.clone()),
+            (Runner::Nextest, Some(None))
+        );
+        assert_eq!(split.toolchain, Some("+nightly".into()));
+        // its command is marked, but nextest is never given it
+        assert_eq!(
+            split.command(),
+            [
+                "cargo",
+                "+nightly",
+                "nextest",
+                "run",
+                "--affected",
+                "-p",
+                "reef",
+                "--no-fail-fast",
+                "--",
+                "scan"
+            ]
+        );
+        assert_eq!(
+            split.run_args(),
+            [
+                "+nightly",
+                "nextest",
+                "run",
+                "-p",
+                "reef",
+                "--no-fail-fast",
+                "--",
+                "scan"
+            ]
+        );
+        // its listing is JSON, and takes none of a run's own options
+        assert_eq!(
+            split.nextest_list_args(),
+            [
+                "+nightly",
+                "nextest",
+                "list",
+                "--message-format",
+                "json",
+                "-p",
+                "reef",
+                "--",
+                "scan"
+            ]
+        );
+        let valued = args(&["--affected", "--retries", "2", "-p", "reef", "--max-fail=3"]);
+        assert_eq!(
+            valued.nextest_list_args()[3..],
+            ["json", "-p", "reef"].map(OsString::from)
+        );
+        // a base after `=` is its own, and an empty one is none
+        assert_eq!(
+            args(&["--affected=main", "-p", "reef"]).affected,
+            Some(Some("main".to_string()))
+        );
+        assert_eq!(args(&["--affected="]).affected, Some(None));
+        // a later `--affected` is cargo's, as typed
+        assert_eq!(args(&["-p", "reef", "--affected"]).affected, None);
+        // the filtersets typed are read, then replaced by the one given
+        let typed = args(&[
+            "--affected",
+            "-E",
+            "test(a)",
+            "--filterset=test(b)",
+            "-p",
+            "reef",
+        ]);
+        assert_eq!(typed.filtersets(), ["test(a)", "test(b)"]);
+        let given = typed.with_filterset("binary_id(=reef)");
+        assert_eq!(given.cargo, ["-p", "reef", "-E", "binary_id(=reef)"]);
     }
 
     /// A leading `--map`, before or after a toolchain or `--nextest`, runs `cargo nextest run`

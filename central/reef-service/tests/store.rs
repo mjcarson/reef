@@ -75,6 +75,7 @@ suite!(
     edges_are_kept_by_set_and_commit,
     reach_is_kept_for_a_commit_and_let_go,
     coverage_is_kept_for_a_commit_and_let_go,
+    a_branchs_newest_coverage_is_found,
     put_then_get,
     get_of_missing_node_is_none,
     list_of_new_plan_is_empty,

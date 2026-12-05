@@ -1236,6 +1236,74 @@ pub struct CoverageKept {
     pub items: usize,
 }
 
+/// Which maps `reef test --affected` may read: those of a commit, else of the first of its
+/// branches that has one (C197)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapsQuery {
+    /// The commit the checkout's HEAD is at, if it has one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// The branches whose maps stand in, in order: the checkout's own first, then its base's;
+    /// `None` for a detached HEAD's
+    #[serde(default)]
+    pub branches: Vec<Option<String>>,
+}
+
+/// One map central reef keeps, as `reef test --affected` finds it (C197)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapAt {
+    /// The commit it is of
+    pub commit: String,
+    /// The branch it is kept for, or none for a detached HEAD's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Whether it was made in a worktree with changes its commit lacks
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dirty: bool,
+    /// When it was kept, in milliseconds since the epoch by the service's clock
+    pub at: u64,
+    /// How many tests it holds
+    pub tests: usize,
+}
+
+/// The maps central reef keeps that `reef test --affected` reads: the reach of a commit's tests
+/// and a coverage map, each where there is one (C197)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeMaps {
+    /// The ingested commit whose tests' reach stands: the one asked about, else the newest its
+    /// first branch with one ingested
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<MapAt>,
+    /// The coverage map that stands: the one kept at the commit asked about, else the newest
+    /// its first branch with one kept
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<MapAt>,
+}
+
+/// The items whose tests `reef test --affected` asks for, by reach at a commit (C197)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReachingQuery {
+    /// The items, each by its file and its name in it
+    #[serde(default)]
+    pub items: Vec<CoveredItem>,
+}
+
+/// The tests that reach any of a set of items at a commit, by reach, and every test fn there,
+/// so a test no fn of which is found can be told apart (C197)
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestsReaching {
+    /// The commit they were read at
+    pub commit: String,
+    /// Every test fn of the commit, by its file and its name in it
+    #[serde(default)]
+    pub tests: Vec<CoveredItem>,
+    /// Those that reach any item asked about, each by its place in `tests`
+    #[serde(default)]
+    pub reaching: Vec<u32>,
+    /// How many of the items asked about the commit holds
+    pub found: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

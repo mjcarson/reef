@@ -435,6 +435,21 @@ impl Checkout {
         Ok(self.merge_base(ancestor, of)?.as_deref() == Some(ancestor))
     }
 
+    /// How many commits one commit's history holds that another's lacks, as
+    /// `git rev-list --count <from>..<to>` counts them (C197)
+    ///
+    /// # Arguments
+    ///
+    /// * `from` - The commit whose history is left out, its full id
+    /// * `to` - The commit whose history is counted, its full id
+    pub fn commits_between(&self, from: &str, to: &str) -> anyhow::Result<usize> {
+        // git's count, as a number
+        let count = self.git(&["rev-list", "--count", &format!("{from}..{to}")])?;
+        count
+            .parse()
+            .map_err(|error| anyhow::anyhow!("reading git's count `{count}`: {error}"))
+    }
+
     /// Adds a linked worktree on a branch, made at a commit if the branch isn't there yet
     ///
     /// Through git's CLI, since gix can't add a worktree. Nothing is fetched.

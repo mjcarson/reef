@@ -474,12 +474,17 @@ change run only the tests it needs, as long as it never leaves out one that woul
 - **Test runs record their commit,** which they don't today, so a map is known by its age.
 - **`reef test --affected`** runs every test whose coverage or reach holds an item changed
   since the base. It also always runs:
-  - the tests in changed test files
-  - new tests
-  - the whole suite, when a changed file has no map
+  - a test whose own fn changed or is new, rather than every test of a changed test file,
+    settled with the user in C197's plan: a changed helper reaches its tests through the maps
+  - a test no map knows
+  - for a changed file no map speaks for, its package's tests and its dependents', and the whole
+    suite for a cargo file; a file outside every package the run builds, such as `docs/` and
+    `plan/`, is left out, settled with the user in C197's plan
 - **It says which map it used and how old it is.**
-- **Safety measured by replay.** The last 100 commits replayed must leave out no test that
-  failed on a whole run.
+- **Safety measured by replay, coverage as the truth,** settled with the user in C197's plan. On
+  this repo every commit was committed green, so whole runs at its last 100 would fail almost
+  nothing. So at each, `reef-api`'s tests are mapped, and each test that ran an item the commit
+  changed, a test a fault there would fail, must be chosen from its parent.
 
 ### Reach as built
 
@@ -550,11 +555,52 @@ test run records the commit its checkout's HEAD was at:
   223 tests to 1,057 items in 27.5 s, and in 9.8 s again, 7.2 s of it the tests themselves. Its
   instrumented build took 2.4 GB under `target/reef-map`.
 
+### Affected as built
+
+[C197](../overview.md) chooses the tests a change needs (`crates/reef/src/test_run/affected.rs`,
+`central/reef-service/src/service/affected.rs`):
+
+- **The base** is the one `--affected=` names, else the start of the node the checkout is on,
+  carried forward as `reef link changed` reads it, else HEAD; the change ends at the worktree's
+  snapshot, untracked files included.
+- **Each changed line names its innermost item** on its own side, a removed line the base's and
+  an added line the worktree's
+  ([`Changes::add_item`](code:crates/reef/src/test_run/affected.rs::Changes::add_item)). Blank
+  lines and `//` comments name none. A field or a variant names its type too, since reach holds
+  types; a line a holder holds itself, an impl's head or a module's `use`, names every item it
+  holds, as [C196](../overview.md) left it to.
+- **Unmapped files fall back by package**
+  ([`Packages::fallback`](code:crates/reef/src/test_run/affected.rs::Packages::fallback)): a
+  package's own non-Rust file, or its build script, runs its tests and its dependents', from
+  `cargo metadata`'s resolve, as does a changed `macro_rules!`, whose expansions no map sees
+  but which only its crate and its dependents expand; a cargo file of the workspace or a
+  package, or the workspace's lock, runs the whole suite; anything else is left out.
+- **Each map is read against its own commit too.** Central names the maps that stand for HEAD,
+  its own else its branch's newest, else the default branch's
+  ([`Service::code_maps`](code:central/reef-service/src/service/affected.rs::Service::code_maps)),
+  and reads reach for the items at the reach's commit
+  ([`Service::tests_reaching`](code:central/reef-service/src/service/affected.rs::Service::tests_reaching)),
+  with every test fn there. Each map's items are what changed since its commit and since the
+  base, so a map older than the base runs more, never fewer, and its age is said.
+- **The tests are nextest's listing,** the user's filters applied, and each runs for the first
+  of: its own fn changed or is new; its coverage meets the change; its fn reaches it; no map
+  knows it; or its package fell back
+  ([`select`](code:crates/reef/src/test_run/affected.rs::select)). One filterset runs them, by
+  binary id and name, a binary whole where all of it is chosen.
+- **This repo's last 100 commits replayed** (`central/reef-service/tests/cli.rs`'s
+  [`the_last_100_commits_replayed`](code:central/reef-service/tests/cli.rs::the_last_100_commits_replayed)):
+  the 100 commits from 5dfab76 to aefcc7d, each mapped with `-p reef-api` and
+  replayed from its parent, in 631 s all told in a debug build. 35 changed an item some
+  `reef-api` test ran, 253 such tests in all, and every one was chosen. Reach alone left out 8,
+  each a test of serde's tagging, code a derive writes that no edge sees, which the parent's map
+  chose. Of the repo's test fns, both workspaces', reach and the fallbacks chose a median of 26.4%
+  a commit (p90 70%, mean 34.5%), the whole suite on 8 commits, 7 for a `Cargo.lock` and one a
+  package's `Cargo.toml`; of `reef-api`'s tests a median of none (mean 11.7%, and a median of
+  11.1% on the 35 that changed what they ran).
+
 ## Open questions
 
 - **Other languages.** Which comes next through `Grammar`, and whether its items have paths as
   stable as Rust's.
 - **C177's file links.** Whether a note's links to files should move onto ingested code, so
   stale notes are judged from the store too, as C185 would need.
-- **The fallback's reach.** Which files outside every crate, such as `docs/` and `plan/`, can be
-  left out of `--affected`'s whole-suite fallback.

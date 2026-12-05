@@ -107,6 +107,8 @@
 //! | `GET /api/v1/projects/{project}/code/commits/{commit}/edges?path=&name=` | `item_edges` | [`ItemEdges`]: an item's edges both ways, or its file's module's; 404 if the commit, the file, the item or the commit's edges aren't kept, 400 for a name that finds several |
 //! | `PUT /api/v1/projects/{project}/code/commits/{commit}/coverage` | `put_commit_coverage` | [`CoverageKept`] once a [`CoverageMap`] is kept, the map its branch kept before let go of (C196); 400 for an id that is no git object's or a test naming an item past the map's |
 //! | `GET /api/v1/projects/{project}/code/commits/{commit}/coverage` | `commit_coverage` | the [`KeptCoverage`], or `null` if none is kept whole |
+//! | `POST /api/v1/projects/{project}/code/commits/{commit}/reaching` | `commit_reaching` | [`TestsReaching`]: the tests that reach any of a [`ReachingQuery`]'s items by reach, and every test fn of the commit, or `null` if it isn't ingested (C197) |
+//! | `POST /api/v1/projects/{project}/code/maps` | `code_maps` | [`CodeMaps`]: the reach and the coverage map that stand for a [`MapsQuery`]'s commit, its own else its branches' newest (C197) |
 //! | `POST /api/v1/projects/{project}/plans/{plan}/ties` | `put_plan_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the plan's pages or repo docs are kept, those unchanged keeping their stamps; 404 for a page the plan doesn't keep, 400 for a commit id, a path or anchors no checkout sends (C187) |
 //! | `GET /api/v1/projects/{project}/plans/{plan}/ties?path=` | `plan_ties` | every [`StoredTies`] of the plan's pages and repo docs, or of one |
 //! | `POST /api/v1/projects/{project}/ties` | `put_project_ties` | [`TiesStamped`] once a [`TiesPut`]'s sections of one of the project's own pages are kept; 404 for a page it doesn't keep, 400 for a repo doc |
@@ -186,7 +188,9 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use reef_api::code::{CodeItemsQuery, CodeSourceQuery};
-use reef_api::code::{CoverageKept, CoverageMap, KeptCoverage};
+use reef_api::code::{
+    CodeMaps, CoverageKept, CoverageMap, KeptCoverage, MapsQuery, ReachingQuery, TestsReaching,
+};
 use reef_api::{ATTACHMENT_MAX, Attached, AttachmentListing, Detached};
 use reef_api::{
     ActivityCounts, ActivityPage, Build, CountsQuery, DocsNamed, HistoryPage, HistoryQuery,
@@ -493,6 +497,11 @@ pub fn router<S: Serves>(serves: S) -> Router {
                 .put(put_commit_coverage::<S>)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
         )
+        .route(
+            paths::CODE_COMMIT_REACHING,
+            axum::routing::post(commit_reaching::<S>).layer(DefaultBodyLimit::max(WRITE_BODY_MAX)),
+        )
+        .route(paths::CODE_MAPS, axum::routing::post(code_maps::<S>))
         .route(
             paths::PLAN_TIES,
             get(plan_ties::<S>)
@@ -4158,6 +4167,48 @@ async fn commit_coverage<S: Serves>(
         .commit_coverage(&segments.project, &segments.commit)
         .await?;
     Ok(Json(kept))
+}
+
+/// The tests that reach any of a set of items at an ingested commit, by its tests' reach, with
+/// every test fn of the commit, or `null` if it isn't ingested (C197)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name and the commit's id
+/// * `query` - The items
+#[instrument(name = "api::commit_reaching", skip_all, err(Debug))]
+async fn commit_reaching<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<CommitSegments>,
+    Body(query): Body<ReachingQuery>,
+) -> Result<Json<Option<TestsReaching>>, Failure> {
+    let reaching = serves
+        .service()
+        .tests_reaching(&segments.project, &segments.commit, &query)
+        .await?;
+    Ok(Json(reaching))
+}
+
+/// The maps that stand for a commit, its own else its branches' newest, as
+/// `reef test --affected` reads them (C197)
+///
+/// # Arguments
+///
+/// * `serves` - The service
+/// * `segments` - The project's name
+/// * `query` - The commit and its branches
+#[instrument(name = "api::code_maps", skip_all, err(Debug))]
+async fn code_maps<S: Serves>(
+    State(serves): State<S>,
+    Segments(segments): Segments<ProjectSegments>,
+    Body(query): Body<MapsQuery>,
+) -> Result<Json<CodeMaps>, Failure> {
+    let maps = serves
+        .service()
+        .code_maps(&segments.project, &query)
+        .await?;
+    Ok(Json(maps))
 }
 
 /// An item's edges both ways at an ingested commit, or its file's module's (C192)

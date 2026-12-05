@@ -84,6 +84,8 @@
 //! | `GET ?path=&name=` | [`CODE_SOURCE`] |
 //! | `GET` | [`PLAN_CODE`] |
 //! | `GET`, `PUT` | [`CODE_COMMIT_COVERAGE`] |
+//! | `POST` | [`CODE_COMMIT_REACHING`] |
+//! | `POST` | [`CODE_MAPS`] |
 //! | `GET ?path=`, `POST` | [`PLAN_TIES`] |
 //! | `GET ?path=`, `POST` | [`PROJECT_TIES`] |
 //! | `GET ?project=&plan=` | [`CHANGES`] |
@@ -428,6 +430,14 @@ pub const CODE_COMMIT_EDGES: &str = "/api/v1/projects/{project}/code/commits/{co
 
 /// The coverage map `reef test --map` kept at a commit: put by `PUT`, and read by `GET` (C196)
 pub const CODE_COMMIT_COVERAGE: &str = "/api/v1/projects/{project}/code/commits/{commit}/coverage";
+
+/// The tests that reach any of a set of items at a commit, by its tests' reach, asked by `POST`
+/// (C197)
+pub const CODE_COMMIT_REACHING: &str = "/api/v1/projects/{project}/code/commits/{commit}/reaching";
+
+/// The maps `reef test --affected` reads, a commit's or else its branches' newest, asked by
+/// `POST` (C197)
+pub const CODE_MAPS: &str = "/api/v1/projects/{project}/code/maps";
 
 /// The ties of a plan's pages' and its repo docs' sections: one page's or doc's put by `POST`,
 /// and listed by `GET`, narrowed to one by the `path` query (C187)
@@ -1815,6 +1825,44 @@ pub fn code_commit_coverage(project: &str, commit: &str) -> String {
     format!("{}/coverage", code_commit(project, commit))
 }
 
+/// The path of the tests that reach a set of items at a commit (C197)
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+/// * `commit` - The commit's id
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+///
+/// assert_eq!(
+///     paths::code_commit_reaching("reef", "7a66"),
+///     "/api/v1/projects/reef/code/commits/7a66/reaching"
+/// );
+/// ```
+pub fn code_commit_reaching(project: &str, commit: &str) -> String {
+    format!("{}/reaching", code_commit(project, commit))
+}
+
+/// The path of the maps `reef test --affected` reads (C197)
+///
+/// # Arguments
+///
+/// * `project` - The project's name
+///
+/// # Examples
+///
+/// ```
+/// use reef_api::paths;
+///
+/// assert_eq!(paths::code_maps("reef"), "/api/v1/projects/reef/code/maps");
+/// ```
+pub fn code_maps(project: &str) -> String {
+    format!("{PROJECTS}/{}/code/maps", encode(project))
+}
+
 /// The path of the ties of a plan's pages and repo docs, or of a project's own pages, narrowed
 /// to one page's or doc's if a path is named (C187)
 ///
@@ -2198,6 +2246,12 @@ mod tests {
             super::code_commit_coverage("reef", "7a66"),
             commit(super::CODE_COMMIT_COVERAGE)
         );
+        // and the tests reaching a commit's items, and the maps --affected reads (C197)
+        assert_eq!(
+            super::code_commit_reaching("reef", "7a66"),
+            commit(super::CODE_COMMIT_REACHING)
+        );
+        assert_eq!(super::code_maps("reef"), filled_note(super::CODE_MAPS));
         // and the ties of a plan's pages and docs, and of a project's pages (C187)
         assert_eq!(
             super::ties_of(PagesOf::Plan(&plan), None),
