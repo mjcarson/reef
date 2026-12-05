@@ -254,6 +254,13 @@ crates. Each box counts the ties naming it, or the items it holds, and how many 
 an item's panel lists its source, the sections and notes that tie it, the tests that reach it
 and its edges, each opening its way in place. See [the app](app.md).
 
+Its search field lists what is typed as it is typed (C206): first the crates, modules and items
+a name or a path names whole or starts with, then the items code search finds by their words
+and meaning ([Searching code](search.md#searching-code)), each with its kind, its path and a few
+words of its text, the words it matched marked. A click opens one in place, selected and
+centred, an impl block opening its type and a module's own item its module. Enter opens the
+first, and Escape clears the field.
+
 ## At commit
 
 The agent that changed the code knows best whether a section that ties it still holds, so it

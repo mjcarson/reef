@@ -689,12 +689,13 @@ pub async fn code_graph(
         .map_err(failed)
 }
 
-/// The most crates, modules and items a search of the code graph lists (C203)
+/// The most crates, modules and items a search of the code graph lists (C203, C206)
 pub const CODE_FOUND_MAX: usize = 12;
 
-/// The crates, modules and items of a plan's newest ingested commit whose names or paths hold
-/// some text, best first, or `None` if no commit is ingested on the branch the plan follows
-/// (C203)
+/// What the Code view's search lists for some text, or `None` if no commit is ingested on the
+/// branch the plan follows: the crates, modules and items a name or path names whole or starts
+/// with (C203), then the items code search finds by words and meaning, each with its snippet
+/// (C206)
 ///
 /// # Arguments
 ///
@@ -710,7 +711,7 @@ pub async fn code_find(
     project: String,
     plan: String,
     text: String,
-) -> Result<Option<Vec<reef_api::CodeFound>>, ServerFnError> {
+) -> Result<Option<Vec<reef_api::CodeHit>>, ServerFnError> {
     // a name that breaks the naming rule is refused before the store is read
     let name = plan_name(project, plan)?;
     crate::server::service()

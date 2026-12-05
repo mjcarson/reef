@@ -15,6 +15,7 @@ reef search scan --kind issue --status todo   # only nodes of one kind, at one s
 reef search index --all-plans                 # every plan's, each hit naming its plan
 reef search rows --scope project --limit 5    # one scope's alone, the best five
 reef search flush --in docs                   # only page sections and their design choices
+reef search which fn hashes a password --in code  # the code at the plan's head instead
 ```
 
 ```text
@@ -62,6 +63,50 @@ fused 0.850 ([What X8 found](../../internals/knowledge.md#search-by-meaning)).
   `[search]` in the service's config turns it off or names a directory to import it from
   ([The config](../deploy/config.md)).
 
+## Searching code
+
+`reef search --in code` searches the code instead of the knowledge: every item at the head of
+the branch the plan follows, as `reef code ingest` last sent it ([Code](code.md)), by its words
+and by its meaning (C206). A search with no `--in` never lists code, so the notes a node is
+handed aren't buried under a repo's thousands of items.
+
+```sh
+reef search which fn reads a blob --in code   # an item by what it does, under any name
+reef search read_blob --in code               # or by its name, whole or a part of it
+```
+
+```text
+code:crates/reef/src/code.rs::read_blob  fn reef::code::read_blob
+  … * `checkout` - The checkout the **blob** is in * `grammar` - The grammar that **reads** it * `**blob**` - The **blob**'s full id pub fn **read**_**blob**(checkout: &Checkout, grammar: &dyn Grammar, **blob**: …
+code:crates/reef/src/git.rs::Checkout::blob  fn reef::git::Checkout::blob
+  A **blob**'s contents, as a capture **reads** a file's side to outline it # Arguments * `object` - The **blob**'s full id pub fn **blob**(&self, object: &str) -> …
+```
+
+- **Each hit leads with its tie's link,** `code:<file>::<name>`, or `code:<file>` for a file's
+  own module, as `reef link accept` and a note's `links:` take it, then its kind and its path,
+  its module's then its name. Its snippet is from its doc comments and signature, or its
+  source, whichever holds more of the words.
+- **An item is its own text:** its path, its signature, its doc comments and its source. A type,
+  a trait, an impl block or a module keeps only its own lines, each item inside it left as its
+  signature, so it reads as an outline of what it holds. Variants and fields are searched within
+  their type.
+- **Names are split as well as kept whole.** `CodeView` is found by "code", by "view" and by
+  "codeview", and `read_blob` by "read" and "blob", and the snippet marks the part that matched.
+- **And by meaning,** as knowledge is ([Search by meaning](#search-by-meaning)): each item's
+  whole source is embedded by bge-small-en-v1.5, in windows each led by the item's path and
+  signature. On X11's eighty questions about this repo's and shoal's code, BM25 alone put 0.750
+  of the answers in its top 5 and the two fused 0.863 ([Code search](../../internals/knowledge.md#code-search)).
+- **A commit embeds only what it changed.** Vectors are kept by their text, so an item a commit
+  left as it was keeps its vectors, on every branch. A repo's first embedding takes a while,
+  about fifteen minutes for this one on a 16-core machine, and waits behind the knowledge's, so
+  a note put meanwhile is embedded first. Until an item is embedded, a search finds it by its
+  words alone.
+- **A plan's search reads its branch,** and `--all-plans` the project's own. With nothing
+  ingested there, it says to run `reef code ingest`. `--scope`, `--kind`, `--status` and
+  `--type` keep knowledge, so with `--in code` they are refused, and grep reads knowledge alone.
+- **The Code view's search field** lists the same hits after the names it finds ([The code
+  graph](code.md#the-code-graph)).
+
 ## What a search sees
 
 A search is scoped as a read is ([Notes](notes.md#scopes)):
@@ -84,7 +129,7 @@ Filters leave hits out and never change a hit's score, so what is left keeps its
 | `--kind KIND` | nodes of a kind: feature, issue, optimization, spike, question, milestone, refactor, docs, chore or generic |
 | `--status STATUS` | nodes whose written status is todo, in-progress, done or blocked; an unwritten status is todo |
 | `--type TYPE` | notes of a type: gotcha, recipe, finding, decision, reference or feedback |
-| `--in WHAT` | one kind of document: `nodes`, `docs` (page sections and their design choices), `notes` or `decisions` (the plans and questions sessions asked approval for) |
+| `--in WHAT` | one kind of document: `nodes`, `docs` (page sections and their design choices), `notes` or `decisions` (the plans and questions sessions asked approval for); or `code`, the items at the plan's head, which only `--in code` lists ([Searching code](#searching-code)) |
 | `--limit N` | the best N, from 1 to 100; 10 by default |
 
 `--kind` and `--status` keep only nodes and `--type` only notes, so together they find nothing

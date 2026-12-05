@@ -111,7 +111,7 @@ pub use users::{StoredToken, StoredUser, UserDropped, UserKept};
 
 pub use revision::FILE_ROW_MAX;
 pub use test_run::KEPT_NODE_RUNS;
-pub use vectors::vector_shard;
+pub use vectors::{CODE_VECTORS, vector_shard};
 
 // the store's data types are the JSON API's, so the service and its clients share them
 pub use reef_api::{

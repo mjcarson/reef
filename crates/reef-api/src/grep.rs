@@ -108,11 +108,21 @@ impl GrepQuery {
     /// query.context = Some(21);
     /// assert!(query.checked().is_err());
     /// assert!(GrepQuery::new("").checked().is_err());
+    /// let mut code = GrepQuery::new("rows");
+    /// code.within = Some(reef_api::Within::Code);
+    /// assert!(code.checked().unwrap_err().contains("reef search --in code"));
     /// ```
     pub fn checked(&self) -> Result<Wanted, String> {
         // a pattern to match, which an empty one would at every line
         if self.pattern.is_empty() {
             return Err("a grep needs a pattern to match".to_string());
+        }
+        // a grep reads knowledge alone, never code (C206)
+        if self.within == Some(Within::Code) {
+            return Err(
+                "a grep matches knowledge, not code: find code with `reef search --in code`"
+                    .to_string(),
+            );
         }
         // its context within what a grep shows
         let context = self.context_lines();

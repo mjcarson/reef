@@ -46,6 +46,8 @@ pub enum Kind {
     Decision,
     /// A note
     Note,
+    /// An item of code, which only a code index holds (C206)
+    Code,
 }
 
 /// What a document was made from, which a write of it re-reads to replace them all at once
@@ -59,6 +61,9 @@ pub enum Source {
     Decisions(String),
     /// A note, by its name
     Note(String),
+    /// A file of code, by its path from the repo's root, which makes a document of each item
+    /// searched in it (C206)
+    Code(String),
 }
 
 /// What a search's filters may ask of a document beyond its kind and scope
@@ -70,8 +75,12 @@ pub struct Facets {
     pub status: Option<Status>,
     /// A note's type, as written
     pub note_type: Option<String>,
-    /// A node's name as text lists print it, its kind's tag first, which its hit shows (C171)
+    /// A node's name as text lists print it, its kind's tag first, which its hit shows (C171),
+    /// or an item's kind and path (C206)
     pub listed: Option<String>,
+    /// An item's head on one line, such as a fn's signature, which leads each of its windows
+    /// after the first (C206)
+    pub head: Option<String>,
 }
 
 /// One document of a project's index
@@ -167,6 +176,7 @@ pub fn node(scope: &Scope, stored: &StoredNode) -> Document {
             status: spec.status,
             note_type: None,
             listed: Some(listed(spec)),
+            head: None,
         },
     }
 }

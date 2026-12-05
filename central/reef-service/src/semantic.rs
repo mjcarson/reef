@@ -135,7 +135,7 @@ pub unsafe fn tune_malloc() {
 
 #[cfg(test)]
 mod tests {
-    use super::text_hash;
+    use super::{text_hash, windows};
     use crate::index::documents::{Document, Facets, Kind, Scope, Source};
 
     /// A note's document in a plan's scope
@@ -167,5 +167,15 @@ mod tests {
         // another text, or another model
         assert_ne!(text_hash("bge", &note("kept as bcrypt hashes")), hash);
         assert_ne!(text_hash("potion", &doc), hash);
+    }
+
+    /// A knowledge document's text and hash are as they were before code was searched, so no
+    /// kept vector is embedded again (C206): the hash is SHA-256's of the model, a zero byte and
+    /// the text, worked out apart from this code
+    #[test]
+    fn a_knowledge_hash_is_pinned() {
+        let doc = note("kept as argon2 hashes");
+        assert_eq!(windows::text(&doc), "n\nkept as argon2 hashes");
+        assert_eq!(text_hash("bge", &doc), 11502479980131991887);
     }
 }

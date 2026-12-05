@@ -5756,6 +5756,80 @@ def c203_the_largest_modules_open_lay_out(page):
           in_time and len(figures) == LAYOUT_ROUNDS, timing)
 
 
+def code_hits(page):
+    """What the Code view's search lists: each row's id, whether a name or a search found it, its kind, its path, and its
+    snippet's text and marked words."""
+    return page.evaluate("""(main) => [...document.querySelectorAll(main + ' .reef-app-code-hits .reef-app-code-hit')]
+        .map((r) => ({id: r.dataset.id, by: r.dataset.found,
+                      kind: r.querySelector('.reef-app-code-hit-kind')?.textContent ?? null,
+                      path: r.querySelector('.reef-app-code-hit-path')?.textContent ?? null,
+                      snippet: r.querySelector('.reef-app-code-hit-snippet')?.textContent ?? null,
+                      marks: [...r.querySelectorAll('.reef-app-code-hit-snippet mark')].map((m) => m.textContent)}))""",
+                         CODE_MAIN)
+
+
+def c206_code_search_lists_and_opens(page):
+    """C206: the Code view's search lists an item by a word of its doc comment, after the names, with its kind, its path
+    and its snippet, the word marked; a click opens it in place, selected and centred; Escape clears the field; and a
+    query sharing no word with an item lists it first once its branch's code is embedded."""
+    open_graphed_code(page)
+    search = CODE_MAIN + " .reef-app-code-search"
+    placeholder = page.get_attribute(search, "placeholder")
+    # "seven", which only `h`'s doc comment says
+    page.fill(search, "seven")
+    try:
+        page.wait_for_selector(CODE_MAIN + ' .reef-app-code-hit[data-id="src/lib.rs::h"]', timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    listed = code_hits(page)
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c206-listed.png"))
+    # a click on it opens it in place, selected and centred, the field cleared and the list closed
+    page.click(CODE_MAIN + ' .reef-app-code-hit[data-id="src/lib.rs::h"] button')
+    wait_code_selected(page, "h")
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(300)
+    opened = {"item": page.evaluate("(s) => document.querySelector(s + ' .reef-app-code-item')?.dataset.item", CODE_MAIN),
+              "centred": code_centred(page, "h"), "search": page.input_value(search), "hits": len(code_hits(page))}
+    # Escape clears what was typed, and the list with it
+    page.fill(search, "seven")
+    try:
+        page.wait_for_selector(CODE_MAIN + " .reef-app-code-hit", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.press(search, "Escape")
+    page.wait_for_timeout(400)
+    escaped = {"search": page.input_value(search), "hits": len(code_hits(page))}
+    # a word no item holds, asked again until the branch's code is embedded behind knowledge: bge-small puts `S::new`
+    # first for it, where BM25 finds nothing
+    meaning = []
+    for _ in range(90):
+        page.fill(search, "")
+        page.fill(search, "constructor")
+        page.wait_for_timeout(700)
+        meaning = code_hits(page)
+        if meaning[:1] and meaning[0]["id"] == "src/lib.rs::S::new":
+            break
+        page.wait_for_timeout(1000)
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c206-meaning.png"))
+    page.press(search, "Escape")
+    h = next((hit for hit in listed if hit["id"] == "src/lib.rs::h"), {})
+    near = lambda at: at is not None and abs(at[0]) <= 8 and abs(at[1]) <= 8
+    check("C206 the Code view's search lists an item by a word of its doc comment, with its kind, path and snippet",
+          placeholder == "Find code by name, words or meaning" and listed[:1] == [h] and h.get("by") == "search"
+          and h.get("kind") == "fn" and h.get("path") == "graphed::h" and "seven" in (h.get("snippet") or "")
+          and h.get("marks") == ["seven"],
+          {"placeholder": placeholder, "listed": listed})
+    check("C206 a hit clicked opens in place, selected and centred, and the list closes",
+          opened["item"] == "src/lib.rs::h" and near(opened["centred"]) and opened["search"] == ""
+          and opened["hits"] == 0,
+          opened)
+    check("C206 Escape clears the Code view's search field and its list",
+          escaped == {"search": "", "hits": 0}, escaped)
+    check("C206 a word no item holds lists the item it means first once its code is embedded",
+          [hit["id"] for hit in meaning[:1]] == ["src/lib.rs::S::new"] and meaning[0]["by"] == "search",
+          [(hit["id"], hit["by"]) for hit in meaning])
+
+
 def c205_signatures_drawn_lay_out(page):
     """C205: this repo's crates, with its three largest modules open in their crates, lay out within 100 ms in a release
     build with each fn's signature drawn under its pills, timed as C203 times them, beside the same with signatures
@@ -10029,6 +10103,7 @@ def main():
                 c203_the_largest_modules_open_lay_out,
                 c205_signatures_drawn_lay_out,
                 c205_fn_boxes_list_their_signatures,
+                c206_code_search_lists_and_opens,
                 c182_one_search_field,
                 c174_the_review_panel_promotes_and_leaves,
                 c184_a_menu_under_the_users_name,

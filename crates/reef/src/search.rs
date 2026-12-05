@@ -21,6 +21,9 @@
 //!   `design/store.md#plans-branches` or `note:<name>`. Its title follows unless the link says it
 //!   already, then what it is and where, and under it a snippet of its text with the words it
 //!   matched in bold.
+//! - **Code, when asked for** (C206): `--in code` ranks the items at the head of the branch the
+//!   plan follows instead, each led by its `code:<file>::<name>` link and titled by its kind and
+//!   path, a hit no other search lists.
 //! - **The MCP tool prints the same,** since it runs the same function.
 
 use reef_api::{NoteScope, SearchHits, SearchOf, SearchQuery, Snippet};

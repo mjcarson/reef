@@ -7647,6 +7647,240 @@ async fn a_second_ingest_sends_only_changed_blobs_and_reads_as_a_whole_one() -> 
     Ok(())
 }
 
+/// The library the code search cases search: a fn whose doc comment and body say what it does in
+/// words of their own, under a snake-case name, and a type under a camel-case one (C206)
+const SEARCHED_LIB: &str = "\
+/// Keeps the kumquat books balanced
+pub fn tally_ledger(entries: &[u32]) -> u32 {
+    let reconciled: u32 = entries.iter().sum();
+    reconciled
+}
+
+/// A drawing of the trees
+pub struct OrchardView {
+    /// How many rows
+    pub rows: u32,
+}
+";
+
+/// Makes a repo of a crate named `searched` holding a library, registered as a project with
+/// one plan, and ingests its code unless told not to (C206)
+///
+/// # Arguments
+///
+/// * `cx` - The case
+/// * `name` - The repo's and the project's name
+/// * `lib` - The library's text
+/// * `ingest` - Whether to ingest its code
+async fn searched_crate(cx: &Cx, name: &str, lib: &str, ingest: bool) -> anyhow::Result<PathBuf> {
+    let repo = cx.repo(name)?;
+    commit_file(&repo, "Cargo.toml", "[package]\nname = \"searched\"\n")?;
+    commit_file(&repo, "src/lib.rs", lib)?;
+    cx.reef(&repo, &["project", "add", name]).await?;
+    cx.reef(&repo, &["plan", "new", "central"]).await?;
+    if ingest {
+        cx.reef(&repo, &["code", "ingest"]).await?;
+    }
+    Ok(repo)
+}
+
+/// What `reef search --in code` printed for some words, run from a repo
+///
+/// # Arguments
+///
+/// * `cx` - The case
+/// * `repo` - The repo it is run from
+/// * `words` - The words searched for
+async fn code_search(cx: &Cx, repo: &Path, words: &str) -> anyhow::Result<String> {
+    cx.reef(repo, &["search", words, "--in", "code"]).await
+}
+
+/// The first line of what a search printed
+///
+/// # Arguments
+///
+/// * `found` - What it printed
+fn first_line(found: &str) -> &str {
+    found.lines().next().unwrap_or_default()
+}
+
+/// `reef search --in code` finds an item by a word of its doc comment, a word of its body, and
+/// a part of its snake-case or camel-case name, each hit led by its link and titled by its kind
+/// and path with no scope, its snippet marking what it matched (C206)
+#[tokio::test]
+async fn code_is_found_by_its_words_and_its_names_parts() -> anyhow::Result<()> {
+    let cx = Cx::new("code-search-words").await?;
+    let repo = searched_crate(&cx, "searched", SEARCHED_LIB, true).await?;
+    // by a word of its doc comment, the word marked
+    let found = code_search(&cx, &repo, "kumquat").await?;
+    assert_eq!(
+        first_line(&found),
+        "code:src/lib.rs::tally_ledger  fn searched::tally_ledger",
+        "{found}"
+    );
+    assert!(
+        found
+            .lines()
+            .nth(1)
+            .unwrap_or_default()
+            .contains("**kumquat**"),
+        "{found}"
+    );
+    // by a word of its body
+    let found = code_search(&cx, &repo, "reconciled").await?;
+    assert!(
+        first_line(&found).starts_with("code:src/lib.rs::tally_ledger  "),
+        "{found}"
+    );
+    // by a part of its snake-case name
+    let found = code_search(&cx, &repo, "ledger").await?;
+    assert!(
+        first_line(&found).starts_with("code:src/lib.rs::tally_ledger  "),
+        "{found}"
+    );
+    // and a type by a part of its camel-case name, the part marked
+    let found = code_search(&cx, &repo, "orchard").await?;
+    assert_eq!(
+        first_line(&found),
+        "code:src/lib.rs::OrchardView  struct searched::OrchardView",
+        "{found}"
+    );
+    assert!(found.contains("**Orchard**View"), "{found}");
+    Ok(())
+}
+
+/// A knowledge search lists no code, `--in code` lists code alone, and a code search with
+/// nothing ingested, with a scope, or a grep of code, is refused saying why (C206)
+#[tokio::test]
+async fn knowledge_searches_list_no_code() -> anyhow::Result<()> {
+    use reef_api::{HitKind, SearchOf, SearchQuery, Within};
+    let cx = Cx::new("code-search-apart").await?;
+    let repo = searched_crate(&cx, "apart", SEARCHED_LIB, false).await?;
+    // with nothing ingested, a code search says how to send it
+    let (_, error) = cx
+        .failing(&repo, &["search", "kumquat", "--in", "code"])
+        .await?;
+    assert!(
+        error.contains("no code is ingested on branch `main`")
+            && error.contains("reef code ingest"),
+        "{error}"
+    );
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    // a word only code holds is no knowledge, in the plan or in every plan
+    for args in [
+        &["search", "kumquat"][..],
+        &["search", "kumquat", "--all-plans"][..],
+    ] {
+        let found = cx.reef(&repo, args).await?;
+        assert!(!found.contains("code:"), "{found}");
+    }
+    // and code's search lists code alone
+    let plan = PlanName::new("apart", "central")?;
+    let mut query = SearchQuery::new("kumquat trees rows");
+    query.within = Some(Within::Code);
+    let hits = cx
+        .client()?
+        .search(SearchOf::Plan(&plan), &query)
+        .await?
+        .unwrap()
+        .hits;
+    assert!(hits.len() >= 2, "{hits:?}");
+    assert!(
+        hits.iter()
+            .all(|hit| hit.kind == HitKind::Code && hit.link.starts_with("code:")),
+        "{hits:?}"
+    );
+    // code has no scope, and grep reads knowledge alone
+    let (_, error) = cx
+        .failing(
+            &repo,
+            &["search", "kumquat", "--in", "code", "--scope", "project"],
+        )
+        .await?;
+    assert!(error.contains("together they find nothing"), "{error}");
+    let refused = reef::Cli::from_args(["reef", "grep", "kumquat", "--in", "code"]);
+    assert!(refused.is_err());
+    Ok(())
+}
+
+/// The library the meaning case searches: a fn drawing in words of the toy model's canvas group
+/// and one checking a login in its credentials group (C206)
+const MEANING_LIB: &str = "\
+/// Renders the board
+pub fn render(board: &str) -> String {
+    format!(\"{board} sketch\")
+}
+
+/// Checks a login
+pub fn verify(user: &str) -> bool {
+    user.ends_with(\"passphrase\")
+}
+";
+
+/// A query sharing no word with an item finds it by meaning once its items are embedded, each
+/// once, and a commit changing one fn's body embeds that fn alone, its old row dropped (C206)
+#[tokio::test]
+async fn code_is_found_by_meaning_and_a_commit_embeds_what_it_changed() -> anyhow::Result<()> {
+    use common::knowledge_cases::Concepts;
+    use reef_service::store::CODE_VECTORS;
+    use std::sync::Arc;
+    let cx = Cx::new("code-search-meaning").await?;
+    let repo = searched_crate(&cx, "meaning", MEANING_LIB, true).await?;
+    let model = Arc::new(Concepts::default());
+    cx.ax.service.set_embedder(model.clone());
+    // the first code search builds the branch's index and ranks by BM25 alone: no item says
+    // "picture"
+    let found = code_search(&cx, &repo, "picture").await?;
+    assert_eq!(found, "nothing matches `picture`\n");
+    // each item embedded once: the file's module and its two fns, a row a text
+    assert_eq!(cx.ax.service.embed_pending().await?, 3);
+    assert_eq!(model.embedded(), 3);
+    let store = cx.ax.service.store();
+    let kept: BTreeSet<String> = store
+        .vectors("meaning", CODE_VECTORS)
+        .await?
+        .into_iter()
+        .map(|row| row.link)
+        .collect();
+    assert_eq!(kept.len(), 3);
+    // then a query in other words finds each by meaning
+    let found = code_search(&cx, &repo, "picture").await?;
+    assert!(
+        first_line(&found).starts_with("code:src/lib.rs::render  "),
+        "{found}"
+    );
+    let found = code_search(&cx, &repo, "credentials").await?;
+    assert!(
+        first_line(&found).starts_with("code:src/lib.rs::verify  "),
+        "{found}"
+    );
+    // a commit changing one fn's body embeds it alone
+    commit_file(
+        &repo,
+        "src/lib.rs",
+        &MEANING_LIB.replace("ends_with", "starts_with"),
+    )?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    assert_eq!(cx.ax.service.embed_pending().await?, 1);
+    assert_eq!(model.embedded(), 4);
+    // its old row dropped and its new one kept, the rest as they were
+    let now: BTreeSet<String> = store
+        .vectors("meaning", CODE_VECTORS)
+        .await?
+        .into_iter()
+        .map(|row| row.link)
+        .collect();
+    assert_eq!(now.len(), 3, "{now:?}");
+    assert_eq!(kept.difference(&now).count(), 1, "{kept:?} {now:?}");
+    // and the search reads the new head's words
+    let found = code_search(&cx, &repo, "starts").await?;
+    assert!(
+        first_line(&found).starts_with("code:src/lib.rs::verify  "),
+        "{found}"
+    );
+    Ok(())
+}
+
 /// The counts an ingest's line says of its edges: the sets sent, the references resolved
 /// again, and the references the commit holds (C192)
 ///

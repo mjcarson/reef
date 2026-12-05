@@ -19,6 +19,7 @@ use std::collections::BTreeSet;
 use reef_model::code::{CodeLink, Tie};
 
 use crate::outline::{ItemKind, Span};
+use crate::search::Snippet;
 use crate::user::Author;
 
 /// The fingerprint, kept in reef-model beside the ties that stamp it (C187)
@@ -1162,6 +1163,18 @@ pub struct CodeFound {
     /// The module it is or is in, by the module's id, none for a crate
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
+}
+
+/// One hit of the Code view's search: a crate, module or item found by its name, or an item
+/// found by its words and meaning with its snippet (C206)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeHit {
+    /// What it is and where, as a box names it
+    #[serde(flatten)]
+    pub found: CodeFound,
+    /// Its text around the words it matched, for a hit of a search rather than of a name
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<Snippet>,
 }
 
 /// One section or note that ties an item, as the item's panel lists it (C194)

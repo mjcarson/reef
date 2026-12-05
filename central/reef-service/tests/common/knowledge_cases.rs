@@ -1165,6 +1165,144 @@ pub async fn vectors_outlive_a_restart<B: Reopen>(sx: Sx<B>) -> anyhow::Result<(
     Ok(())
 }
 
+/// A crate's library whose two fns say what they do in words of [`CONCEPTS`]' groups, and the
+/// items its walker finds, each line numbered from 1 (C206)
+const CODE_LIB: &str =
+    "/// Credentials hashed by argon2\npub fn keep() {}\n\n/// A canvas sketch\npub fn draw() {}\n";
+
+/// Ingests [`CODE_LIB`] as the case's project's branch's newest commit, as `reef code ingest`
+/// sends it, returning the branch (C206)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+async fn ingest_code<B: Backend>(sx: &Sx<B>) -> anyhow::Result<String> {
+    use reef_api::code::{CODE_VERSION, CodeItem, Fingerprint};
+    use reef_api::outline::{ItemKind, Span};
+    use reef_api::{AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeCommit, CodeFile};
+    // the file's own module and its two fns
+    let item = |name: &str, kind, start, end| CodeItem {
+        name: name.to_string(),
+        kind,
+        owner: None,
+        via: None,
+        span: Span { start, end },
+        sig: Fingerprint(1),
+        body: Fingerprint(2),
+        signature: None,
+    };
+    let blob = CodeBlob {
+        id: "ab".repeat(20),
+        text: Some(CODE_LIB.to_string()),
+        items: vec![
+            item("", ItemKind::Mod, 1, 5),
+            item("keep", ItemKind::Fn, 1, 2),
+            item("draw", ItemKind::Fn, 4, 5),
+        ],
+        unread: None,
+    };
+    let project = &sx.plan.project;
+    let blobs = AddCodeBlobs {
+        version: CODE_VERSION,
+        blobs: vec![blob.clone()],
+    };
+    sx.service.add_code_blobs(project, &blobs).await?;
+    // the commit, the newest of the branch the project's working tree has checked out
+    let branch = super::git::run(&sx.repo, &["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_string();
+    let add = AddCodeCommit {
+        commit: CodeCommit {
+            sha: "cd".repeat(20),
+            parents: Vec::new(),
+            version: CODE_VERSION,
+            files: vec![CodeFile {
+                path: "src/lib.rs".to_string(),
+                blob: blob.id,
+                module: "reef".to_string(),
+            }],
+        },
+        branch: Some(branch.clone()),
+    };
+    sx.service
+        .add_code_commit(project, add, &Author::default())
+        .await?;
+    Ok(branch)
+}
+
+/// The links of a code search's hits of the case's plan, best first (C206)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+/// * `query` - The query
+async fn code_found<B: Backend>(sx: &Sx<B>, query: &str) -> anyhow::Result<Vec<String>> {
+    let mut search = SearchQuery::new(query);
+    search.within = Some(reef_api::Within::Code);
+    let hits = sx
+        .service
+        .search(&sx.plan.project, Some(&sx.plan.plan), &search, None)
+        .await?;
+    Ok(hits.into_iter().map(|hit| hit.link).collect())
+}
+
+/// Code's vectors outlive a restart, kept by their texts' hashes, so a service started again
+/// embeds none of them, and they go with their project (C206)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn code_vectors_outlive_a_restart<B: Reopen>(sx: Sx<B>) -> anyhow::Result<()> {
+    let model = with_concepts(&sx);
+    ingest_code(&sx).await?;
+    // the first code search builds the branch's index, then each item is embedded once
+    let asked = "where are passphrases saved";
+    assert!(code_found(&sx, asked).await?.is_empty());
+    assert_eq!(sx.service.embed_pending().await?, 3);
+    assert_eq!(model.embedded(), 3);
+    assert_eq!(
+        code_found(&sx, asked).await?.first().map(String::as_str),
+        Some("code:src/lib.rs::keep")
+    );
+    // kept a row a text, linked by its hash, under the project's code
+    let store = sx.service.store();
+    let rows = store
+        .vectors(&sx.plan.project, reef_service::store::CODE_VECTORS)
+        .await?;
+    assert_eq!(rows.len(), 3);
+    assert!(
+        rows.iter()
+            .all(|row| row.link == format!("{:016x}", row.hash))
+    );
+    // started again, with a model that has embedded nothing
+    let sx = sx.reopen().await?;
+    let model = with_concepts(&sx);
+    // its first code search builds the index and ranks by BM25 alone, its vectors not read yet
+    assert!(code_found(&sx, asked).await?.is_empty());
+    // then the kept rows are read by hash, and nothing is embedded again
+    assert_eq!(sx.service.embed_pending().await?, 0);
+    assert_eq!(model.embedded(), 0);
+    assert_eq!(
+        code_found(&sx, asked).await?.first().map(String::as_str),
+        Some("code:src/lib.rs::keep")
+    );
+    // and they go with their project
+    let ada = an_admin(&sx.service).await?;
+    let admin = Asker {
+        user: Some(&ada),
+        ..Asker::default()
+    };
+    let removed = sx.service.remove_project(admin, &sx.plan.project).await?;
+    assert!(matches!(removed, ProjectRemoved::Removed(_)), "{removed:?}");
+    let rows = sx
+        .service
+        .store()
+        .vectors(&sx.plan.project, reef_service::store::CODE_VECTORS)
+        .await?;
+    assert!(rows.is_empty(), "{} rows left", rows.len());
+    Ok(())
+}
+
 /// The model's files are kept in the store once checked, and read back from it with no other
 /// source, so a service over shoal needs the network once (C178)
 ///

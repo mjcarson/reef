@@ -147,6 +147,47 @@ fused with BM25's by Reciprocal Rank Fusion. The model is `reef_service::semanti
   each op (note `candle-malloc`). X8's one arena is left out, since it slows every other
   thread's allocations.
 
+## Code search
+
+Code is searched apart from knowledge (C206), as X11's spike chose
+(`design/code-view.md#what-x11-found`): BM25 fused with bge-small's vectors of each item's
+whole source. The documents are `index::code`, the indexes `service/code_search.rs`.
+
+- **The documents** (`index::code::file_documents`) are every item an ingest kept but variants
+  and fields, each a [`Kind::Code`](code:central/reef-service/src/index/documents.rs::Kind::Code) document of `Source::Code(<file>)` in `Scope::Project`, linked
+  `code:<file>::<name>` or `code:<file>`. Its title is its path, its description its doc comments
+  and its head on one line, and its body its own source: a container keeps its own lines, each
+  searched item inside it left as its head. `facets.listed` is `<kind> <path>`, an impl block's
+  its path alone, and `facets.head` leads its later windows.
+- **BM25** ([`Index::build_code`](code:central/reef-service/src/index/project.rs::Index::build_code)) splits with [`Analyzer::code`](code:central/reef-service/src/index/analyze.rs::Analyzer::code), which follows each camel-case run
+  with its parts and their byte ranges, in documents and queries alike, so a snippet marks a
+  part. Knowledge's analyzer is unchanged.
+- **Windows** ([`semantic::windows`](code:central/reef-service/src/semantic/windows.rs)): an item's text is `path\nsource`, each later window led by
+  `path head`, whose wordpieces are counted on their own, as it isn't the text's opening.
+  Knowledge's text, windows and [`text_hash`](code:central/reef-service/src/semantic.rs::text_hash) are byte-identical to before, so no kept vector was
+  embedded again.
+- **One index per project and branch** (`CodeSearch`), built on the first code search of a plan
+  following the branch, its blobs read once as the code graph reads them, and moved to a new
+  head in place: a file whose blob or module changed is read again and `replace_source`d, a gone
+  one `remove_source`d, and a walker's new version reads every file. A search moves its index
+  inline if it is behind; the worker moves each at the start of its code pass, woken by
+  `add_code_commit` when the branch's index is built.
+- **Vectors kept by text hash** in the `vectors` table under `(project, "#code")`, which no
+  plan's name can be, each row linked by its hash as 16 hex digits, so there is no schema change.
+  Items of one text share a row across commits and branches. On load every `#code` row of the
+  project is read, and each item takes the row of its hash. A row whose hash no built index holds
+  goes: on load, once an item embedded again no longer holds its old text, and once an item
+  taken out leaves its text to none. A project's removal takes them, and its indexes go with it.
+- **Behind knowledge.** `embed_pending` runs the knowledge pass, then the code pass, sixteen
+  items a batch; before each batch it asks whether any knowledge index has work and gives way
+  if so, and the write's own wake runs the worker again at once.
+- **A search** ([`Service::search`](code:central/reef-service/src/service/knowledge.rs::Service::search) with `in code`, `search_code`) reads the branch a plan
+  follows, else the project's own, and ranks by `index::code::ranked`, which the bench calls
+  too: BM25's best 100 and the vectors' fused by RRF, k 60, through [`query::fused`](code:central/reef-service/src/index/query.rs::fused), or BM25's
+  alone before any item is embedded. Each hit is given the plan searched, so nothing prints a
+  scope for it. [`Service::code_find`](code:central/reef-service/src/service/code_graph.rs::Service::code_find) lists the Code view's names first ([`code_graph::Index::named`](code:central/reef-service/src/code_graph.rs::Index::named)),
+  then the search's hits each as the box it opens ([`Index::target`](code:central/reef-service/src/code_graph.rs::Index::target)).
+
 ## Grep
 
 `Service::grep` takes what `Service::search` takes, with a `GrepQuery` for its query, and answers
@@ -471,4 +512,19 @@ minor faults the embedding took:
 ```sh
 cargo run --release -p reef-service --example semantic_bench
 cargo run --release -p reef-service --example semantic_bench -- --project reef
+```
+
+`examples/code_search_bench.rs` measures code search (C206) over X11's commits, this repo at
+`bd96cd5` and shoal at `dbfb82e2`, read through reef's own ingest, with X11's eighty queries
+(`spikes/x11-code/queries.toml`). It makes each item a document and its index with the
+service's own code, embeds each with its own bge-small, appending each item's vectors to
+`central/target/bench/code-search` by its text's hash as it goes, so only the first run embeds,
+about 45 minutes of CPU. It prints where each query's answers fall in the fused top 10 and
+BM25's, recall at 5 by project, by style and over all eighty (`code-recall-at-5`), and each
+project's forty queries embedded and fused with snippets, p50 and p99 over three warm-up rounds
+then ten (`code-search-ms`, `code-search-shoal-ms`):
+
+```sh
+cargo run --release -p reef-service --example code_search_bench
+cargo run --release -p reef-service --example code_search_bench -- --project reef --rounds 20
 ```

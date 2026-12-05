@@ -34,7 +34,7 @@ mod board;
 mod item;
 
 use dioxus::prelude::*;
-use reef_api::{CodeFound, CodeGraph, CodeKind, CodeNode, CodeOpen, Signature};
+use reef_api::{CodeFound, CodeGraph, CodeHit, CodeKind, CodeNode, CodeOpen, Signature};
 use reef_draw::{Boxes, Camera, Pill, Row, Scene};
 use reef_layout::{Dir, Rect};
 use reef_model::{EdgeKind, Shape};
@@ -48,6 +48,7 @@ use crate::canvas::dom::{self, El, Measure};
 use crate::canvas::{Drawing, Shown};
 use crate::code::short;
 use crate::panes::{Panes, SideHead};
+use crate::search::Marked;
 use crate::sign_in::CallFailed;
 use board::CodeBoard;
 use item::ItemPanel;
@@ -1061,9 +1062,8 @@ impl CodeView {
         }
     }
 
-    /// Finds the crates, modules and items whose names or paths hold what is typed, and goes to
-    /// the best: an item opens its way, selected, a module opens its crate, and either is
-    /// centred on (C203)
+    /// Finds what the search field lists for what is typed, and goes to the first: an item opens
+    /// its way, selected, a module opens its crate, and either is centred on (C203, C206)
     fn find(self) {
         let text = self.search.peek().trim().to_string();
         if text.is_empty() {
@@ -1075,7 +1075,7 @@ impl CodeView {
                 return;
             };
             if let Some(hit) = found.into_iter().next() {
-                self.go_found(hit);
+                self.go_found(hit.found);
             }
         });
     }
@@ -1193,8 +1193,9 @@ fn CodeStage() -> Element {
     }
 }
 
-/// The code graph's head: the commit it was read at, a search of the commit's crates, modules
-/// and items by name and path, a toggle of fns' signatures (C205), and zoom and fit
+/// The code graph's head: the commit it was read at, a search of the commit's code listing its
+/// crates, modules and items by name and path, then its items by words and meaning (C206), a
+/// toggle of fns' signatures (C205), and zoom and fit
 ///
 /// # Arguments
 ///
@@ -1202,6 +1203,28 @@ fn CodeStage() -> Element {
 #[component]
 fn CodeHead(#[props(default)] side: bool) -> Element {
     let mut code = use_context::<CodeView>();
+    // what the field lists, searched again as it is typed: names whole or begun, then what code
+    // search finds, nothing for an empty field
+    let found = use_resource(move || async move {
+        let text = code.search.read().trim().to_string();
+        if text.is_empty() {
+            return None;
+        }
+        let (project, plan) = ((code.project)(), (code.plan)());
+        let hits = calls::code_find(project, plan, text.clone()).await;
+        Some((text, hits))
+    });
+    // listed only while it is of what the field holds, so Enter never opens an older text's
+    let typed = code.search.read().trim().to_string();
+    let listed: Option<Vec<CodeHit>> = match &*found.read() {
+        Some(Some((text, Ok(Some(hits))))) if *text == typed => Some(hits.clone()),
+        _ => None,
+    };
+    // the first listed, which Enter opens
+    let first = listed
+        .as_ref()
+        .and_then(|hits| hits.first())
+        .map(|hit| hit.found.clone());
     let at = code.boxes.read().as_ref().map(|boxed| {
         (
             short(&boxed.0.graph.commit).to_string(),
@@ -1222,19 +1245,41 @@ fn CodeHead(#[props(default)] side: bool) -> Element {
                     " on {branch}"
                 }
             }
-            input {
-                class: "reef-app-code-search",
-                r#type: "search",
-                placeholder: "Find a crate, module or item",
-                "aria-label": "Find a crate, module or item by its name or path",
-                value: "{code.search}",
-                oninput: move |event| code.search.set(event.value()),
-                onkeydown: move |event| {
-                    if event.key() == Key::Enter {
-                        event.prevent_default();
-                        code.find();
+            div { class: "reef-app-code-find",
+                input {
+                    class: "reef-app-code-search",
+                    r#type: "search",
+                    placeholder: "Find code by name, words or meaning",
+                    "aria-label": "Find a crate, module or item by its name or path, or code by its words or meaning",
+                    value: "{code.search}",
+                    oninput: move |event| code.search.set(event.value()),
+                    onkeydown: move |event| {
+                        match event.key() {
+                            // the first listed opens, or what a search of the text finds first
+                            Key::Enter => {
+                                event.prevent_default();
+                                match first.clone() {
+                                    Some(hit) => code.go_found(hit),
+                                    None => code.find(),
+                                }
+                            }
+                            // Escape clears the field, as its signal knows (note search-input-escape)
+                            Key::Escape if !code.search.peek().is_empty() => {
+                                event.prevent_default();
+                                event.stop_propagation();
+                                code.search.set(String::new());
+                            }
+                            _ => {}
+                        }
+                    },
+                }
+                if let Some(hits) = listed.filter(|hits| !hits.is_empty()) {
+                    ol { class: "reef-app-code-hits", role: "listbox",
+                        for (i, hit) in hits.into_iter().enumerate() {
+                            CodeHitRow { key: "{i}:{hit.found.id}", hit, first: i == 0 }
+                        }
                     }
-                },
+                }
             }
             button {
                 class: "reef-button reef-app-code-signatures",
@@ -1265,6 +1310,56 @@ fn CodeHead(#[props(default)] side: bool) -> Element {
                     title: "Fit to view ( 0 )",
                     onclick: move |_| code.fit(),
                     "Fit"
+                }
+            }
+        }
+    }
+}
+
+/// One row of the Code view's search: its kind, its path, and a search's snippet of its text
+/// with the words it matched marked, opening its box when clicked (C206)
+///
+/// # Arguments
+///
+/// * `hit` - What was found
+/// * `first` - Whether it is listed first, which Enter opens
+#[component]
+fn CodeHitRow(hit: CodeHit, first: bool) -> Element {
+    let code = use_context::<CodeView>();
+    let kind = hit.found.kind.key();
+    let found = hit.found.clone();
+    let snippet = hit
+        .snippet
+        .clone()
+        .filter(|snippet| !snippet.text.is_empty());
+    // its kind colours its badge, and the first is marked as Enter's
+    let class = match first {
+        true => format!("reef-app-code-hit first kind-{kind}"),
+        false => format!("reef-app-code-hit kind-{kind}"),
+    };
+    // whether a name or a search found it
+    let by = match snippet.is_some() {
+        true => "search",
+        false => "name",
+    };
+    rsx! {
+        li {
+            class,
+            "data-id": hit.found.id.clone(),
+            "data-found": by,
+            button {
+                class: "reef-app-code-hit-open",
+                r#type: "button",
+                title: "Open {hit.found.path}",
+                onclick: move |_| code.go_found(found.clone()),
+                span { class: "reef-app-code-hit-head",
+                    span { class: "reef-app-code-hit-kind", {kind} }
+                    code { class: "reef-app-code-hit-path", {hit.found.path.clone()} }
+                }
+                if let Some(snippet) = snippet {
+                    span { class: "reef-app-code-hit-snippet",
+                        Marked { text: snippet.text, marks: snippet.marks }
+                    }
                 }
             }
         }

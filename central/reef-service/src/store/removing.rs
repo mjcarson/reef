@@ -42,6 +42,7 @@ use tracing::instrument;
 
 use super::attachment::object_of;
 use super::note::NoteHome;
+use super::vectors::CODE_VECTORS;
 use super::{BUNDLE_ROWS, Store, history};
 use crate::backend::{Backend, RowKey};
 use crate::remote;
@@ -256,6 +257,8 @@ impl<B: Backend> Store<B> {
             naming.extend(self.vector_keys(name, &row.name).await?);
         }
         naming.extend(self.vector_keys(name, "").await?);
+        // and its code's vectors, kept by text hash (C206)
+        naming.extend(self.vector_keys(name, CODE_VECTORS).await?);
         // and its code: each shard's blobs and commits, and its branches' newest (C186)
         naming.extend(self.code_keys(name).await?);
         // and every plan's sections' ties, and its own pages' (C187)

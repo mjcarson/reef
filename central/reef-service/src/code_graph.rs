@@ -927,6 +927,115 @@ impl Index {
     /// * `text` - What was typed
     /// * `most` - The most hits it lists
     pub fn found(&self, text: &str, most: usize) -> Vec<CodeFound> {
+        self.matching(text, most, 2)
+    }
+
+    /// The crates, modules and items a name or a path names whole or starts with, ranked as
+    /// [`Index::found`] ranks them, so the Code view's search lists them before what code
+    /// search finds (C206)
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - What was typed
+    /// * `most` - The most hits it lists
+    pub fn named(&self, text: &str, most: usize) -> Vec<CodeFound> {
+        self.matching(text, most, 1)
+    }
+
+    /// What a search's hit on an item opens in the graph: the item's own box, a module's for a
+    /// file's own module or an inline one, and an impl block's type's where the type is drawn,
+    /// else its module's, or `None` for an item the index lacks (C206)
+    ///
+    /// # Arguments
+    ///
+    /// * `file` - The item's file's path from the repo's root
+    /// * `name` - Its name in the file, empty for the file's own module
+    pub fn target(&self, file: &str, name: &str) -> Option<CodeFound> {
+        let at = self.find(file, name)?;
+        let placed = &self.items[at];
+        match placed.item.kind {
+            // a module's own item, the file's or an inline one, opens the module
+            ItemKind::Mod => {
+                let module = self.module_named(at)?;
+                Some(self.module_found(module))
+            }
+            // an impl block opens its type where its module holds it, else its module
+            ItemKind::Impl => {
+                let owner = placed.owner.as_deref().unwrap_or_default();
+                let module = &self.modules[placed.module];
+                let typed = module.items.iter().copied().find(|&item| {
+                    self.items[item].rel == owner
+                        && matches!(
+                            self.items[item].item.kind,
+                            ItemKind::Struct | ItemKind::Enum | ItemKind::Union | ItemKind::Trait
+                        )
+                });
+                match typed {
+                    Some(typed) => Some(self.item_found(typed)),
+                    None => Some(self.module_found(placed.module)),
+                }
+            }
+            // anything else opens its own box
+            _ => Some(self.item_found(at)),
+        }
+    }
+
+    /// The module a module's own item is, by its index: the file's own, or the inline module
+    /// below it
+    ///
+    /// # Arguments
+    ///
+    /// * `item` - The module's own item, by its index
+    fn module_named(&self, item: usize) -> Option<usize> {
+        let krate = self.modules[self.items[item].module].krate;
+        let id = format!("mod:{}#{}", self.crates[krate].dir, self.path_of(item));
+        self.module_ids.get(&id).copied()
+    }
+
+    /// A module as a search finds it
+    ///
+    /// # Arguments
+    ///
+    /// * `module` - The module, by its index
+    fn module_found(&self, module: usize) -> CodeFound {
+        let m = &self.modules[module];
+        let id = self.module_id(m);
+        CodeFound {
+            id: id.clone(),
+            label: m.path.clone(),
+            path: m.path.clone(),
+            kind: CodeKind::Module,
+            krate: self.crates[m.krate].id(),
+            module: Some(id),
+        }
+    }
+
+    /// An item as a search finds it
+    ///
+    /// # Arguments
+    ///
+    /// * `item` - The item, by its index
+    fn item_found(&self, item: usize) -> CodeFound {
+        let placed = &self.items[item];
+        CodeFound {
+            id: placed.id(),
+            label: placed.rel.clone(),
+            path: self.path_of(item),
+            kind: CodeKind::Item(placed.item.kind),
+            krate: self.crate_of(item),
+            module: Some(self.module_of(item)),
+        }
+    }
+
+    /// The crates, modules and items whose names or paths match some text up to a rank, best
+    /// first, each rank's shortest paths first, at most a number of them
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - What was typed
+    /// * `most` - The most hits it lists
+    /// * `deepest` - The worst rank listed: 0 named so, 1 starting so, 2 a path holding it
+    fn matching(&self, text: &str, most: usize, deepest: u8) -> Vec<CodeFound> {
         // nothing typed finds nothing
         let text = text.trim().to_lowercase();
         if text.is_empty() {
@@ -935,7 +1044,7 @@ impl Index {
         // how well a name and a path match: 0 exactly, 1 starting with it, 2 holding it
         let rank = |name: &str, path: &str| -> Option<u8> {
             let (name, path) = (name.to_lowercase(), path.to_lowercase());
-            if name == text || path == text {
+            let rank = if name == text || path == text {
                 Some(0)
             } else if name.starts_with(&text) || path.starts_with(&text) {
                 Some(1)
@@ -943,7 +1052,8 @@ impl Index {
                 Some(2)
             } else {
                 None
-            }
+            };
+            rank.filter(|rank| *rank <= deepest)
         };
         let mut hits: Vec<(u8, CodeFound)> = Vec::new();
         // the crates, by their names
@@ -963,21 +1073,10 @@ impl Index {
             }
         }
         // the modules, by their last segments and their paths
-        for m in &self.modules {
+        for (module, m) in self.modules.iter().enumerate() {
             let name = m.path.rsplit("::").next().unwrap_or(&m.path);
             if let Some(r) = rank(name, &m.path) {
-                let id = self.module_id(m);
-                hits.push((
-                    r,
-                    CodeFound {
-                        id: id.clone(),
-                        label: m.path.clone(),
-                        path: m.path.clone(),
-                        kind: CodeKind::Module,
-                        krate: self.crates[m.krate].id(),
-                        module: Some(id),
-                    },
-                ));
+                hits.push((r, self.module_found(module)));
             }
         }
         // and the items drawn as boxes, by their own names and their paths
@@ -986,19 +1085,8 @@ impl Index {
                 continue;
             }
             let name = placed.rel.rsplit("::").next().unwrap_or(&placed.rel);
-            let path = self.path_of(item);
-            if let Some(r) = rank(name, &path) {
-                hits.push((
-                    r,
-                    CodeFound {
-                        id: placed.id(),
-                        label: placed.rel.clone(),
-                        path,
-                        kind: CodeKind::Item(placed.item.kind),
-                        krate: self.crate_of(item),
-                        module: Some(self.module_of(item)),
-                    },
-                ));
+            if let Some(r) = rank(name, &self.path_of(item)) {
+                hits.push((r, self.item_found(item)));
             }
         }
         // best first, each rank's shortest paths first
@@ -1626,6 +1714,75 @@ mod tests {
         // and nothing for nothing typed, nor for an impl block alone
         assert!(ids("  ", 12).is_empty());
         assert!(ids("impl", 12).is_empty());
+    }
+
+    /// Names list only what a name or a path names whole or starts with, ranked as found ranks
+    /// them, and no path merely holding the text (C206)
+    #[test]
+    fn named_lists_whole_names_and_prefixes() {
+        let index = two_packages();
+        let ids = |text: &str| -> Vec<String> {
+            index
+                .named(text, 12)
+                .into_iter()
+                .map(|hit| hit.id)
+                .collect()
+        };
+        // a module named so, but not the items its path holds
+        assert_eq!(ids("more"), ["mod:a#a::more"]);
+        // a prefix of a name
+        assert_eq!(ids("a_wo"), ["a/tests/remote.rs::a_works"]);
+        // a path's prefix, its shortest first
+        assert_eq!(ids("a::more::"), ["a/src/more.rs::g", "a/src/more.rs::h"]);
+        // and nothing for what only a path holds
+        assert!(ids("orks").is_empty());
+        assert_eq!(index.found("orks", 12).len(), 3);
+    }
+
+    /// A search's hit opens its item, a module's own item its module, and an impl block its
+    /// type where the module draws it, else its module (C206)
+    #[test]
+    fn a_hit_targets_what_it_opens() {
+        let index = two_packages();
+        let target = |file: &str, name: &str| {
+            index
+                .target(file, name)
+                .map(|found| (found.id, found.kind, found.module))
+        };
+        // an item, its own box in its module
+        assert_eq!(
+            target("a/src/lib.rs", "S::new"),
+            Some((
+                "a/src/lib.rs::S::new".to_string(),
+                CodeKind::Item(ItemKind::Fn),
+                Some("mod:a#a".to_string())
+            ))
+        );
+        // the file's own module, and an inline one
+        assert_eq!(
+            target("a/src/lib.rs", ""),
+            Some((
+                "mod:a#a".to_string(),
+                CodeKind::Module,
+                Some("mod:a#a".to_string())
+            ))
+        );
+        assert_eq!(
+            target("a/src/lib.rs", "tests").map(|hit| hit.0),
+            Some("mod:a#a::tests".to_string())
+        );
+        // an impl of a type the module holds opens the type, and one of a type from elsewhere
+        // its module
+        assert_eq!(
+            target("a/src/lib.rs", "impl T for S").map(|hit| hit.0),
+            Some("a/src/lib.rs::S".to_string())
+        );
+        assert_eq!(
+            target("a/src/lib.rs", "impl From<u8> for Other").map(|hit| hit.0),
+            Some("mod:a#a".to_string())
+        );
+        // and nothing for an item it lacks
+        assert_eq!(target("a/src/lib.rs", "gone"), None);
     }
 
     /// The tests that reach an item are read from the reach walked out from each test fn:

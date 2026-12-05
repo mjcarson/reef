@@ -132,7 +132,8 @@ impl Key {
     /// user's name or a span of days, which [`Dynamic`] offers
     pub fn values(self) -> Vec<&'static str> {
         match self {
-            Key::In => Within::ALL.map(Within::as_str).to_vec(),
+            // knowledge's kinds alone, as the plan bar never searches code (C206)
+            Key::In => Within::KNOWLEDGE.map(Within::as_str).to_vec(),
             Key::Kind => KINDS.to_vec(),
             Key::Status => STATUSES.map(Status::as_str).to_vec(),
             Key::Type => NOTE_TYPES.to_vec(),
@@ -160,6 +161,8 @@ impl Key {
     /// assert_eq!(Key::Kind.value_of("Bug").as_deref(), Some("issue"));
     /// assert_eq!(Key::Status.value_of("in-progress").as_deref(), Some("in-progress"));
     /// assert_eq!(Key::Plan.value_of("central"), None);
+    /// assert_eq!(Key::In.value_of("notes").as_deref(), Some("notes"));
+    /// assert_eq!(Key::In.value_of("code"), None);
     /// assert_eq!(Key::CreatedBy.value_of("Ada").as_deref(), Some("Ada"));
     /// assert_eq!(Key::CreatedBy.value_of("-ada"), None);
     /// assert_eq!(Key::CompletedWhen.value_of("2026-11-28..").as_deref(), Some("2026-11-28.."));
@@ -176,7 +179,9 @@ impl Key {
         // and each fixed value as its filter writes it
         let written = written.to_ascii_lowercase();
         let value = match self {
-            Key::In => Within::parse(&written).map(Within::as_str),
+            Key::In => Within::parse(&written)
+                .filter(|within| Within::KNOWLEDGE.contains(within))
+                .map(Within::as_str),
             Key::Kind => NodeKind::parse(&written).map(|kind| kind.as_str()),
             Key::Status => status_of(&written).map(Status::as_str),
             Key::Type => NoteType::parse(&written).map(|note_type| note_type.as_str()),

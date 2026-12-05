@@ -66,6 +66,7 @@ The full key reference is in [reference.md](reference.md). Read it before writin
   | Accept one offered | | `reef link accept <PLACE> <NAME> <LINK>` |
   | Search what the project knows | `mcp__reef__search` | `reef search <WORDS> [--all-plans]` |
   | Find an exact name, path or error in it | `mcp__reef__grep` | `reef grep <PATTERN> [-i] [-F] [-w] [-C N]` |
+  | Find code by what it does, or a part of its name | `mcp__reef__search` with `in: code` | `reef search <WORDS> --in code` |
   | See the user's order | | `reef queue ls` |
   | List open comments | `mcp__reef__comments` | `reef comment ls` |
   | Reply to a comment | `mcp__reef__reply` | `reef comment reply <N> <TEXT>` |

@@ -664,6 +664,21 @@ async fn the_search_tool_prints_what_search_prints() -> anyhow::Result<()> {
     assert!(within.contains("note:ibis-trap (gotcha)\n"), "{within}");
     assert!(within.contains("note:my-ibis (feedback, mine)\n"), "{within}");
     assert!(!within.contains("node:"), "{within}");
+    // code, which `in: code` alone lists, as the command prints it (C206)
+    ingest_wade(&ax).await?;
+    let (code, failed) = session
+        .call("search", json!({"query": "ibis", "in": "code"}))
+        .await?;
+    assert!(!failed, "{code}");
+    let mut printed = Vec::new();
+    let mut code_query = SearchQuery::new("ibis");
+    code_query.within = Some(reef_api::Within::Code);
+    reef::search::search(&client, SearchOf::Plan(&ax.plan), &code_query, &mut printed).await?;
+    assert_eq!(code, String::from_utf8(printed)?);
+    assert!(
+        code.starts_with("code:src/lib.rs::wade  fn reef::wade\n"),
+        "{code}"
+    );
     // and a filter that names nothing, or a plan beside every plan, is a tool error
     let (wrong, failed) = session
         .call("search", json!({"query": "ibis", "kind": "epic"}))
@@ -674,7 +689,10 @@ async fn the_search_tool_prints_what_search_prints() -> anyhow::Result<()> {
         .call("search", json!({"query": "ibis", "in": "pages"}))
         .await?;
     assert!(failed, "{wrong}");
-    assert!(wrong.contains("`in` takes"), "{wrong}");
+    assert!(
+        wrong.contains("`in` takes `nodes`, `docs`, `notes`, `decisions` or `code`"),
+        "{wrong}"
+    );
     let (wrong, failed) = session
         .call(
             "search",
@@ -686,6 +704,63 @@ async fn the_search_tool_prints_what_search_prints() -> anyhow::Result<()> {
     let (none, failed) = session.call("search", json!({"query": "zebra"})).await?;
     assert!(!failed, "{none}");
     assert_eq!(none, "nothing matches `zebra`\n");
+    Ok(())
+}
+
+/// Ingests a library of one fn whose doc comment is about an ibis as the newest commit of the
+/// branch the `reef` project's working tree has checked out, as `reef code ingest` sends it
+/// (C206)
+///
+/// # Arguments
+///
+/// * `ax` - The served twin
+async fn ingest_wade(ax: &Ax<MemoryBackend>) -> anyhow::Result<()> {
+    use reef_api::code::{CODE_VERSION, CodeItem, Fingerprint};
+    use reef_api::outline::{ItemKind, Span};
+    use reef_api::{AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeCommit, CodeFile};
+    // the file's own module and its fn
+    let item = |name: &str, kind, start, end| CodeItem {
+        name: name.to_string(),
+        kind,
+        owner: None,
+        via: None,
+        span: Span { start, end },
+        sig: Fingerprint(1),
+        body: Fingerprint(2),
+        signature: None,
+    };
+    let blob = CodeBlob {
+        id: "ef".repeat(20),
+        text: Some("use std::fmt;\n\n/// The ibis wades\npub fn wade() {}\n".to_string()),
+        items: vec![
+            item("", ItemKind::Mod, 1, 4),
+            item("wade", ItemKind::Fn, 3, 4),
+        ],
+        unread: None,
+    };
+    let project = &ax.plan.project;
+    let blobs = AddCodeBlobs {
+        version: CODE_VERSION,
+        blobs: vec![blob.clone()],
+    };
+    ax.service.add_code_blobs(project, &blobs).await?;
+    let branch = common::git::run(&ax.repo, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let add = AddCodeCommit {
+        commit: CodeCommit {
+            sha: "fa".repeat(20),
+            parents: Vec::new(),
+            version: CODE_VERSION,
+            files: vec![CodeFile {
+                path: "src/lib.rs".to_string(),
+                blob: blob.id,
+                module: "reef".to_string(),
+            }],
+        },
+        branch: Some(branch.trim().to_string()),
+    };
+    ax.service
+        .add_code_commit(project, add, &Author::default())
+        .await?;
     Ok(())
 }
 

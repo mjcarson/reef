@@ -163,6 +163,7 @@ pub(super) fn hit_kind(kind: Kind) -> HitKind {
         Kind::Choice => HitKind::Choice,
         Kind::Decision => HitKind::Decision,
         Kind::Note => HitKind::Note,
+        Kind::Code => HitKind::Code,
     }
 }
 
@@ -286,6 +287,7 @@ mod tests {
             Source::Page(path) => (format!("{path}#rows"), Kind::Section),
             Source::Decisions(id) => (format!("node:{id}#decision-1"), Kind::Decision),
             Source::Note(name) => (format!("note:{name}"), Kind::Note),
+            Source::Code(path) => (format!("code:{path}"), Kind::Code),
         };
         let facets = match kind {
             Kind::Note => Facets {

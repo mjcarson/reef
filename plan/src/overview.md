@@ -3452,6 +3452,7 @@ nodes:
   - id: C206
     kind: feature
     title: Code searched by words and meaning
+    status: done
     needs:
     - X11
     - C203
@@ -3478,13 +3479,81 @@ nodes:
         X11 embedded this repo's 15,925 windows from nothing in 15 minutes and shoal's 31,530 in
         28, at 17.8 windows a second. Its hybrid answered in 38.6 ms at p99 over this repo, and
         50.6 ms over shoal.
+    performance:
+      labels:
+      - BM25 alone
+      - BM25 + bge-small
+      metrics:
+      - name: code-recall-at-5, all eighty queries
+        key: code-recall-at-5
+        better: higher
+        before: 0.75
+        after: 0.8625
+      - name: code-recall-at-5, this repo's forty
+        key: code-recall-at-5-reef
+        better: higher
+        before: 0.7
+        after: 0.825
+      - name: code-recall-at-5, shoal's forty
+        key: code-recall-at-5-shoal
+        better: higher
+        before: 0.8
+        after: 0.9
+      - name: code-recall-at-5, the forty worded as a doc comment
+        key: code-recall-at-5-doc
+        better: higher
+        before: 0.8
+        after: 0.85
+      - name: code-recall-at-5, the forty worded as a body
+        key: code-recall-at-5-body
+        better: higher
+        before: 0.7
+        after: 0.875
+      - name: code-search-p99-ms, this repo
+        key: code-search-p99-ms
+        unit: ms
+        before: 1.004
+        after: 42.789
+      - name: code-search-p99-ms, shoal
+        key: code-search-shoal-p99-ms
+        unit: ms
+        before: 0.976
+        after: 50.56
+      note: |
+        `examples/code_search_bench.rs` (C206) over X11's commits, this repo at `bd96cd5` (12,488
+        items in 15,925 windows) and shoal at `dbfb82e2` (25,172 in 31,530), each item a document
+        of reef-service's own code index, ranked by `index::code::ranked` as a search ranks, on a
+        Ryzen 9 9950X with malloc tuned. Recall at 5 is over X11's eighty judged queries
+        (`spikes/x11-code/queries.toml`), forty a repo, half worded as a doc comment and half as a
+        body: a query counts where any of its answers is in the top 5. It matches X11's spike
+        exactly. The latency is each repo's forty queries, three warm-up rounds then ten timed, each
+        the query embedded and its top 10 made with snippets, p99 pooled over 400, from a second run
+        with the vectors cached and nothing else running; BM25 alone is its top 10 with snippets.
+        Embedding from nothing, beside other builds and tests, took 15.2 minutes for this repo and 30
+        for shoal, at 17.5 windows a
+        second.
     acceptance:
     - integration: An item is found by a word of its doc comment, a word of its body and a part of its CamelCase or snake_case name
+      status: met
+      test: central/reef-service/tests/cli.rs::code_is_found_by_its_words_and_its_names_parts, central/reef-service/src/index/code.rs::tests::items_are_ranked_by_their_words, central/reef-service/src/index/analyze.rs::tests::code_splits_camel_case_into_parts, central/reef-service/src/index/code.rs::tests::items_are_named_as_ties_name_them, central/reef-service/src/index/code.rs::tests::heads_and_docs_are_read, central/reef-service/src/index/code.rs::tests::containers_are_outlines
     - integration: A query worded unlike an item's text finds it by meaning, and a commit embeds only the items it changed
+      status: met
+      test: central/reef-service/tests/cli.rs::code_is_found_by_meaning_and_a_commit_embeds_what_it_changed, central/reef-service/tests/common/knowledge_cases.rs::code_vectors_outlive_a_restart, central/reef-service/src/semantic/windows.rs::tests::code_windows_are_led_by_path_and_head, central/reef-service/src/semantic.rs::tests::a_knowledge_hash_is_pinned
     - integration: Knowledge searches list no code, and `--in code` lists only code
+      status: met
+      test: central/reef-service/tests/cli.rs::knowledge_searches_list_no_code, central/reef-service/tests/mcp.rs::the_search_tool_prints_what_search_prints
     - feature: The Code view's search lists items by words and meaning, and a hit opens in place, selected
+      status: met
+      test: central/reef-app/check.py::c206_code_search_lists_and_opens, central/reef-app/tests/app.rs::code_find_lists_what_code_search_finds, central/reef-app/tests/app.rs::code_find_opens_an_items_way, central/reef-service/src/code_graph.rs::tests::named_lists_whole_names_and_prefixes, central/reef-service/src/code_graph.rs::tests::a_hit_targets_what_it_opens
+      evidence:
+      - reef-app-c206-listed.png
+      - reef-app-c206-meaning.png
     - perf: On X11's judged queries the wanted item is in the top 5 at least as often as X11 found for bge-small fused with BM25, 0.8625 (code-recall-at-5)
+      metric: code-recall-at-5
+      at-least: 0.8625
     - perf: A code search of this repo answers in at most 50 ms at p99 (code-search-p99-ms)
+      metric: code-search-p99-ms
+      at-most: 50.0
   - id: C207
     kind: feature
     title: Embedding's progress, charted

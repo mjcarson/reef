@@ -125,10 +125,19 @@ impl Default for Bm25 {
 }
 
 impl Bm25 {
-    /// An empty index
+    /// An empty index, its text split as knowledge is
     pub fn new() -> Self {
+        Bm25::new_with(Analyzer::default())
+    }
+
+    /// An empty index, its text split by an analyzer, such as code's (C206)
+    ///
+    /// # Arguments
+    ///
+    /// * `analyzer` - The analyzer documents and queries are split by
+    pub fn new_with(analyzer: Analyzer) -> Self {
         Bm25 {
-            analyzer: Analyzer::default(),
+            analyzer,
             fields: Default::default(),
             docs: Vec::new(),
             slots: HashMap::new(),
@@ -137,14 +146,25 @@ impl Bm25 {
         }
     }
 
-    /// An index of these documents, each added in turn
+    /// An index of these documents, each added in turn, their text split as knowledge is
     ///
     /// # Arguments
     ///
     /// * `docs` - The documents to index
     pub fn build<I: IntoIterator<Item = Document>>(docs: I) -> Self {
+        Bm25::build_with(Analyzer::default(), docs)
+    }
+
+    /// An index of these documents, each added in turn, their text split by an analyzer, such
+    /// as code's (C206)
+    ///
+    /// # Arguments
+    ///
+    /// * `analyzer` - The analyzer documents and queries are split by
+    /// * `docs` - The documents to index
+    pub fn build_with<I: IntoIterator<Item = Document>>(analyzer: Analyzer, docs: I) -> Self {
         // add each document in order
-        let mut index = Bm25::new();
+        let mut index = Bm25::new_with(analyzer);
         for doc in docs {
             index.add(doc);
         }
@@ -511,7 +531,7 @@ impl Bm25 {
             .into_iter()
             .flatten()
             .collect();
-        *self = Bm25::build(docs);
+        *self = Bm25::build_with(self.analyzer, docs);
     }
 }
 

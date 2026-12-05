@@ -33,7 +33,7 @@
 use futures_util::future::{BoxFuture, FutureExt};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use reef_api::{
-    GrepMatches, GrepQuery, HitKind, NoteScope, SearchHit, SearchQuery, StoredNote, TieHome,
+    GrepMatches, GrepQuery, HitKind, NoteScope, SearchHit, SearchQuery, StoredNote, TieHome, Within,
 };
 use reef_model::{NOTE_SCHEME, NodeName, PlanName};
 use std::collections::HashMap;
@@ -220,7 +220,9 @@ impl<B: Backend> Service<B> {
     ///
     /// A plan's search sees its own knowledge, its project's and the asker's own notes, the
     /// nearest of each name; with no plan, every plan's is searched beside the project's and the
-    /// asker's. No other user's own notes are ever a hit.
+    /// asker's. No other user's own notes are ever a hit. A search `in code` reads the code at
+    /// the head of the branch the plan follows instead, or with no plan the project's own
+    /// (C206).
     ///
     /// # Arguments
     ///
@@ -238,6 +240,10 @@ impl<B: Backend> Service<B> {
     ) -> anyhow::Result<Vec<SearchHit>> {
         // its words, filters and limit, refused before anything is read
         let wanted = query.checked().map_err(BadSearch)?;
+        // code, asked for alone, is searched apart from knowledge (C206)
+        if wanted.within == Some(Within::Code) {
+            return self.search_code(project, plan, query, &wanted).await;
+        }
         // a plan's search refused if the plan isn't listed
         if let Some(plan) = plan {
             self.listed(&PlanName::new(project, plan)?).await?;
@@ -611,8 +617,11 @@ impl<B: Backend> Service<B> {
     #[instrument(name = "Service::touched", skip_all)]
     pub(super) async fn touched(&self, touched: Touched<'_>) {
         match touched {
-            // a project removed takes its index with it
-            Touched::ProjectGone(project) => self.knowledge.drop_project(project),
+            // a project removed takes its index with it, and its branches' code's (C206)
+            Touched::ProjectGone(project) => {
+                self.knowledge.drop_project(project);
+                self.code_search.drop_project(project);
+            }
             // a user's own notes are in every project's index
             Touched::UserNote { .. } | Touched::UserGone(_) => {
                 for (project, slot) in self.knowledge.slots() {

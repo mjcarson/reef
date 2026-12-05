@@ -661,7 +661,21 @@ button.reef-app-code-crumb:hover, button.reef-app-code-crumb:focus-visible { bac
 strong.reef-app-code-crumb { color: inherit; cursor: default; }
 .reef-app-code-sep { color: var(--muted); }
 .reef-app-code-at { font-size: 0.78rem; color: var(--muted); }
-.reef-app-code-search { margin-left: auto; width: 11rem; font: inherit; padding: 2px 6px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+.reef-app-code-find { position: relative; margin-left: auto; }
+.reef-app-code-search { width: 15rem; font: inherit; padding: 2px 6px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+.reef-app-code-hits { position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; width: min(32rem, 85vw); max-height: min(28rem, 70vh); overflow: auto; list-style: none; margin: 0; padding: 0.2rem 0; color: var(--fg); background: var(--theme-popup-bg, var(--bg)); border: 1px solid var(--theme-popup-border, var(--line)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.3); }
+.reef-app-code-bar.side { position: relative; }
+.reef-app-code-bar.side .reef-app-code-find { position: static; }
+.reef-app-code-bar.side .reef-app-code-hits { top: 100%; left: 8px; right: 8px; width: auto; }
+.reef-app-code-hit + .reef-app-code-hit { border-top: 1px solid var(--line); }
+.reef-app-code-hit-open { display: flex; flex-direction: column; gap: 0.15rem; width: 100%; box-sizing: border-box; padding: 0.35rem 0.6rem; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.reef-app-code-hit-open:hover, .reef-app-code-hit-open:focus-visible { background: var(--panel); outline: none; }
+.reef-app-code-hit.first > .reef-app-code-hit-open { box-shadow: inset 2px 0 0 var(--links); }
+.reef-app-code-hit-head { display: flex; gap: 0.45rem; align-items: baseline; min-width: 0; }
+.reef-app-code-hit-kind { flex: none; padding: 0 0.4rem; font-size: 0.72rem; color: var(--reef-kind, var(--muted)); border: 1px solid var(--reef-kind, var(--line)); border-radius: 999px; }
+.reef-app-code-hit-path { font-size: 0.8rem; overflow-wrap: anywhere; }
+.reef-app-code-hit-snippet { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+.reef-app-code-hits mark { color: inherit; background: color-mix(in srgb, var(--links) 28%, transparent); border-radius: 2px; }
 .reef-app-code-bar .reef-app-code-signatures[aria-pressed="true"] { background: var(--panel); border-color: var(--fg); font-weight: 600; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18); }
 .reef-app-code-body-row { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
 .reef-app-code { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
@@ -684,16 +698,16 @@ strong.reef-app-code-crumb { color: inherit; cursor: default; }
 .reef-app-code-open:hover, .reef-app-code-open:focus-visible { background: var(--panel); }
 .reef-app-code-name { font-weight: 600; overflow-wrap: anywhere; }
 code.reef-app-code-name { font-family: monospace; }
-.reef-app-code { --reef-kind-crate: #5856c9; --reef-kind-mod: #5b6f86; --reef-kind-fn: #0969da; --reef-kind-type: #1b7c83; --reef-kind-trait: #8250df; --reef-kind-impl: #6e7781; --reef-kind-value: #bc4c00; --reef-kind-macro: #bf3989; --reef-kind-member: #6e7781; }
-.reef-app-code .kind-crate { --reef-kind: var(--reef-kind-crate); }
-.reef-app-code .kind-mod { --reef-kind: var(--reef-kind-mod); }
-.reef-app-code .kind-fn { --reef-kind: var(--reef-kind-fn); }
-.reef-app-code .kind-struct, .reef-app-code .kind-enum, .reef-app-code .kind-union, .reef-app-code .kind-type { --reef-kind: var(--reef-kind-type); }
-.reef-app-code .kind-trait { --reef-kind: var(--reef-kind-trait); }
-.reef-app-code .kind-impl { --reef-kind: var(--reef-kind-impl); }
-.reef-app-code .kind-const, .reef-app-code .kind-static { --reef-kind: var(--reef-kind-value); }
-.reef-app-code .kind-macro { --reef-kind: var(--reef-kind-macro); }
-.reef-app-code .kind-variant, .reef-app-code .kind-field, .reef-app-code .kind-item { --reef-kind: var(--reef-kind-member); }
+.reef-app-code, .reef-app-code-hits { --reef-kind-crate: #5856c9; --reef-kind-mod: #5b6f86; --reef-kind-fn: #0969da; --reef-kind-type: #1b7c83; --reef-kind-trait: #8250df; --reef-kind-impl: #6e7781; --reef-kind-value: #bc4c00; --reef-kind-macro: #bf3989; --reef-kind-member: #6e7781; }
+:is(.reef-app-code, .reef-app-code-hits) .kind-crate { --reef-kind: var(--reef-kind-crate); }
+:is(.reef-app-code, .reef-app-code-hits) .kind-mod { --reef-kind: var(--reef-kind-mod); }
+:is(.reef-app-code, .reef-app-code-hits) .kind-fn { --reef-kind: var(--reef-kind-fn); }
+:is(.reef-app-code, .reef-app-code-hits) :is(.kind-struct, .kind-enum, .kind-union, .kind-type) { --reef-kind: var(--reef-kind-type); }
+:is(.reef-app-code, .reef-app-code-hits) .kind-trait { --reef-kind: var(--reef-kind-trait); }
+:is(.reef-app-code, .reef-app-code-hits) .kind-impl { --reef-kind: var(--reef-kind-impl); }
+:is(.reef-app-code, .reef-app-code-hits) :is(.kind-const, .kind-static) { --reef-kind: var(--reef-kind-value); }
+:is(.reef-app-code, .reef-app-code-hits) .kind-macro { --reef-kind: var(--reef-kind-macro); }
+:is(.reef-app-code, .reef-app-code-hits) :is(.kind-variant, .kind-field, .kind-item) { --reef-kind: var(--reef-kind-member); }
 .reef-code-pill rect { fill: var(--reef-box); stroke: var(--reef-muted); stroke-width: 1.2px; }
 .reef-code-pill text { fill: var(--reef-muted); font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .reef-code-pill.k-tied rect { stroke: var(--reef-ready); }
@@ -718,7 +732,7 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-app-code-mark.k-const, .reef-app-code-mark.k-unsafe { color: #bc4c00; }
 .reef-app-code-mark.k-unsafe { border-style: dashed; }
 @media (prefers-color-scheme: dark) {
-  .reef-app-code { --reef-kind-crate: #6e6cd8; --reef-kind-mod: #6e8299; --reef-kind-fn: #1f6feb; --reef-kind-type: #1d8a91; --reef-kind-trait: #8957e5; --reef-kind-impl: #6e7681; --reef-kind-value: #c4561a; --reef-kind-macro: #c03d8f; --reef-kind-member: #6e7681; }
+  .reef-app-code, .reef-app-code-hits { --reef-kind-crate: #6e6cd8; --reef-kind-mod: #6e8299; --reef-kind-fn: #1f6feb; --reef-kind-type: #1d8a91; --reef-kind-trait: #8957e5; --reef-kind-impl: #6e7681; --reef-kind-value: #c4561a; --reef-kind-macro: #c03d8f; --reef-kind-member: #6e7681; }
   .reef-code-pill.k-test rect { stroke: #56d364; }
   .reef-code-pill.k-test text { fill: #56d364; }
   .reef-code-pill.k-async rect { stroke: #bc8cff; }

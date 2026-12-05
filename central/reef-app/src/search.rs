@@ -631,6 +631,7 @@ impl Opens {
     /// assert_eq!(Opens::of("design/store.md#rows:3", HitKind::Choice), Some(doc("design/store.md", "rows")));
     /// assert_eq!(Opens::of("note:a-trap", HitKind::Note), Some(doc("notes/a-trap.md", "")));
     /// assert_eq!(Opens::of("C12", HitKind::Node), None);
+    /// assert_eq!(Opens::of("code:src/a.rs::f", HitKind::Code), None);
     /// ```
     pub fn of(link: &str, kind: HitKind) -> Option<Opens> {
         match kind {
@@ -663,6 +664,8 @@ impl Opens {
                     anchor: String::new(),
                 })
             }
+            // code, which the plan bar never searches, as the Code view's field does (C206)
+            HitKind::Code => None,
         }
     }
 }
@@ -1293,7 +1296,7 @@ pub fn says_title(link: &str, title: &str) -> bool {
 /// * `text` - The text
 /// * `marks` - Its marks
 #[component]
-fn Marked(text: String, marks: Vec<[usize; 2]>) -> Element {
+pub(crate) fn Marked(text: String, marks: Vec<[usize; 2]>) -> Element {
     rsx! {
         for (i, (run, on)) in marked(&text, &marks).into_iter().enumerate() {
             if on {

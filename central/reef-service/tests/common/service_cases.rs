@@ -22,7 +22,7 @@ use super::{DESIGN, Reopen, Sx, an_admin, doc, git, group, member, test_run_case
 #[allow(unused_imports)]
 pub use super::knowledge_cases::{
     a_grep_is_scoped_as_a_search, a_put_is_found_by_meaning_once_embedded,
-    a_search_is_scoped_as_a_read, removals_drop_their_documents,
+    a_search_is_scoped_as_a_read, code_vectors_outlive_a_restart, removals_drop_their_documents,
     the_index_is_built_from_the_store_after_a_start, the_model_is_kept_in_the_store,
     vectors_outlive_a_restart, writes_are_searched_with_no_rebuild,
 };

@@ -14,12 +14,14 @@
 //! - **The tests that reach an item** are read from each test fn's reach (C195): kept by the
 //!   ingest that made the commit a branch's newest, at this walk's and its edges' versions, or
 //!   else walked as the commit is indexed ([`Index::tests_reaching`]).
+//! - **Found by name, then by words and meaning** (C206): the search field lists what a name
+//!   or a path names whole or starts with, then what code search finds, each as the box a click
+//!   opens.
 
-use reef_api::PagesOf;
 use reef_api::code::{
-    CodeFound, CodeGraph, CodeItemView, CodeOpen, ITEM_TESTS_MAX, ItemSection, ItemTest,
-    StoredCommit,
+    CodeGraph, CodeHit, CodeItemView, CodeOpen, ITEM_TESTS_MAX, ItemSection, ItemTest, StoredCommit,
 };
+use reef_api::{PagesOf, SEARCH_MAX};
 use reef_model::PlanName;
 use reef_render::markdown::heading_spans;
 use reef_render::notes::note_path;
@@ -33,6 +35,7 @@ use super::tied_code::highlighted;
 use super::users::Asker;
 use crate::backend::Backend;
 use crate::code_graph::{Badges, Index, REACH_VERSION, Reach};
+use crate::index::code::linked;
 use crate::store::NoCode;
 
 /// What reading the code graph keeps in memory between reads: each project's newest commit
@@ -281,9 +284,13 @@ impl<B: Backend> Service<B> {
         Ok(Some(drawn.answer(&head.commit.commit.sha, &head.branch)))
     }
 
-    /// The crates, modules and items of a plan's newest ingested commit whose names or paths
-    /// hold some text, best first, at most a number of them, or `None` if no commit is ingested
-    /// on the branch the plan follows (C203)
+    /// What the Code view's search lists for some text, at most a number of them, or `None` if
+    /// no commit is ingested on the branch the plan follows (C203, C206)
+    ///
+    /// The crates, modules and items a name or path names whole or starts with lead, as
+    /// [`Index::named`] ranks them. Then the items code search finds by words and meaning
+    /// follow, each with its snippet, as the box a click opens, each listed once. A code
+    /// search that fails leaves the names alone, saying why in the log.
     ///
     /// # Arguments
     ///
@@ -296,14 +303,53 @@ impl<B: Backend> Service<B> {
         plan: &PlanName,
         text: &str,
         most: usize,
-    ) -> anyhow::Result<Option<Vec<CodeFound>>> {
+    ) -> anyhow::Result<Option<Vec<CodeHit>>> {
         // the newest commit ingested on the plan's branch, indexed
         let Some(head) = self.plan_code(plan).await? else {
             return Ok(None);
         };
         let index = self.code_index(&plan.project, &head.commit).await?;
-        // and what its names and paths find
-        Ok(Some(index.found(text, most)))
+        // the names first
+        let mut hits: Vec<CodeHit> = index
+            .named(text, most)
+            .into_iter()
+            .map(|found| CodeHit {
+                found,
+                snippet: None,
+            })
+            .collect();
+        // then what its words and meaning find, unless nothing is left to list or no word typed
+        if hits.len() >= most || !text.chars().any(char::is_alphanumeric) {
+            return Ok(Some(hits));
+        }
+        let searched = match self
+            .code_hits(&plan.project, &head, text, (2 * most).min(SEARCH_MAX))
+            .await
+        {
+            Ok(searched) => searched,
+            Err(error) => {
+                warn!(error = %error, "the Code view's search lists names alone");
+                return Ok(Some(hits));
+            }
+        };
+        for hit in searched {
+            // each as the box a click opens, listed once
+            let Some(found) = linked(&hit.link).and_then(|(file, name)| index.target(file, name))
+            else {
+                continue;
+            };
+            if hits.iter().any(|listed| listed.found.id == found.id) {
+                continue;
+            }
+            hits.push(CodeHit {
+                found,
+                snippet: Some(hit.snippet),
+            });
+            if hits.len() >= most {
+                break;
+            }
+        }
+        Ok(Some(hits))
     }
 
     /// The titles of sections of a plan's pages and repo docs, by their paths and anchors, as

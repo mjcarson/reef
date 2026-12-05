@@ -119,6 +119,7 @@ mod attachments;
 mod branches;
 mod code;
 mod code_graph;
+mod code_search;
 mod comments;
 mod coverage;
 mod decisions;
@@ -215,6 +216,9 @@ pub struct Service<B = ShoalBackend> {
     /// What reading the code graph keeps between reads: the newest commit read of each
     /// project, its code indexed (C194)
     code_index_cache: code_graph::IndexCache,
+    /// Each project's branches' code, indexed in memory on its first code search and moved to
+    /// each new head, its items searched by words and meaning (C206)
+    code_search: code_search::CodeSearch,
     /// What keeping each test fn's reach holds between ingests: each project's lock, and the
     /// keeps still pending (C195)
     reach: reach::ReachKeeping,
@@ -340,6 +344,7 @@ impl<B: Backend> Service<B> {
             code_cache: judging::CodeCache::default(),
             edges_cache: edges::EdgesCache::default(),
             code_index_cache: code_graph::IndexCache::default(),
+            code_search: code_search::CodeSearch::default(),
             reach: reach::ReachKeeping::default(),
         }
     }

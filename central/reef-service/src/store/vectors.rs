@@ -10,6 +10,9 @@
 //!   ever embedded again, never trusted.
 //! - **Removed with its scope.** A plan's removal takes its plan's rows, a project's its plans'
 //!   and its own, and a user's their own.
+//! - **Code's rows are kept by text hash** (C206), under the project and [`CODE_VECTORS`], which
+//!   no plan's name can be, each linked by its hash, so an item's text is embedded once for every
+//!   commit and branch that holds it. A project's removal takes them too.
 //! - **The model's files are objects** in a bucket of their own, the models', each file cut into
 //!   chunks a pool that keeps every object inline holds.
 
@@ -19,6 +22,10 @@ use tracing::instrument;
 use super::{Store, bundles};
 use crate::backend::{Backend, RowKey};
 use crate::schema::{VECTOR_SHARDS, VectorRow};
+
+/// The scope a project's code's vectors are kept under, which no plan's name can be, since a
+/// plan's name starts with a letter or a digit (C206)
+pub const CODE_VECTORS: &str = "#code";
 
 /// Which of a scope's partitions a document's vectors are kept in, by a hash of its link
 ///

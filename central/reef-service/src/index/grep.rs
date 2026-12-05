@@ -90,6 +90,8 @@ pub fn written(doc: &Document) -> impl Iterator<Item = &str> {
         // a choice's lead and a decision's title are cut from their bodies, and their
         // descriptions say where they sit or what came of them
         Kind::Section | Kind::Choice | Kind::Decision => ["", "", &doc.body],
+        // an item's source, which a grep never reads, as no knowledge index holds it (C206)
+        Kind::Code => ["", "", &doc.body],
     };
     fields.into_iter().flat_map(str::lines)
 }
@@ -236,6 +238,7 @@ fn source_key(source: &Source) -> (u8, &str, u8) {
         Source::Node(id) => (1, id, 0),
         Source::Decisions(id) => (1, id, 1),
         Source::Note(name) => (2, name, 0),
+        Source::Code(path) => (3, path, 0),
     }
 }
 

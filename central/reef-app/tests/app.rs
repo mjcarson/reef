@@ -1979,7 +1979,7 @@ fn code_find_opens_an_items_way() -> anyhow::Result<()> {
         };
         // a test by the start of its name, with its crate and its inline module
         let hits = find("H_IS").await.map_err(failed)?.unwrap();
-        let first = hits.first().expect("a hit");
+        let first = &hits.first().expect("a hit").found;
         assert_eq!(
             (
                 first.id.as_str(),
@@ -1994,8 +1994,10 @@ fn code_find_opens_an_items_way() -> anyhow::Result<()> {
         );
         // a module by its name before the items its path holds
         let more = find("more").await.map_err(failed)?.unwrap();
-        let kinds: Vec<(CodeKind, &str)> =
-            more.iter().map(|hit| (hit.kind, hit.id.as_str())).collect();
+        let kinds: Vec<(CodeKind, &str)> = more
+            .iter()
+            .map(|hit| (hit.found.kind, hit.found.id.as_str()))
+            .collect();
         assert_eq!(
             kinds.first(),
             Some(&(CodeKind::Module, "mod:#graphed::more"))
@@ -2005,13 +2007,50 @@ fn code_find_opens_an_items_way() -> anyhow::Result<()> {
             "{kinds:?}"
         );
         // and a word nothing holds finds nothing
-        assert!(
-            find("nothing-holds-this")
-                .await
-                .map_err(failed)?
-                .unwrap()
-                .is_empty()
+        assert!(find("zebrafish").await.map_err(failed)?.unwrap().is_empty());
+        anyhow::Ok(())
+    })
+}
+
+/// The Code view's search lists an item by a word of its doc comment after the names, with its
+/// crate and module and its snippet marking the word, and an item named so once (C206)
+#[test]
+fn code_find_lists_what_code_search_finds() -> anyhow::Result<()> {
+    use reef_app::calls::code_find;
+    let fx = fx();
+    fx.runtime.block_on(async {
+        graphed(fx, "graphed-search").await?;
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        let find = |text: &str| {
+            code_find(
+                "graphed-search".to_string(),
+                "central".to_string(),
+                text.to_string(),
+            )
+        };
+        // `h` by its doc comment's "seven", no name holding it
+        let hits = find("seven").await.map_err(failed)?.unwrap();
+        let first = hits.first().expect("a hit");
+        assert_eq!(
+            (
+                first.found.id.as_str(),
+                first.found.krate.as_str(),
+                first.found.module.as_deref()
+            ),
+            ("src/lib.rs::h", "crate:#graphed", Some("mod:#graphed"))
         );
+        let snippet = first.snippet.clone().expect("a search's snippet");
+        let [from, to] = snippet.marks[0];
+        assert_eq!(&snippet.text[from..to], "seven");
+        // `f` by its name first, with no snippet, and listed once though search finds it too
+        let hits = find("f").await.map_err(failed)?.unwrap();
+        assert_eq!(hits[0].found.id, "src/lib.rs::f");
+        assert!(hits[0].snippet.is_none());
+        let fs = hits
+            .iter()
+            .filter(|hit| hit.found.id == "src/lib.rs::f")
+            .count();
+        assert_eq!(fs, 1);
         anyhow::Ok(())
     })
 }

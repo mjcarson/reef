@@ -41,8 +41,9 @@ const PASS_RETRY: Duration = Duration::from_secs(60);
 /// How many queued documents the worker judges at once, under one lock
 const JUDGED_AT_ONCE: usize = 256;
 
-/// How many documents the worker embeds at once, then keeps and swaps in
-const EMBEDDED_AT_ONCE: usize = 16;
+/// How many documents the worker embeds at once, then keeps and swaps in, as a code pass embeds
+/// items too (C206)
+pub(super) const EMBEDDED_AT_ONCE: usize = 16;
 
 /// The model, once loaded, and the bell that wakes the worker
 #[derive(Default)]
@@ -199,11 +200,13 @@ impl<B: Backend> Service<B> {
     }
 
     /// Brings every built project's vectors in step with its documents: reading the kept ones
-    /// first, then embedding what changed and dropping what went, answering how many documents
-    /// the model embedded
+    /// first, then embedding what changed and dropping what went, then each built branch's code
+    /// the same, answering how many documents and items the model embedded
     ///
     /// A server's worker runs it each time it is woken; a test runs it to see what a pass does.
     /// With no model loaded it does nothing. A project whose pass fails is left for the next.
+    /// Code waits behind knowledge (C206): its pass runs once knowledge's is done, and gives way
+    /// as soon as a write gives knowledge work again, whose wake runs the worker again at once.
     #[instrument(name = "Service::embed_pending", skip_all, err(Debug))]
     pub async fn embed_pending(&self) -> anyhow::Result<usize> {
         let Some(embedder) = self.embedder() else {
@@ -224,10 +227,11 @@ impl<B: Backend> Service<B> {
                 }
             }
         }
-        match failed {
-            Some(error) => Err(error),
-            None => Ok(embedded),
+        if let Some(error) = failed {
+            return Err(error);
         }
+        // then code, behind knowledge (C206)
+        Ok(embedded + self.embed_code(&embedder).await?)
     }
 
     /// Brings one project's vectors in step with its documents, answering how many documents
@@ -523,7 +527,21 @@ impl<B: Backend> Service<B> {
         if !ready {
             return None;
         }
-        // embedded off the async threads
+        self.embed_query(embedder, query).await
+    }
+
+    /// A query's vector, embedded off the async threads, or `None` if it can't be, as a search
+    /// then ranks by BM25 alone
+    ///
+    /// # Arguments
+    ///
+    /// * `embedder` - The model
+    /// * `query` - The query's words
+    pub(super) async fn embed_query(
+        &self,
+        embedder: Arc<dyn Embedder>,
+        query: &str,
+    ) -> Option<Vec<f32>> {
         let text = query.to_string();
         match tokio::task::spawn_blocking(move || embedder.query(&text)).await {
             Ok(Ok(vector)) => Some(vector),
@@ -546,7 +564,10 @@ impl<B: Backend> Service<B> {
 ///
 /// * `embedder` - The model
 /// * `docs` - The documents
-fn embed_documents(embedder: &dyn Embedder, docs: &[Document]) -> anyhow::Result<Vec<Vec<f32>>> {
+pub(super) fn embed_documents(
+    embedder: &dyn Embedder,
+    docs: &[Document],
+) -> anyhow::Result<Vec<Vec<f32>>> {
     // every document's windows, and how many each has
     let mut windows = Vec::new();
     let mut counts = Vec::with_capacity(docs.len());

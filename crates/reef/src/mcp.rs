@@ -340,7 +340,8 @@ pub struct SearchArgs {
     /// The one status a node hit may have written; an unwritten one is `todo`
     pub status: Option<WorkStatus>,
     /// The one kind of document a hit may be: `nodes`, `docs` (page sections and design
-    /// choices), `notes` or `decisions`
+    /// choices), `notes` or `decisions`; or `code`, the items at the head of the plan's branch,
+    /// which no other search lists
     #[serde(rename = "in")]
     pub within: Option<String>,
     /// How many hits to return at most, from 1 to 100; 10 if none
@@ -554,7 +555,7 @@ fn within_of(within: Option<&str>) -> anyhow::Result<Option<Within>> {
         .map(|within| {
             Within::parse(within).ok_or_else(|| {
                 anyhow::anyhow!(
-                    "`in` takes `nodes`, `docs`, `notes` or `decisions`, not `{within}`"
+                    "`in` takes `nodes`, `docs`, `notes`, `decisions` or `code`, not `{within}`"
                 )
             })
         })
@@ -999,7 +1000,12 @@ impl Tools {
                        `decisions`) leave hits out, and `limit` (1 to 100, else 10) \
                        caps them. Each hit leads with its link, `node:<ID>`, `path.md#anchor` or \
                        `note:<name>`, then its title and what it is, with a snippet of its text \
-                       under it, its matched words in bold, as `reef search` prints it.",
+                       under it, its matched words in bold, as `reef search` prints it. `in: \
+                       code` searches the code instead, which no other search lists: every item \
+                       at the head of the plan's branch, by its path, signature, doc comments \
+                       and source, a camel-case name by its parts too, each hit led by its \
+                       `code:<file>::<name>` link, so a fn whose name says otherwise is found by \
+                       what it does.",
         annotations(read_only_hint = true)
     )]
     async fn search(&self, Parameters(args): Parameters<SearchArgs>) -> Result<String, String> {
@@ -1081,7 +1087,8 @@ impl Tools {
                     own, its project's and the user's own, and only reads, and `note` puts or \
                     removes one, in the plan, the project (`scope: project`) or the user's own \
                     (`scope: mine`). `search` ranks the project's knowledge, nodes, pages, \
-                    decisions and notes, by BM25 and by meaning, and `grep` matches the same line by line, as \
+                    decisions and notes, by BM25 and by meaning, or with `in: code` the code at \
+                    the plan's head, and `grep` matches the knowledge line by line, as \
                     ripgrep does, for exact names, paths and errors; both only read. `reply` \
                     answers a comment and `resolve` resolves one answered without a change. \
                     Every write is checked \

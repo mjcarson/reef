@@ -113,9 +113,15 @@ impl<B: Backend> Service<B> {
         // refused if the project isn't registered, or the walker is newer than this service's
         self.project_named(project).await?;
         known_version(add.commit.version)?;
-        self.store
+        let added = self
+            .store
             .add_code_commit(project, add, author.clone())
-            .await
+            .await?;
+        // a branch whose code is searched is moved to its new head, apart (C206)
+        if let Some(head) = &added.head {
+            self.code_moved(project, &head.branch);
+        }
+        Ok(added)
     }
 
     /// One ingested commit of a project's code, or `None` if it isn't ingested

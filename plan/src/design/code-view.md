@@ -60,10 +60,11 @@ their calls' lines.
 - **Going to an item** ([`CodeView::goto`](code:central/reef-app/src/code_graph/mod.rs::CodeView::goto))
   adds its crate and module to the open set, closing nothing, selects it, and centres on it once
   an answer holds it, unfolding the types that fold it. A test and an edge's other end in the
-  panel go through it, and so does **Find**, which ranks every crate, module and item of the
+  panel go through it, and so does **Find**, which ranked every crate, module and item of the
   commit by name and path, exact, then prefix, then contained
-  ([`Index::found`](code:central/reef-service/src/code_graph.rs::Index::found)), until
-  [C206](../overview.md) searches code by words and meaning.
+  ([`Index::found`](code:central/reef-service/src/code_graph.rs::Index::found)). Since
+  [C206](../overview.md) it lists those a name or a path names whole or begins, ranked the same way,
+  then what code search finds by words and meaning ([As built](#as-built-2)).
 - **A selection lights its edges** through the `sifted` set the plan's filters use
   ([`picked`](code:central/reef-app/src/code_graph/board.rs::picked)), under the board's own
   `reef-picked` class, so `Diagram` is unchanged; a hover's lineage still wins while the pointer
@@ -258,6 +259,66 @@ BM25 alone answers in 0.14 ms at p99 over this repo, and in 0.28 ms over shoal.
   - **coderank would be the choice if its query embedding came within 50 ms,** for 0.037 more
     recall@5, at twice the embedding. Neither ONNX Runtime nor fewer threads for a lone query
     was tried.
+
+### As built
+
+[C206](../overview.md) built X11's choice into reef-serve, as the spike searched:
+
+- **Items read as the spike read them.** Its `file_items`, `head`, `docs`, `own_lines` and
+  `inside` are ported to
+  [`file_documents`](code:central/reef-service/src/index/code.rs::file_documents): every item an
+  ingest kept but variants and fields, a document of [`Kind::Code`](code:central/reef-service/src/index/documents.rs::Kind::Code) whose title is its path,
+  whose description is its doc comments and its head, and whose body is its own source, a
+  container's inner items left as their heads. Its link is a tie's, `code:<file>::<name>`. Read
+  through the ingest at X11's commits, this repo is 12,488 items in 15,925 windows and shoal
+  25,172 in 31,530, as the spike counted them.
+- **Camel case split by the analyzer,** not by rewriting the text:
+  [`Analyzer::code`](code:central/reef-service/src/index/analyze.rs::Analyzer::code) keeps each
+  run whole, then each of its parts with its own bytes, so a snippet marks the part that matched.
+  Knowledge's analyzer, text, windows and text hashes are as they were, so no kept vector was
+  embedded again.
+- **Windows led by path and head** ([`lead`](code:central/reef-service/src/semantic/windows.rs::lead)),
+  their wordpieces counted on their own, since they don't open the item's text.
+- **One index per project and branch**
+  ([`CodeSearch`](code:central/reef-service/src/service/code_search.rs::CodeSearch)), built on the
+  branch's first code search from its head's blobs, and moved to each new head in place: a file
+  whose blob or module changed is read again and its documents swapped in, so an unchanged item
+  keeps its vectors. A search moves it inline if it is behind; the worker moves it once an ingest
+  wakes it.
+- **Vectors kept by text hash,** in the `vectors` table under the project and `#code`, which no
+  plan's name can be, so no schema changed. One row serves every commit and branch holding that
+  text, and a row no built index holds goes.
+- **Behind knowledge.** The worker's code pass runs after its knowledge pass, sixteen items a
+  batch, and gives way before a batch once any knowledge has work.
+- **One ranking for the service and the bench,**
+  [`ranked`](code:central/reef-service/src/index/code.rs::ranked): BM25's best 100 and the
+  vectors' fused by RRF, k 60, or BM25's alone before anything is embedded.
+- **Asked for, never mixed in.** `reef search --in code` and the search tool's `in: code` read
+  the code at the head of the plan's branch. A search with no `in` never does, the plan bar
+  offers knowledge's kinds alone, `scope` with code is refused, and grep reads knowledge alone.
+- **The Code view's field lists names, then search**
+  ([`Service::code_find`](code:central/reef-service/src/service/code_graph.rs::Service::code_find)):
+  what a name or a path names whole or starts with
+  ([`Index::named`](code:central/reef-service/src/code_graph.rs::Index::named)), then the search's
+  hits not listed yet, each with its kind, path and snippet, as the box a click opens
+  ([`Index::target`](code:central/reef-service/src/code_graph.rs::Index::target)): an impl block
+  its type, a module's own item its module. Enter opens the first.
+
+- **Measured as served** (`examples/code_search_bench.rs`), over X11's commits and its eighty
+  queries, each item read through the ingest and ranked by the service's own `ranked`. Recall
+  matches the spike's query for query:
+
+  | | BM25 alone | BM25 + bge-small |
+  |---|---:|---:|
+  | Recall@5, all eighty (`code-recall-at-5`) | 0.750 | 0.863 |
+  | Recall@5: this repo, shoal | 0.700, 0.800 | 0.825, 0.900 |
+  | Recall@5: worded as a doc, as a body | 0.800, 0.700 | 0.850, 0.875 |
+  | A search's p99, this repo (`code-search-p99-ms`) | 1.0 ms | 42.8 ms |
+  | A search's p99, shoal | 1.0 ms | 50.6 ms |
+
+  A search is the query embedded and its top 10 made with snippets, forty queries a repo, ten
+  rounds after three warm-up ones, on a Ryzen 9 9950X with nothing else running; its p50 is
+  33.4 ms over this repo. Embedding is nearly all of it: 39.9 ms at p99 alone.
 
 ## Embedding progress
 

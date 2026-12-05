@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::analyze::Analyzer;
 use super::bm25::Bm25;
 use super::documents::{Document, Scope, Source};
 use super::vectors::Vectors;
@@ -39,13 +40,33 @@ impl Index {
     ///
     /// * `docs` - The documents to index
     pub fn build(docs: Vec<Document>) -> Self {
+        Index::build_with(Analyzer::default(), docs)
+    }
+
+    /// An index of a branch's items, split as code is, none embedded yet, each queued to be
+    /// (C206)
+    ///
+    /// # Arguments
+    ///
+    /// * `docs` - The items' documents
+    pub fn build_code(docs: Vec<Document>) -> Self {
+        Index::build_with(Analyzer::code(), docs)
+    }
+
+    /// An index of these documents, split by an analyzer, none embedded yet, each queued to be
+    ///
+    /// # Arguments
+    ///
+    /// * `analyzer` - The analyzer documents and queries are split by
+    /// * `docs` - The documents to index
+    fn build_with(analyzer: Analyzer, docs: Vec<Document>) -> Self {
         // every document is to be judged against the kept vectors once they are read
         let pending = docs
             .iter()
             .map(|doc| (doc.scope.clone(), doc.link.clone()))
             .collect();
         Index {
-            bm25: Bm25::build(docs),
+            bm25: Bm25::build_with(analyzer, docs),
             vectors: None,
             pending,
             gone: BTreeSet::new(),
@@ -121,6 +142,37 @@ impl Index {
     pub fn take_gone(&mut self) -> Vec<Key> {
         self.lent.clear();
         std::mem::take(&mut self.gone).into_iter().collect()
+    }
+
+    /// Lets go of the documents taken out since the worker last looked, answering the hashes of
+    /// the vectors they lent, whose kept rows may go once no document holds them, as a code
+    /// index's rows are kept by hash alone (C206)
+    pub fn take_lent(&mut self) -> Vec<u64> {
+        self.gone.clear();
+        std::mem::take(&mut self.lent).into_keys().collect()
+    }
+
+    /// The hashes of the texts its live documents' vectors are of, and those of the vectors
+    /// lent by documents taken out since the worker last looked (C206)
+    pub fn held_hashes(&self) -> impl Iterator<Item = u64> + '_ {
+        self.lent
+            .keys()
+            .copied()
+            .chain(self.vectors.iter().flat_map(|vectors| vectors.hashes()))
+    }
+
+    /// Whether a live document's vectors, or those of one taken out since the worker last
+    /// looked, are of a text of this hash (C206)
+    ///
+    /// # Arguments
+    ///
+    /// * `hash` - The text's hash
+    pub fn holds(&self, hash: u64) -> bool {
+        self.lent.contains_key(&hash)
+            || self
+                .vectors
+                .as_ref()
+                .is_some_and(|vectors| vectors.holds(hash))
     }
 
     /// The vectors of a text of this hash: a live document's, or one taken out since the worker

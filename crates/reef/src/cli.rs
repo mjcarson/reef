@@ -350,6 +350,10 @@ pub enum Command {
     /// and `--all-plans` every plan's. Words are matched lowercased and stemmed, so "decisions"
     /// finds "decision", and a word in a title outranks the same word in a body. The filters only
     /// leave hits out.
+    ///
+    /// `--in code` searches the code instead: every item at the head of the branch the plan
+    /// follows, by its path, signature, doc comments and source, a camel-case name by its parts
+    /// too, each hit led by its `code:<file>::<name>` link.
     Search {
         /// The words to look for
         #[arg(required = true, value_name = "WORDS")]
@@ -372,8 +376,9 @@ pub enum Command {
         #[arg(long, value_name = "STATUS", value_parser = work::parse_status)]
         status: Option<Status>,
         /// The one kind of document a hit may be: nodes, docs (page sections and design
-        /// choices), notes or decisions
-        #[arg(long = "in", value_name = "WHAT", value_parser = within_parser())]
+        /// choices), notes or decisions; or code, the items at the head of the plan's branch,
+        /// which no other search lists
+        #[arg(long = "in", value_name = "WHAT", value_parser = within_parser(&Within::ALL))]
         within: Option<Within>,
         /// How many hits to print at most, from 1 to 100
         #[arg(long, value_name = "N", default_value_t = SEARCH_LIMIT)]
@@ -426,7 +431,7 @@ pub enum Command {
         status: Option<Status>,
         /// The one kind of document a matched one may be: nodes, docs (page sections and design
         /// choices), notes or decisions
-        #[arg(long = "in", value_name = "WHAT", value_parser = within_parser())]
+        #[arg(long = "in", value_name = "WHAT", value_parser = within_parser(&Within::KNOWLEDGE))]
         within: Option<Within>,
         /// How many matching lines to print at most, from 1 to 1000
         #[arg(long, value_name = "N", default_value_t = GREP_LIMIT)]
@@ -1908,11 +1913,16 @@ fn note_scope_parser() -> impl clap::builder::TypedValueParser<Value = NoteScope
         .map(|scope: String| NoteScope::parse(&scope).expect("clap took only a scope's name"))
 }
 
-/// Takes a kind of document a search or a grep keeps to, by its name
-fn within_parser() -> impl clap::builder::TypedValueParser<Value = Within> {
+/// Takes a kind of document a search or a grep keeps to, by its name: any a search reads, code
+/// among them, or a project's knowledge alone, which a grep reads (C206)
+///
+/// # Arguments
+///
+/// * `kinds` - The kinds it takes
+fn within_parser(kinds: &[Within]) -> impl clap::builder::TypedValueParser<Value = Within> {
     use clap::builder::TypedValueParser;
     // only a kind's own name, so each one clap takes reads
-    let names = Within::ALL.map(Within::as_str);
+    let names: Vec<&'static str> = kinds.iter().map(|kind| kind.as_str()).collect();
     clap::builder::PossibleValuesParser::new(names)
         .map(|within: String| Within::parse(&within).expect("clap took only a kind's name"))
 }

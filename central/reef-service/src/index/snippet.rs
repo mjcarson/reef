@@ -193,7 +193,9 @@ fn cut(window: &Window<'_>) -> Snippet {
     }
     let mut at = start;
     for found in &window.found {
-        if found.from < start || found.to > end {
+        // a match outside the cut, or within one marked already, such as a camel-case name's
+        // part after the whole name (C206), is left unmarked
+        if found.from < start || found.to > end || found.from < at {
             continue;
         }
         plain(&mut snippet.text, &text[at..found.from]);

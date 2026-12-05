@@ -106,8 +106,8 @@ pub use build::Build;
 pub use change::{Change, FollowedThread, PutNode, PutPage};
 pub use code::{
     AddCodeBlobs, AddCodeCommit, AddEdgeSets, CODE_VERSION, CodeArrow, CodeBlob, CodeBlobsAdded,
-    CodeCommit, CodeCommitAdded, CodeEdge, CodeFile, CodeFileItems, CodeFound, CodeGraph,
-    CodeHead, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks, CodeNode, CodeOpen,
+    CodeCommit, CodeCommitAdded, CodeEdge, CodeFile, CodeFileItems, CodeFound, CodeGraph, CodeHead,
+    CodeHit, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks, CodeNode, CodeOpen,
     CodeSource, CommitEdges, CommitEdgesAdded, EDGES_VERSION, EdgeEnd, EdgeKind, EdgeSet,
     EdgeSetsAdded, EdgesLacking, EdgesLacks, Fingerprint, ITEM_TESTS_MAX, ItemEdges,
     ItemEdgesQuery, ItemSection, ItemTest, Param, Signature, StoredCommit, Unread, Unresolved,

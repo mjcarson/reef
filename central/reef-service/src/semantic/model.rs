@@ -13,7 +13,7 @@ use tracing::instrument;
 
 use super::Embedder;
 use super::weights::{MODEL, Weights};
-use super::windows::{self, cut};
+use super::windows::{self, cut, lead, lead_opens, opening_tokens};
 use crate::index::Document;
 
 /// The instruction bge v1.5 puts before a short query searching for passages
@@ -133,7 +133,8 @@ impl Embedder for Bge {
         self.dims
     }
 
-    /// A document's windows of at most 510 wordpieces, each after the first led by its title
+    /// A document's windows of at most 510 wordpieces, each after the first led by its title,
+    /// or an item's by its path and head (C206)
     ///
     /// # Arguments
     ///
@@ -145,7 +146,17 @@ impl Embedder for Bge {
             .cutter
             .encode(text.as_str(), false)
             .map_err(anyhow::Error::msg)?;
-        Ok(cut(doc, &text, encoding.get_offsets()))
+        // its lead's: a title's are its text's first, and an item's path and head counted alone
+        let lead = lead(doc);
+        let lead_tokens = match lead_opens(doc) {
+            true => opening_tokens(&lead, encoding.get_offsets()),
+            false => self
+                .cutter
+                .encode(lead.as_str(), false)
+                .map_err(anyhow::Error::msg)?
+                .len(),
+        };
+        Ok(cut(&text, &lead, lead_tokens, encoding.get_offsets()))
     }
 
     /// Each window's vector, one after another

@@ -47,7 +47,7 @@ pub struct SearchQuery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Status>,
     /// The one kind of document a hit may be: a node, a doc's section or design choice, a note,
-    /// or a session's decision
+    /// a session's decision, or an item of code (C206)
     #[serde(default, rename = "in", skip_serializing_if = "Option::is_none")]
     pub within: Option<Within>,
     /// How many hits to return at most, from 1 to [`SEARCH_MAX`], else [`SEARCH_LIMIT`]
@@ -100,7 +100,8 @@ impl SearchQuery {
     /// A search needs a word to look for, each filter a value it knows, and a limit from 1 to
     /// [`SEARCH_MAX`]. A node's kind or status with a note's type is refused, since only a node
     /// has the one and only a note the other, so together they find nothing, and so is either
-    /// with an `in` that keeps to other documents.
+    /// with an `in` that keeps to other documents. Code is kept in no scope, so a `scope` with
+    /// `in code` is refused too (C206).
     ///
     /// # Examples
     ///
@@ -116,6 +117,11 @@ impl SearchQuery {
     /// query.within = Within::parse("notes");
     /// assert!(query.checked().is_err());
     /// assert!(SearchQuery::new(" -- ").checked().is_err());
+    /// let mut code = SearchQuery::new("rows");
+    /// code.within = Some(Within::Code);
+    /// assert!(code.checked().is_ok());
+    /// code.scope = Some(reef_api::NoteScope::Project);
+    /// assert!(code.checked().is_err());
     /// ```
     pub fn checked(&self) -> Result<Wanted, String> {
         // a word to look for, as the index splits text: a run of letters or digits
@@ -130,6 +136,13 @@ impl SearchQuery {
             self.status,
             self.within,
         )?;
+        // code is kept in no scope, so a scope with it finds nothing (C206)
+        if let (Some(scope), Some(Within::Code)) = (self.scope, self.within) {
+            return Err(format!(
+                "`scope {scope}` keeps to knowledge kept there and `in code` finds code, which is \
+                 kept in no scope, so together they find nothing"
+            ));
+        }
         // and a limit a search may ask for
         let limit = self.limit.unwrap_or(SEARCH_LIMIT);
         if !(1..=SEARCH_MAX).contains(&limit) {
@@ -205,7 +218,8 @@ pub(crate) fn filters(
     Ok((node_kind, note_type))
 }
 
-/// The one kind of document a search or a grep keeps to: nodes, docs, notes or decisions (C182)
+/// The one kind of document a search or a grep keeps to: nodes, docs, notes or decisions
+/// (C182), or code, which a search alone reads (C206)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Within {
@@ -217,11 +231,23 @@ pub enum Within {
     Notes,
     /// The plans and questions sessions asked approval for on nodes
     Decisions,
+    /// The items of the code at the plan's head, which a search lists only when asked (C206)
+    Code,
 }
 
 impl Within {
     /// Every kind of document, in the order they are offered
-    pub const ALL: [Within; 4] = [
+    pub const ALL: [Within; 5] = [
+        Within::Nodes,
+        Within::Docs,
+        Within::Notes,
+        Within::Decisions,
+        Within::Code,
+    ];
+
+    /// The kinds of a project's knowledge, which a search with no `in` reads and the plan bar
+    /// offers: every kind but code (C206)
+    pub const KNOWLEDGE: [Within; 4] = [
         Within::Nodes,
         Within::Docs,
         Within::Notes,
@@ -235,6 +261,7 @@ impl Within {
             Within::Docs => "docs",
             Within::Notes => "notes",
             Within::Decisions => "decisions",
+            Within::Code => "code",
         }
     }
 
@@ -271,6 +298,7 @@ impl Within {
     ///
     /// assert!(Within::Docs.admits(HitKind::Choice));
     /// assert!(!Within::Nodes.admits(HitKind::Decision));
+    /// assert!(Within::Code.admits(HitKind::Code));
     /// ```
     pub fn admits(self, kind: HitKind) -> bool {
         match self {
@@ -278,6 +306,7 @@ impl Within {
             Within::Docs => matches!(kind, HitKind::Section | HitKind::Choice),
             Within::Notes => kind == HitKind::Note,
             Within::Decisions => kind == HitKind::Decision,
+            Within::Code => kind == HitKind::Code,
         }
     }
 }
@@ -303,6 +332,9 @@ pub enum HitKind {
     Decision,
     /// A note, `note:<name>`
     Note,
+    /// An item of the code at the plan's head, `code:<file>::<name>`, or `code:<file>` for a
+    /// file's own module (C206)
+    Code,
 }
 
 /// A few words of a hit's text around what it matched

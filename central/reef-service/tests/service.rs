@@ -88,6 +88,7 @@ suite!(
     removals_drop_their_documents,
     a_put_is_found_by_meaning_once_embedded,
     vectors_outlive_a_restart,
+    code_vectors_outlive_a_restart,
     the_model_is_kept_in_the_store,
     a_merge_promotes_flagged_notes_and_pages,
     a_merge_lists_the_rest_for_review_once,

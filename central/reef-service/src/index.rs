@@ -18,9 +18,13 @@
 //! Each document's windows are kept as [`vectors`] too, once embedded (C178), beside its BM25 in
 //! the project's [`Index`], and a search fuses the two rankings ([`fuse`]), so a document asked
 //! for in other words than its own is found by meaning.
+//!
+//! Code is indexed apart (C206): each branch's head's items are the documents of an [`Index`] of
+//! their own ([`code`]), split with camel-case names' parts, and searched only when asked.
 
 pub mod analyze;
 pub mod bm25;
+pub mod code;
 pub mod documents;
 pub mod fuse;
 pub mod grep;

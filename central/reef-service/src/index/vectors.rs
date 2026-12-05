@@ -146,6 +146,27 @@ impl Vectors {
             .map(|entry| self.slice(entry))
     }
 
+    /// The hash of the text each live document's vectors are of (C206)
+    pub fn hashes(&self) -> impl Iterator<Item = u64> + '_ {
+        self.entries.iter().flatten().map(|entry| entry.hash)
+    }
+
+    /// Whether any live document's vectors are of a text of this hash, though another of its
+    /// text was taken out since (C206)
+    ///
+    /// # Arguments
+    ///
+    /// * `hash` - The text's hash
+    pub fn holds(&self, hash: u64) -> bool {
+        // the hash's own entry, else any other live entry of it
+        self.of_hash(hash).is_some()
+            || self
+                .entries
+                .iter()
+                .flatten()
+                .any(|entry| entry.hash == hash)
+    }
+
     /// A document's vectors, if it has them
     ///
     /// # Arguments
