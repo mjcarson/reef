@@ -3070,6 +3070,183 @@ nodes:
     - perf: It runs at most half of the repo's test fns on the median commit (affected-share)
       metric: affected-share
       at-most: 50.0
+- id: M21
+  kind: milestone
+  title: The code view
+  needs:
+  - M20
+  docs:
+  - design/code-view.md
+  description:
+    why: The Code view swaps its whole level on each click, so a flow must be held in one's head, and it can't find code by meaning nor show signatures or where values go.
+    what: Crates and modules open in place, fns show their signatures and async, code is searched by words and meaning, and a fn's calls and a value's path are graphed.
+  nodes:
+  - id: C203
+    kind: feature
+    title: Crates and modules opened in place
+    docs:
+    - design/code-view.md#opened-in-place
+    description:
+      why: A click on a crate or module swaps the whole level for the next, so a flow across modules has to be held in the reader's head.
+      what: The Code view is one canvas whose crates and modules open and close in place, arrows joining what is shown, and going to an item opens its way to it.
+    acceptance:
+    - feature: A click opens a crate or module in place and a second closes it, the rest of the graph as it was
+    - feature: An edge's other end, a test or a search hit opens its crate and module in place, selected, nothing closing
+    - feature: A selected item's arrows and the boxes at their ends are drawn full, the rest faded
+    - unit: An arrow joins the nearest shown boxes holding an edge's ends, counting each edge it stands for
+    - perf: This repo's crates with its three largest modules open lay out in at most 100 ms (code-graph-open-ms)
+  - id: C204
+    kind: feature
+    title: A fn's signature kept
+    docs:
+    - design/code-view.md#signatures
+    description:
+      why: An ingested fn keeps only its name, span and fingerprints, so nothing can say whether it is async, nor what it takes or returns.
+      what: Each fn, method and trait fn keeps its async, const and unsafe, its params in order with their types, and its return type, served with its item and in the graph.
+    acceptance:
+    - unit: The walker reads async, const, unsafe, each param's pattern and type in order, and the return type, for free fns, methods, trait fns and trait impls' fns
+    - integration: An ingest keeps a fn's signature, and a level's boxes and its panel serve it
+    - unit: Every item's fingerprints are as before, so no tie moves
+    - perf: One commit's ingest stays within 250 ms (code-ingest-ms)
+  - id: C205
+    kind: feature
+    title: Signatures and async drawn
+    needs:
+    - C204
+    docs:
+    - design/code-view.md#signatures
+    description:
+      why: A fn's box shows its name alone, so what goes in and out of it, and whether it is async, takes opening its source.
+      what: Each fn's box lists its params' names and types and its return type under its name, and an async fn is marked async in its box and its panel.
+    acceptance:
+    - feature: Each fn's box lists its params' names and types and its return type, and a toggle hides them
+    - feature: An async fn is marked async in its box and its panel's heading, as const and unsafe fns are
+    - unit: reef-draw sizes and draws a box's rows under its label, and a plan's boxes draw as before
+    - feature: The plan canvas draws as before (`central/reef-app/check.py`), and reef.js is unchanged
+    - perf: This repo's largest module with signatures drawn lays out in at most 100 ms (code-graph-layout-ms)
+  - id: X11
+    kind: spike
+    title: A model for searching code, priced
+    docs:
+    - design/code-view.md#code-search
+    description:
+      why: Knowledge search's bge-small was chosen for prose, and whether it or a code-trained model finds code by meaning, and what embedding whole sources costs, is unknown.
+      what: bge-small and one or two code-trained models candle runs on the CPU are judged on queries over this repo and shoal and priced, and one is chosen for C206.
+      details: |
+        Each model is measured on this repo and on shoal:
+        - recall at 5 and mean reciprocal rank on about 40 judged queries a repo, alone and fused
+          with BM25 as knowledge search fuses them, beside BM25 alone. Each query names the items
+          that answer it, written before any model's output is seen, some worded as a doc comment
+          would put it and some as a body does it.
+        - the windows a second it embeds whole sources at, malloc tuned
+          ([candle-malloc](note:candle-malloc)), and so the time to embed each repo from nothing
+        - its peak memory and the size of its weights
+
+        The findings go in the design page's *Code search*, as *What X11 found*.
+    acceptance:
+    - feature: The findings are written in the design page's *What X11 found*, and one model is chosen
+  - id: C206
+    kind: feature
+    title: Code searched by words and meaning
+    needs:
+    - X11
+    - C203
+    docs:
+    - design/code-view.md#code-search
+    description:
+      why: Code is found only by its name on the open level, so a fn whose doc or body does what is wanted, under a name that says otherwise, stays unfound.
+      what: Every item at the plan's head is searched by BM25 over its path, signature, docs and source, fused with X11's model over its whole source, from the CLI, the search tool and the Code view.
+    acceptance:
+    - integration: An item is found by a word of its doc comment, a word of its body and a part of its CamelCase or snake_case name
+    - integration: A query worded unlike an item's text finds it by meaning, and a commit embeds only the items it changed
+    - integration: Knowledge searches list no code, and `--in code` lists only code
+    - feature: The Code view's search lists items by words and meaning, and a hit opens in place, selected
+    - perf: On X11's judged queries the wanted item is in the top 5 at least as often as X11 found for its chosen model (code-recall-at-5)
+    - perf: A code search of this repo answers in at most 50 ms at p99 (code-search-p99-ms)
+  - id: C207
+    kind: feature
+    title: Embedding's progress, charted
+    needs:
+    - C206
+    docs:
+    - design/code-view.md#embedding-progress
+    description:
+      why: Embedding a repo's whole source from nothing takes many minutes, and nothing shows how deep the queue is, how fast it drains, or when search by meaning will be whole.
+      what: A page charts the embedding queue's depth, its rate and each batch's time, by project and source, as Grafana's panels do, live, with the time left to empty.
+    acceptance:
+    - feature: While a repo's code embeds, the page shows its queue's depth falling, its rate and the time left, updated live
+    - feature: Each chart shows every series' figure on hover, hides a series by its legend and zooms by a drag, over a range picked from 15 minutes to 24 hours
+    - integration: The service samples each project's queue depth and rate by source across an embedding run
+    - unit: reef-draw draws a time series chart with a crosshair, a legend and a zoom
+  - id: C208
+    kind: feature
+    title: Everything a fn calls, graphed
+    needs:
+    - C203
+    docs:
+    - design/code-view.md#calls-from-a-fn
+    description:
+      why: Following what a fn does means opening each callee in turn, and the graph shows only one module's items' edges.
+      what: From any fn, a graph draws every fn it reaches by calls to a depth picked, inside their crates and modules opened in place, the start at the top.
+    acceptance:
+    - feature: Starting at a fn draws every fn it calls to the depth picked, each once, grouped by crate and module
+    - integration: The service's calls from a fn walk call edges, through a trait's fn to its impls', and maybe edges when asked
+    - feature: A fn past the depth or the cap opens its own calls in place
+    - perf: The calls of this repo's fn reaching the most fns lay out in at most 100 ms (code-calls-layout-ms)
+  - id: C209
+    kind: feature
+    title: Code inlined, each call's arrow from its line
+    needs:
+    - C205
+    docs:
+    - design/code-view.md#code-inlined
+    description:
+      why: Arrows leave a box from the centre of its side, so with a fn's code in view nothing shows which line makes which call.
+      what: With code inlined, each fn's box shows its highlighted source, and each call's arrow leaves from the line of the call, entering its callee at its signature.
+    acceptance:
+    - feature: With code inlined, each fn's box shows its source highlighted, numbered as its file
+    - feature: Each call's arrow leaves its box from the line of the call, two calls on two lines drawing two arrows
+    - unit: reef-layout routes an edge from a port at an offset along its box's side, and boxes with no ports lay out as before
+    - perf: This repo's largest module with code inlined lays out in at most 100 ms (code-inline-layout-ms)
+  - id: X12
+    kind: spike
+    title: A value followed through calls, priced
+    docs:
+    - design/code-view.md#following-a-value
+    description:
+      why: No call keeps its arguments, nor a fn its params' order, so nothing can say where a value goes, and how well tree-sitter alone could is unknown.
+      what: The facts a value's chain through calls needs are found with tree-sitter on this repo and shoal, judged on a sample by hand and priced, and C210's facts and targets chosen.
+      details: |
+        A chain starts at a fn's param or a `let`, steps into each call the value is passed to, as
+        the callee's param at that position, and back out where a fn returns it into a caller's
+        `let`. The spike extends X10's typed facts (`crates/reef/src/outline/rust/facts.rs`) with
+        each call's arguments by position and the locals each reads, a fn's params in order, and
+        what a call's result is bound to, and measures on each repo:
+        - each step's precision and recall on a sample of chains checked by hand, by stratum: a
+          plain local, a field, a reference or a clone, a method's receiver, a closure's capture, a
+          value moved into a struct
+        - the facts' size, and the time they add to a commit's ingest against C186's 250 ms
+
+        The findings go in the design page's *Following a value*, as *What X12 found*.
+    acceptance:
+    - feature: The findings are written in the design page's *What X12 found*, and C210's facts and targets are chosen
+  - id: C210
+    kind: feature
+    title: A value followed through its calls
+    needs:
+    - X12
+    - C208
+    - C209
+    docs:
+    - design/code-view.md#following-a-value
+    description:
+      why: Where a value goes once a fn hands it on can be found only by reading each callee in turn.
+      what: Picking a fn's param or a `let` draws the fns the value passes through, as which param, and back to where it is returned, its lines lit when code is inlined.
+    acceptance:
+    - integration: The chains meet X12's targets on its sample checked by hand
+    - feature: Picking a param draws its chain across crates, each arrow named by the param the value becomes
+    - feature: With code inlined, each line that reads the value is lit
+    - perf: One commit's ingest, its value facts included, stays within 250 ms (code-ingest-ms)
 ---
 # Centralized reef
 

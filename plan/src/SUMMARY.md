@@ -32,6 +32,7 @@
 - [Requirements](requirements.md)
 - [Knowledge](design/knowledge.md)
 - [Docs tied to code](design/code-ties.md)
+- [The code view](design/code-view.md)
 
 # Registers
 
