@@ -387,22 +387,63 @@ pub async fn check_branch(branch: &str) -> anyhow::Result<()> {
     }
 }
 
+/// The hash a remote's branch is named by, `sha1` or `sha256`, as `git init --object-format`
+/// takes it
+///
+/// git can't fetch into a clone that hashes otherwise than its remote, so a clone is made with
+/// its remote's format, read from the length of the commit `ls-remote` names.
+///
+/// # Arguments
+///
+/// * `url` - The remote's URL, already checked
+/// * `branch` - The branch to read it from
+/// * `credential` - The token to reach it with, or `None` for the service's own account's
+#[instrument(name = "remote::object_format", skip_all, err(Debug))]
+pub async fn object_format(
+    url: &str,
+    branch: &str,
+    credential: Option<&Credential>,
+) -> anyhow::Result<&'static str> {
+    // the branch's own ref alone, so the line read is its commit
+    let what = format!("asking {url} how it hashes");
+    let full = format!("refs/heads/{branch}");
+    let args = ["ls-remote", "--", url, full.as_str()];
+    let said = git(None, args, credential, &what).await?;
+    Ok(format_in(&said))
+}
+
+/// The object format of the first commit a `git ls-remote` prints, `sha1` if it prints none
+///
+/// # Arguments
+///
+/// * `said` - What it printed: a commit and a ref a line
+fn format_in(said: &str) -> &'static str {
+    // 64 hex digits are SHA-256's; anything else, or a branch not there yet, is git's default
+    match said.lines().find_map(|line| line.split_once('\t')) {
+        Some((commit, _)) if commit.len() == 64 => "sha256",
+        _ => "sha1",
+    }
+}
+
 /// Makes an empty bare repo for a clone, keeping no sample hooks
 ///
 /// # Arguments
 ///
 /// * `dir` - Where the clone goes: a directory that doesn't exist yet, or an empty one
 /// * `branch` - The branch its `HEAD` names
+/// * `format` - The hash it keeps objects by, its remote's, from [`object_format`]
 #[instrument(name = "remote::make", skip_all, err(Debug))]
-pub async fn make(dir: &Path, branch: &str) -> anyhow::Result<()> {
+pub async fn make(dir: &Path, branch: &str, format: &str) -> anyhow::Result<()> {
     // an empty template, so the clone holds nothing git would run
     let initial = format!("--initial-branch={branch}");
-    let args: [&OsStr; 6] = [
+    let hashed = format!("--object-format={format}");
+    let args: [&OsStr; 7] = [
         "init".as_ref(),
         "--bare".as_ref(),
         "--quiet".as_ref(),
         "--template=".as_ref(),
         initial.as_ref(),
+        hashed.as_ref(),
         dir.as_os_str(),
     ];
     git(
@@ -850,6 +891,63 @@ mod tests {
             None
         );
         assert_eq!(symref(""), None);
+    }
+
+    /// A remote's object format is read from the length of the commit `ls-remote` prints
+    #[test]
+    fn object_format_is_read_from_ls_remote() {
+        // SHA-1's 40 hex digits and SHA-256's 64
+        let sha1 = "6376987ff439ffc7ac19bb8c1cf7bcd908f5f522\trefs/heads/main\n";
+        assert_eq!(super::format_in(sha1), "sha1");
+        let sha256 = format!("{}\trefs/heads/main\n", "3987b43b".repeat(8));
+        assert_eq!(super::format_in(&sha256), "sha256");
+        // a branch that isn't there yet is git's default
+        assert_eq!(super::format_in(""), "sha1");
+    }
+
+    /// A remote that hashes with SHA-256 clones as one with SHA-1 does, the clone hashing as
+    /// its remote does, since git can't fetch between the two
+    #[tokio::test]
+    async fn a_sha256_remote_clones() -> anyhow::Result<()> {
+        // a SHA-256 repo with a commit, and a SHA-1 one beside it, as remotes
+        let root = std::env::temp_dir().join(format!("reef-sha256-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root)?;
+        let root = std::fs::canonicalize(&root)?;
+        for format in ["sha1", "sha256"] {
+            let remote = root.join(format!("{format}.repo"));
+            let run = |args: &[&str]| {
+                let status = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&remote)
+                    .args(["-c", "user.name=reef", "-c", "user.email=reef@example.com"])
+                    .args(args)
+                    .stdout(std::process::Stdio::null())
+                    .status()
+                    .expect("git runs");
+                assert!(status.success(), "git {args:?}");
+            };
+            std::fs::create_dir_all(&remote)?;
+            let hashed = format!("--object-format={format}");
+            run(&["init", "--quiet", "--initial-branch=main", &hashed]);
+            std::fs::write(remote.join("README.md"), "# shop\n")?;
+            run(&["add", "README.md"]);
+            run(&["commit", "--quiet", "-m", "first"]);
+            // its format read from it, and a clone made with it fetches its branch's commit
+            let url = format!("file://{}", remote.display());
+            let read = super::object_format(&url, "main", None).await?;
+            assert_eq!(read, format);
+            let clone = root.join(format!("{format}.clone.git"));
+            super::make(&clone, "main", read).await?;
+            super::fetch(&clone, &url, "main", None).await?;
+            let tip = super::tip(&clone, "main").await?;
+            assert_eq!(tip.len(), if format == "sha256" { 64 } else { 40 });
+            // and gix reads the clone, as the service reads every clone
+            let repo = gix::open_opts(&clone, gix::open::Options::isolated())?;
+            assert_eq!(repo.head_id()?.to_string(), tip);
+        }
+        std::fs::remove_dir_all(&root)?;
+        Ok(())
     }
 
     /// Only a clone the clones' directory holds is removed: never a directory beside it, above

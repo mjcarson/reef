@@ -511,8 +511,9 @@ async fn cloned(
     branch: &str,
     credential: Option<&Credential>,
 ) -> anyhow::Result<String> {
-    // an empty bare repo, filled as every later fetch fills it
-    remote::make(clone, branch).await?;
+    // an empty bare repo that hashes as its remote does, filled as every later fetch fills it
+    let format = remote::object_format(url, branch, credential).await?;
+    remote::make(clone, branch, format).await?;
     remote::fetch(clone, url, branch, credential).await?;
     remote::tip(clone, branch).await
 }
