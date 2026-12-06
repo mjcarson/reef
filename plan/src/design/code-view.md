@@ -373,6 +373,55 @@ BM25 alone answers in 0.14 ms at p99 over this repo, and in 0.28 ms over shoal.
 - **Capped,** since a broad fn reaches thousands. Past the cap, deeper fns stay folded in their
   modules, counted, and a fn opens further in place.
 
+### As built
+
+[C208](../overview.md) built it as designed, with these choices made along the way:
+
+- **Walked as reach walks**
+  ([`Index::called_from`](code:central/reef-service/src/code_graph/calls.rs::Index::called_from)):
+  breadth-first from the start, through each fn's calls, from a trait's own fn on to each impl's
+  ([`Index::callees`](code:central/reef-service/src/code_graph/calls.rs::Index::callees)), and
+  through maybe calls only when asked, each fn at the fewest calls it is from the start. Uses
+  aren't followed, so a fn passed as a value is left out.
+- **Drawn in the walk's order**
+  ([`Index::calls`](code:central/reef-service/src/code_graph/calls.rs::Index::calls)): the start
+  and the first fns the walk reached, 250 in all
+  ([`CALLS_MAX`](code:crates/reef-api/src/code.rs::CALLS_MAX)), each in its crate and module. The
+  start's crate, module and itself come first among their siblings, so the layout, which breaks
+  cycles walking from the first box, draws it on the top layer. A cycle back into the start's
+  crate through another crate's trait can still put one of its modules above it.
+- **Folded past the cap.** A module holding only folded fns is a closed box, as is a crate, each
+  with an `N folded` pill. An open module holding some has a box of its own counting them, its id
+  [`CALLS_FOLDED`](code:crates/reef-api/src/code.rs::CALLS_FOLDED) and its module's. A click on
+  any of them draws what it folds.
+- **Opened in place.** [`CodeCalls`](code:crates/reef-api/src/code.rs::CodeCalls)'s `open` holds
+  what is opened further: a fn draws every fn it calls, past the depth or the cap, a call deep,
+  and a crate or a module every fn the walk reached that it holds. A fn's `+N calls` pill counts
+  the calls it doesn't draw, [`CodeNode`](code:crates/reef-api/src/code.rs::CodeNode)'s `more`. A click on the pill, a right-click on its box or
+  its panel's **Open its calls** opens them, keeping its box where it is on screen, and the same
+  closes them again.
+- **Arrows out of what is drawn.** Each drawn fn's calls go to the box showing each callee, one
+  arrow a pair of boxes counting the calls it stands for: solid for a call or a trait's step, and
+  dashed and faint for maybe calls alone. A callee past the depth draws none.
+- **Started from a right-click or the panel.** A right-click on a fn's box, or its panel's
+  **Calls**, draws its calls in the whole graph's place
+  ([`CodeView::calls_from`](code:central/reef-app/src/code_graph/mod.rs::CodeView::calls_from)),
+  3 calls deep ([`CALLS_DEPTH`](code:crates/reef-api/src/code.rs::CALLS_DEPTH)). A double-click
+  was left out, since its first click opens the panel, which moves the box. The bar under the
+  Code view's picks a depth from 1 to 8 and whether maybe calls are followed, says how many fns
+  the walk reached and folded, and its × or Escape goes back to the whole graph, its camera as it
+  was. The start shows at the top: the graph fitted, or where it is too large to read whole, read
+  from its start, centred across.
+- **Served** at `/app/code-calls` by
+  [`Service::code_calls`](code:central/reef-service/src/service/code_graph.rs::Service::code_calls),
+  badged as the graph's boxes are, refusing a start that isn't a fn and a depth outside 1 to 8,
+  and **kept per plan** as [`CodeKept`](code:central/reef-app/src/code_graph/mod.rs::CodeKept)'s
+  `calls`.
+- **Within 100 ms.** This repo's fn reaching the most fns, `reef::cli::run`, reaches 1,426 of its
+  8,897 fns 8 calls deep. Drawn with the cap, 1,177 of them folded, it is 405 boxes and 736
+  arrows, and lays out in 3.4 ms (3.1 to 5.4) in a release build of the app
+  (`check.py`'s `c208_the_widest_calls_lay_out`), and in 1.3 ms natively.
+
 ## Code inlined
 
 ### Design choices

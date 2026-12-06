@@ -732,6 +732,24 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-app-code-mark.k-async { color: #8250df; }
 .reef-app-code-mark.k-const, .reef-app-code-mark.k-unsafe { color: #bc4c00; }
 .reef-app-code-mark.k-unsafe { border-style: dashed; }
+.reef-app-code-act { flex: none; padding: 1px 8px; font-size: 0.8rem; }
+.reef-app-code-act[aria-pressed="true"] { background: var(--panel); border-color: var(--fg); }
+.reef-app-code-calls { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.75rem; padding: 0.35rem 0.8rem; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 0.85rem; }
+.reef-app-code-calls-label, .reef-app-code-calls-n { color: var(--muted); }
+.reef-app-code-calls-n { font-variant-numeric: tabular-nums; }
+.reef-app-code-calls-from { font-weight: 600; overflow-wrap: anywhere; }
+.reef-app-code-calls select { font: inherit; padding: 0 2px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; }
+.reef-app-code-calls .reef-app-code-calls-maybe[aria-pressed="true"] { background: var(--bg); border-color: var(--fg); font-weight: 600; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18); }
+.reef-app-code-calls-close { margin-left: auto; }
+.reef-app-code[data-calls] .reef-edge.helps { opacity: 0.45; }
+.reef-node.s-code.start .reef-box { stroke: var(--links); stroke-width: 2.6px; }
+.reef-node.s-code.folded .reef-box { stroke-dasharray: 4 3; }
+.reef-node.s-code.folded .reef-label { fill: var(--reef-muted); font-style: italic; }
+.reef-code-pill.k-calls { cursor: pointer; }
+.reef-code-pill.k-calls rect { stroke: var(--links); }
+.reef-code-pill.k-calls text { fill: var(--links); }
+.reef-code-pill.k-calls:hover rect { fill: color-mix(in srgb, var(--links) 14%, var(--reef-box)); }
+.reef-code-pill.k-folded rect { stroke-dasharray: 3 2; }
 @media (prefers-color-scheme: dark) {
   .reef-app-code, .reef-app-code-hits { --reef-kind-crate: #6e6cd8; --reef-kind-mod: #6e8299; --reef-kind-fn: #1f6feb; --reef-kind-type: #1d8a91; --reef-kind-trait: #8957e5; --reef-kind-impl: #6e7681; --reef-kind-value: #c4561a; --reef-kind-macro: #c03d8f; --reef-kind-member: #6e7681; }
   .reef-code-pill.k-test rect { stroke: #56d364; }

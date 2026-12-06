@@ -316,7 +316,17 @@ the pages and the JSON API alike.
   holds it, unfolding the types that fold it. A selection passes its arrows' ends and their open
   frames to `Diagram` as its `sifted` set (`board::picked`), and the board's `reef-picked` class
   fades the rest. What is open, the item selected and the camera are kept under
-  `reef-app-code:{project}/{plan}` (`CodeKept`).
+  `reef-app-code:{project}/{plan}` (`CodeKept`). A fn's calls (C208) are a `CodeGraph` too, read
+  from `/app/code-calls` (`Service::code_calls`, `code_graph/calls.rs`) while `CodeView::calls`
+  holds a `CodeCalls`: `Index::called_from` walks breadth-first through calls, a trait's own fn
+  on to each impl's and maybe calls when asked, `Index::calls` draws the start and the walk's
+  first 250 fns in their crates and modules in walk order, so the layout's cycle-breaking walk
+  puts the start on the top layer, and folds the rest into closed boxes or a module's
+  `folded:`-prefixed box, each counting them in `CodeNode::folded`. `CodeCalls::open` holds the
+  fns, modules and crates opened further, which `CodeView::calls_flip` flips, keeping the box
+  where it was. A right-click on a box (the board's `oncontextmenu`) or a press on a fn's
+  `+N calls` pill (`CodeNode::more`) calls `CodeView::context`, and `settle` shows a new start at
+  the top. A calls graph's maybe arrows are its dashed ones, faded by `.reef-app-code[data-calls]`.
 - **A picture expands in a pop-up shared with a book** (C166, `reef_draw::web::zoom`). A
   criterion's thumbnail carries `data-reef-zoom` as `accept::evidence_items` draws it, and still
   links its file with `target="_blank"`. A picture in a node's text is marked as it is mounted

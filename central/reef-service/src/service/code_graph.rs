@@ -17,12 +17,16 @@
 //! - **Found by name, then by words and meaning** (C206): the search field lists what a name
 //!   or a path names whole or starts with, then what code search finds, each as the box a click
 //!   opens.
+//! - **A fn's calls** (C208): every fn a fn reaches by its calls, to a depth, drawn in their
+//!   crates and modules, badged as the graph's boxes are ([`Index::calls`]).
 
 use reef_api::code::{
-    CodeGraph, CodeHit, CodeItemView, CodeOpen, ITEM_TESTS_MAX, ItemSection, ItemTest, StoredCommit,
+    CALLS_DEPTH_MAX, CALLS_MAX, CodeCalls, CodeGraph, CodeHit, CodeItemView, CodeOpen,
+    ITEM_TESTS_MAX, ItemSection, ItemTest, StoredCommit,
 };
 use reef_api::{PagesOf, SEARCH_MAX};
 use reef_model::PlanName;
+use reef_model::code::ItemKind;
 use reef_render::markdown::heading_spans;
 use reef_render::notes::note_path;
 use reef_render::{DocSource, Layered, doc_body};
@@ -282,6 +286,68 @@ impl<B: Backend> Service<B> {
         // and what is open, drawn
         let drawn = index.opened(open, &badges);
         Ok(Some(drawn.answer(&head.commit.commit.sha, &head.branch)))
+    }
+
+    /// The calls of a fn of a plan's newest ingested commit: every fn it reaches by its calls
+    /// within the depth asked, each once in its crate and module, the start first, past the cap
+    /// folded, with what is opened further drawn too, each box badged by the ties naming its
+    /// fns, or `None` if no commit is ingested on the branch the plan follows (C208)
+    ///
+    /// A start that names no item, or an item that isn't a fn, is refused, as is a depth outside
+    /// 1 to [`CALLS_DEPTH_MAX`].
+    ///
+    /// # Arguments
+    ///
+    /// * `plan` - The plan's full name
+    /// * `asked` - The fn it starts at, by its id, the depth, whether maybe calls are followed,
+    ///   and the fns, modules and crates opened further
+    /// * `asker` - Who reads it, whose own notes' ties badge it too
+    #[instrument(name = "Service::code_calls", skip_all, err(Debug))]
+    pub async fn code_calls(
+        &self,
+        plan: &PlanName,
+        asked: &CodeCalls,
+        asker: Asker<'_>,
+    ) -> anyhow::Result<Option<CodeGraph>> {
+        // a depth past what the walk offers is refused before the store is read
+        if !(1..=CALLS_DEPTH_MAX).contains(&asked.depth) {
+            return Err(NoCode(format!(
+                "a calls graph walks 1 to {CALLS_DEPTH_MAX} calls deep, not {}",
+                asked.depth
+            ))
+            .into());
+        }
+        // the newest commit ingested on the plan's branch, indexed
+        let Some(head) = self.plan_code(plan).await? else {
+            return Ok(None);
+        };
+        let index = self.code_index(&plan.project, &head.commit).await?;
+        // the fn it starts at
+        let sha = &head.commit.commit.sha;
+        let from = index
+            .item_by_id(&asked.from)
+            .ok_or_else(|| NoCode(format!("{sha} has no one item `{}`", asked.from)))?;
+        let kind = index.items[from].item.kind;
+        if kind != ItemKind::Fn {
+            return Err(NoCode(format!(
+                "`{}` is a {}, and only a fn's calls are graphed",
+                asked.from,
+                kind.label()
+            ))
+            .into());
+        }
+        // each item's ties, and how many are flagged
+        let mut badges = Badges::new();
+        for tied in self.tied_items(plan, &index, asker).await {
+            let badge = badges.entry(tied.item).or_default();
+            badge.tied += 1;
+            if tied.section.change.is_some() {
+                badge.flagged += 1;
+            }
+        }
+        // and its calls, drawn
+        let drawn = index.calls(from, asked, &badges, CALLS_MAX);
+        Ok(Some(drawn.answer(sha, &head.branch)))
     }
 
     /// What the Code view's search lists for some text, at most a number of them, or `None` if

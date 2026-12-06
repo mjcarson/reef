@@ -1,12 +1,14 @@
-//! Times the code graph's layout, as the app lays it out (C194, C203, C205)
+//! Times the code graph's layout, as the app lays it out (C194, C203, C205, C208)
 //!
-//! Reads a graph as `/app/code-graph` answers it, from a JSON file, and lays it out as the code
-//! graph does, every group open, each arrow counting its edges, a label measured at 7 pixels a
-//! character, then prints the layout's milliseconds over a number of rounds, with each fn's
-//! signature hidden and with it drawn under its pills.
+//! Reads a graph as `/app/code-graph` answers it, or a fn's calls as `/app/code-calls` does,
+//! from a JSON file, and lays it out as the code graph does, every group open, each arrow
+//! counting its edges, a label measured at 7 pixels a character, then prints the layout's
+//! milliseconds over a number of rounds, with each fn's signature hidden and with it drawn under
+//! its pills.
 //!
 //! ```sh
 //! cargo run --release -p reef-app --example code_layout -- open.json 10
+//! cargo run --release -p reef-app --example code_layout -- c208-widest.json 10
 //! ```
 
 use reef_api::CodeGraph;

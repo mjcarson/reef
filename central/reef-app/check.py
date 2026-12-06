@@ -47,6 +47,7 @@ import threading
 import tomllib
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -6289,6 +6290,219 @@ def c205_fn_boxes_list_their_signatures(page):
           {"hidden": hidden, "reloaded": reloaded, "shown": shown})
 
 
+# C208: the calls graph of C194's `S::new`, the most calls deep a calls graph walks, and the key the timing keeps it
+# under
+GRAPHED_NEW = "src/lib.rs::S::new"
+CALLS_DEPTH_MAX = 8
+
+
+def calls_drawn(page, start, depth, fns, timeout=15000):
+    """Waits for the code graph to draw the calls of a start at a depth, with at least the fns given drawn, and returns
+    what it shows (C208)."""
+    try:
+        page.wait_for_function("""([svg, start, depth, fns]) => {
+            const board = document.querySelector(svg)?.closest('.reef-app-code');
+            if (board?.dataset.calls !== start || board?.dataset.depth !== String(depth)) return false;
+            const drawn = [...document.querySelectorAll(svg + ' .reef-node.kind-fn')]
+                .map((b) => b.querySelector('tspan')?.textContent);
+            return fns.every((f) => drawn.includes(f));
+        }""", arg=[CODE_SVG, start, depth, fns], timeout=timeout)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+    return code_shown(page)
+
+
+def wait_fn_gone(page, label, timeout=15000):
+    """Waits for the code graph to draw no fn's box of a label (C208)."""
+    try:
+        page.wait_for_function("""([svg, label]) => ![...document.querySelectorAll(svg + ' .reef-node.kind-fn')]
+            .some((b) => b.querySelector('tspan')?.textContent === label)""", arg=[CODE_SVG, label], timeout=timeout)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+
+
+def c208_calls_from_a_fn_open_in_place(page):
+    """C208: a right-click on a fn's box draws every fn it reaches by its calls to the depth picked, each once, in its
+    crate and module, the start at the top, in the light theme and the dark; a fn past the depth counts its calls, which
+    its pill draws in place, keeping it where it was, and a right-click on it folds them again; a fn's panel's Calls
+    starts from it, and × goes back to the whole graph as it was."""
+    open_graphed_code(page, crates=["crate:#graphed"], modules=["mod:#graphed"])
+    wait_code_open(page, [["graphed", "crate"], ["graphed", "mod"], ["S", "struct"]])
+    whole = code_shown(page)
+    # a right-click on `new` draws its calls three deep
+    code_box(page, "new").click(button="right")
+    three = calls_drawn(page, GRAPHED_NEW, 3, ["S::new", "h", "f", "k"])
+    tops = {label: (screen_box(page, code_box(page, label)) or [0, 0])[1] for label in ["S::new", "h", "f", "k"]}
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c208-calls-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # a call deep, `h` counts the two fns it calls past the depth
+    page.select_option(CODE_MAIN + " [data-act=calls-depth]", "1")
+    one = calls_drawn(page, GRAPHED_NEW, 1, ["S::new", "h"])
+    wait_fn_gone(page, "f")
+    one = code_shown(page)
+    h_pills = next((pills for (label, pills) in one["pills"] if label == "h"), [])
+    before = screen_box(page, code_box(page, "h"))
+    # its pill draws them in place, `h` kept where it was, and what is opened kept for the plan
+    code_box(page, "h").locator(".reef-code-pill.k-calls").click()
+    opened = calls_drawn(page, GRAPHED_NEW, 1, ["S::new", "h", "f", "k"])
+    after = screen_box(page, code_box(page, "h"))
+    kept_open = page.evaluate("(key) => JSON.parse(localStorage.getItem(key) ?? '{}').calls?.open ?? null",
+                              GRAPHED_KEPT)
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c208-opened.png"))
+    # a right-click on `h` folds them again
+    code_box(page, "h").click(button="right")
+    wait_fn_gone(page, "f")
+    folded = code_shown(page)
+    # `h` selected by its name, past its pill, and its panel's Calls starts from it at the depth picked
+    code_box(page, "h").locator("tspan").first.click()
+    calls_from = CODE_MAIN + " .reef-app-code-item [data-act=calls-from]"
+    try:
+        page.wait_for_selector(calls_from, timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.click(calls_from)
+    from_h = calls_drawn(page, "src/lib.rs::h", 1, ["h", "f", "k"])
+    wait_fn_gone(page, "S::new")
+    from_h = code_shown(page)
+    # and × goes back to the whole graph as it was
+    page.click(CODE_MAIN + " [data-act=calls-close]")
+    try:
+        page.wait_for_function("(svg) => { const b = document.querySelector(svg)?.closest('.reef-app-code');"
+                               " return b && b.dataset.calls === undefined && !!document.querySelector(svg + ' .reef-node'); }",
+                               arg=CODE_SVG, timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    wait_code_open(page, [["graphed", "crate"], ["graphed", "mod"], ["S", "struct"]])
+    back = code_shown(page)
+    fns = lambda shown: [t for (t, c) in shown["boxes"] if "kind-fn" in c.split(" ")]
+    check("C208 a right-click on a fn's box draws every fn it calls to the depth picked, each once, in its crate and "
+          "module, the start at the top",
+          code_nodes(three, "fn") == ["S::new", "f", "h", "k"] and len(fns(three)) == 4
+          and code_frames(three, "crate") == ["graphed"] and code_frames(three, "mod") == ["graphed", "more"]
+          and "start" in code_classes(three, "S::new").split(" ")
+          and tops["S::new"] < min(tops["h"], tops["f"], tops["k"])
+          and code_nodes(one, "fn") == ["S::new", "h"],
+          {"three": three, "tops": tops, "one": code_nodes(one, "fn")})
+    check("C208 a fn past the depth counts its calls, which its pill draws in place, keeping it where it was, and a "
+          "right-click folds them again",
+          "k-calls:+2 calls" in h_pills and code_nodes(opened, "fn") == ["S::new", "f", "h", "k"]
+          and before is not None and after is not None
+          and abs(before[0] - after[0]) <= 2 and abs(before[1] - after[1]) <= 2
+          and kept_open == ["src/lib.rs::h"] and code_nodes(folded, "fn") == ["S::new", "h"],
+          {"h pills": h_pills, "opened": code_nodes(opened, "fn"), "before": before, "after": after,
+           "kept": kept_open, "folded": code_nodes(folded, "fn")})
+    check("C208 a fn's panel's Calls starts from it, and × goes back to the whole graph as it was",
+          code_nodes(from_h, "fn") == ["f", "h", "k"] and "start" in code_classes(from_h, "h").split(" ")
+          and code_nodes(back, "fn") == code_nodes(whole, "fn")
+          and code_frames(back, "mod") == code_frames(whole, "mod"),
+          {"from h": code_nodes(from_h, "fn"), "back": code_nodes(back, "fn"), "whole": code_nodes(whole, "fn")})
+
+
+def app_get(path):
+    """One of the app's own calls read as the check's own user over HTTP/1.1, its answer's text: for a call whose URL
+    outgrows HTTP/2's 16 KB of headers, as the code graph's with every module open does (C208)."""
+    with urllib.request.urlopen(authed(f"{URL}{path}"), timeout=120, context=UNCHECKED) as answer:
+        return answer.read().decode()
+
+
+def widest_fn():
+    """The fn of `reefself` whose calls reach the most fns, CALLS_DEPTH_MAX deep with no maybe calls, walked over the
+    code graph with every crate and module open as the service walks it: a solid arrow between two fns is a call, and
+    a dashed one from a fn to a trait's own fn an impl's, which the trait's fn steps to; with how many it reaches, of
+    how many fns (C208)."""
+    def read(ids):
+        query = urllib.parse.urlencode({"project": "reefself", "plan": "self", "open": "\n".join(ids)})
+        return json.loads(app_get("/app/code-graph?" + query))
+    crates = [node["id"] for node in read([])["nodes"]]
+    modules = [node["id"] for node in read(crates)["nodes"] if node["kind"] == "module"]
+    graph = read(crates + modules)
+    nodes = graph["nodes"]
+    is_fn = [node["kind"] == {"item": "fn"} for node in nodes]
+    in_trait = [node.get("parent") is not None and nodes[node["parent"]]["kind"] == {"item": "trait"} for node in nodes]
+    # each fn's calls, and a trait's own fn's steps to each impl's
+    out = {at: [] for at, fn in enumerate(is_fn) if fn}
+    for arrow in graph["arrows"]:
+        start, end = arrow["from"], arrow["to"]
+        if not (is_fn[start] and is_fn[end]):
+            continue
+        if arrow["calls"]:
+            out[start].append(end)
+        elif in_trait[end]:
+            out[end].append(start)
+    # each fn walked out to the depth, the one reaching the most kept
+    best, reached = None, -1
+    for start in out:
+        seen, frontier = {start}, [start]
+        for _ in range(CALLS_DEPTH_MAX):
+            frontier = [end for at in frontier for end in out[at] if end not in seen and not seen.add(end)]
+            if not frontier:
+                break
+        if len(seen) - 1 > reached:
+            best, reached = start, len(seen) - 1
+    return {"id": nodes[best]["id"], "path": nodes[best]["path"], "reached": reached, "fns": len(out),
+            "modules": len(modules)}
+
+
+def timed_calls(page, asked, label):
+    """Opens `reefself`'s code graph afresh LAYOUT_ROUNDS times on a fn's calls kept, reading each layout's
+    `data-layout-ms` once its start's calls are drawn; returns the figures, sorted, and the boxes, arrows, fns reached
+    and folded the last drew (C208)."""
+    key = "reef-app-code:reefself/self"
+    figures, drawn = [], None
+    for _ in range(LAYOUT_ROUNDS):
+        # the calls kept, and the page opened afresh on them
+        page.evaluate("([key, kept]) => localStorage.setItem(key, JSON.stringify(kept))", [key, {"calls": asked}])
+        page.goto(URL + SELF)
+        show_code(page)
+        try:
+            page.wait_for_function("(start) => { const b = document.querySelector('.reef-app-code');"
+                                   " return b?.dataset.calls === start && b?.dataset.layoutMs !== undefined; }",
+                                   arg=asked["from"], timeout=60000)
+        except PlaywrightTimeout:
+            pass
+        laid = page.evaluate("(s) => { const b = document.querySelector(s)?.closest('.reef-app-code');"
+                             " return b ? [b.dataset.layoutMs, b.dataset.boxes, b.dataset.calls,"
+                             " document.querySelectorAll(s + ' .reef-edge').length, b.dataset.reached,"
+                             " b.dataset.folded] : null; }", CODE_SVG)
+        if laid and laid[0] is not None and laid[2] == asked["from"]:
+            figures.append(float(laid[0]))
+            drawn = [int(laid[1]), laid[3], laid[4], laid[5]]
+        print(f"{label} laid out: {laid}")
+    figures.sort()
+    return figures, drawn
+
+
+def c208_the_widest_calls_lay_out(page):
+    """C208: the calls of this repo's fn reaching the most fns, the most calls deep a calls graph walks, lay out within
+    100 ms in a release build, timed as C203 times the graph, over ten openings (code-calls-layout-ms)."""
+    self_ingested(page)
+    widest = widest_fn()
+    asked = {"from": widest["id"], "depth": CALLS_DEPTH_MAX, "maybe": False, "open": []}
+    # the answer timed, saved for `examples/code_layout.rs` to time natively
+    query = urllib.parse.urlencode({"project": "reefself", "plan": "self", "from": widest["id"],
+                                    "depth": CALLS_DEPTH_MAX, "maybe": "false", "open": ""})
+    answer = app_get("/app/code-calls?" + query)
+    (WORK / "c208-widest.json").write_text(answer)
+    served = json.loads(answer).get("calls") or {}
+    figures, drawn = timed_calls(page, asked, f"C208 {widest['path']}")
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c208-widest.png"))
+    median = figures[len(figures) // 2] if figures else None
+    timing = {"code-calls-layout-ms": spread(figures), "fn": widest["path"], "reached": served.get("reached"),
+              "folded": served.get("folded"), "walked by the check": widest["reached"], "fns": widest["fns"],
+              "modules": widest["modules"], "boxes, arrows": drawn[:2] if drawn else None, "rounds": len(figures),
+              "build": "release" if RELEASE else "debug"}
+    print("C208 timing:", json.dumps(timing))
+    in_time = median is not None and median <= 100 if RELEASE else median is not None
+    check("C208 the calls of this repo's fn reaching the most fns lay out"
+          + (" within 100 ms" if RELEASE else " (timed in a release build alone)"),
+          in_time and len(figures) == LAYOUT_ROUNDS and (served.get("reached") or 0) > 0, timing)
+
+
 def c173_a_nodes_sidebar_lists_its_notes(page):
     """C173: a node's Details tab lists the notes whose links name it, by type, name and description, in the light
     theme and the dark, follows a note put from the terminal, and a note's name opens its page in the sidebar's
@@ -10374,6 +10588,8 @@ def main():
                 c205_signatures_drawn_lay_out,
                 c205_fn_boxes_list_their_signatures,
                 c206_code_search_lists_and_opens,
+                c208_calls_from_a_fn_open_in_place,
+                c208_the_widest_calls_lay_out,
                 c207_embedding_progress_falls_live,
                 c207_charts_hover_hide_and_zoom,
                 c182_one_search_field,

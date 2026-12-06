@@ -1373,6 +1373,8 @@ fn code_node(
         flagged: badges.1,
         test: label.ends_with("works"),
         signature: None,
+        more: 0,
+        folded: 0,
     }
 }
 
@@ -1434,6 +1436,7 @@ fn the_code_graph_draws_open_crates_and_counted_arrows() {
         open: CodeOpen::default(),
         nodes,
         arrows,
+        calls: None,
     };
     let code = Rc::new(CodeBoxes::new(graph));
     // laid out as the code graph is: every group open, no root and no ghosts, each arrow
@@ -1485,6 +1488,136 @@ fn the_code_graph_draws_open_crates_and_counted_arrows() {
         assert!(reference.contains(wanted), "{wanted}: {reference}");
     }
     assert!(!reference.contains("ghost"), "{reference}");
+    // and Dioxus draws it alike
+    let d = Drawing {
+        graph: code.clone(),
+        scene,
+        rows: Vec::new(),
+        dir: Dir::TB,
+        root: None,
+        ms: 0.0,
+        draws: 1,
+    };
+    let drawn = native(Rc::new(d), None);
+    assert_eq!(
+        parse(&drawn),
+        parse(&reference),
+        "--- dioxus\n{drawn}\n--- markup\n{reference}"
+    );
+}
+
+/// A calls graph lays out with its start on the top layer, though a fn it calls calls back into
+/// it, its fns counting their calls not drawn, its folded box and its closed crate counting the
+/// fns they fold, and its maybe calls drawn dashed, and Dioxus draws it as reef-draw's markup
+/// does (C208)
+#[test]
+fn a_calls_graph_lays_out_its_start_at_the_top() {
+    use reef_api::{CallsDrawn, CodeArrow, CodeCalls, CodeGraph, CodeKind, CodeOpen, ItemKind};
+    use reef_app::code_graph::CodeBoxes;
+    // crate `a` holds module `a`, with the start, `g` and a box folding three fns, and module
+    // `m`, with `back`, which calls the start again; crate `b` is closed, folding two
+    let item = |kind| CodeKind::Item(kind);
+    let mut nodes = vec![
+        code_node("crate:#a", "a", CodeKind::Crate, None, (0, 0)),
+        code_node("mod:#a", "a", CodeKind::Module, Some(0), (0, 0)),
+        code_node(
+            "src/lib.rs::start",
+            "start",
+            item(ItemKind::Fn),
+            Some(1),
+            (0, 0),
+        ),
+        code_node("src/lib.rs::g", "g", item(ItemKind::Fn), Some(1), (0, 0)),
+        code_node(
+            "folded:mod:#a",
+            "3 folded",
+            CodeKind::Module,
+            Some(1),
+            (0, 0),
+        ),
+        code_node("mod:#a::m", "m", CodeKind::Module, Some(0), (0, 0)),
+        code_node(
+            "src/m.rs::back",
+            "back",
+            item(ItemKind::Fn),
+            Some(5),
+            (0, 0),
+        ),
+        code_node("crate:b#b", "b", CodeKind::Crate, None, (0, 0)),
+    ];
+    nodes[3].more = 2;
+    nodes[4].module = Some("mod:#a".to_string());
+    nodes[4].folded = 3;
+    nodes[7].folded = 2;
+    for node in nodes.iter_mut().filter(|node| node.kind.opens()) {
+        node.items = 0;
+    }
+    // the start calls `g` and `back`, `back` calls it again, `g` calls into what is folded and
+    // may call into `b`
+    let arrow = |from, to, calls| CodeArrow {
+        from,
+        to,
+        calls,
+        count: 1,
+    };
+    let arrows = vec![
+        arrow(2, 3, true),
+        arrow(2, 6, true),
+        arrow(3, 4, true),
+        arrow(3, 7, false),
+        arrow(6, 2, true),
+    ];
+    let mut asked = CodeCalls::new("src/lib.rs::start");
+    asked.maybe = true;
+    let graph = CodeGraph {
+        commit: "c".repeat(40),
+        branch: "main".to_string(),
+        open: CodeOpen::default(),
+        nodes,
+        arrows,
+        calls: Some(CallsDrawn {
+            asked,
+            reached: 7,
+            folded: 5,
+        }),
+    };
+    let code = Rc::new(CodeBoxes::new(graph));
+    // laid out as the code graph is: every group open, no root and no ghosts
+    let open: HashSet<usize> = (0..code.len()).filter(|&i| code.is_group(i)).collect();
+    let pills = |i: usize, deep: bool| code.pills(i, deep);
+    let mut scene = Scene::of(&*code, None, false, &open, &pills, Dir::TB, &measure);
+    code.count_arrows(&mut scene);
+    // the start sits above every other fn
+    let top = |node: usize| scene.out.rects[scene.own_item(node).unwrap()].y;
+    for other in [3, 6] {
+        assert!(top(2) < top(other), "{} against {}", top(2), top(other));
+    }
+    let reference = markup::diagram(
+        &*code,
+        &scene.vis,
+        &scene.out,
+        &scene.sizes,
+        Dir::TB,
+        UID,
+        None,
+    );
+    // the start and the folded box stand out, `g` counts its calls not drawn, the closed crate
+    // the fns it folds and no items, and the maybe call is dashed
+    for wanted in [
+        r#"class="reef-node s-code start kind-fn""#,
+        r#"class="reef-node s-code folded kind-mod""#,
+        r#"class="reef-code-pill k-calls""#,
+        ">+2 calls</text>",
+        r#"class="reef-code-pill k-folded""#,
+        ">2 folded</text>",
+        "reef-edge needs kind-from-fn kind-to-fn",
+        "reef-edge helps kind-from-fn kind-to-crate",
+    ] {
+        assert!(reference.contains(wanted), "{wanted}: {reference}");
+    }
+    assert!(!reference.contains("items</text>"), "{reference}");
+    // the folded box says what it folds itself, with no pill, so the crate's is the one
+    assert_eq!(reference.matches("k-folded").count(), 1, "{reference}");
     // and Dioxus draws it alike
     let d = Drawing {
         graph: code.clone(),
@@ -1623,6 +1756,7 @@ fn the_code_graph_draws_signatures_as_reef_draw_does() {
         open: CodeOpen::default(),
         nodes,
         arrows,
+        calls: None,
     };
     let code = Rc::new(CodeBoxes::new(graph));
     // laid out as the code graph is with signatures shown, every group open

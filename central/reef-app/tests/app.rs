@@ -1960,6 +1960,133 @@ fn the_code_graph_opens_crates_and_modules_in_place() -> anyhow::Result<()> {
     })
 }
 
+/// The fns of a calls graph, by label, each with the label of the group holding it and its calls
+/// not drawn (C208)
+///
+/// # Arguments
+///
+/// * `graph` - The graph
+fn fns_of(graph: &reef_api::CodeGraph) -> Vec<(String, Option<String>, u32)> {
+    graph
+        .nodes
+        .iter()
+        .filter(|node| !node.kind.opens())
+        .map(|node| {
+            (
+                node.label.clone(),
+                node.parent.map(|p| graph.nodes[p].label.clone()),
+                node.more,
+            )
+        })
+        .collect()
+}
+
+/// A calls graph draws every fn a fn reaches by its calls to the depth picked, each once, in
+/// its crate and module, the start first, counting each fn's calls past the depth, which
+/// opening it draws in place; a start that isn't a fn, or a depth past what is offered, is
+/// refused (C208)
+#[test]
+fn code_calls_draw_a_fns_reach_by_crate_and_module() -> anyhow::Result<()> {
+    use reef_app::calls::code_calls;
+    let fx = fx();
+    fx.runtime.block_on(async {
+        let head = graphed(fx, "graphed-calls").await?;
+        let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
+        let (project, plan) = (|| "graphed-calls".to_string(), || "central".to_string());
+        let from = || "src/lib.rs::S::new".to_string();
+        let read = |depth: u32, open: &[&str]| {
+            code_calls(project(), plan(), from(), depth, false, open_query(open))
+        };
+        // a call deep: `new` and the `h` it calls, in the lib's crate and root module, `h`
+        // counting the two fns it calls past the depth
+        let one = read(1, &[])
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| anyhow::anyhow!("no code was answered"))?;
+        assert_eq!(one.commit, head);
+        let g = || Some("graphed".to_string());
+        assert_eq!(
+            boxes_of(&one),
+            [
+                ("graphed".to_string(), None),
+                ("graphed".to_string(), g()),
+                ("S::new".to_string(), g()),
+                ("h".to_string(), g()),
+            ]
+        );
+        assert_eq!(one.nodes[2].id, "src/lib.rs::S::new");
+        assert_eq!(
+            fns_of(&one),
+            [("S::new".to_string(), g(), 0), ("h".to_string(), g(), 2)]
+        );
+        assert_eq!(
+            arrows_of(&one),
+            [("S::new".to_string(), "h".to_string(), true, 1)]
+        );
+        let calls = one.calls.clone().expect("a calls graph says what it drew");
+        assert_eq!((calls.reached, calls.folded), (1, 0));
+        assert_eq!(
+            (calls.asked.from.as_str(), calls.asked.depth),
+            ("src/lib.rs::S::new", 1)
+        );
+        // two calls deep: `f` beside them, and `k` in the `more` module, each once
+        let two = read(2, &[]).await.map_err(failed)?.unwrap();
+        let more = || Some("more".to_string());
+        assert_eq!(
+            boxes_of(&two),
+            [
+                ("graphed".to_string(), None),
+                ("graphed".to_string(), g()),
+                ("S::new".to_string(), g()),
+                ("h".to_string(), g()),
+                ("f".to_string(), g()),
+                ("more".to_string(), g()),
+                ("k".to_string(), more()),
+            ]
+        );
+        assert_eq!(
+            arrows_of(&two),
+            [
+                ("S::new".to_string(), "h".to_string(), true, 1),
+                ("h".to_string(), "f".to_string(), true, 1),
+                ("h".to_string(), "k".to_string(), true, 1),
+            ]
+        );
+        assert!(fns_of(&two).iter().all(|(_, _, more)| *more == 0));
+        // three deep reaches nothing more, and draws the same
+        let three = read(3, &[]).await.map_err(failed)?.unwrap();
+        assert_eq!(boxes_of(&three), boxes_of(&two));
+        assert_eq!(three.calls.unwrap().reached, 3);
+        // `h` opened a call deep draws what it calls in place, as two deep does
+        let opened = read(1, &["src/lib.rs::h"]).await.map_err(failed)?.unwrap();
+        assert_eq!(boxes_of(&opened), boxes_of(&two));
+        assert_eq!(arrows_of(&opened), arrows_of(&two));
+        assert_eq!(
+            opened.calls.unwrap().asked.open.iter().collect::<Vec<_>>(),
+            ["src/lib.rs::h"]
+        );
+        // a start that isn't a fn, or names nothing, and a depth past what is offered, are refused
+        for (start, depth) in [
+            ("src/lib.rs::S", 1),
+            ("src/lib.rs::gone", 1),
+            ("src/lib.rs::h", 0),
+            ("src/lib.rs::h", reef_api::CALLS_DEPTH_MAX + 1),
+        ] {
+            let refused = code_calls(
+                project(),
+                plan(),
+                start.to_string(),
+                depth,
+                false,
+                String::new(),
+            )
+            .await;
+            assert!(refused.is_err(), "{start} at {depth}: {refused:?}");
+        }
+        anyhow::Ok(())
+    })
+}
+
 /// A search of the code graph finds crates, modules and items by name and path, best first,
 /// each with the crate and the module that open its way (C203)
 #[test]

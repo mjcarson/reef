@@ -1,18 +1,20 @@
 ---
 name: code-graph-timing
 type: recipe
-description: How C194 and C203 timed the code graph's layout (code-graph-layout-ms, code-graph-open-ms) in the browser and natively, and the sizes this repo's graphs reach
+description: How C194, C203 and C208 timed the code graph's layout (code-graph-layout-ms, code-graph-open-ms, code-calls-layout-ms) in the browser and natively, and the sizes this repo's graphs reach
 links:
 - node:C194
 - node:C203
+- node:C208
+- node:C211
 - central/reef-app/examples/code_layout.rs
 - central/reef-app/check.py
 - note:browser-checks
 written:
-  commit: a5ac1f0236c18f1c9b86fb040bad96d574e698db
+  commit: ec81ddd43b6bf86b48a1fdcb84801fb424122e09
   paths:
-    central/reef-app/check.py: f3de8b523474c1e675ea9640ea6e75121119e1f1
-    central/reef-app/examples/code_layout.rs: 759824212c04442a0693da17c4b400759487e345
+    central/reef-app/check.py: 75dbf2d08b8218118c8fbdc9d9610089e9f0a50d
+    central/reef-app/examples/code_layout.rs: 03b358d2d04c6d1c5a057840a1c2e7c8145c60a0
 ---
 **In the browser (the recorded figure):** build the app with `env -u RUSTFLAGS dx build --release @server --platform server --features embedded` in `central/reef-app`, then `check.py --release --only=c203_the_largest`. The check clones this repo at HEAD into the check's work (`git clone --local`), ingests it as project `reefself` (about 8 s with the debug CLI), reads every crate open through `/app/code-graph?project&plan&open` (`open` is a line per crate or module id), picks the three modules with the most items, then opens the page ten times with those and their crates kept open in `reef-app-code:reefself/self` (`{"open":{"crates":[…],"modules":[…]}}`), reading each layout's `data-layout-ms` from `.reef-app-code` once its `data-open` counts them all. It prints `C203 timing: {...}` with median, lo and hi, and saves the answer it timed as `c203-open.json` in the check's work. A debug build passes it untimed. C194's `c194_the_largest_module_lays_out`, which timed one module's level, is gone with the levels.
 
@@ -20,5 +22,7 @@ written:
 
 **Sizes at C203 (2026-12-05, this repo at a5ac1f0):** 16,446 items, 83 crates, 695 modules. The three largest modules by items are `reef_service::schema` (282), `reef::cli` (275) and `reef_service::api` (274); with their two crates open they draw as 1,180 boxes and 3,738 arrows, laid out in 21.9 ms (21.2 to 24.2) in the browser, release, and 17.3 ms natively. At C194 (this repo at C193), one module's level was far smaller: `reef::cli` drawn with the 331 items around it as 607 boxes and 875 arrows took 3.0 ms in the browser and 0.9 ms natively, and `reef_service::api`'s level, 739 boxes and 1,629 arrows, 5.1 ms natively.
 
+**A fn's calls (C208, `code-calls-layout-ms`):** `check.py --release --only=c208_the_widest` reuses C203's `reefself` ingest, then finds the fn whose calls reach the most fns 8 calls deep by walking the graph with every crate and module open in the check (a solid arrow between fn boxes is a call, a dashed one into a fn inside a trait's box is reversed as the trait's step to an impl's fn). That read has to go over urllib's HTTP/1.1 (`app_get`): with every module open its query is past HTTP/2's 16 KB of headers, which the browser's fetch gets 431 for ([C211](node:C211)). It keeps `{"calls":{"from":…,"depth":8,"maybe":false,"open":[]}}` under `reef-app-code:reefself/self`, opens the page ten times, reads `data-layout-ms` once `.reef-app-code`'s `data-calls` names the fn, prints `C208 timing: {...}`, and saves the answer as `c208-widest.json`, which `examples/code_layout.rs` times unchanged. At C208 (2026-12-06, this repo at ec81ddd: 8,897 fns, 731 modules) the widest is `reef::cli::run`, reaching 1,426 fns (the check's own walk counts 1,416); capped at 250 with 1,177 folded, it is 405 boxes and 736 arrows, laid out in 3.4 ms (3.1 to 5.4) in the browser, release, 10.5 ms in a debug build, and 1.3 ms natively.
+
 **Why:** the layout is far inside 100 ms; a slow-looking page is more likely the check (see browser-checks' hydration bullet) or a debug build's index read than the layout.
-**How to apply:** rerun both after a change to reef-layout, `Scene::of` or what the code graph draws, and record figures under `code-graph-open-ms`.
+**How to apply:** rerun both after a change to reef-layout, `Scene::of` or what the code graph draws, and record figures under `code-graph-open-ms`, or `code-calls-layout-ms` for a fn's calls.

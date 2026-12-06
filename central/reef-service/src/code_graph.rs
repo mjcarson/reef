@@ -20,14 +20,17 @@
 //! - **The tests that reach an item** are read from each test fn's reach (C195,
 //!   [`reach`]): kept by the ingest that made the commit a branch's newest, or walked as the
 //!   commit is indexed where none is kept.
+//! - **A fn's calls (C208, [`calls`]):** every fn a fn reaches by its calls, to a depth, each
+//!   drawn once in its crate and module, the start first, past a cap folded and counted.
 
 use reef_api::code::{
-    CodeArrow, CodeBlob, CodeFile, CodeFound, CodeGraph, CodeItem, CodeKind, CodeNode, CodeOpen,
-    EdgeKind, plain,
+    CallsDrawn, CodeArrow, CodeBlob, CodeFile, CodeFound, CodeGraph, CodeItem, CodeKind, CodeNode,
+    CodeOpen, EdgeKind, plain,
 };
 use reef_model::code::{CodeLink, FlaggedTie, ItemKind, Tie, TieChange};
 use std::collections::{BTreeMap, HashMap};
 
+pub mod calls;
 pub mod reach;
 
 pub use reach::{KeptReach, REACH_VERSION, Reach, TestReach};
@@ -606,6 +609,7 @@ impl Index {
             open: answered,
             nodes,
             arrows,
+            calls: None,
         }
     }
 
@@ -656,6 +660,8 @@ impl Index {
             flagged: badge.flagged,
             test: false,
             signature: None,
+            more: 0,
+            folded: 0,
         }
     }
 
@@ -690,6 +696,8 @@ impl Index {
             flagged: badge.flagged,
             test: false,
             signature: None,
+            more: 0,
+            folded: 0,
         }
     }
 
@@ -718,6 +726,8 @@ impl Index {
             flagged: badge.flagged,
             test: placed.test,
             signature: placed.item.signature.clone(),
+            more: 0,
+            folded: 0,
         }
     }
 
@@ -1102,16 +1112,18 @@ impl Index {
     }
 }
 
-/// The code graph drawn with some crates and modules open: its boxes and arrows, and what it
-/// opened (C203)
+/// The code graph drawn with some crates and modules open, or a fn's calls drawn: its boxes and
+/// arrows, and what it opened (C203, C208)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Drawn {
-    /// The crates and modules open that the commit holds
+    /// The crates and modules open that the commit holds, none for a fn's calls
     pub open: CodeOpen,
     /// Its boxes, each group before its members
     pub nodes: Vec<CodeNode>,
     /// Its arrows, each pair once
     pub arrows: Vec<CodeArrow>,
+    /// For a fn's calls, what was asked for and how much the walk reached (C208)
+    pub calls: Option<CallsDrawn>,
 }
 
 impl Drawn {
@@ -1128,6 +1140,7 @@ impl Drawn {
             open: self.open,
             nodes: self.nodes,
             arrows: self.arrows,
+            calls: self.calls,
         }
     }
 }

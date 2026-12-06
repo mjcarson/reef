@@ -3589,6 +3589,7 @@ nodes:
   - id: C208
     kind: feature
     title: Everything a fn calls, graphed
+    status: done
     needs:
     - C203
     docs:
@@ -3596,11 +3597,64 @@ nodes:
     description:
       why: Following what a fn does means opening each callee in turn, and the graph shows only one module's items' edges.
       what: From any fn, a graph draws every fn it reaches by calls to a depth picked, inside their crates and modules opened in place, the start at the top.
+      details: |
+        Settled with the user in this node's plan: a right-click on a fn's box, or **Calls** in its
+        panel, draws its calls (a double-click would land after the first click's panel moved the
+        box), and the walk draws at most 250 fns before folding the rest into their modules. The
+        depth starts at 3, picked from 1 to 8, and opening a fn draws its own calls a call deep.
+
+        As built ([As built](../../../design/code-view.md#as-built-4)): `Index::calls` walks breadth-first
+        through calls, a trait's own fn on to each impl's and maybe calls when asked, and draws the
+        start and the walk's first fns in their crates and modules in walk order, so the start is
+        on the top layer. Past the cap, a module drawing none of its fns is a closed box, as is a
+        crate, and an open one has an `N folded` box; a click on either draws what it folds. A fn's
+        `+N calls` pill, a right-click or its panel's **Open its calls** draws its calls in place.
+        The bar picks the depth and maybe calls, and × or Escape goes back to the whole graph.
+
+        Found here: the Code view's open set past 16 KB gets 431 over HTTP/2, filed as
+        [C211](overview.md).
+    performance:
+      labels:
+      - Before
+      - Calls graphed
+      metrics:
+      - name: The calls of this repo's fn reaching the most fns, 8 calls deep, laid out, ms
+        key: code-calls-layout-ms
+        unit: ms
+        after:
+        - 3.4
+        - 3.1
+        - 5.4
+      note: |
+        `check.py --release --only=c208_the_widest` against a release build of the app on an AMD
+        Ryzen 9 9950X, headless Chromium: this repo at C208's start (ec81ddd, 8,897 fns, 731
+        modules) cloned and ingested, the fn whose calls reach the most fns 8 calls deep found by
+        walking the graph with every crate and module open (`reef::cli::run`, reaching 1,426), its
+        calls kept as the page's state and the page opened ten times afresh, each layout's
+        `data-layout-ms` read: `Scene::with_rows` with signatures drawn and the arrows' counts, timed
+        as the plan's layout is. Capped at 250 fns, with 1,177 folded, it draws as 405 boxes and 736
+        arrows. A debug build took 10.5 ms (9.4 to 25.6). Natively
+        (`cargo run --release -p reef-app --example code_layout` on the same answer, which the check
+        saves as `c208-widest.json`), it takes 1.3 ms (1.3 to 1.3), and 1.1 ms with signatures hidden.
     acceptance:
     - feature: Starting at a fn draws every fn it calls to the depth picked, each once, grouped by crate and module
+      status: met
+      test: central/reef-app/check.py::c208_calls_from_a_fn_open_in_place, central/reef-app/tests/app.rs::code_calls_draw_a_fns_reach_by_crate_and_module, central/reef-app/tests/diagram.rs::a_calls_graph_lays_out_its_start_at_the_top, central/reef-service/src/code_graph/calls.rs::tests::a_calls_graph_draws_each_fn_once_in_its_crate_and_module
+      evidence:
+      - reef-app-c208-calls-light.png
+      - reef-app-c208-calls-dark.png
     - integration: The service's calls from a fn walk call edges, through a trait's fn to its impls', and maybe edges when asked
+      status: met
+      test: central/reef-service/tests/cli.rs::calls_from_a_fn_walk_through_traits_and_maybe_edges, central/reef-service/src/code_graph/calls.rs::tests::the_walk_steps_through_a_traits_fn_and_maybe_calls_when_asked, central/reef-service/src/code_graph/calls.rs::tests::maybe_calls_are_drawn_dashed_when_asked
     - feature: A fn past the depth or the cap opens its own calls in place
+      status: met
+      test: central/reef-app/check.py::c208_calls_from_a_fn_open_in_place, central/reef-service/src/code_graph/calls.rs::tests::past_the_cap_fns_fold_into_their_modules, central/reef-service/src/code_graph/calls.rs::tests::a_fn_or_a_module_opened_draws_its_fns_in_place, central/reef-app/tests/app.rs::code_calls_draw_a_fns_reach_by_crate_and_module
+      evidence:
+      - reef-app-c208-opened.png
+      - reef-app-c208-widest.png
     - perf: The calls of this repo's fn reaching the most fns lay out in at most 100 ms (code-calls-layout-ms)
+      metric: code-calls-layout-ms
+      at-most: 100.0
   - id: C209
     kind: feature
     title: Code inlined, each call's arrow from its line
@@ -3655,6 +3709,30 @@ nodes:
     - feature: Picking a param draws its chain across crates, each arrow named by the param the value becomes
     - feature: With code inlined, each line that reads the value is lit
     - perf: One commit's ingest, its value facts included, stays within 250 ms (code-ingest-ms)
+  - id: C211
+    kind: issue
+    title: A large open set breaks the Code view over HTTP/2
+    docs:
+    - design/code-view.md#opened-in-place
+    description:
+      why: The Code view sends its open set in `/app/code-graph`'s query, and hyper's HTTP/2 server refuses more than 16 KB of headers with 431, so a reader who has opened a few hundred modules gets no graph.
+      what: A reader's open set of any size reads the code graph in a browser over HTTP/2, as it does over HTTP/1.1.
+      details: |
+        Found on [C208](overview.md) (2026-12-06), whose browser check had to read the graph with every
+        module open over urllib's HTTP/1.1 for that reason. Against check.py's server (debug build),
+        a browser's `fetch` of `/app/code-graph?project&plan&open` with 100 module ids (5.3 KB) answered
+        200, and with 400 (21.5 KB) or 800 (43.1 KB) answered 431, while HTTP/1.1 answered all three.
+        hyper 1.x's HTTP/2 server keeps `max_header_list_size` at 16 KB by default
+        (`proto/h2/server.rs`), and the app is served by `axum::serve` over `TlsListener`, which
+        offers h2 by ALPN and sets none of it.
+
+        The open set only grows unless a reader closes things: going to an item, a test, an edge's
+        other end or a search hit opens its crate and module and closes nothing (`CodeView::goto`),
+        and the set is kept per plan in the browser, so a long-used plan's Code view can stop
+        loading for good until its kept state is cleared.
+    acceptance:
+    - integration: A code graph read whose open set is past 16 KB answers in a browser over HTTP/2
+    - feature: A plan whose kept open set holds 800 modules shows its Code view
 ---
 # Centralized reef
 

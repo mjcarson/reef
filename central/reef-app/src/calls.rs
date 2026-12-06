@@ -689,6 +689,49 @@ pub async fn code_graph(
         .map_err(failed)
 }
 
+/// The calls of a fn of a plan's newest ingested commit: every fn it reaches by its calls within
+/// a depth, each once in its crate and module, the start first, past the cap folded, with the fns,
+/// modules and crates opened further drawn too, or `None` if no commit is ingested on the branch
+/// the plan follows (C208)
+///
+/// # Arguments
+///
+/// * `project` - The project the plan belongs to
+/// * `plan` - The plan's name within it
+/// * `from` - The fn it starts at, by its id: its file, then its name in it
+/// * `depth` - How many calls deep it walks, from 1 to [`reef_api::CALLS_DEPTH_MAX`]
+/// * `maybe` - Whether maybe calls are followed too
+/// * `open` - The fns, modules and crates opened further, each id on a line of its own
+///   ([`reef_api::CodeCalls::open_query`])
+#[get("/app/code-calls?project&plan&from&depth&maybe&open")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::code_calls", skip_all, err(Debug))
+)]
+pub async fn code_calls(
+    project: String,
+    plan: String,
+    from: String,
+    depth: u32,
+    maybe: bool,
+    open: String,
+) -> Result<Option<reef_api::CodeGraph>, ServerFnError> {
+    // a name that breaks the naming rule is refused before the store is read
+    let name = plan_name(project, plan)?;
+    let asked = reef_api::CodeCalls {
+        from,
+        depth,
+        maybe,
+        open: reef_api::CodeCalls::open_from_query(&open),
+    };
+    // read as the caller, whose own notes' ties badge it too
+    let caller = caller();
+    crate::server::service()
+        .code_calls(&name, &asked, caller.asker())
+        .await
+        .map_err(failed)
+}
+
 /// The most crates, modules and items a search of the code graph lists (C203, C206)
 pub const CODE_FOUND_MAX: usize = 12;
 

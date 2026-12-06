@@ -296,7 +296,11 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   calls, maybe calls and fns passed as values, nearest first, and its edges both ways. A test or
   an edge's other end opens its crate and module, closing nothing, and selects it there.
   **Find a crate, module or item** searches every crate, module and item of the commit by name
-  and path, and Enter goes to the best hit the same way. The code graph moves to the sidebar as
+  and path, and Enter goes to the best hit the same way. A right-click on a fn's box, or
+  **Calls** in its panel, draws every fn it reaches by its calls in the graph's place, to a depth
+  picked, each in its crate and module, the fn at the top, those past 250 folded and counted;
+  a fn's `+N calls` pill draws its calls past the depth in place, and × goes back (C208,
+  [Code](code.md#the-code-graph)). The code graph moves to the sidebar as
   the other views do, its panel below it there, and the browser keeps what is open, the camera
   and the item selected for the plan over a reload. With no code ingested on the branch, it says
   that `reef code ingest` sends it.

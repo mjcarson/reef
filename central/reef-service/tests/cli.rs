@@ -9175,6 +9175,203 @@ async fn an_impls_method_is_reached_through_its_traits_fn() -> anyhow::Result<()
     Ok(())
 }
 
+/// The text of a lib whose start calls a generic fn, which calls a trait's own fn two types
+/// implement, each calling a helper, and a fn whose untyped receiver's call may be either of two
+/// types' methods (C208)
+const CALLING_LIB: &str = "\
+/// Speaks
+pub trait Speak {
+    /// Says how loud
+    fn speak(&self) -> u32;
+}
+
+/// A dog
+pub struct Dog;
+
+impl Speak for Dog {
+    fn speak(&self) -> u32 {
+        bark()
+    }
+}
+
+/// A cat
+pub struct Cat;
+
+impl Speak for Cat {
+    fn speak(&self) -> u32 {
+        purr()
+    }
+}
+
+/// How loud a bark is
+fn bark() -> u32 {
+    3
+}
+
+/// How loud a purr is
+fn purr() -> u32 {
+    1
+}
+
+/// Speaks twice as loud
+pub fn loud<S: Speak>(s: &S) -> u32 {
+    s.speak() * 2
+}
+
+/// The one
+pub struct A;
+
+/// The other
+pub struct B;
+
+impl A {
+    /// The one's
+    pub fn frobnicate(&self) {}
+}
+
+impl B {
+    /// The other's
+    pub fn frobnicate(&self) {}
+}
+
+/// An untyped receiver's call may be either's
+pub fn either(items: Vec<A>) {
+    for item in items {
+        item.frobnicate();
+    }
+}
+
+/// Where it starts
+pub fn start() -> u32 {
+    either(Vec::new());
+    loud(&Dog)
+}
+";
+
+/// The fns of a calls graph by label, and its arrows by their ends' labels and whether each is
+/// solid, sorted (C208)
+///
+/// # Arguments
+///
+/// * `graph` - The graph
+fn calls_drawn(graph: &reef_api::CodeGraph) -> (Vec<String>, Vec<(String, String, bool)>) {
+    let mut fns: Vec<String> = graph
+        .nodes
+        .iter()
+        .filter(|node| !node.kind.opens())
+        .map(|node| node.label.clone())
+        .collect();
+    fns.sort();
+    let mut arrows: Vec<(String, String, bool)> = graph
+        .arrows
+        .iter()
+        .map(|arrow| {
+            (
+                graph.nodes[arrow.from].label.clone(),
+                graph.nodes[arrow.to].label.clone(),
+                arrow.calls,
+            )
+        })
+        .collect();
+    arrows.sort();
+    (fns, arrows)
+}
+
+/// The service's calls from a fn walk its call edges, through a trait's own fn to each impl's,
+/// a call deeper, and its maybe edges only when asked, drawn dashed, each fn once, counting the
+/// calls of those at the depth (C208)
+#[tokio::test]
+async fn calls_from_a_fn_walk_through_traits_and_maybe_edges() -> anyhow::Result<()> {
+    use reef_api::CodeCalls;
+    let cx = Cx::new("calls-from").await?;
+    let repo = cx.repo("calling")?;
+    commit_file(&repo, "Cargo.toml", "[package]\nname = \"calling\"\n")?;
+    commit_file(&repo, "src/lib.rs", CALLING_LIB)?;
+    cx.reef(&repo, &["project", "add", "calling"]).await?;
+    cx.reef(&repo, &["plan", "new", "central"]).await?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    let service = &cx.ax.service;
+    let plan = PlanName::new("calling", "central")?;
+    let read = |depth: u32, maybe: bool| {
+        let asked = CodeCalls {
+            from: "src/lib.rs::start".to_string(),
+            depth,
+            maybe,
+            open: BTreeSet::new(),
+        };
+        let plan = plan.clone();
+        async move {
+            service
+                .code_calls(&plan, &asked, reef_service::Asker::default())
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("no code was answered"))
+        }
+    };
+    let own = |names: &[&str]| -> Vec<String> {
+        let mut names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        names.sort();
+        names
+    };
+    let arrow = |from: &str, to: &str, solid: bool| (from.to_string(), to.to_string(), solid);
+    // three calls deep with no maybe calls: the generic fn, the trait's fn, and each impl's a
+    // call past it, through the trait's fn, each counting the helper it calls past the depth
+    let plain = read(3, false).await?;
+    let (fns, arrows) = calls_drawn(&plain);
+    assert_eq!(
+        fns,
+        own(&[
+            "start",
+            "either",
+            "loud",
+            "Speak::speak",
+            "Dog::speak",
+            "Cat::speak"
+        ])
+    );
+    assert_eq!(
+        arrows,
+        [
+            arrow("Speak::speak", "Cat::speak", true),
+            arrow("Speak::speak", "Dog::speak", true),
+            arrow("loud", "Speak::speak", true),
+            arrow("start", "either", true),
+            arrow("start", "loud", true),
+        ]
+    );
+    let more = |graph: &reef_api::CodeGraph, label: &str| {
+        graph
+            .nodes
+            .iter()
+            .find(|node| node.label == label)
+            .map(|node| node.more)
+    };
+    assert_eq!(more(&plain, "Dog::speak"), Some(1));
+    assert_eq!(more(&plain, "Cat::speak"), Some(1));
+    assert_eq!(more(&plain, "either"), Some(0));
+    let calls = plain.calls.expect("a calls graph says what it drew");
+    assert_eq!((calls.reached, calls.folded), (5, 0));
+    // with maybe calls followed, `either` may call each type's method, drawn dashed
+    let maybe = read(3, true).await?;
+    let (fns, arrows) = calls_drawn(&maybe);
+    assert!(fns.contains(&"A::frobnicate".to_string()), "{fns:?}");
+    assert!(fns.contains(&"B::frobnicate".to_string()), "{fns:?}");
+    assert!(
+        arrows.contains(&arrow("either", "A::frobnicate", false)),
+        "{arrows:?}"
+    );
+    assert!(
+        arrows.contains(&arrow("either", "B::frobnicate", false)),
+        "{arrows:?}"
+    );
+    assert!(arrows.contains(&arrow("loud", "Speak::speak", true)));
+    // and four calls deep reaches each impl's helper, counting nothing past it
+    let deeper = read(4, false).await?;
+    let (fns, _) = calls_drawn(&deeper);
+    assert!(fns.contains(&"bark".to_string()) && fns.contains(&"purr".to_string()));
+    assert_eq!(more(&deeper, "Dog::speak"), Some(0));
+    Ok(())
+}
+
 /// A crate whose fns write their signatures each their own way (C204)
 const SIGNED_LIB: &str = "\
 /// A store

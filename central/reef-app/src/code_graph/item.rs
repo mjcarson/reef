@@ -4,10 +4,12 @@
 //!
 //! A section opens in the docs beside the graph, as a note or a search hit does, and a test or
 //! an edge's other end opens its crate and module in place, closing nothing, with it selected
-//! (C203). Its heading marks an async, const or unsafe fn as its box does (C205).
+//! (C203). Its heading marks an async, const or unsafe fn as its box does (C205). A fn's
+//! **Calls** draws every fn it reaches by its calls, and in a calls graph **Open its calls**
+//! draws those its box doesn't yet, in place (C208).
 
 use dioxus::prelude::*;
-use reef_api::{CodeItemView, EdgeEnd, EdgeKind, ItemSection, ItemTest};
+use reef_api::{CodeItemView, EdgeEnd, EdgeKind, ItemKind, ItemSection, ItemTest};
 
 use super::{CodeView, marks};
 use crate::calls;
@@ -112,6 +114,21 @@ pub fn ItemPanel() -> Element {
         Some(Ok(view)) => view.item.signature.as_ref().map(marks).unwrap_or_default(),
         _ => Vec::new(),
     };
+    // whether it is a fn, whose calls can be drawn, once it is read (C208)
+    let is_fn = matches!(&*item.read(), Some(Ok(view)) if view.item.kind == ItemKind::Fn);
+    // and in a calls graph, its box, and whether it opens or closes its calls in place
+    let opens: Option<(usize, bool)> = code.boxes.read().as_ref().and_then(|boxed| {
+        let boxes = &boxed.0;
+        boxes.calls()?;
+        let node = *boxes.ids.get(&selected)?;
+        let opened = boxes.is_opened(node);
+        (opened || boxes.node(node).more > 0).then_some((node, opened))
+    });
+    let from = selected.clone();
+    let opens_title = match opens {
+        Some((_, true)) => "Draw only what the walk drew of its calls",
+        _ => "Draw every fn it calls here, past the depth or the cap",
+    };
     rsx! {
         aside { class: "reef-app-code-item", "data-item": selected.clone(),
             div { class: "reef-app-code-head",
@@ -125,6 +142,25 @@ pub fn ItemPanel() -> Element {
                     }
                 }
                 strong { class: "reef-app-code-title", title: title.clone(), {title.clone()} }
+                if is_fn {
+                    button {
+                        class: "reef-button reef-app-code-act",
+                        "data-act": "calls-from",
+                        title: "Graph every fn it calls to a depth picked, or right-click its box",
+                        onclick: move |_| code.calls_from(from.clone()),
+                        "Calls"
+                    }
+                }
+                if let Some((node, opened)) = opens {
+                    button {
+                        class: "reef-button reef-app-code-act",
+                        "data-act": "calls-open",
+                        "aria-pressed": "{opened}",
+                        title: opens_title,
+                        onclick: move |_| code.calls_flip(node),
+                        if opened { "Close its calls" } else { "Open its calls" }
+                    }
+                }
                 button {
                     class: "reef-close",
                     "data-act": "close-item",

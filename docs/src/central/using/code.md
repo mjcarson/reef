@@ -261,6 +261,15 @@ words of its text, the words it matched marked. A click opens one in place, sele
 centred, an impl block opening its type and a module's own item its module. Enter opens the
 first, and Escape clears the field.
 
+A fn's calls draw in the graph's place (C208): a right-click on its box, or **Calls** in its
+panel, draws every fn it reaches by its calls, 3 calls deep at first, each once in its crate and
+module, with the fn itself at the top. Calls through a trait's own fn go on to each impl's of it,
+and **Maybe calls** follows the calls a resolver left with several fns, drawn faint. The bar
+picks a depth from 1 to 8. Past 250 fns the rest fold into their modules, counted, and a click
+on a folded box draws them. A fn whose calls go past the depth or the cap shows `+N calls`, and a
+click on that pill, or a right-click on its box, draws them in place. × or Escape goes back to
+the whole graph as it was.
+
 ## At commit
 
 The agent that changed the code knows best whether a section that ties it still holds, so it

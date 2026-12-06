@@ -1026,6 +1026,111 @@ impl CodeOpen {
     }
 }
 
+/// How many calls deep a calls graph walks unless asked otherwise (C208)
+pub const CALLS_DEPTH: u32 = 3;
+
+/// The most calls deep a calls graph walks (C208)
+pub const CALLS_DEPTH_MAX: u32 = 8;
+
+/// The most fns a calls graph's walk draws, its start among them, before the rest it reaches
+/// fold into their modules (C208)
+pub const CALLS_MAX: usize = 250;
+
+/// What the id of a calls graph's folded box starts with, before the id of the module holding
+/// the fns it folds (C208)
+pub const CALLS_FOLDED: &str = "folded:";
+
+/// A graph of the fns a fn reaches by its calls, as a reader asks for it (C208)
+///
+/// The walk follows each fn's calls, and a trait's own fn on to each impl's of it, out to its
+/// depth. What it reaches past the cap folds into the modules holding it. A fn opened draws
+/// every fn it calls, past the depth or the cap, and a crate or a module opened draws every fn
+/// the walk reached that it holds.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CodeCalls {
+    /// The fn it starts at, by its id: its file, then its name in it
+    pub from: String,
+    /// How many calls deep it walks, from 1 to [`CALLS_DEPTH_MAX`]
+    pub depth: u32,
+    /// Whether it follows maybe calls too, each a call one of several fns may answer
+    #[serde(default)]
+    pub maybe: bool,
+    /// The fns, modules and crates opened further, by their ids
+    #[serde(default)]
+    pub open: BTreeSet<String>,
+}
+
+impl CodeCalls {
+    /// A calls graph from a fn, at the depth it walks unless asked otherwise, following no
+    /// maybe calls and with nothing opened further
+    ///
+    /// # Arguments
+    ///
+    /// * `from` - The fn's id: its file, then its name in it
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::code::{CALLS_DEPTH, CodeCalls};
+    ///
+    /// let calls = CodeCalls::new("src/lib.rs::h");
+    /// assert_eq!((calls.from.as_str(), calls.depth, calls.maybe), ("src/lib.rs::h", CALLS_DEPTH, false));
+    /// assert!(calls.open.is_empty());
+    /// ```
+    pub fn new<T: Into<String>>(from: T) -> Self {
+        CodeCalls {
+            from: from.into(),
+            depth: CALLS_DEPTH,
+            maybe: false,
+            open: BTreeSet::new(),
+        }
+    }
+
+    /// What is opened further as a query carries it: each id on a line of its own
+    pub fn open_query(&self) -> String {
+        let ids: Vec<&str> = self.open.iter().map(String::as_str).collect();
+        ids.join("\n")
+    }
+
+    /// What is opened further as a query carries it, each line an id, blank ones skipped
+    ///
+    /// # Arguments
+    ///
+    /// * `query` - What the query carries
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::code::CodeCalls;
+    ///
+    /// let mut calls = CodeCalls::new("src/lib.rs::h");
+    /// calls.open.insert("src/lib.rs::<S as T>::m".to_string());
+    /// calls.open.insert("mod:#a::b".to_string());
+    /// assert_eq!(calls.open_query(), "mod:#a::b\nsrc/lib.rs::<S as T>::m");
+    /// assert_eq!(CodeCalls::open_from_query(&calls.open_query()), calls.open);
+    /// assert!(CodeCalls::open_from_query("\n \n").is_empty());
+    /// ```
+    pub fn open_from_query(query: &str) -> BTreeSet<String> {
+        query
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// What a calls graph drew: what it was asked for and how much its walk reached (C208)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallsDrawn {
+    /// What it was asked for, its open set holding only the ids the commit has
+    pub asked: CodeCalls,
+    /// How many fns the walk reached within its depth, its start left out
+    pub reached: u32,
+    /// How many of those it folds into their modules and crates, not drawn
+    pub folded: u32,
+}
+
 /// What a box of a code graph is (C194)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1105,6 +1210,23 @@ pub struct CodeNode {
     /// A fn's signature as it is written, for its box to draw (C204)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<Signature>,
+    /// In a calls graph, how many fns a fn calls that aren't drawn, past the depth or the cap,
+    /// which opening it draws (C208)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: u32,
+    /// In a calls graph, how many fns the walk reached that a crate, a module or a folded box
+    /// holds but doesn't draw (C208)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub folded: u32,
+}
+
+/// Whether a count is zero, for serde to leave it out
+///
+/// # Arguments
+///
+/// * `n` - The count
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// An arrow of a code graph, from one box to another: the nearest shown boxes holding the ends
@@ -1144,6 +1266,10 @@ pub struct CodeGraph {
     /// Its arrows, each pair of boxes once
     #[serde(default)]
     pub arrows: Vec<CodeArrow>,
+    /// For a graph of a fn's calls, what it was asked for and how much its walk reached; none
+    /// for the graph of crates and modules opened (C208)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calls: Option<CallsDrawn>,
 }
 
 /// One crate, module or item of a commit a search of its names and paths found (C203)

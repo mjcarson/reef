@@ -22,6 +22,12 @@
 //! - **Signatures drawn (C205).** Each fn's box lists its params and its return type under its
 //!   pills, laid out by reef-draw's `Scene::with_rows`, and a toggle hides them. An async, const
 //!   or unsafe fn is marked by a pill in its box and in its panel's heading.
+//! - **A fn's calls (C208).** A fn's panel's **Calls**, or a right-click on its box, draws every
+//!   fn it reaches by its calls to a depth picked, each in its crate and module, the start at
+//!   the top, and those past the cap folded into their modules, counted. A fn's `+N calls` pill,
+//!   or a right-click on it, opens its calls in place, and a click on a folded box opens what it
+//!   folds. The bar picks the depth, whether maybe calls are followed, and goes back to the
+//!   whole graph as it was.
 //! - **One state for both panes.** It is made once for a plan's page by [`use_code_view`], so
 //!   what is open, the camera and the selection carry over as it moves between the main area
 //!   and the sidebar, as the plan's graph does.
@@ -34,7 +40,10 @@ mod board;
 mod item;
 
 use dioxus::prelude::*;
-use reef_api::{CodeFound, CodeGraph, CodeHit, CodeKind, CodeNode, CodeOpen, Signature};
+use reef_api::{
+    CALLS_DEPTH_MAX, CALLS_FOLDED, CallsDrawn, CodeCalls, CodeFound, CodeGraph, CodeHit, CodeKind,
+    CodeNode, CodeOpen, ItemKind, Signature,
+};
 use reef_draw::{Boxes, Camera, Pill, Row, Scene};
 use reef_layout::{Dir, Rect};
 use reef_model::{EdgeKind, Shape};
@@ -117,6 +126,31 @@ impl CodeBoxes {
         &self.graph.nodes[i]
     }
 
+    /// What a graph of a fn's calls was asked for and how much its walk reached, or none for
+    /// the graph of crates and modules opened (C208)
+    pub fn calls(&self) -> Option<&CallsDrawn> {
+        self.graph.calls.as_ref()
+    }
+
+    /// Whether a box is a calls graph's folded box, counting the fns a module folds (C208)
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    pub fn is_folded(&self, i: usize) -> bool {
+        self.node(i).id.starts_with(CALLS_FOLDED)
+    }
+
+    /// Whether a box is a fn a calls graph opened further, drawing every fn it calls (C208)
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    pub fn is_opened(&self, i: usize) -> bool {
+        self.calls()
+            .is_some_and(|calls| calls.asked.open.contains(&self.node(i).id))
+    }
+
     /// What a box counts: the items it holds, the ties naming it and those flagged, its
     /// members' too where it is drawn collapsed
     ///
@@ -159,7 +193,31 @@ impl CodeBoxes {
                 });
             }
         }
-        if self.node(i).kind.opens() {
+        // a calls graph's crate or module counts the fns it folds, its folded box saying so
+        // itself, and a fn the calls it doesn't draw, which a click opens (C208)
+        let node = self.node(i);
+        if self.calls().is_some() {
+            if node.kind.opens() && node.folded > 0 && !self.is_folded(i) {
+                pills.push(Pill {
+                    class: "reef-code-pill k-folded".to_string(),
+                    title: format!(
+                        "{} it reached that it holds aren't drawn: click to draw them",
+                        plural(node.folded, "fn the walk", "fns the walk")
+                    ),
+                    text: format!("{} folded", node.folded),
+                });
+            }
+            if node.more > 0 {
+                pills.push(Pill {
+                    class: "reef-code-pill k-calls".to_string(),
+                    title: format!(
+                        "It calls {} not drawn: click to draw them here, or right-click its box",
+                        plural(node.more, "fn", "fns")
+                    ),
+                    text: format!("+{} calls", node.more),
+                });
+            }
+        } else if node.kind.opens() {
             pills.push(Pill {
                 class: "reef-code-pill k-items".to_string(),
                 title: plural(items, "item", "items"),
@@ -369,13 +427,24 @@ impl Boxes for CodeBoxes {
         Some((self.node(i).kind.key(), None))
     }
 
-    /// A box's state: flagged where a tie naming it is, a test, or any other code
+    /// A box's state: a calls graph's start or folded box (C208), flagged where a tie naming it
+    /// is, a test, or any other code
     ///
     /// # Arguments
     ///
     /// * `i` - The box
     fn state(&self, i: usize) -> &'static str {
         let node = self.node(i);
+        // a calls graph's start and its folded boxes stand out first
+        if self
+            .calls()
+            .is_some_and(|calls| calls.asked.from == node.id)
+        {
+            return "s-code start";
+        }
+        if self.is_folded(i) {
+            return "s-code folded";
+        }
         match (node.flagged > 0 && !node.kind.opens(), node.test) {
             (true, _) => "s-code flagged",
             (false, true) => "s-code test",
@@ -490,7 +559,8 @@ impl From<KeptCamera> for Camera {
 }
 
 /// What the browser keeps of a plan's code graph: the crates and modules open, the item
-/// selected, the camera (C203), and whether fns' signatures are hidden (C205)
+/// selected, the camera (C203), whether fns' signatures are hidden (C205), and the fn whose
+/// calls are drawn (C208)
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodeKept {
@@ -502,6 +572,9 @@ pub struct CodeKept {
     pub camera: Option<KeptCamera>,
     /// Whether each fn's params and return type are hidden, which they aren't at first (C205)
     pub hide_signatures: bool,
+    /// The fn whose calls are drawn in the whole graph's place, as asked for, if one is (C208)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calls: Option<CodeCalls>,
 }
 
 impl CodeKept {
@@ -525,21 +598,25 @@ impl CodeKept {
     ///
     /// ```
     /// use reef_app::code_graph::{CodeKept, KeptCamera};
-    /// use reef_api::CodeOpen;
+    /// use reef_api::{CodeCalls, CodeOpen};
     ///
     /// let mut open = CodeOpen::default();
     /// open.crates.insert("crate:a#a".to_string());
     /// open.modules.insert("mod:a#a::b".to_string());
+    /// let mut calls = CodeCalls::new("a/src/b.rs::f");
+    /// calls.open.insert("a/src/b.rs::g".to_string());
     /// let kept = CodeKept {
     ///     open,
     ///     selected: Some("a/src/b.rs::f".to_string()),
     ///     camera: Some(KeptCamera { k: 0.5, tx: 10.0, ty: -4.0 }),
     ///     hide_signatures: true,
+    ///     calls: Some(calls),
     /// };
     /// assert_eq!(CodeKept::from_stored(&kept.to_stored()), kept);
-    /// // what C203 kept shows the signatures
+    /// // what C203 kept shows the signatures, and the whole graph
     /// let open = r#"{"open":{"crates":["crate:a#a"],"modules":[]}}"#;
     /// assert!(!CodeKept::from_stored(open).hide_signatures);
+    /// assert!(CodeKept::from_stored(open).calls.is_none());
     /// assert_eq!(CodeKept::from_stored("not what was kept"), CodeKept::default());
     /// let level = r#"{"level":{"level":"module","id":"mod:a#a::b"}}"#;
     /// assert_eq!(CodeKept::from_stored(level), CodeKept::default());
@@ -620,7 +697,17 @@ pub struct CodeView {
     pub search: Signal<String>,
     /// The plan page's panes, where a section's docs open
     pub panes: Option<Panes>,
+    /// The fn whose calls are drawn in the whole graph's place, as asked for, if one is (C208)
+    pub calls: Signal<Option<CodeCalls>>,
+    /// The whole graph's camera when a fn's calls were first drawn, to go back to
+    graph_camera: Signal<Option<Camera>>,
+    /// A calls graph's start, to show at the top once its answer is drawn
+    top: Signal<Option<String>>,
 }
+
+/// How far below the board's top edge a calls graph's start is shown when the whole graph is
+/// too large to read at once (C208)
+const TOP_GAP: f64 = 24.0;
 
 /// Makes a plan page's code graph, provided to everything the canvas holds
 ///
@@ -641,6 +728,7 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
     let mut camera = use_signal(Camera::default);
     let mut fitted = use_signal(|| false);
     let wanted = use_signal(|| false);
+    let mut called = use_signal(|| None::<CodeCalls>);
     // what the browser kept, read once the page is live
     use_effect(move || {
         let kept = dom::load(&CodeKept::key(&name.peek()))
@@ -649,19 +737,34 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
         open.set(kept.open);
         selected.set(kept.selected);
         signatures.set(!kept.hide_signatures);
+        called.set(kept.calls);
         if let Some(kept) = kept.camera {
             camera.set(kept.into());
             fitted.set(true);
         }
     });
-    // read again for each open or close once the view has shown, the last read standing
-    // meanwhile
+    // read again for each open or close, or a fn's calls as asked for (C208), once the view has
+    // shown, the last read standing meanwhile
     let answer = use_resource(move || async move {
-        let (open, wanted) = (open(), wanted());
+        let (open, asked, wanted) = (open(), called(), wanted());
         if !wanted {
             std::future::pending::<()>().await;
         }
-        calls::code_graph(project(), plan(), open.to_query()).await
+        match asked {
+            Some(asked) => {
+                let query = asked.open_query();
+                calls::code_calls(
+                    project(),
+                    plan(),
+                    asked.from,
+                    asked.depth,
+                    asked.maybe,
+                    query,
+                )
+                .await
+            }
+            None => calls::code_graph(project(), plan(), open.to_query()).await,
+        }
     });
     let boxes = use_memo(move || match &*answer.read() {
         Some(Ok(Some(graph))) => Some(Boxed(Rc::new(CodeBoxes::new(graph.clone())))),
@@ -726,6 +829,9 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
         anchor: use_signal(|| None),
         search: use_signal(String::new),
         panes,
+        calls: called,
+        graph_camera: use_signal(|| None),
+        top: use_signal(|| None),
     };
     // each answer drawn is fitted the first time, keeps the box opened or closed where it was,
     // and centres on the item asked for, once there is a board
@@ -768,6 +874,7 @@ impl CodeView {
                 .peek()
                 .then(|| KeptCamera::from(*self.camera.peek())),
             hide_signatures: !*self.signatures.peek(),
+            calls: self.calls.peek().clone(),
         };
         dom::store(&CodeKept::key(&self.name.peek()), &kept.to_stored());
     }
@@ -787,18 +894,12 @@ impl CodeView {
     ///
     /// * `node` - Its box
     fn flip(mut self, node: usize) {
-        let (Some(d), Some(boxed)) = (self.drawn(), self.boxes.peek().clone()) else {
+        let Some(boxed) = self.boxes.peek().clone() else {
             return;
         };
         let picked = boxed.0.node(node).clone();
         // where it is now, which it stays at once the answer that opens or closes it is drawn
-        if let Some(item) = d.scene.item_of(node) {
-            self.anchor.set(Some(Anchor {
-                id: picked.id.clone(),
-                at: d.scene.out.rects[item],
-                from: boxed.clone(),
-            }));
-        }
+        self.hold(node);
         {
             let mut open = self.open.write();
             let ids = match picked.kind {
@@ -812,8 +913,166 @@ impl CodeView {
         self.keep();
     }
 
+    /// Keeps a box where it is on screen once the next answer is drawn, as opening or closing
+    /// something asks
+    ///
+    /// # Arguments
+    ///
+    /// * `node` - The box
+    fn hold(mut self, node: usize) {
+        let (Some(d), Some(boxed)) = (self.drawn(), self.boxes.peek().clone()) else {
+            return;
+        };
+        // where it is now, which it stays at once the answer is drawn
+        if let Some(item) = d.scene.item_of(node) {
+            self.anchor.set(Some(Anchor {
+                id: boxed.0.node(node).id.clone(),
+                at: d.scene.out.rects[item],
+                from: boxed.clone(),
+            }));
+        }
+    }
+
+    /// Draws a fn's calls in the whole graph's place, at the depth and with the maybe calls of
+    /// the calls graph drawn now, if one is, its start shown at the top once drawn (C208)
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The fn's id
+    pub fn calls_from(mut self, id: String) {
+        // the whole graph's camera, to go back to
+        let up = self.calls.peek().clone();
+        if up.is_none() {
+            self.graph_camera.set(Some(*self.camera.peek()));
+        }
+        // asked for at the depth picked, nothing opened further
+        let mut asked = CodeCalls::new(id.clone());
+        if let Some(up) = up {
+            asked.depth = up.depth;
+            asked.maybe = up.maybe;
+        }
+        self.anchor.set(None);
+        self.asked.set(None);
+        self.top.set(Some(id));
+        self.calls.set(Some(asked));
+        self.keep();
+    }
+
+    /// Changes what the calls graph drawn asks for, keeping its start where it is on screen
+    /// (C208)
+    ///
+    /// # Arguments
+    ///
+    /// * `change` - The change to what it asks for
+    fn calls_ask(mut self, change: impl FnOnce(&mut CodeCalls)) {
+        let Some(mut asked) = self.calls.peek().clone() else {
+            return;
+        };
+        // the start stays where it is once the answer is drawn
+        let start = self
+            .boxes_now()
+            .and_then(|boxes| boxes.index_of(&asked.from));
+        if let Some(start) = start {
+            self.hold(start);
+        }
+        change(&mut asked);
+        self.calls.set(Some(asked));
+        self.keep();
+    }
+
+    /// Walks the calls graph drawn to another depth (C208)
+    ///
+    /// # Arguments
+    ///
+    /// * `depth` - How many calls deep it walks, from 1 to [`CALLS_DEPTH_MAX`]
+    pub fn calls_depth(self, depth: u32) {
+        let depth = depth.clamp(1, CALLS_DEPTH_MAX);
+        self.calls_ask(|asked| asked.depth = depth);
+    }
+
+    /// Follows maybe calls in the calls graph drawn, or stops following them (C208)
+    pub fn calls_maybe(self) {
+        self.calls_ask(|asked| asked.maybe = !asked.maybe);
+    }
+
+    /// Opens a box of the calls graph drawn further, or closes it again, keeping it where it is
+    /// on screen: a fn draws every fn it calls, and a crate, a module or a folded box every fn
+    /// the walk reached that it holds (C208)
+    ///
+    /// # Arguments
+    ///
+    /// * `node` - The box
+    pub fn calls_flip(mut self, node: usize) {
+        let Some(boxes) = self.boxes_now() else {
+            return;
+        };
+        // a folded box opens its module, which stays where it is as the box goes
+        let (id, held) = match boxes.is_folded(node) {
+            true => (
+                boxes.node(node).module.clone().unwrap_or_default(),
+                boxes.parent(node).unwrap_or(node),
+            ),
+            false => (boxes.node(node).id.clone(), node),
+        };
+        if id.is_empty() || self.calls.peek().is_none() {
+            return;
+        }
+        self.hold(held);
+        {
+            let mut calls = self.calls.write();
+            if let Some(asked) = calls.as_mut()
+                && !asked.open.remove(&id)
+            {
+                asked.open.insert(id);
+            }
+        }
+        self.keep();
+    }
+
+    /// Goes back from a fn's calls to the whole graph, its camera as it was (C208)
+    pub fn calls_close(mut self) {
+        if self.calls.peek().is_none() {
+            return;
+        }
+        self.calls.set(None);
+        self.top.set(None);
+        self.anchor.set(None);
+        // the whole graph's camera as it was, or fitted afresh where none was kept
+        match self.graph_camera.take() {
+            Some(camera) => self.camera.set(camera),
+            None => self.fitted.set(false),
+        }
+        self.keep();
+    }
+
+    /// A box right-clicked: a fn's calls drawn from it, or in a calls graph its calls opened or
+    /// closed in place (C208)
+    ///
+    /// # Arguments
+    ///
+    /// * `item` - The box's item in the drawing
+    fn context(self, item: usize) {
+        let (Some(d), Some(boxes)) = (self.drawn(), self.boxes_now()) else {
+            return;
+        };
+        let Some(it) = d.scene.vis.items.get(item) else {
+            return;
+        };
+        // only a fn has calls
+        let node = boxes.node(it.node);
+        if node.kind != CodeKind::Item(ItemKind::Fn) {
+            return;
+        }
+        match boxes.calls() {
+            None => self.calls_from(node.id.clone()),
+            Some(_) if node.more > 0 || boxes.is_opened(it.node) => self.calls_flip(it.node),
+            Some(_) => {}
+        }
+    }
+
     /// Goes to an item: opens its crate and its module, closing nothing, selects it and centres
-    /// on it once it is drawn (C203)
+    /// on it once it is drawn (C203); a calls graph holding it selects it there, and one that
+    /// doesn't goes back to the whole graph first (C208)
     ///
     /// # Arguments
     ///
@@ -821,6 +1080,18 @@ impl CodeView {
     /// * `krate` - Its crate's id
     /// * `module` - Its module's id
     pub fn goto(mut self, id: String, krate: String, module: String) {
+        // a calls graph holding it selects it there
+        if self.calls.peek().is_some() {
+            if self
+                .boxes_now()
+                .is_some_and(|boxes| boxes.index_of(&id).is_some())
+            {
+                self.selected.set(Some(id.clone()));
+                self.show(id);
+                return;
+            }
+            self.calls_close();
+        }
         let opens = {
             let open = self.open.peek();
             !open.crates.contains(&krate) || !open.modules.contains(&module)
@@ -895,6 +1166,27 @@ impl CodeView {
             return;
         }
         let mut moved = false;
+        // a calls graph's start, once its answer is drawn, shows at the top: the graph fitted,
+        // or where it is too large to read whole, read from its start, centred across (C208)
+        let top = self.top.peek().clone();
+        let start = top
+            .filter(|top| boxes.calls().is_some_and(|calls| calls.asked.from == *top))
+            .and_then(|top| boxes.index_of(&top))
+            .and_then(|node| d.scene.item_of(node));
+        if let Some(item) = start {
+            self.top.set(None);
+            self.fitted.set(true);
+            self.seen.set((w, h));
+            let out = &d.scene.out;
+            let mut camera = self.camera.write();
+            camera.initial(out, w, h);
+            if out.width * camera.k > w + 1.0 || out.height * camera.k > h + 1.0 {
+                let at = out.rects[item];
+                camera.tx = w / 2.0 - at.cx() * camera.k;
+                camera.ty = TOP_GAP - at.y * camera.k;
+            }
+            moved = true;
+        }
         // the first answer drawn is fitted, unless the camera the plan kept was restored
         if !*self.fitted.peek() {
             self.fitted.set(true);
@@ -1015,12 +1307,16 @@ impl CodeView {
         if !d.graph.is_group(it.node) {
             return;
         }
-        // a crate or a module closes in place, as the service answers it
-        if self
-            .boxes_now()
-            .is_some_and(|boxes| boxes.node(it.node).kind.opens())
+        // a crate or a module closes in place, as the service answers it, and in a calls graph
+        // one opened further alone, as the walk drew the rest (C208)
+        if let Some(boxes) = self.boxes_now()
+            && boxes.node(it.node).kind.opens()
         {
-            self.flip(it.node);
+            match boxes.calls() {
+                None => self.flip(it.node),
+                Some(_) if boxes.is_opened(it.node) => self.calls_flip(it.node),
+                Some(_) => {}
+            }
             return;
         }
         let before = d.scene.out.rects[item];
@@ -1039,8 +1335,9 @@ impl CodeView {
         }
     }
 
-    /// A box clicked: a closed crate or module opens in place, an item is selected, and a click
-    /// on nothing, or inside an open crate or module, lets go of the selection
+    /// A box clicked: a closed crate or module opens in place, in a calls graph a folded box
+    /// too (C208), an item is selected, and a click on nothing, or inside an open crate or
+    /// module, lets go of the selection
     ///
     /// # Arguments
     ///
@@ -1057,6 +1354,10 @@ impl CodeView {
         match picked.kind {
             // an open one closes by its head alone, so a click inside it selects nothing
             CodeKind::Crate | CodeKind::Module if it.open => self.select(None),
+            // a calls graph's closed one draws the fns it folds
+            CodeKind::Crate | CodeKind::Module if boxes.calls().is_some() => {
+                self.calls_flip(it.node)
+            }
             CodeKind::Crate | CodeKind::Module => self.flip(it.node),
             CodeKind::Item(_) => self.select(Some(picked.id.clone())),
         }
@@ -1087,6 +1388,10 @@ impl CodeView {
     ///
     /// * `hit` - What was found
     fn go_found(mut self, hit: CodeFound) {
+        // a crate or a module is shown in the whole graph, as an item no calls graph holds is
+        if !matches!(hit.kind, CodeKind::Item(_)) {
+            self.calls_close();
+        }
         match (hit.kind, hit.module) {
             (CodeKind::Item(_), Some(module)) => self.goto(hit.id, hit.krate, module),
             (CodeKind::Module, _) => {
@@ -1162,6 +1467,21 @@ fn CodeStage() -> Element {
         .read()
         .as_ref()
         .map(|boxed| boxed.0.graph.open.len().to_string());
+    // a calls graph's start, how deep it walked, and how many fns it reached and folded (C208)
+    let calls = code
+        .boxes
+        .read()
+        .as_ref()
+        .and_then(|boxed| boxed.0.calls().cloned());
+    let (from, depth, reached, folded) = match &calls {
+        Some(calls) => (
+            Some(calls.asked.from.clone()),
+            Some(calls.asked.depth.to_string()),
+            Some(calls.reached.to_string()),
+            Some(calls.folded.to_string()),
+        ),
+        None => (None, None, None, None),
+    };
     let said = match &*code.answer.read() {
         None => Some(rsx! {
             p { class: "reef-app-muted reef-app-over", "Loading the code…" }
@@ -1187,6 +1507,10 @@ fn CodeStage() -> Element {
             "data-boxes": boxes,
             "data-layout-ms": layout_ms,
             "data-draws": draws,
+            "data-calls": from,
+            "data-depth": depth,
+            "data-reached": reached,
+            "data-folded": folded,
             CodeBoard {}
             {said}
         }
@@ -1313,6 +1637,90 @@ fn CodeHead(#[props(default)] side: bool) -> Element {
                 }
             }
         }
+        if code.calls.read().is_some() {
+            CallsBar {}
+        }
+    }
+}
+
+/// The bar of a fn's calls drawn in the whole graph's place: its start, the depth picked,
+/// whether maybe calls are followed, how many fns the walk reached and folded, and the way back
+/// to the whole graph (C208)
+#[component]
+fn CallsBar() -> Element {
+    let code = use_context::<CodeView>();
+    let Some(asked) = code.calls.read().clone() else {
+        return rsx! {};
+    };
+    // the start's path once its answer is drawn, else its name, and what the walk reached
+    let drawn = code
+        .boxes
+        .read()
+        .as_ref()
+        .map(|boxed| boxed.0.clone())
+        .filter(|boxes| boxes.calls().is_some());
+    let path = drawn
+        .as_ref()
+        .and_then(|boxes| boxes.index_of(&asked.from))
+        .and_then(|node| drawn.as_ref().map(|boxes| boxes.node(node).path.clone()))
+        .unwrap_or_else(|| split_id(&asked.from).1.to_string());
+    let counted = drawn.as_ref().and_then(|boxes| boxes.calls()).map(|calls| {
+        format!(
+            "{} reached, {} folded",
+            plural(calls.reached, "fn", "fns"),
+            calls.folded
+        )
+    });
+    let maybe_title = match asked.maybe {
+        true => "Stop following maybe calls, each one of several fns may answer",
+        false => "Follow maybe calls too, each one of several fns may answer, drawn faint",
+    };
+    rsx! {
+        div {
+            class: "reef-app-code-calls",
+            "data-depth": "{asked.depth}",
+            "data-maybe": "{asked.maybe}",
+            span { class: "reef-app-code-calls-label", "Calls from" }
+            code { class: "reef-app-code-calls-from", title: path.clone(), {path.clone()} }
+            label { class: "reef-app-code-calls-depth",
+                "Depth "
+                select {
+                    "aria-label": "How many calls deep it walks",
+                    "data-act": "calls-depth",
+                    value: "{asked.depth}",
+                    onchange: move |event| {
+                        if let Ok(depth) = event.value().parse::<u32>() {
+                            code.calls_depth(depth);
+                        }
+                    },
+                    for depth in 1..=CALLS_DEPTH_MAX {
+                        option {
+                            value: "{depth}",
+                            selected: depth == asked.depth,
+                            "{depth}"
+                        }
+                    }
+                }
+            }
+            button {
+                class: "reef-button reef-app-code-calls-maybe",
+                "data-act": "calls-maybe",
+                "aria-pressed": "{asked.maybe}",
+                title: maybe_title,
+                onclick: move |_| code.calls_maybe(),
+                "Maybe calls"
+            }
+            if let Some(counted) = counted {
+                span { class: "reef-app-code-calls-n", {counted} }
+            }
+            button {
+                class: "reef-button reef-app-code-calls-close",
+                "data-act": "calls-close",
+                title: "Back to the whole graph ( Esc )",
+                onclick: move |_| code.calls_close(),
+                "\u{00d7}"
+            }
+        }
     }
 }
 
@@ -1367,7 +1775,7 @@ fn CodeHitRow(hit: CodeHit, first: bool) -> Element {
 }
 
 /// The view's keys, while the code graph has the focus: zoom, fit, and Escape letting go of the
-/// item selected
+/// item selected, then of a fn's calls (C208)
 ///
 /// A key typed in a field is the field's. A key it handles goes no further, so the plan's
 /// canvas, which holds it, doesn't close its own sidebar on the same Escape.
@@ -1405,9 +1813,14 @@ fn keyed(code: CodeView, event: KeyboardEvent) {
             }
             _ => false,
         },
-        // an item selected is let go of first, and the plan's canvas closes what it does after
+        // an item selected is let go of first, then a fn's calls go back to the whole graph
+        // (C208), and the plan's canvas closes what it does after
         Key::Escape if code.selected.peek().is_some() => {
             code.select(None);
+            true
+        }
+        Key::Escape if code.calls.peek().is_some() => {
+            code.calls_close();
             true
         }
         _ => false,

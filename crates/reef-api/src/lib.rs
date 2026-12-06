@@ -108,7 +108,8 @@ pub use attachment::{
 pub use build::Build;
 pub use change::{Change, FollowedThread, PutNode, PutPage};
 pub use code::{
-    AddCodeBlobs, AddCodeCommit, AddEdgeSets, CODE_VERSION, CodeArrow, CodeBlob, CodeBlobsAdded,
+    AddCodeBlobs, AddCodeCommit, AddEdgeSets, CALLS_DEPTH, CALLS_DEPTH_MAX, CALLS_FOLDED,
+    CALLS_MAX, CODE_VERSION, CallsDrawn, CodeArrow, CodeBlob, CodeBlobsAdded, CodeCalls,
     CodeCommit, CodeCommitAdded, CodeEdge, CodeFile, CodeFileItems, CodeFound, CodeGraph, CodeHead,
     CodeHit, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks, CodeNode, CodeOpen,
     CodeSource, CommitEdges, CommitEdgesAdded, EDGES_VERSION, EdgeEnd, EdgeKind, EdgeSet,

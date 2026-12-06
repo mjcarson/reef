@@ -4,7 +4,9 @@
 //! Its arrowhead is named `reef-arrow-code`, apart from the plan's `reef-arrow-app`, since both
 //! boards can be on the page at once, one in each pane. A selected item's arrows and the boxes
 //! at their ends are drawn full and the rest faded (C203), through the `sifted` set the plan's
-//! filters light, under the board's own `reef-picked` class.
+//! filters light, under the board's own `reef-picked` class. A right-click on a fn's box, or a
+//! long press, draws its calls, and in a calls graph a press on a fn's `+N calls` pill opens
+//! them in place (C208).
 
 use dioxus::prelude::*;
 use std::collections::HashSet;
@@ -27,6 +29,8 @@ struct Press {
     moved: bool,
     /// The box, group or toggle it went down on, if any
     hit: Option<Hit>,
+    /// Whether it went down on a fn's `+N calls` pill, which opens its calls in place (C208)
+    pill: bool,
 }
 
 /// The code graph's SVG: pan, pinch, wheel, clicks and hover, over the graph
@@ -39,6 +43,8 @@ pub fn CodeBoard() -> Element {
     let mut pointers = use_signal(Vec::<(i32, f64, f64)>::new);
     let mut pinch = use_signal(|| None::<f64>);
     let mut panning = use_signal(|| false);
+    // what a press with another button than the main one went down on, for a context menu
+    let mut context = use_signal(|| None::<Hit>);
     // the item selected, and the lineage the hover lights
     let sel = use_memo(move || {
         let id = code.selected.read().clone()?;
@@ -91,13 +97,16 @@ pub fn CodeBoard() -> Element {
                 let c = event.client_coordinates();
                 let (x, y) = (c.x, c.y);
                 let id = event.pointer_id();
-                // a mouse presses with its main button alone
+                // a mouse presses with its main button alone, another's kept for its context menu
                 if event.pointer_type() == "mouse"
                     && event.trigger_button() != Some(dioxus::html::input_data::MouseButton::Primary)
                 {
-                    hits.take_press();
+                    context.set(hits.take_press());
                     return;
                 }
+                // whether it went down on a fn's `+N calls` pill (C208)
+                let pill = dom::target(&*event.data())
+                    .is_some_and(|el| dom::closest(&el, ".k-calls").is_some());
                 if let Some(svg) = code.svg.peek().as_ref() {
                     dom::capture(svg, id);
                 }
@@ -107,7 +116,7 @@ pub fn CodeBoard() -> Element {
                 });
                 let hit = hits.take_press();
                 if pointers.peek().len() == 1 {
-                    press.set(Some(Press { x, y, moved: false, hit }));
+                    press.set(Some(Press { x, y, moved: false, hit, pill }));
                 } else {
                     press.set(None);
                     pinch.set(None);
@@ -162,6 +171,19 @@ pub fn CodeBoard() -> Element {
             },
             onpointercancel: move |event| {
                 released(code, event.pointer_id(), true, press, pointers, pinch, panning);
+            },
+            oncontextmenu: move |event| {
+                // a right-click, or a long press, on a box asks for no menu: a fn's draws its
+                // calls, or opens them in place in a calls graph (C208)
+                let pressed = press.peek().as_ref().and_then(|p| p.hit);
+                let hit = context.take().or(pressed);
+                let Some(Hit::Item(item)) = hit else {
+                    return;
+                };
+                event.prevent_default();
+                // a long press is no click once its menu is asked for
+                press.set(None);
+                code.context(item);
             },
             onpointerleave: move |_| {
                 if code.hover.peek().is_some() {
@@ -238,9 +260,10 @@ fn released(
     if p.moved || cancel {
         return;
     }
-    // a click: on a toggle, a box or a group, or on nothing
+    // a click: on a toggle, a fn's `+N calls` pill (C208), a box or a group, or on nothing
     match p.hit {
         Some(Hit::Toggle(item)) => code.toggle(item),
+        Some(Hit::Item(item)) if p.pill => code.context(item),
         Some(Hit::Item(item)) => code.clicked(Some(item)),
         None => code.clicked(None),
     }
