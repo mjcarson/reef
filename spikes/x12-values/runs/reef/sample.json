@@ -1,0 +1,2023 @@
+{
+  "name": "reef",
+  "commit": "2587252147492104715aa8e86efcf74c02d453b2",
+  "sizes": {
+    "closure": 2799,
+    "closure-not": 1079,
+    "computed": 2738,
+    "field": 3674,
+    "let": 8552,
+    "let-not": 17311,
+    "macro": 6791,
+    "macro-not": 3319,
+    "plain": 11637,
+    "receiver": 11519,
+    "receiver-not": 565,
+    "ref-clone": 10230,
+    "returns-computed": 8753,
+    "returns-kept": 1814,
+    "struct": 1439,
+    "through": 523
+  },
+  "units": [
+    {
+      "n": 1,
+      "stratum": "plain",
+      "path": "central/reef-service/src/store/note.rs",
+      "line": 623,
+      "col": 17,
+      "call": "land_note",
+      "slot": "argument 2",
+      "value": "stored",
+      "bound_line": 616,
+      "via": null,
+      "func": "central/reef-service/src/store/note.rs::Store::edit_notes_checked",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/store/note.rs::Store::land_note",
+          3
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 2,
+      "stratum": "plain",
+      "path": "central/reef-app/src/canvas/mod.rs",
+      "line": 504,
+      "col": 17,
+      "call": "index_of",
+      "slot": "argument 0",
+      "value": "id",
+      "bound_line": 498,
+      "via": null,
+      "func": "central/reef-app/src/canvas/mod.rs::View::goto",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-app/src/code_graph/mod.rs::<CodeBoxes as Boxes>::index_of",
+          1
+        ],
+        [
+          "crates/reef-draw/src/boxes.rs::Boxes::index_of",
+          1
+        ],
+        [
+          "crates/reef-draw/src/boxes.rs::<Graph as Boxes>::index_of",
+          1
+        ],
+        [
+          "crates/reef-draw/src/boxes.rs::<tests::Code as Boxes>::index_of",
+          1
+        ],
+        [
+          "crates/reef-model/src/graph.rs::Graph::index_of",
+          1
+        ]
+      ],
+      "resolved": 5
+    },
+    {
+      "n": 3,
+      "stratum": "plain",
+      "path": "spikes/x3-capture/src/scenario.rs",
+      "line": 78,
+      "col": 26,
+      "call": "blob",
+      "slot": "argument 0",
+      "value": "new",
+      "bound_line": 73,
+      "via": null,
+      "func": "spikes/x3-capture/src/scenario.rs::Expect::added_bytes",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "spikes/x3-capture/src/scenario.rs::blob",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 4,
+      "stratum": "plain",
+      "path": "central/reef-service/src/api.rs",
+      "line": 1309,
+      "col": 43,
+      "call": "reaches",
+      "slot": "argument 0",
+      "value": "wanted",
+      "bound_line": 1303,
+      "via": null,
+      "func": "central/reef-service/src/api.rs::ChangesQuery::follows",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-api/src/change.rs::Change::reaches",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 5,
+      "stratum": "plain",
+      "path": "crates/reef/src/outline/rust/resolve.rs",
+      "line": 1120,
+      "col": 47,
+      "call": "resolve",
+      "slot": "argument 1",
+      "value": "path",
+      "bound_line": 1084,
+      "via": null,
+      "func": "crates/reef/src/outline/rust/resolve.rs::Resolver::type_of",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef/src/outline/rust/resolve.rs::Resolver::resolve",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 6,
+      "stratum": "plain",
+      "path": "central/reef-service/src/store/removing.rs",
+      "line": 935,
+      "col": 35,
+      "call": "note_subject_in",
+      "slot": "argument 0",
+      "value": "home",
+      "bound_line": 884,
+      "via": null,
+      "func": "central/reef-service/src/store/removing.rs::Store::wide_keys",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/store/history.rs::note_subject_in",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 7,
+      "stratum": "ref-clone",
+      "path": "central/reef-service/src/store/comment.rs",
+      "line": 1268,
+      "col": 23,
+      "call": "standing_in",
+      "slot": "argument 1",
+      "value": "kept",
+      "bound_line": 1266,
+      "via": null,
+      "func": "central/reef-service/src/store/comment.rs::threads_of",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/store/comment.rs::standing_in",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 8,
+      "stratum": "ref-clone",
+      "path": "central/reef-service/src/service/knowledge.rs",
+      "line": 311,
+      "col": 35,
+      "call": "docs",
+      "slot": "argument 0",
+      "value": "at",
+      "bound_line": 310,
+      "via": null,
+      "func": "central/reef-service/src/service/knowledge.rs::Service::judge_hits",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/service.rs::Service::docs",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 9,
+      "stratum": "ref-clone",
+      "path": "central/reef-service/tests/common/history_cases.rs",
+      "line": 545,
+      "col": 4,
+      "call": "put",
+      "slot": "argument 3",
+      "value": "ada",
+      "bound_line": 541,
+      "via": null,
+      "func": "central/reef-service/tests/common/history_cases.rs::a_history_pages_past_its_newest",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/common/history_cases.rs::put",
+          3
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 10,
+      "stratum": "ref-clone",
+      "path": "central/reef-service/tests/cli.rs",
+      "line": 3787,
+      "col": 24,
+      "call": "failing",
+      "slot": "argument 0",
+      "value": "repo",
+      "bound_line": 3783,
+      "via": null,
+      "func": "central/reef-service/tests/cli.rs::export_refuses",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/cli.rs::Cx::failing",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 11,
+      "stratum": "ref-clone",
+      "path": "crates/reef/src/cli.rs",
+      "line": 4028,
+      "col": 4,
+      "call": "pick_merged",
+      "slot": "argument 1",
+      "value": "old",
+      "bound_line": 3976,
+      "via": null,
+      "func": "crates/reef/src/cli.rs::merged_into",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef/src/cli.rs::pick_merged",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 12,
+      "stratum": "ref-clone",
+      "path": "central/reef-service/tests/common/remove_cases.rs",
+      "line": 454,
+      "col": 18,
+      "call": "post",
+      "slot": "argument 1",
+      "value": "note",
+      "bound_line": 438,
+      "via": null,
+      "func": "central/reef-service/tests/common/remove_cases.rs::fill",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/common/http.rs::Client::post",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 13,
+      "stratum": "field",
+      "path": "spikes/x2-rows/src/main.rs",
+      "line": 111,
+      "col": 27,
+      "call": "connect",
+      "slot": "argument 0",
+      "value": "pool",
+      "bound_line": 110,
+      "via": null,
+      "func": "spikes/x2-rows/src/main.rs::Session::open",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "spikes/x2-rows/src/pool.rs::connect",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 14,
+      "stratum": "field",
+      "path": "central/reef-service/src/memory.rs",
+      "line": 1248,
+      "col": 20,
+      "call": "remove_from",
+      "slot": "argument 0",
+      "value": "tables",
+      "bound_line": 1182,
+      "via": null,
+      "func": "central/reef-service/src/memory.rs::<MemoryBackend as Backend>::delete_rows",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/memory.rs::remove_from",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 15,
+      "stratum": "field",
+      "path": "central/reef-app/tests/diagram.rs",
+      "line": 909,
+      "col": 32,
+      "call": "diagram",
+      "slot": "argument 1",
+      "value": "d",
+      "bound_line": 908,
+      "via": null,
+      "func": "central/reef-app/tests/diagram.rs::a_queued_box_draws_its_place",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-draw/src/markup.rs::diagram",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 16,
+      "stratum": "field",
+      "path": "central/reef-service/src/service/knowledge.rs",
+      "line": 637,
+      "col": 25,
+      "call": "update",
+      "slot": "argument 0",
+      "value": "plan",
+      "bound_line": 618,
+      "via": null,
+      "func": "central/reef-service/src/service/knowledge.rs::Service::touched",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/service/knowledge.rs::Service::update",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 17,
+      "stratum": "field",
+      "path": "central/reef-service/tests/common/note_cases.rs",
+      "line": 731,
+      "col": 31,
+      "call": "notes_under",
+      "slot": "argument 0",
+      "value": "fx",
+      "bound_line": 730,
+      "via": null,
+      "func": "central/reef-service/tests/common/note_cases.rs::project_notes_are_read_under_every_plan",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/store/note.rs::Store::notes_under",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 18,
+      "stratum": "field",
+      "path": "crates/reef/src/mcp.rs",
+      "line": 814,
+      "col": 28,
+      "call": "resolve",
+      "slot": "argument 0",
+      "value": "self",
+      "bound_line": 810,
+      "via": null,
+      "func": "crates/reef/src/mcp.rs::Tools::resolve",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef/src/comment.rs::resolve",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 19,
+      "stratum": "struct",
+      "path": "central/reef-service/tests/common/summary_cases.rs",
+      "line": 410,
+      "col": 9,
+      "call": "attaching",
+      "slot": "argument 2",
+      "value": "side",
+      "bound_line": 389,
+      "via": null,
+      "func": "central/reef-service/tests/common/summary_cases.rs::a_plans_state_is_testing_sessions_or_no_sessions",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/common/summary_cases.rs::attaching",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 20,
+      "stratum": "struct",
+      "path": "crates/reefadm/src/exec.rs",
+      "line": 714,
+      "col": 38,
+      "call": "args",
+      "slot": "argument 0",
+      "value": "user",
+      "bound_line": 713,
+      "via": null,
+      "func": "crates/reefadm/src/exec.rs::<Real as Runner>::write",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reefadm/src/exec.rs::Cmd::args#2",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 21,
+      "stratum": "struct",
+      "path": "central/reef-service/tests/hooks.rs",
+      "line": 4596,
+      "col": 22,
+      "call": "tool_asked",
+      "slot": "argument 3",
+      "value": "mode",
+      "bound_line": 4527,
+      "via": null,
+      "func": "central/reef-service/tests/hooks.rs::a_wide_loops_lead_is_put_in_its_nodes_mode",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/hooks.rs::Hx::tool_asked",
+          4
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 22,
+      "stratum": "struct",
+      "path": "central/reef-service/tests/common/test_run_cases.rs",
+      "line": 121,
+      "col": 21,
+      "call": "new",
+      "slot": "argument 0",
+      "value": "id",
+      "bound_line": 120,
+      "via": null,
+      "func": "central/reef-service/tests/common/test_run_cases.rs::put_node",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-api/src/node.rs::Puts::new",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 23,
+      "stratum": "struct",
+      "path": "central/reef-service/src/service/remotes.rs",
+      "line": 307,
+      "col": 21,
+      "call": "publish",
+      "slot": "argument 0",
+      "value": "branch",
+      "bound_line": 306,
+      "via": null,
+      "func": "central/reef-service/src/service/remotes.rs::Service::fetch",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/service.rs::Service::publish",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 24,
+      "stratum": "struct",
+      "path": "central/reef-service/tests/cli.rs",
+      "line": 221,
+      "col": 13,
+      "call": "reef",
+      "slot": "argument 1",
+      "value": "file",
+      "bound_line": 220,
+      "via": null,
+      "func": "central/reef-service/tests/cli.rs::Cx::put",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/cli.rs::Cx::reef",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 25,
+      "stratum": "through",
+      "path": "central/reef-service/src/api.rs",
+      "line": 2369,
+      "col": 33,
+      "call": "notes",
+      "slot": "argument 1",
+      "value": "caller",
+      "bound_line": 2366,
+      "via": null,
+      "func": "central/reef-service/src/api.rs::notes",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/service/notes.rs::Service::notes",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 26,
+      "stratum": "through",
+      "path": "central/reef-service/src/api.rs",
+      "line": 1946,
+      "col": 9,
+      "call": "batch",
+      "slot": "argument 2",
+      "value": "caller",
+      "bound_line": 1941,
+      "via": null,
+      "func": "central/reef-service/src/api.rs::put",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/service.rs::Service::batch",
+          3
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 27,
+      "stratum": "through",
+      "path": "crates/reef/src/tie.rs",
+      "line": 1075,
+      "col": 22,
+      "call": "worktree_record",
+      "slot": "argument 2",
+      "value": "checkout",
+      "bound_line": 1074,
+      "via": null,
+      "func": "crates/reef/src/tie.rs::changed",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef/src/cli.rs::worktree_record",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 28,
+      "stratum": "through",
+      "path": "central/reef-app/src/calls.rs",
+      "line": 1120,
+      "col": 13,
+      "call": "node_history",
+      "slot": "argument 1",
+      "value": "older",
+      "bound_line": 1117,
+      "via": null,
+      "func": "central/reef-app/src/calls.rs::history_pages",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/service/history.rs::Service::node_history",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 29,
+      "stratum": "through",
+      "path": "spikes/x11-code/src/corpus.rs",
+      "line": 155,
+      "col": 19,
+      "call": "docs",
+      "slot": "argument 0",
+      "value": "lines",
+      "bound_line": 142,
+      "via": null,
+      "func": "spikes/x11-code/src/corpus.rs::file_items",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "spikes/x11-code/src/corpus.rs::docs",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 30,
+      "stratum": "through",
+      "path": "crates/reefadm/src/commands/adopt.rs",
+      "line": 812,
+      "col": 20,
+      "call": "port_of",
+      "slot": "argument 0",
+      "value": "found",
+      "bound_line": 800,
+      "via": null,
+      "func": "crates/reefadm/src/commands/adopt.rs::preflight",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reefadm/src/served.rs::port_of",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 31,
+      "stratum": "computed",
+      "path": "central/reef-app/src/notes.rs",
+      "line": 69,
+      "col": 10,
+      "call": "open_docs",
+      "slot": "argument 0",
+      "value": "name",
+      "bound_line": 67,
+      "via": null,
+      "func": "central/reef-app/src/notes.rs::open_note",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 32,
+      "stratum": "computed",
+      "path": "crates/reefadm/src/release.rs",
+      "line": 190,
+      "col": 15,
+      "call": "run",
+      "slot": "argument 0",
+      "value": "staged",
+      "bound_line": 167,
+      "via": null,
+      "func": "crates/reefadm/src/release.rs::stage_in",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 33,
+      "stratum": "computed",
+      "path": "crates/reefadm/src/commands/hosted.rs",
+      "line": 375,
+      "col": 18,
+      "call": "say",
+      "slot": "argument 0",
+      "value": "there",
+      "bound_line": 344,
+      "via": null,
+      "func": "crates/reefadm/src/commands/hosted.rs::facts",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 34,
+      "stratum": "computed",
+      "path": "crates/reef-render/src/source.rs",
+      "line": 841,
+      "col": 28,
+      "call": "new",
+      "slot": "argument 1",
+      "value": "dir",
+      "bound_line": 801,
+      "via": null,
+      "func": "crates/reef-render/src/source.rs::tests::layered_reads_over_first_and_places_from_under",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 35,
+      "stratum": "computed",
+      "path": "crates/reef/src/outline/rust/edges.rs",
+      "line": 633,
+      "col": 23,
+      "call": "build",
+      "slot": "argument 0",
+      "value": "one",
+      "bound_line": 636,
+      "via": null,
+      "func": "crates/reef/src/outline/rust/edges.rs::edges",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 36,
+      "stratum": "computed",
+      "path": "crates/reef-draw/src/series.rs",
+      "line": 706,
+      "col": 16,
+      "call": "x_at",
+      "slot": "argument 2",
+      "value": "r",
+      "bound_line": 704,
+      "via": null,
+      "func": "crates/reef-draw/src/series.rs::tests::a_zoom_draws_its_range_and_a_reset",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 37,
+      "stratum": "receiver",
+      "path": "crates/reef-api/src/preference.rs",
+      "line": 658,
+      "col": 26,
+      "call": "value",
+      "slot": "receiver",
+      "value": "prefs",
+      "bound_line": 653,
+      "via": null,
+      "func": "crates/reef-api/src/preference.rs::tests::everyones_sit_beneath_a_users_overrides",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-api/src/preference.rs::Preferences::value",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 38,
+      "stratum": "receiver",
+      "path": "central/reef-service/tests/hooks.rs",
+      "line": 2641,
+      "col": 23,
+      "call": "taken_in",
+      "slot": "receiver",
+      "value": "hx",
+      "bound_line": 2635,
+      "via": null,
+      "func": "central/reef-service/tests/hooks.rs::a_member_let_go_of_is_waited_on_no_more",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/hooks.rs::Hx::taken_in",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 39,
+      "stratum": "receiver",
+      "path": "central/reef-service/tests/common/cases.rs",
+      "line": 409,
+      "col": 9,
+      "call": "plan",
+      "slot": "receiver",
+      "value": "fx",
+      "bound_line": 392,
+      "via": null,
+      "func": "central/reef-service/tests/common/cases.rs::killed_write_leaves_old_revision_whole",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/backend.rs::Backend::plan",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 40,
+      "stratum": "receiver",
+      "path": "central/reef-service/tests/hooks.rs",
+      "line": 3511,
+      "col": 62,
+      "call": "put",
+      "slot": "receiver",
+      "value": "hx",
+      "bound_line": 3501,
+      "via": null,
+      "func": "central/reef-service/tests/hooks.rs::submitted",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/common/http.rs::Client::put",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 41,
+      "stratum": "receiver",
+      "path": "central/reef-service/tests/hooks.rs",
+      "line": 3776,
+      "col": 29,
+      "call": "stopped_as",
+      "slot": "receiver",
+      "value": "hx",
+      "bound_line": 3553,
+      "via": null,
+      "func": "central/reef-service/tests/hooks.rs::three_queued_nodes_run_end_to_end",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/hooks.rs::Hx::stopped_as",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 42,
+      "stratum": "receiver",
+      "path": "central/reef-service/src/store/removing.rs",
+      "line": 818,
+      "col": 32,
+      "call": "test_runs",
+      "slot": "receiver",
+      "value": "self",
+      "bound_line": 759,
+      "via": null,
+      "func": "central/reef-service/src/store/removing.rs::Store::node_rows",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/backend.rs::Backend::test_runs",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 43,
+      "stratum": "receiver-not",
+      "path": "crates/reef-draw/src/boxes.rs",
+      "line": 1058,
+      "col": 38,
+      "call": "head_port",
+      "slot": "receiver",
+      "value": "parse",
+      "bound_line": 999,
+      "via": null,
+      "func": "crates/reef-draw/src/boxes.rs::tests::two_calls_on_two_lines_draw_two_arrows",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 44,
+      "stratum": "receiver-not",
+      "path": "central/reef-app/src/code_graph/mod.rs",
+      "line": 1318,
+      "col": 32,
+      "call": "initial",
+      "slot": "receiver",
+      "value": "self",
+      "bound_line": 1279,
+      "via": null,
+      "func": "central/reef-app/src/code_graph/mod.rs::CodeView::settle",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 45,
+      "stratum": "receiver-not",
+      "path": "crates/reefadm/src/toolchain.rs",
+      "line": 147,
+      "col": 34,
+      "call": "ok",
+      "slot": "receiver",
+      "value": "runner",
+      "bound_line": 142,
+      "via": null,
+      "func": "crates/reefadm/src/toolchain.rs::packages",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 46,
+      "stratum": "receiver-not",
+      "path": "crates/reef/src/git.rs",
+      "line": 775,
+      "col": 51,
+      "call": "files",
+      "slot": "receiver",
+      "value": "tree",
+      "bound_line": 774,
+      "via": null,
+      "func": "crates/reef/src/git.rs::Checkout::files_at",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 47,
+      "stratum": "receiver-not",
+      "path": "central/reef-service/tests/cli.rs",
+      "line": 7783,
+      "col": 9,
+      "call": "search",
+      "slot": "receiver",
+      "value": "cx",
+      "bound_line": 7757,
+      "via": null,
+      "func": "central/reef-service/tests/cli.rs::knowledge_searches_list_no_code",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 48,
+      "stratum": "receiver-not",
+      "path": "crates/reefadm/src/compile.rs",
+      "line": 195,
+      "col": 21,
+      "call": "args",
+      "slot": "receiver",
+      "value": "class",
+      "bound_line": 144,
+      "via": null,
+      "func": "crates/reefadm/src/compile.rs::build",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 49,
+      "stratum": "closure",
+      "path": "crates/reef-view/src/viewer.rs",
+      "line": 1102,
+      "col": 12,
+      "call": "with",
+      "slot": "argument 1",
+      "value": "t",
+      "bound_line": 1105,
+      "via": null,
+      "func": "crates/reef-view/src/viewer.rs::Viewer::attach",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-view/src/viewer.rs::with",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 50,
+      "stratum": "closure",
+      "path": "crates/reef/examples/diff_bench.rs",
+      "line": 161,
+      "col": 45,
+      "call": "diff",
+      "slot": "argument 1",
+      "value": "head",
+      "bound_line": 137,
+      "via": null,
+      "func": "crates/reef/examples/diff_bench.rs::main",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef/src/git.rs::Checkout::diff",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 51,
+      "stratum": "closure",
+      "path": "spikes/x11-code/src/bench.rs",
+      "line": 201,
+      "col": 41,
+      "call": "time_queries",
+      "slot": "argument 2",
+      "value": "words",
+      "bound_line": 185,
+      "via": null,
+      "func": "spikes/x11-code/src/bench.rs::run",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "spikes/x11-code/src/bench.rs::time_queries",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 52,
+      "stratum": "closure",
+      "path": "crates/mdbook-reef/src/check.rs",
+      "line": 28,
+      "col": 31,
+      "call": "check_fences_together",
+      "slot": "argument 2",
+      "value": "p",
+      "bound_line": 28,
+      "via": null,
+      "func": "crates/mdbook-reef/src/check.rs::check",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/mdbook-reef/src/plan.rs::check_fences_together",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 53,
+      "stratum": "closure",
+      "path": "central/reef-app/src/calendar.rs",
+      "line": 441,
+      "col": 26,
+      "call": "place",
+      "slot": "argument 1",
+      "value": "counts",
+      "bound_line": 433,
+      "via": [
+        "cells",
+        436
+      ],
+      "func": "central/reef-app/src/calendar.rs::Calendar",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-app/src/calendar.rs::place",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 54,
+      "stratum": "closure",
+      "path": "central/reef-service/src/service/tied_code.rs",
+      "line": 449,
+      "col": 20,
+      "call": "resolve",
+      "slot": "argument 1",
+      "value": "to",
+      "bound_line": 447,
+      "via": null,
+      "func": "central/reef-service/src/service/tied_code.rs::Service::tied_source",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-api/src/code.rs::resolve",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 55,
+      "stratum": "closure-not",
+      "path": "central/reef-service/src/service.rs",
+      "line": 1780,
+      "col": 20,
+      "call": "checked",
+      "slot": "argument 0",
+      "value": "attachments",
+      "bound_line": 1745,
+      "via": [
+        "renderer",
+        1776
+      ],
+      "func": "central/reef-service/src/service.rs::added",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 56,
+      "stratum": "closure-not",
+      "path": "central/reef-app/src/side/details.rs",
+      "line": 89,
+      "col": 29,
+      "call": "of",
+      "slot": "argument 0",
+      "value": "view",
+      "bound_line": 59,
+      "via": [
+        "g",
+        60
+      ],
+      "func": "central/reef-app/src/side/details.rs::Details",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 57,
+      "stratum": "closure-not",
+      "path": "central/reef-service/tests/store.rs",
+      "line": 258,
+      "col": 35,
+      "call": "node",
+      "slot": "argument 0",
+      "value": "written",
+      "bound_line": 253,
+      "via": [
+        "id",
+        254
+      ],
+      "func": "",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 58,
+      "stratum": "closure-not",
+      "path": "central/reef-service/src/service.rs",
+      "line": 829,
+      "col": 16,
+      "call": "checked",
+      "slot": "argument 0",
+      "value": "seen",
+      "bound_line": 784,
+      "via": [
+        "renderer",
+        825
+      ],
+      "func": "central/reef-service/src/service.rs::Service::check",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 59,
+      "stratum": "closure-not",
+      "path": "central/reef-app/src/search.rs",
+      "line": 783,
+      "col": 20,
+      "call": "offered",
+      "slot": "argument 1",
+      "value": "search",
+      "bound_line": 761,
+      "via": [
+        "tokens",
+        762
+      ],
+      "func": "central/reef-app/src/search.rs::SearchField",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 60,
+      "stratum": "closure-not",
+      "path": "crates/reef-draw/src/boxes.rs",
+      "line": 1015,
+      "col": 36,
+      "call": "own_item",
+      "slot": "receiver",
+      "value": "code",
+      "bound_line": 998,
+      "via": [
+        "scene",
+        1011
+      ],
+      "func": "crates/reef-draw/src/boxes.rs::tests::two_calls_on_two_lines_draw_two_arrows",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 61,
+      "stratum": "let",
+      "path": "crates/reef/src/outline/rust/facts.rs",
+      "line": 1519,
+      "col": 29,
+      "call": "push_ref",
+      "slot": "argument 1",
+      "value": "function",
+      "bound_line": 1501,
+      "via": [
+        "path",
+        1518
+      ],
+      "func": "crates/reef/src/outline/rust/facts.rs::Walk::visit_call",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef/src/outline/rust/facts.rs::Walk::push_ref",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 62,
+      "stratum": "let",
+      "path": "crates/reef/src/cli.rs",
+      "line": 2315,
+      "col": 23,
+      "call": "picked_plan",
+      "slot": "argument 2",
+      "value": "cli",
+      "bound_line": 2156,
+      "via": [
+        "pick",
+        2203
+      ],
+      "func": "crates/reef/src/cli.rs::run",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef/src/cli.rs::picked_plan",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 63,
+      "stratum": "let",
+      "path": "central/reef-service/tests/common/author_cases.rs",
+      "line": 355,
+      "col": 24,
+      "call": "resolved_by",
+      "slot": "receiver",
+      "value": "resolved",
+      "bound_line": 348,
+      "via": [
+        "thread",
+        352
+      ],
+      "func": "central/reef-service/tests/common/author_cases.rs::marks_starts_and_captures_name_their_authors",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-api/src/comment.rs::Thread::resolved_by",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 64,
+      "stratum": "let",
+      "path": "spikes/x3-capture/src/capture.rs",
+      "line": 306,
+      "col": 33,
+      "call": "update",
+      "slot": "argument 0",
+      "value": "options",
+      "bound_line": 295,
+      "via": [
+        "trigger",
+        304
+      ],
+      "func": "spikes/x3-capture/src/capture.rs::capture",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "spikes/x3-capture/src/store.rs::Store::update",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 65,
+      "stratum": "let",
+      "path": "central/reef-service/tests/common/loop_cases.rs",
+      "line": 727,
+      "col": 19,
+      "call": "edited",
+      "slot": "argument 2",
+      "value": "fx",
+      "bound_line": 721,
+      "via": [
+        "release",
+        724
+      ],
+      "func": "central/reef-service/tests/common/loop_cases.rs::a_loop_marks_the_plans_put_up_for_approval",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/common/loop_cases.rs::edited",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 66,
+      "stratum": "let",
+      "path": "central/reef-service/tests/common/loop_cases.rs",
+      "line": 591,
+      "col": 34,
+      "call": "group",
+      "slot": "receiver",
+      "value": "lead",
+      "bound_line": 582,
+      "via": [
+        "released",
+        590
+      ],
+      "func": "central/reef-service/tests/common/loop_cases.rs::a_loop_lets_go_of_a_member",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-api/src/loops.rs::Loop::group",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 67,
+      "stratum": "let-not",
+      "path": "crates/reef/src/client.rs",
+      "line": 1578,
+      "col": 26,
+      "call": "is_code",
+      "slot": "argument 0",
+      "value": "self",
+      "bound_line": 1573,
+      "via": [
+        "error",
+        1576
+      ],
+      "func": "crates/reef/src/client.rs::Client::thread",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 68,
+      "stratum": "let-not",
+      "path": "crates/reef/src/export.rs",
+      "line": 1122,
+      "col": 12,
+      "call": "kept_summary",
+      "slot": "argument 2",
+      "value": "page_files",
+      "bound_line": 1060,
+      "via": [
+        "listing",
+        1113
+      ],
+      "func": "crates/reef/src/export.rs::kept_files",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 69,
+      "stratum": "let-not",
+      "path": "central/reef-service/src/service/knowledge.rs",
+      "line": 270,
+      "col": 13,
+      "call": "flag_section_hits",
+      "slot": "argument 2",
+      "value": "query",
+      "bound_line": 239,
+      "via": [
+        "hits",
+        257
+      ],
+      "func": "central/reef-service/src/service/knowledge.rs::Service::search",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 70,
+      "stratum": "let-not",
+      "path": "crates/reef-draw/src/accept.rs",
+      "line": 354,
+      "col": 24,
+      "call": "chart",
+      "slot": "argument 0",
+      "value": "n",
+      "bound_line": 348,
+      "via": [
+        "g",
+        349
+      ],
+      "func": "crates/reef-draw/src/accept.rs::tests::a_sweep_criterion_zooms_and_draws_its_target",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 71,
+      "stratum": "let-not",
+      "path": "crates/reef/src/task.rs",
+      "line": 573,
+      "col": 17,
+      "call": "act_on_end",
+      "slot": "argument 2",
+      "value": "feeding",
+      "bound_line": 562,
+      "via": [
+        "mine",
+        562
+      ],
+      "func": "crates/reef/src/task.rs::ended",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 72,
+      "stratum": "let-not",
+      "path": "central/reef-service/tests/cli.rs",
+      "line": 2691,
+      "col": 7,
+      "call": "reef",
+      "slot": "argument 1",
+      "value": "unlinked",
+      "bound_line": 2687,
+      "via": [
+        "trap",
+        2690
+      ],
+      "func": "central/reef-service/tests/cli.rs::export_writes_notes_and_import_reads_them_back",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 73,
+      "stratum": "macro",
+      "path": "central/reef-service/tests/common/page_cases.rs",
+      "line": 611,
+      "col": 15,
+      "call": "project_pages",
+      "slot": "argument 0",
+      "value": "fx",
+      "bound_line": 596,
+      "via": null,
+      "func": "central/reef-service/tests/common/page_cases.rs::project_pages_are_kept_under_the_project",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/common/page_cases.rs::project_pages",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 74,
+      "stratum": "macro",
+      "path": "central/reef-service/tests/cli.rs",
+      "line": 9535,
+      "col": 19,
+      "call": "add_code_commit",
+      "slot": "receiver",
+      "value": "client",
+      "bound_line": 9450,
+      "via": null,
+      "func": "central/reef-service/tests/cli.rs::an_ingest_keeps_a_fns_signature_and_serves_it",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef/src/client.rs::Client::add_code_commit",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 75,
+      "stratum": "macro",
+      "path": "central/reef-service/tests/common/sign_in_cases.rs",
+      "line": 290,
+      "col": 21,
+      "call": "text",
+      "slot": "receiver",
+      "value": "response",
+      "bound_line": 281,
+      "via": null,
+      "func": "central/reef-service/tests/common/sign_in_cases.rs::unauthenticated_reads_are_refused_and_pages_ask_for_sign_in",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/tests/sessions.rs::Stub::text",
+          0
+        ],
+        [
+          "crates/reef-render/src/chapters.rs::SummaryReader::text",
+          0
+        ],
+        [
+          "crates/reef-render/src/extract.rs::Section::text",
+          0
+        ],
+        [
+          "crates/reef/src/clear.rs::Typist::text",
+          0
+        ]
+      ],
+      "resolved": 4
+    },
+    {
+      "n": 76,
+      "stratum": "macro",
+      "path": "crates/reef-render/src/source.rs",
+      "line": 786,
+      "col": 25,
+      "call": "list",
+      "slot": "argument 0",
+      "value": "dir",
+      "bound_line": 785,
+      "via": null,
+      "func": "crates/reef-render/src/source.rs::tests::link_leaving_the_repo_is_refused",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "crates/reef-render/src/source.rs::<RepoSource as DocSource>::list",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 77,
+      "stratum": "macro",
+      "path": "central/reef-service/src/store/activity.rs",
+      "line": 1683,
+      "col": 25,
+      "call": "plan_authors",
+      "slot": "argument 0",
+      "value": "plan",
+      "bound_line": 1668,
+      "via": null,
+      "func": "central/reef-service/src/store/activity.rs::tests::a_plans_authors_are_named_newest_first",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/store/activity.rs::Store::plan_authors",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 78,
+      "stratum": "macro",
+      "path": "central/reef-service/tests/common/cases.rs",
+      "line": 643,
+      "col": 24,
+      "call": "find_project",
+      "slot": "argument 0",
+      "value": "other",
+      "bound_line": 642,
+      "via": null,
+      "func": "central/reef-service/tests/common/cases.rs::unregistered_directory_finds_none",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "central/reef-service/src/store.rs::Store::find_project",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 79,
+      "stratum": "macro-not",
+      "path": "spikes/x10-edges/tests/edges.rs",
+      "line": 190,
+      "col": 19,
+      "call": "said",
+      "slot": "argument 1",
+      "value": "index",
+      "bound_line": 183,
+      "via": [
+        "resolver",
+        184
+      ],
+      "func": "spikes/x10-edges/tests/edges.rs::a_typed_receiver_narrows_a_method_to_its_type",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 80,
+      "stratum": "macro-not",
+      "path": "crates/reef/src/clear.rs",
+      "line": 1840,
+      "col": 12,
+      "call": "order",
+      "slot": "argument 1",
+      "value": "zellij",
+      "bound_line": 1815,
+      "via": null,
+      "func": "crates/reef/src/clear.rs::tests::only_a_next_node_in_a_typed_pane_is_cleared_after",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 81,
+      "stratum": "macro-not",
+      "path": "crates/reef-draw/src/series.rs",
+      "line": 678,
+      "col": 23,
+      "call": "hover",
+      "slot": "argument 2",
+      "value": "c",
+      "bound_line": 662,
+      "via": [
+        "l",
+        664
+      ],
+      "func": "crates/reef-draw/src/series.rs::tests::hovering_snaps_a_crosshair_and_names_every_series",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 82,
+      "stratum": "macro-not",
+      "path": "central/reef-service/tests/common/loop_cases.rs",
+      "line": 1008,
+      "col": 20,
+      "call": "mode_of",
+      "slot": "argument 0",
+      "value": "fx",
+      "bound_line": 966,
+      "via": null,
+      "func": "central/reef-service/tests/common/loop_cases.rs::a_hold_works_each_node_by_everyones_preference",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 83,
+      "stratum": "macro-not",
+      "path": "central/reef-service/tests/cli.rs",
+      "line": 10195,
+      "col": 8,
+      "call": "median",
+      "slot": "argument 0",
+      "value": "row",
+      "bound_line": 10174,
+      "via": [
+        "repo",
+        10172
+      ],
+      "func": "central/reef-service/tests/cli.rs::the_last_100_commits_replayed",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 84,
+      "stratum": "macro-not",
+      "path": "central/reef-app/tests/timeline.rs",
+      "line": 297,
+      "col": 8,
+      "call": "told",
+      "slot": "argument 0",
+      "value": "runs",
+      "bound_line": 284,
+      "via": [
+        "timeline",
+        288
+      ],
+      "func": "central/reef-app/tests/timeline.rs::the_timeline_merges_newest_first",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 85,
+      "stratum": "returns-kept",
+      "path": "crates/reef-render/src/paths.rs",
+      "line": 22,
+      "col": 0,
+      "call": "crates/reef-render/src/paths.rs::resolve",
+      "slot": null,
+      "value": "from",
+      "bound_line": 22,
+      "via": null,
+      "func": "crates/reef-render/src/paths.rs::resolve",
+      "param": 0,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 86,
+      "stratum": "returns-kept",
+      "path": "crates/reef-api/src/page.rs",
+      "line": 250,
+      "col": 0,
+      "call": "crates/reef-api/src/page.rs::PageEdit::path",
+      "slot": null,
+      "value": "self",
+      "bound_line": 250,
+      "via": null,
+      "func": "crates/reef-api/src/page.rs::PageEdit::path",
+      "param": 0,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 87,
+      "stratum": "returns-kept",
+      "path": "central/reef-service/tests/common/knowledge_cases.rs",
+      "line": 140,
+      "col": 0,
+      "call": "central/reef-service/tests/common/knowledge_cases.rs::about",
+      "slot": null,
+      "value": "order",
+      "bound_line": 140,
+      "via": null,
+      "func": "central/reef-service/tests/common/knowledge_cases.rs::about",
+      "param": 1,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 88,
+      "stratum": "returns-kept",
+      "path": "crates/reef/src/update.rs",
+      "line": 92,
+      "col": 0,
+      "call": "crates/reef/src/update.rs::stamped",
+      "slot": null,
+      "value": "target",
+      "bound_line": 92,
+      "via": null,
+      "func": "crates/reef/src/update.rs::stamped",
+      "param": 2,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 89,
+      "stratum": "returns-kept",
+      "path": "spikes/x9-ties/src/docs.rs",
+      "line": 107,
+      "col": 0,
+      "call": "spikes/x9-ties/src/docs.rs::sections",
+      "slot": null,
+      "value": "doc",
+      "bound_line": 107,
+      "via": null,
+      "func": "spikes/x9-ties/src/docs.rs::sections",
+      "param": 0,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 90,
+      "stratum": "returns-kept",
+      "path": "crates/reef/src/test_run/libtest.rs",
+      "line": 549,
+      "col": 0,
+      "call": "crates/reef/src/test_run/libtest.rs::Tally::failures#2",
+      "slot": null,
+      "value": "self",
+      "bound_line": 549,
+      "via": null,
+      "func": "crates/reef/src/test_run/libtest.rs::Tally::failures#2",
+      "param": 0,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 91,
+      "stratum": "returns-computed",
+      "path": "crates/reef/src/clear.rs",
+      "line": 689,
+      "col": 0,
+      "call": "crates/reef/src/clear.rs::counts_background",
+      "slot": null,
+      "value": "part",
+      "bound_line": 689,
+      "via": null,
+      "func": "crates/reef/src/clear.rs::counts_background",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 92,
+      "stratum": "returns-computed",
+      "path": "crates/reefadm/src/commands/hosted.rs",
+      "line": 111,
+      "col": 0,
+      "call": "crates/reefadm/src/commands/hosted.rs::admin_there",
+      "slot": null,
+      "value": "cx",
+      "bound_line": 111,
+      "via": null,
+      "func": "crates/reefadm/src/commands/hosted.rs::admin_there",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 93,
+      "stratum": "returns-computed",
+      "path": "crates/reef/src/test_run/cargo.rs",
+      "line": 720,
+      "col": 0,
+      "call": "crates/reef/src/test_run/cargo.rs::built",
+      "slot": null,
+      "value": "line",
+      "bound_line": 720,
+      "via": null,
+      "func": "crates/reef/src/test_run/cargo.rs::built",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 94,
+      "stratum": "returns-computed",
+      "path": "crates/reef-draw/src/boxes.rs",
+      "line": 496,
+      "col": 0,
+      "call": "crates/reef-draw/src/boxes.rs::<tests::Code as Boxes>::count",
+      "slot": null,
+      "value": "self",
+      "bound_line": 496,
+      "via": null,
+      "func": "crates/reef-draw/src/boxes.rs::<tests::Code as Boxes>::count",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 95,
+      "stratum": "returns-computed",
+      "path": "crates/reef/src/code.rs",
+      "line": 542,
+      "col": 0,
+      "call": "crates/reef/src/code.rs::read_at",
+      "slot": null,
+      "value": "client",
+      "bound_line": 542,
+      "via": null,
+      "func": "crates/reef/src/code.rs::read_at",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 96,
+      "stratum": "returns-computed",
+      "path": "central/reef-service/src/api.rs",
+      "line": 4040,
+      "col": 0,
+      "call": "central/reef-service/src/api.rs::code_source",
+      "slot": null,
+      "value": "query",
+      "bound_line": 4040,
+      "via": null,
+      "func": "central/reef-service/src/api.rs::code_source",
+      "param": 2,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "name": "reef",
+  "commit": "2587252147492104715aa8e86efcf74c02d453b2",
+  "files": 519,
+  "misaligned": 0,
+  "facts_bytes": 18619615,
+  "values_bytes": 20269223,
+  "lean_bytes": 5549480,
+  "steps": [
+    44761,
+    5276
+  ],
+  "steps_bytes": 1200896,
+  "facts_ms": {
+    "median": 881.2479370000001,
+    "lo": 880.484145,
+    "hi": 882.9407
+  },
+  "parse_ms": {
+    "median": 597.887698,
+    "lo": 596.974819,
+    "hi": 601.546153
+  },
+  "values_ms": {
+    "median": 386.994305,
+    "lo": 385.10688999999996,
+    "hi": 387.86929999999995
+  },
+  "chains_ms": {
+    "median": 131.96831600000002,
+    "lo": 125.60490999999999,
+    "hi": 137.598048
+  },
+  "replayed": [
+    {
+      "commit": "2587252147",
+      "files": 20,
+      "facts_ms": 89.106274,
+      "parse_ms": 61.896314000000004,
+      "values_ms": 37.559748,
+      "cache_ms": 3.5668409999999997
+    },
+    {
+      "commit": "03194cea8f",
+      "files": 14,
+      "facts_ms": 73.693547,
+      "parse_ms": 51.730878000000004,
+      "values_ms": 33.10134,
+      "cache_ms": 2.91853
+    },
+    {
+      "commit": "ec81ddd43b",
+      "files": 18,
+      "facts_ms": 63.074511,
+      "parse_ms": 43.949785999999996,
+      "values_ms": 26.512804000000003,
+      "cache_ms": 2.552418
+    },
+    {
+      "commit": "20b9ad00b4",
+      "files": 42,
+      "facts_ms": 146.60632900000002,
+      "parse_ms": 100.461359,
+      "values_ms": 62.928340999999996,
+      "cache_ms": 5.904467
+    },
+    {
+      "commit": "9d27784515",
+      "files": 0,
+      "facts_ms": 0.00002,
+      "parse_ms": 0.00002,
+      "values_ms": 0.00002,
+      "cache_ms": 0.00002
+    },
+    {
+      "commit": "b2cf648313",
+      "files": 14,
+      "facts_ms": 9.009373,
+      "parse_ms": 5.984781,
+      "values_ms": 3.254904,
+      "cache_ms": 0.389015
+    },
+    {
+      "commit": "bd96cd5a8a",
+      "files": 11,
+      "facts_ms": 26.340864,
+      "parse_ms": 18.164786,
+      "values_ms": 10.677027,
+      "cache_ms": 1.142257
+    },
+    {
+      "commit": "f12fb765d2",
+      "files": 10,
+      "facts_ms": 56.130342999999996,
+      "parse_ms": 39.568486,
+      "values_ms": 22.207899,
+      "cache_ms": 2.139316
+    },
+    {
+      "commit": "08952d7cf1",
+      "files": 12,
+      "facts_ms": 32.126514,
+      "parse_ms": 22.137835000000003,
+      "values_ms": 13.494041,
+      "cache_ms": 1.336239
+    },
+    {
+      "commit": "a5ac1f0236",
+      "files": 0,
+      "facts_ms": 0.00002,
+      "parse_ms": 0.00002,
+      "values_ms": 0.00002,
+      "cache_ms": 0.00002
+    }
+  ],
+  "starts": 54265,
+  "reach_call": [
+    0.0,
+    63.0,
+    435.0
+  ],
+  "reach_maybe": [
+    0.0,
+    127.0,
+    443.0
+  ],
+  "chain_ms": [
+    0.000381,
+    0.124738,
+    0.82523
+  ]
+}

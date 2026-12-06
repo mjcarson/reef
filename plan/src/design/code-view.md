@@ -487,11 +487,122 @@ BM25 alone answers in 0.14 ms at p99 over this repo, and in 0.28 ms over shoal.
 
 ### Design choices
 
-- **Its facts chosen by [X12](../overview.md),** which judges chains of values through calls on this
-  repo and shoal, and prices the facts the parse would keep: each call's arguments by position, a
-  fn's params in order, what a call's result is bound to and what a fn returns.
+- **Its facts, as [X12](../overview.md) chose them** ([What X12 found](#what-x12-found)), kept per blob
+  in C192's facts:
+  - each fn's params in order, as locals;
+  - each call's receiver's and arguments' reads, each a local, how the slot holds it, and the call
+    nested in the slot it is read through;
+  - each binder's reads, and the call its value is the result of;
+  - each fn's return points' reads.
 - **From a param or a `let`:** the graph draws each fn the value is passed into, as which param,
   onward through each call it reaches, and back where a fn returns it into a caller's `let`. Each
   arrow is named by its param.
+- **Call steps for a value held as itself:** passed plain, borrowed, copied, as a part, through a
+  call that gives it back, or among a macro's tokens.
+- **Maybe steps for a receiver.** A closure's captures, a struct built and a binder are followed
+  once their faults are fixed and they meet 90% on X12's sample.
 - **Lines lit when code is inlined:** each line that reads the value.
-- **Within the hook's 250 ms,** as every ingest is.
+- **The walk at ingest, the steps on the service.** The client sends each blob's value facts with
+  its items. The service builds each binding's uses, the params each fn gives back, and the steps,
+  off the hook.
+
+### What X12 found
+
+`spikes/x12-values` walks each file's tree a second time, beside C192's facts, and lines its fns
+up with C192's by order and name. It read this repo at `2587252` and shoal at `dbfb82e2`. Every
+file lined up, and every call it found is a site C192 resolved.
+
+| | This repo | shoal |
+|---|---:|---:|
+| Fns | 9,014 | 16,672 |
+| Calls | 113,658 | 211,795 |
+| Binders | 34,621 | 63,066 |
+| Params a fn gives back | 1,814 | 3,985 |
+
+**A read's form** is how an expression holds a local:
+- **Plain, ref, clone:** the value itself; `&x`; or a pass-through method from a fixed list,
+  `clone`, `into`, `as_ref`, `iter`, `lock` and the like.
+- **Field:** `x.f`, `x[i]` and `x.unwrap()`.
+- **Struct:** inside a struct, tuple, variant, array or `vec!` that is built.
+- **Closure:** inside a closure.
+- **Computed:** anything else. A read in a slot of a call nested in the slot keeps that call, and
+  goes on only if its callee gives that param back.
+
+**The units.** A unit is a value and a call slot naming it, found by name and scope alone, on a
+call C192 resolves to a repo fn, or a fn's param its return points name. 192 were judged by
+hand, blind to the facts:
+- six a stratum a repo, drawn with a seeded generator;
+- the strata by syntax, plus a few split by whether the facts follow the value there.
+
+**The truth.** A step is right if the param holds the value:
+- the value itself, a borrow of it or of a part, or a clone or conversion of it;
+- or a struct, tuple, collection or closure holding it;
+- never a value computed from it.
+
+| | This repo: precision | recall | shoal: precision | recall |
+|---|---:|---:|---:|---:|
+| Every stratum's call steps, as read | 89% (75-96) | 75% (60-86) | 97% (85-99) | 74% (58-85) |
+| Every stratum's maybe steps, as read | 74% (54-87) | 78% (63-88) | 91% (76-97) | 80% (65-90) |
+| The followed strata's call steps | 100% (84-100) | 46% (32-62) | 100% (84-100) | 42% (28-57) |
+| Every step of the followed and maybe-drawn strata | 74% (51-89) | 64% (48-77) | 91% (73-97) | 60% (45-74) |
+| A param given back by a return | 100% (61-100) | 100% (61-100) | 100% (61-100) | 100% (61-100) |
+
+A call step is a call C192 resolves to one fn, and maybe steps count each of several. Intervals
+are 95% Wilson intervals over the weighted sample's effective size.
+
+- **Plain, ref-clone, field, through and macro steps are right every time:**
+  - this repo's call steps 28 of 28, and shoal's 29 of 29.
+- **Seven wrong steps are the value facts' own faults:**
+  - four count a closure argument's own param or `let` as captured;
+  - two read a call nested in `vec![..]`'s tokens as held by the `vec`;
+  - one gives a param back on one path but not this one.
+- **Five are C192's:** a trait's own fn where the impl's was meant, and maybe edges beside the
+  right one.
+- **26 values aren't followed.** 15 pass through two calls or more: builders, getters, guards
+  and adapters, such as `client.listing(id).copies(..)` or a builder's `.write_timeout(t)` then
+  `.start()`. A write into `self` is no fact at all. The rest:
+  - three are macro tokens past a lone local, a borrow, a field or a clone;
+  - three are collections an iterator's closure builds;
+  - three are callees that keep what they are passed only through calls of their own;
+  - one is a local closure, and one a `match` building a binder's tuple.
+
+| | This repo | shoal |
+|---|---:|---:|
+| C192's facts, bincode | 17.8 MiB | 34.6 MiB |
+| The value facts, reads by local index | 5.3 MiB (30%) | 9.6 MiB (28%) |
+| Steps: call, maybe | 44,761, 5,276 | 64,933, 28,107 |
+| The whole repo's parse and C192's walk | 891 ms | 1,631 ms |
+| The value walk, parsed already | 383 ms | 728 ms |
+| Every use, give-back and step, over the whole repo | 127 ms | 246 ms |
+| A commit's value walk and cache, last ten commits | 24 ms (0 to 69) | 11 ms (0 to 108) |
+| Fns a chain reaches 8 calls deep, p99: call steps, maybe too | 63, 127 | 47, 113 |
+| A chain's walk once steps are built, p99 | 0.13 ms | 0.15 ms |
+
+On C204's ten one-file commits, the walk adds 2.3 ms a file (0.0 to 10.7). The slowest replayed
+commit is shoal's, 26 files. It adds 108 ms where its own parse and facts take 198.
+
+**The choice.** The rule was fixed before the figures:
+
+- **A stratum is followed** if its call steps are at least 90% precise on each repo claiming
+  any. One under that is drawn as maybe steps if it adds 15 points of recall, as X10's rule
+  made a hybrid of a way that far ahead.
+- **The targets** are the pooled figures rounded down to 5 points, a 100% set at 95% as X10 set
+  C192's.
+- **The facts fit the hook** only if the slowest commit adds at most 75 ms.
+
+So:
+- **Followed as call steps:** plain, ref-clone, field, through and macro.
+- **Drawn as maybe steps:** receivers, +15 and +18 points. Their one wrong call step is C192's.
+- **Left out:** closures, structs built and binders, for one fault or two each. C210 fixes the
+  closure's and the macro's faults and scores again: by these units' counts, closures and
+  structs then pass, and binders don't.
+- **C210's targets, on X12's sample:**
+  - call steps at least 95% precise on both repos;
+  - finding at least 45% of this repo's values and 40% of shoal's;
+  - with the receivers' maybe steps, at least 60% of each;
+  - a return gives its param back at least 95% precisely.
+- **The steps are built on the service.** The slowest commit's 108 ms is past 75, and every step
+  built again takes 127 and 246 ms. The walk stays with the ingest, where C204's commits pay 0
+  to 11 ms. A pass folded into C192's walk would cost less than the spike's own, which wasn't
+  measured.
+- **C208's 250-fn cap holds nearly every chain,** so it needs none of its own.

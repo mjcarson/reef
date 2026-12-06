@@ -3734,6 +3734,7 @@ nodes:
   - id: X12
     kind: spike
     title: A value followed through calls, priced
+    status: done
     docs:
     - design/code-view.md#following-a-value
     description:
@@ -3753,6 +3754,8 @@ nodes:
         The findings go in the design page's *Following a value*, as *What X12 found*.
     acceptance:
     - feature: The findings are written in the design page's *What X12 found*, and C210's facts and targets are chosen
+      status: met
+      test: spikes/x12-values/runs/score.md, spikes/x12-values/tests/values.rs, spikes/x12-values/tests/chains.rs
   - id: C210
     kind: feature
     title: A value followed through its calls
@@ -3765,8 +3768,26 @@ nodes:
     description:
       why: Where a value goes once a fn hands it on can be found only by reading each callee in turn.
       what: Picking a fn's param or a `let` draws the fns the value passes through, as which param, and back to where it is returned, its lines lit when code is inlined.
+      details: |
+        X12 chose the facts (design/code-view.md, What X12 found). Each blob's facts keep:
+        - each fn's params in order, as locals;
+        - each call's receiver's and arguments' reads, each a local, how the slot holds it, and the
+          call nested in the slot it is read through;
+        - each binder's reads, and the call its value is the result of;
+        - each fn's return points' reads.
+
+        The client walks them at ingest and sends them with each blob's items. The service builds the
+        uses, the params each fn gives back (to a fixpoint) and the steps, off the hook.
+
+        Call steps follow a value passed plain, borrowed, copied, as a part, through a call giving it
+        back, or among a macro's tokens; a receiver's are maybe steps. X12 found two faults, which this
+        fixes before scoring again on X12's sample:
+        - a closure argument's own params and lets were read as its captures;
+        - a call nested in a macro's tokens was read with the macro's form.
+
+        Closures and structs built are followed once they meet 90% there.
     acceptance:
-    - integration: The chains meet X12's targets on its sample checked by hand
+    - integration: On X12's sample checked by hand (spikes/x12-values/judged.toml), call steps are at least 95% precise on both repos and find at least 45% of this repo's values and 40% of shoal's, at least 60% of each with the receivers' maybe steps, and a return gives its param back at least 95% precisely
     - feature: Picking a param draws its chain across crates, each arrow named by the param the value becomes
     - feature: With code inlined, each line that reads the value is lit
     - perf: One commit's ingest, its value facts included, stays within 250 ms (code-ingest-ms)

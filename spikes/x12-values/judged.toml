@@ -1,0 +1,968 @@
+# X12's sample, judged by hand and blind to the facts: where each value goes, read from the code
+#
+# An into unit's truth is `<link>@<index>`, the repo fn and its param the value becomes, `self`
+# being 0 where the fn takes it; `external` where it goes only outside the repo; or `none` where
+# the slot holds something computed from it. A returns unit's is `yes` if what the fn returns
+# holds the param's value, else `no`. A param or a return holds the value if it is the value, a
+# borrow of it or of a part, a clone or conversion of it, or a struct, tuple, collection or
+# closure holding it. Units 1-96 are reef's (runs/reef/sample.md), 101-196 shoal's.
+
+[[unit]]
+n = 1
+truth = "central/reef-service/src/store/note.rs::Store::land_note@3"
+why = "stored passed whole as land_note's stored, self a Store"
+
+[[unit]]
+n = 2
+truth = "crates/reef-model/src/graph.rs::Graph::index_of@1"
+why = "g is self.graph(), an Rc<Graph>, so Graph's own index_of; id passed whole"
+
+[[unit]]
+n = 3
+truth = "spikes/x3-capture/src/scenario.rs::blob@0"
+why = "new passed whole to the file's own blob"
+
+[[unit]]
+n = 4
+truth = "crates/reef-api/src/change.rs::Change::reaches@1"
+why = "change is a &Change; wanted, a part of self.plan, passed whole"
+
+[[unit]]
+n = 5
+truth = "crates/reef/src/outline/rust/resolve.rs::Resolver::resolve@2"
+why = "self is the Resolver; path from Recv::PathCall passed whole as resolve's path"
+
+[[unit]]
+n = 6
+truth = "central/reef-service/src/store/history.rs::note_subject_in@0"
+why = "home passed whole"
+
+[[unit]]
+n = 7
+truth = "central/reef-service/src/store/comment.rs::standing_in@1"
+why = "&kept borrowed into standing_in's kept"
+
+[[unit]]
+n = 8
+truth = "central/reef-service/src/service.rs::Service::docs@1"
+why = "the inner Ok(at), a PlanName, borrowed into Service::docs's plan"
+
+[[unit]]
+n = 9
+truth = "central/reef-service/tests/common/history_cases.rs::put@3"
+why = "&ada borrowed into the file's own put as its author"
+
+[[unit]]
+n = 10
+truth = "central/reef-service/tests/cli.rs::Cx::failing@1"
+why = "&repo borrowed into failing's cwd"
+
+[[unit]]
+n = 11
+truth = "crates/reef/src/cli.rs::pick_merged@1"
+why = "&old borrowed into pick_merged's old"
+
+[[unit]]
+n = 12
+truth = "central/reef-service/tests/common/http.rs::Client::post@2"
+why = "ax.client is http's Client; &note borrowed into post's body"
+
+[[unit]]
+n = 13
+truth = "spikes/x2-rows/src/pool.rs::connect@0"
+why = "pool.addr, a part of pool, passed to x2's own connect"
+
+[[unit]]
+n = 14
+truth = "central/reef-service/src/memory.rs::remove_from@0"
+why = "&mut tables.plan_branches, a part of tables, borrowed into table"
+
+[[unit]]
+n = 15
+truth = "crates/reef-draw/src/markup.rs::diagram@1"
+why = "&d.scene.vis, a part of d, borrowed into vis"
+
+[[unit]]
+n = 16
+truth = "central/reef-service/src/service/knowledge.rs::Service::update@1"
+why = "&plan.project, a part of plan, borrowed into update's project"
+
+[[unit]]
+n = 17
+truth = "central/reef-service/src/store/note.rs::Store::notes_under@1"
+why = "fx.store is a Store; &fx.plan, a part of fx, borrowed into plan"
+
+[[unit]]
+n = 18
+truth = "crates/reef/src/comment.rs::resolve@0"
+why = "&self.client, a part of self, borrowed into comment::resolve's client"
+
+[[unit]]
+n = 19
+truth = "central/reef-service/tests/common/summary_cases.rs::attaching@2"
+why = "Some(side.plan.as_str()) holds a borrow of a part of side"
+
+[[unit]]
+n = 20
+truth = "crates/reefadm/src/exec.rs::Cmd::args#2@1"
+why = "install is a Cmd; the array passed as args holds user"
+
+[[unit]]
+n = 21
+truth = "central/reef-service/tests/hooks.rs::Hx::tool_asked@4"
+why = "Some(mode) passed as tool_asked's mode"
+
+[[unit]]
+n = 22
+truth = "crates/reef-api/src/node.rs::Puts::new@0"
+why = "the vec holds a NodePut holding work(id, 0), whose spec's id is id.to_string()"
+
+[[unit]]
+n = 23
+truth = "central/reef-service/src/service.rs::Service::publish@1"
+why = "the Change built holds branch.clone()"
+
+[[unit]]
+n = 24
+truth = "central/reef-service/tests/cli.rs::Cx::reef@2"
+why = "the array passed as args holds &file"
+
+[[unit]]
+n = 25
+truth = "central/reef-service/src/service/notes.rs::Service::notes@2"
+why = "serves.service() is the Service; caller.asker() is an Asker borrowing caller's parts"
+
+[[unit]]
+n = 26
+truth = "central/reef-service/src/service.rs::Service::batch@3"
+why = "caller.author() is Author::signed of a part of caller, borrowed into batch's author"
+
+[[unit]]
+n = 27
+truth = "crates/reef/src/cli.rs::worktree_record@2"
+why = "checkout.root() is &self.root, a part of checkout"
+
+[[unit]]
+n = 28
+truth = "central/reef-service/src/service/history.rs::Service::node_history@2"
+why = "service is crate::server::service(); HistoryQuery::older holds older.into()"
+
+[[unit]]
+n = 29
+truth = "spikes/x11-code/src/corpus.rs::docs@0"
+why = "span_lines returns a slice of lines, a part of it"
+
+[[unit]]
+n = 30
+truth = "crates/reefadm/src/served.rs::port_of@0"
+why = "found.served.loopback() is a clone of found.served.api.address, a part of found"
+
+[[unit]]
+n = 31
+truth = "none"
+why = "the Open's path is note_path(name), a format! computed from name"
+
+[[unit]]
+n = 32
+truth = "none"
+why = "the Cmd holds staged.join(\"app\"), a new path computed from staged"
+
+[[unit]]
+n = 33
+truth = "none"
+why = "say gets a format! computed from there.host"
+
+[[unit]]
+n = 34
+truth = "crates/reef-render/src/source.rs::Layered::new@1"
+why = "RepoSource::new(&dir) keeps dir converted to a PathBuf, canonicalized, as its root"
+
+[[unit]]
+n = 35
+truth = "crates/reef/src/outline/rust/resolve.rs::Index::build@0"
+why = "the files collected are IndexFiles holding clones of one's parts"
+
+[[unit]]
+n = 36
+truth = "none"
+why = "l + (r - l) * 0.4 is computed from r"
+
+[[unit]]
+n = 37
+truth = "crates/reef-api/src/preference.rs::Preferences::value@0"
+why = "prefs is a Preferences, the receiver of value"
+
+[[unit]]
+n = 38
+truth = "central/reef-service/tests/hooks.rs::Hx::taken_in@0"
+why = "hx is an Hx, the receiver"
+
+[[unit]]
+n = 39
+truth = "central/reef-service/tests/common/faulty.rs::<Faulty as Backend>::plan@0"
+why = "fx.store is a Store<Faulty<B>>, whose backend() is &self.backend, a part of fx"
+
+[[unit]]
+n = 40
+truth = "central/reef-service/tests/common/http.rs::Client::put@0"
+why = "hx.ax.client, a part of hx, is http's Client, put's receiver"
+
+[[unit]]
+n = 41
+truth = "central/reef-service/tests/hooks.rs::Hx::stopped_as@0"
+why = "hx, the receiver"
+
+[[unit]]
+n = 42
+truth = "central/reef-service/src/backend.rs::Backend::test_runs@0"
+why = "self.backend is the Store's generic B, so the trait's own fn; a part of self as receiver"
+
+[[unit]]
+n = 43
+truth = "none"
+why = "the receiver is the element inlined.code[item(parse)], an index computed from parse"
+
+[[unit]]
+n = 44
+truth = "crates/reef-draw/src/view.rs::Camera::initial@0"
+why = "self.camera.write() is a guard borrowing a part of self"
+
+[[unit]]
+n = 45
+truth = "none"
+why = "ok's receiver is the Output runner.probe(..) computed, not runner"
+
+[[unit]]
+n = 46
+truth = "external"
+why = "tree.traverse().breadthfirst.files() is gix's, no repo fn"
+
+[[unit]]
+n = 47
+truth = "none"
+why = "cx.client() builds a Client from the config and credentials files it loads"
+
+[[unit]]
+n = 48
+truth = "crates/reefadm/src/exec.rs::Cmd::args#2@0"
+why = "for_class returns the Cmd with class.flags set as an env var, a copy of a part of class"
+
+[[unit]]
+n = 49
+truth = "none"
+why = "t is the closure's own let, bound when it runs, so the closure passed holds nothing of it"
+
+[[unit]]
+n = 50
+truth = "crates/reef/src/git.rs::Checkout::diff@2"
+why = "&head borrowed into diff's head, captured by the closure"
+
+[[unit]]
+n = 51
+truth = "spikes/x11-code/src/bench.rs::time_queries@2"
+why = "the closure passed as run captures words"
+
+[[unit]]
+n = 52
+truth = "none"
+why = "p is the closure's own param, bound when it runs, so the closure passed holds nothing of it"
+
+[[unit]]
+n = 53
+truth = "central/reef-app/src/calendar.rs::place@1"
+why = "cells is &counts.cells, a part of counts, passed to place in the closure"
+
+[[unit]]
+n = 54
+truth = "crates/reef-api/src/code.rs::resolve@1"
+why = "&to, captured by the closure, borrowed into resolve's link"
+
+[[unit]]
+n = 55
+truth = "central/reef-service/src/service.rs::checked@0"
+why = "renderer holds attachments, which with_attachments keeps"
+
+[[unit]]
+n = 56
+truth = "central/reef-app/src/side/details.rs::Entry::of@0"
+why = "g is view.graph(), an Rc clone of the graph view holds"
+
+[[unit]]
+n = 57
+truth = "none"
+why = "id is format!(\"C{}\", written.len() + 1), computed from written"
+
+[[unit]]
+n = 58
+truth = "central/reef-service/src/service.rs::checked@0"
+why = "renderer holds Layered::new(&seen, ..), a borrow of seen"
+
+[[unit]]
+n = 59
+truth = "central/reef-app/src/search/tokens.rs::offered@1"
+why = "tokens is search's signal, and tokens.read() borrows its value"
+
+[[unit]]
+n = 60
+truth = "none"
+why = "scene is a layout Scene::with_code computes from code, holding none of it"
+
+[[unit]]
+n = 61
+truth = "none"
+why = "path is path_segments(function, src), strings computed from the node's text"
+
+[[unit]]
+n = 62
+truth = "crates/reef/src/cli.rs::picked_plan@2"
+why = "pick is destructured from cli.command, a part of cli"
+
+[[unit]]
+n = 63
+truth = "crates/reef-api/src/comment.rs::Thread::resolved_by@0"
+why = "thread is destructured from resolved, a part of it, as the receiver"
+
+[[unit]]
+n = 64
+truth = "spikes/x3-capture/src/store.rs::Store::update@1"
+why = "the closure passed as change captures trigger, a clone of options.trigger"
+
+[[unit]]
+n = 65
+truth = "central/reef-service/tests/common/loop_cases.rs::edited@2"
+why = "release holds node_of(&fx, ..), fx.plan.node(id), a NodeName holding a clone of fx.plan"
+
+[[unit]]
+n = 66
+truth = "none"
+why = "released is the Loop edited reads back from the store, not lead"
+
+[[unit]]
+n = 67
+truth = "none"
+why = "error is send's error, computed, not self"
+
+[[unit]]
+n = 68
+truth = "crates/reef/src/export.rs::kept_summary@2"
+why = "listing.pages borrows each path of page_files"
+
+[[unit]]
+n = 69
+truth = "none"
+why = "hits are the search's results computed from query"
+
+[[unit]]
+n = 70
+truth = "crates/reef-draw/src/perf.rs::chart@0"
+why = "g is Graph::build(vec![owner, n]), which holds n"
+
+[[unit]]
+n = 71
+truth = "crates/reef/src/task.rs::act_on_end@2"
+why = "mine is feeding.node's clone, a part of feeding"
+
+[[unit]]
+n = 72
+truth = "none"
+why = "trap is the path cx.yaml wrote unlinked to, not unlinked"
+
+[[unit]]
+n = 73
+truth = "central/reef-service/tests/common/page_cases.rs::project_pages@0"
+why = "&fx borrowed into the file's own project_pages"
+
+[[unit]]
+n = 74
+truth = "crates/reef/src/client.rs::Client::add_code_commit@0"
+why = "client is cx.client(), a reef Client, the receiver"
+
+[[unit]]
+n = 75
+truth = "external"
+why = "response is a reqwest Response, and text() is reqwest's"
+
+[[unit]]
+n = 76
+truth = "crates/reef-render/src/source.rs::<RepoSource as DocSource>::list@1"
+why = "docs is RepoSource::new(&repo); dir passed whole"
+
+[[unit]]
+n = 77
+truth = "central/reef-service/src/store/activity.rs::Store::plan_authors@1"
+why = "store is the Store; &plan borrowed"
+
+[[unit]]
+n = 78
+truth = "central/reef-service/src/store.rs::Store::find_project@1"
+why = "fx.store is a Store; &other borrowed into dir"
+
+[[unit]]
+n = 79
+truth = "none"
+why = "the argument is the Outcome resolver.site(..) computes, not index"
+
+[[unit]]
+n = 80
+truth = "crates/reef/src/clear.rs::order@1"
+why = "Some(&zellij) passed as order's pane"
+
+[[unit]]
+n = 81
+truth = "none"
+why = "l - 30.0 is computed from c's plot area"
+
+[[unit]]
+n = 82
+truth = "crates/reef-api/src/loops.rs::Loop::mode_of@1"
+why = "node_of(&fx, ..) is a NodeName holding a clone of fx.plan"
+
+[[unit]]
+n = 83
+truth = "none"
+why = "repo holds shares computed from each row"
+
+[[unit]]
+n = 84
+truth = "central/reef-app/tests/timeline.rs::told@0"
+why = "merge keeps each ended run as a moment built from it, Happened::tested(run)"
+
+[[unit]]
+n = 85
+truth = "yes"
+why = "an empty path returns Target::Internal { path: from.to_string(), .. }"
+
+[[unit]]
+n = 86
+truth = "yes"
+why = "returns &page.path or path, a part of self"
+
+[[unit]]
+n = 87
+truth = "yes"
+why = "the NodeWrite work(id, order) makes holds order"
+
+[[unit]]
+n = 88
+truth = "yes"
+why = "the Build holds target.to_string()"
+
+[[unit]]
+n = 89
+truth = "yes"
+why = "a note's one Section holds doc.to_string()"
+
+[[unit]]
+n = 90
+truth = "yes"
+why = "returns &self.failures, a part of self"
+
+[[unit]]
+n = 91
+truth = "no"
+why = "a bool computed from part"
+
+[[unit]]
+n = 92
+truth = "no"
+why = "the Admin holds a name and a password read through cx.runner, computed"
+
+[[unit]]
+n = 93
+truth = "no"
+why = "the Built is parsed from line's JSON, computed"
+
+[[unit]]
+n = 94
+truth = "no"
+why = "counts computed from self"
+
+[[unit]]
+n = 95
+truth = "no"
+why = "the commit and branch are fetched through client, computed"
+
+[[unit]]
+n = 96
+truth = "no"
+why = "the source the service reads at query.path, computed"
+
+[[unit]]
+n = 101
+truth = "shoal-model/src/stripe/actors.rs::StripeWorld::start_write@1"
+why = "op passed whole as start_write's op"
+
+[[unit]]
+n = 102
+truth = "shoal-bench/src/workloads/schema.rs::sort_key@0"
+why = "sort_key is schema's, imported; first passed whole"
+
+[[unit]]
+n = 103
+truth = "shoal-core/src/server/shard/objects/mod.rs::Meta::ask@1"
+why = "bucket.meta is a Meta; query passed whole"
+
+[[unit]]
+n = 104
+truth = "shoal/tests/cluster/node.rs::Node::spawn_with@3"
+why = "dir passed whole"
+
+[[unit]]
+n = 105
+truth = "shoal-core/src/server/tables/persistent.rs::PendingGets::park@2"
+why = "self.pending_data is a PendingGets; pending passed whole"
+
+[[unit]]
+n = 106
+truth = "shoal/tests/cluster_fixture.rs::write_note@1"
+why = "led_key passed whole as key"
+
+[[unit]]
+n = 107
+truth = "shoal-proto/src/shared/pool_placement.rs::View::new@2"
+why = "&pool borrowed into pool"
+
+[[unit]]
+n = 108
+truth = "shoal/tests/cluster_fixture.rs::wait_digests_equal@0"
+why = "&mut cluster borrowed"
+
+[[unit]]
+n = 109
+truth = "shoal-core/src/server/shard/objects/mod.rs::MetaClient::cached@1"
+why = "self.client is the MetaClient; &key borrowed"
+
+[[unit]]
+n = 110
+truth = "shoal-spike-small/src/report.rs::deep@2"
+why = "&sizes borrowed"
+
+[[unit]]
+n = 111
+truth = "shoal/tests/cluster_fixture.rs::keys_in_group@0"
+why = "&mut cluster borrowed"
+
+[[unit]]
+n = 112
+truth = "shoal/tests/devices.rs::node@0"
+why = "&dir borrowed into the file's own node"
+
+[[unit]]
+n = 113
+truth = "shoal-client/src/client/scans/cluster.rs::ClusterState::take@1"
+why = "&asks[0], an element of asks, borrowed into ask"
+
+[[unit]]
+n = 114
+truth = "shoaladm/src/deploy/ops.rs::install_binary@3"
+why = "&facts.user, a part of facts, borrowed into user"
+
+[[unit]]
+n = 115
+truth = "shoal-proto/src/shared/protocol/read.rs::ReadLevel::from_byte@0"
+why = "covered[6], a byte of covered, passed as raw"
+
+[[unit]]
+n = 116
+truth = "shoal-spike-checksum/src/speed.rs::time@2"
+why = "plan.budget, a part of plan, passed as budget"
+
+[[unit]]
+n = 117
+truth = "shoal-spike-erasure/src/record.rs::median@0"
+why = "the path call names the file's free median; &self.gib_per_sec is a part of self"
+
+[[unit]]
+n = 118
+truth = "shoal-loadgen/src/scans.rs::Queue::put_back@3"
+why = "taken.holders, a part of taken, passed as holders"
+
+[[unit]]
+n = 119
+truth = "shoal/tests/shared_flush.rs::sudo@0"
+why = "the array passed as args holds &table"
+
+[[unit]]
+n = 120
+truth = "shoal-core/src/server/shard/repair.rs::DriverContext::quarantine@2"
+why = "the action built holds context.op, a copy of a part of context"
+
+[[unit]]
+n = 121
+truth = "shoal-spike/src/device/report.rs::ratio@4"
+why = "the tuple passed as bottom holds &cell"
+
+[[unit]]
+n = 122
+truth = "shoal-core/src/server/control/plane.rs::Core::propose_detached@1"
+why = "the ControlCommand built holds seq"
+
+[[unit]]
+n = 123
+truth = "none"
+why = "the row's cell from alone is a String computed by its ratio"
+
+[[unit]]
+n = 124
+truth = "shoal-core/src/server/shard/objects/mod.rs::MetaClient::hold_row@1"
+why = "the tuple passed as key holds consumer"
+
+[[unit]]
+n = 125
+truth = "shoal-core/src/server/tables/storage/fs/map.rs::ArchiveMap::apply_change@3"
+why = "ChainEntry::single(entry) holds entry as its base, inside the Change"
+
+[[unit]]
+n = 126
+truth = "shoal-core/src/server.rs::ShoalPool::scan_page@1"
+why = "ScanAsk::of_page(&asked) holds clones of asked's tablets and cursors"
+
+[[unit]]
+n = 127
+truth = "shoal/tests/cluster/mod.rs::Cluster::wait_failure@0"
+why = "cluster.node(1) borrows one of cluster's nodes"
+
+[[unit]]
+n = 128
+truth = "shoal-loadgen/src/objects/s3_local.rs::LocalStore::start@0"
+why = "the Arc'd Signer::new(credentials.clone(), ..) keeps the credentials"
+
+[[unit]]
+n = 129
+truth = "shoal-core/src/server/tables/storage/fs/map.rs::tests::framed@0"
+why = "at(.., fragmented, ..) is an ArchiveEntry holding it, and of_chain clones the chain's fragments"
+
+[[unit]]
+n = 130
+truth = "shoal-bench/src/fmt.rs::bytes@0"
+why = "self.row_bytes() is self.capture.scale.row_bytes, a copy of a part of self"
+
+[[unit]]
+n = 131
+truth = "none"
+why = "run.stat_interval_ns(op, metric) mapped is computed from op"
+
+[[unit]]
+n = 132
+truth = "shoal/tests/cluster_fixture.rs::object_eventually@0"
+why = "addr(&cluster, node) is a node's client endpoint to_string, a conversion of a part of cluster"
+
+[[unit]]
+n = 133
+truth = "none"
+why = "devices.snap() reads the devices' counters now, computed"
+
+[[unit]]
+n = 134
+truth = "none"
+why = "preamble.len() + archived.len() is computed"
+
+[[unit]]
+n = 135
+truth = "none"
+why = "to.saturating_sub(from) is computed"
+
+[[unit]]
+n = 136
+truth = "none"
+why = "at is the closure's own param, and 500 + at computed from it"
+
+[[unit]]
+n = 137
+truth = "shoal-core/src/server/tables/partitions.rs::RecordBytes::is_read@0"
+why = "record is one of records' RecordBytes, the receiver"
+
+[[unit]]
+n = 138
+truth = "shoal/tests/resident_reads.rs::Harness::memory#2@0"
+why = "harness, the receiver"
+
+[[unit]]
+n = 139
+truth = "shoal-client/src/client/scans.rs::Scan::hand_out@0"
+why = "self, the receiver"
+
+[[unit]]
+n = 140
+truth = "shoal-core/src/server.rs::ShoalPool::exit@0"
+why = "pool is a ShoalPool, the receiver"
+
+[[unit]]
+n = 141
+truth = "shoal-core/src/server/memory.rs::NodeRows::publish@0"
+why = "board is a NodeRows, the receiver"
+
+[[unit]]
+n = 142
+truth = "shoal-client/src/client.rs::Shoal::send_one@0"
+why = "client0 is a Shoal client clone, the receiver"
+
+[[unit]]
+n = 143
+truth = "shoal/tests/cluster/mod.rs::ClusterBuilder::start@0"
+why = "the builder start is called on holds write_timeout, set by .write_timeout(write_timeout)"
+
+[[unit]]
+n = 144
+truth = "shoal/tests/cluster/mod.rs::ClusterBuilder::retained_entries#2@0"
+why = "the builder holds pools, moved in by .pools(pools)"
+
+[[unit]]
+n = 145
+truth = "shoal-client/src/client/scans/ordered.rs::OrderedBuilder::page#2@0"
+why = "client.ordered(..) is an OrderedBuilder borrowing client"
+
+[[unit]]
+n = 146
+truth = "shoal-core/src/server/tables/walk.rs::ArchivedWalk::in_order@0"
+why = "the walk holds the points scan of named.sorted().clone(), named's keys shared"
+
+[[unit]]
+n = 147
+truth = "shoal-client/src/client/scans.rs::ScanBuilder::copies@0"
+why = "client.listing(id) is a ScanBuilder borrowing client"
+
+[[unit]]
+n = 148
+truth = "shoal-core/src/server/conf.rs::Conf::scans#2@0"
+why = "build_config(&temp_dir)'s Conf keeps temp_dir.path() as its writers' path"
+
+[[unit]]
+n = 149
+truth = "shoal-spike-bytes/src/record.rs::Record::label@2"
+why = "host.target.clone(), a clone of a part of host, passed as value"
+
+[[unit]]
+n = 150
+truth = "shoal-spike/src/device/mod.rs::X12Flags::runs@0"
+why = "ctx.x12, a part of ctx captured by the closure, is runs' receiver"
+
+[[unit]]
+n = 151
+truth = "none"
+why = "owner is the closure's own param, so the closure passed holds nothing of it"
+
+[[unit]]
+n = 152
+truth = "none"
+why = "writer is the closure's own let"
+
+[[unit]]
+n = 153
+truth = "shoal-model/src/stripe/group.rs::PgState::arrival@1"
+why = "pos is mover.pos, a copy of a part of mover"
+
+[[unit]]
+n = 154
+truth = "shoal-spike-small/src/report.rs::Index::interval@1"
+why = "leg passed whole, captured by the closure"
+
+[[unit]]
+n = 155
+truth = "none"
+why = "index is opened from the files under dir, holding none of dir"
+
+[[unit]]
+n = 156
+truth = "external"
+why = "the mesh built by themed_mesh! is plotters', and its draw is plotters'"
+
+[[unit]]
+n = 157
+truth = "none"
+why = "Window::new computes instants from windows' durations, holding neither"
+
+[[unit]]
+n = 158
+truth = "none"
+why = "tablet is find's closure param, and second[0] a group computed apart from it"
+
+[[unit]]
+n = 159
+truth = "none"
+why = "index is the map closure's param, and each entry's colour palette::series(index) computed"
+
+[[unit]]
+n = 160
+truth = "none"
+why = "path is the outer path's clone, never payloads, and path.join(..) is computed"
+
+[[unit]]
+n = 161
+truth = "shoal/tests/cluster_fixture.rs::pinned@0"
+why = "addr0 is a node's client endpoint to_string, a conversion of a part of cluster"
+
+[[unit]]
+n = 162
+truth = "shoal-spike/src/device/rebuild.rs::side@0"
+why = "rig is an Rc of a Rig holding rs21, and rig.clone() shares it"
+
+[[unit]]
+n = 163
+truth = "shoal-core/src/server/tables/storage/fs/order_index/mod.rs::OrderIndex::commit@0"
+why = "OrderIndex::open(&maps, ..) keeps dir.to_path_buf(), a copy of maps"
+
+[[unit]]
+n = 164
+truth = "shoal-bench/src/run.rs::execute@1"
+why = "PlanInputs holds conf"
+
+[[unit]]
+n = 165
+truth = "shoal-core/src/server/control/network.rs::PeerNetwork::new@1"
+why = "dial is destructured from startup, a part of it"
+
+[[unit]]
+n = 166
+truth = "shoal-proto/src/shared/pool_placement.rs::View::new@0"
+why = "balanced is map.clone()"
+
+[[unit]]
+n = 167
+truth = "shoal/tests/cluster_fixture.rs::write_notes_batch@1"
+why = "chunk is a slice of keys, a part of it"
+
+[[unit]]
+n = 168
+truth = "none"
+why = "kind is Kind::Verify; seed goes into body, not kind"
+
+[[unit]]
+n = 169
+truth = "none"
+why = "bytes is body.len(), computed"
+
+[[unit]]
+n = 170
+truth = "shoal-core/src/server/conf.rs::Conf::auth#2@0"
+why = "build_crash_config(&request.dir, ..)'s Conf keeps request.dir as its writers' path"
+
+[[unit]]
+n = 171
+truth = "shoal-core/src/server/control/runtime/watch.rs::<Receiver as WatchReceiver<GlommioWatch, T>>::borrow_watched@0"
+why = "self.raft.metrics() clones the metrics receiver the raft holds, a part of self"
+
+[[unit]]
+n = 172
+truth = "none"
+why = "kind is Kind::Verify; slot goes into body, not kind"
+
+[[unit]]
+n = 173
+truth = "shoal-core/src/server/scans.rs::TablePace::foreground_reads@0"
+why = "pace is a TablePace, the receiver"
+
+[[unit]]
+n = 174
+truth = "shoaladm/src/cluster/stats/history.rs::History::series@0"
+why = "history, the receiver"
+
+[[unit]]
+n = 175
+truth = "shoal-proto/src/shared/aggregates.rs::Partial::term@0"
+why = "first is a Partial, the receiver"
+
+[[unit]]
+n = 176
+truth = "shoal-loadgen/src/spec.rs::BenchSpec::takes_default_objects@0"
+why = "no_scan is a BenchSpec, the receiver"
+
+[[unit]]
+n = 177
+truth = "shoal-proto/src/shared/aggregates.rs::Aggregates::terms#2@0"
+why = "asked is the Aggregates the builder made, the receiver"
+
+[[unit]]
+n = 178
+truth = "shoal-proto/src/shared/routes.rs::RouteTable::holders@0"
+why = "routes is a RouteTable, the receiver"
+
+[[unit]]
+n = 179
+truth = "shoaladm/src/deploy/inventory.rs::Inventory::remote_dir#2@0"
+why = "deployment is cluster.deployment(), a borrow of a part of cluster"
+
+[[unit]]
+n = 180
+truth = "none"
+why = "per(warm_s) is computed from warm_s, and warm_written goes elsewhere"
+
+[[unit]]
+n = 181
+truth = "none"
+why = "widths.len() as u128 is computed"
+
+[[unit]]
+n = 182
+truth = "none"
+why = "span is the run's span on_core measures, computed"
+
+[[unit]]
+n = 183
+truth = "none"
+why = "out is what sampling the disk under root measured, computed"
+
+[[unit]]
+n = 184
+truth = "shoal-spike/src/device/stats.rs::fmt@0"
+why = "out is one of outs, and out.get(..) a copy of one of its metrics"
+
+[[unit]]
+n = 185
+truth = "yes"
+why = "the ScanWrite holds key"
+
+[[unit]]
+n = 186
+truth = "yes"
+why = "the DestPool holds form"
+
+[[unit]]
+n = 187
+truth = "yes"
+why = "the TcpProxy holds dead_conns.clone(), the same Arc"
+
+[[unit]]
+n = 188
+truth = "yes"
+why = "the ObjectDriver holds preload.into()"
+
+[[unit]]
+n = 189
+truth = "yes"
+why = "the Interval's min and max are copies of values' elements"
+
+[[unit]]
+n = 190
+truth = "yes"
+why = "returns clones of two paths of conf"
+
+[[unit]]
+n = 191
+truth = "no"
+why = "the attribute's value the key looks up, computed"
+
+[[unit]]
+n = 192
+truth = "no"
+why = "a format! computed from size"
+
+[[unit]]
+n = 193
+truth = "no"
+why = "returns nothing; found is written to, not returned"
+
+[[unit]]
+n = 194
+truth = "no"
+why = "the serializer's output, computed"
+
+[[unit]]
+n = 195
+truth = "no"
+why = "the secret read from a file under self.dir, computed"
+
+[[unit]]
+n = 196
+truth = "no"
+why = "the Meddler holds the task's handle, and the task its own copy of server"

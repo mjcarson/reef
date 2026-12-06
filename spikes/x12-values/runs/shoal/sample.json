@@ -1,0 +1,2009 @@
+{
+  "name": "shoal",
+  "commit": "dbfb82e25b8143aa8a6e3e8748022c5194990e5f",
+  "sizes": {
+    "closure": 6317,
+    "closure-not": 2082,
+    "computed": 6909,
+    "field": 4044,
+    "let": 15849,
+    "let-not": 33621,
+    "macro": 10026,
+    "macro-not": 6987,
+    "plain": 18536,
+    "receiver": 20026,
+    "receiver-not": 1850,
+    "ref-clone": 13516,
+    "returns-computed": 10440,
+    "returns-kept": 3985,
+    "struct": 2563,
+    "through": 909
+  },
+  "units": [
+    {
+      "n": 101,
+      "stratum": "plain",
+      "path": "shoal-model/src/stripe/actors.rs",
+      "line": 522,
+      "col": 13,
+      "call": "start_write",
+      "slot": "argument 0",
+      "value": "op",
+      "bound_line": 501,
+      "via": null,
+      "func": "shoal-model/src/stripe/actors.rs::StripeWorld::invoke_write",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-model/src/stripe/actors.rs::StripeWorld::start_write",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 102,
+      "stratum": "plain",
+      "path": "shoal-bench/src/workloads/sort_key.rs",
+      "line": 343,
+      "col": 52,
+      "call": "sort_key",
+      "slot": "argument 0",
+      "value": "first",
+      "bound_line": 336,
+      "via": null,
+      "func": "shoal-bench/src/workloads/sort_key.rs::<SortKeyArm as Workload>::run",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-bench/src/workloads/schema.rs::sort_key",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 103,
+      "stratum": "plain",
+      "path": "shoal-core/src/server/shard/objects/reclaim.rs",
+      "line": 975,
+      "col": 26,
+      "call": "ask",
+      "slot": "argument 0",
+      "value": "query",
+      "bound_line": 963,
+      "via": null,
+      "func": "shoal-core/src/server/shard/objects/reclaim.rs::Reclaimer::commit_entries",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/shard/objects/mod.rs::Meta::ask",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 104,
+      "stratum": "plain",
+      "path": "shoal/tests/cluster/mod.rs",
+      "line": 2225,
+      "col": 25,
+      "call": "spawn_with",
+      "slot": "argument 3",
+      "value": "dir",
+      "bound_line": 2216,
+      "via": null,
+      "func": "shoal/tests/cluster/mod.rs::Cluster::spawn_clone_with",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal/tests/cluster/node.rs::Node::spawn_with",
+          3
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 105,
+      "stratum": "plain",
+      "path": "shoal-core/src/server/tables/persistent/sorted.rs",
+      "line": 1432,
+      "col": 30,
+      "call": "park",
+      "slot": "argument 1",
+      "value": "pending",
+      "bound_line": 1350,
+      "via": null,
+      "func": "shoal-core/src/server/tables/persistent/sorted.rs::PersistentSortedTable::get",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/tables/persistent.rs::PendingGets::park",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 106,
+      "stratum": "plain",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 22831,
+      "col": 4,
+      "call": "write_note",
+      "slot": "argument 1",
+      "value": "led_key",
+      "bound_line": 22816,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::a_node_under_the_append_reserve_leads_nothing_and_serves",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal/tests/cluster_fixture.rs::write_note",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 107,
+      "stratum": "ref-clone",
+      "path": "shoal-proto/src/shared/pool_placement/tests.rs",
+      "line": 420,
+      "col": 22,
+      "call": "new",
+      "slot": "argument 2",
+      "value": "pool",
+      "bound_line": 415,
+      "via": null,
+      "func": "shoal-proto/src/shared/pool_placement/tests.rs::exceptions_keep_the_domain_rule_and_even_the_fill",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-proto/src/shared/pool_placement.rs::View::new",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 108,
+      "stratum": "ref-clone",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 10664,
+      "col": 4,
+      "call": "wait_digests_equal",
+      "slot": "argument 0",
+      "value": "cluster",
+      "bound_line": 10640,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::retention_and_recovery_memory_are_bounded",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal/tests/cluster_fixture.rs::wait_digests_equal",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 109,
+      "stratum": "ref-clone",
+      "path": "shoal-core/src/server/shard/objects/mod.rs",
+      "line": 758,
+      "col": 40,
+      "call": "cached",
+      "slot": "argument 0",
+      "value": "key",
+      "bound_line": 757,
+      "via": null,
+      "func": "shoal-core/src/server/shard/objects/mod.rs::Meta::placement_for",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/shard/objects/mod.rs::MetaClient::cached",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 110,
+      "stratum": "ref-clone",
+      "path": "shoal-spike-small/src/report.rs",
+      "line": 402,
+      "col": 22,
+      "call": "deep",
+      "slot": "argument 2",
+      "value": "sizes",
+      "bound_line": 398,
+      "via": null,
+      "func": "shoal-spike-small/src/report.rs::render",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike-small/src/report.rs::deep",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 111,
+      "stratum": "ref-clone",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 8044,
+      "col": 15,
+      "call": "keys_in_group",
+      "slot": "argument 0",
+      "value": "cluster",
+      "bound_line": 8031,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::snapshot_has_one_stable_boundary_under_writes",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal/tests/cluster_fixture.rs::keys_in_group",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 112,
+      "stratum": "ref-clone",
+      "path": "shoal/tests/devices.rs",
+      "line": 289,
+      "col": 12,
+      "call": "node",
+      "slot": "argument 0",
+      "value": "dir",
+      "bound_line": 275,
+      "via": null,
+      "func": "shoal/tests/devices.rs::rotational_device_needs_a_journal_device",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal/tests/devices.rs::node",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 113,
+      "stratum": "field",
+      "path": "shoal-client/src/client/scans/cluster/tests.rs",
+      "line": 930,
+      "col": 10,
+      "call": "take",
+      "slot": "argument 0",
+      "value": "asks",
+      "bound_line": 925,
+      "via": null,
+      "func": "shoal-client/src/client/scans/cluster/tests.rs::an_answer_leaving_out_a_group_it_read_is_dropped",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-client/src/client/scans/cluster.rs::ClusterState::take",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 114,
+      "stratum": "field",
+      "path": "shoaladm/src/deploy/ops.rs",
+      "line": 937,
+      "col": 8,
+      "call": "install_binary",
+      "slot": "argument 3",
+      "value": "facts",
+      "bound_line": 884,
+      "via": null,
+      "func": "shoaladm/src/deploy/ops.rs::Deployment::stage",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoaladm/src/deploy/ops.rs::install_binary",
+          3
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 115,
+      "stratum": "field",
+      "path": "shoal-proto/src/shared/protocol/scan/token.rs",
+      "line": 245,
+      "col": 31,
+      "call": "from_byte",
+      "slot": "argument 0",
+      "value": "covered",
+      "bound_line": 239,
+      "via": null,
+      "func": "shoal-proto/src/shared/protocol/scan/token.rs::ScanToken::decode",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-proto/src/shared/protocol/read.rs::ReadLevel::from_byte",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 116,
+      "stratum": "field",
+      "path": "shoal-spike-checksum/src/speed.rs",
+      "line": 229,
+      "col": 28,
+      "call": "time",
+      "slot": "argument 2",
+      "value": "plan",
+      "bound_line": 212,
+      "via": null,
+      "func": "shoal-spike-checksum/src/speed.rs::combine",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike-checksum/src/speed.rs::time",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 117,
+      "stratum": "field",
+      "path": "shoal-spike-erasure/src/record.rs",
+      "line": 225,
+      "col": 8,
+      "call": "median",
+      "slot": "argument 0",
+      "value": "self",
+      "bound_line": 224,
+      "via": null,
+      "func": "shoal-spike-erasure/src/record.rs::SpeedCell::median",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike-erasure/src/record.rs::median",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 118,
+      "stratum": "field",
+      "path": "shoal-loadgen/src/scans.rs",
+      "line": 2324,
+      "col": 14,
+      "call": "put_back",
+      "slot": "argument 2",
+      "value": "taken",
+      "bound_line": 2319,
+      "via": null,
+      "func": "shoal-loadgen/src/scans.rs::tests::a_shed_dealt_tablet_goes_back_to_the_lane_that_shed_it",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-loadgen/src/scans.rs::Queue::put_back",
+          3
+        ]
+      ],
+      "resolved": 2
+    },
+    {
+      "n": 119,
+      "stratum": "struct",
+      "path": "shoal/tests/shared_flush.rs",
+      "line": 147,
+      "col": 8,
+      "call": "sudo",
+      "slot": "argument 0",
+      "value": "table",
+      "bound_line": 146,
+      "via": null,
+      "func": "shoal/tests/shared_flush.rs::Logged::make",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal/tests/shared_flush.rs::sudo",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 120,
+      "stratum": "struct",
+      "path": "shoal-core/src/server/shard/repair.rs",
+      "line": 930,
+      "col": 13,
+      "call": "quarantine",
+      "slot": "argument 1",
+      "value": "context",
+      "bound_line": 882,
+      "via": null,
+      "func": "shoal-core/src/server/shard/repair.rs::drive_group_inner",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/shard/repair.rs::DriverContext::quarantine",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 121,
+      "stratum": "struct",
+      "path": "shoal-spike/src/device/report.rs",
+      "line": 463,
+      "col": 28,
+      "call": "ratio",
+      "slot": "argument 4",
+      "value": "cell",
+      "bound_line": 461,
+      "via": null,
+      "func": "shoal-spike/src/device/report.rs::journal",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike/src/device/report.rs::ratio",
+          4
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 122,
+      "stratum": "struct",
+      "path": "shoal-core/src/server/control/plane.rs",
+      "line": 4929,
+      "col": 13,
+      "call": "propose_detached",
+      "slot": "argument 0",
+      "value": "seq",
+      "bound_line": 4844,
+      "via": null,
+      "func": "shoal-core/src/server/control/plane.rs::Core::check_devices",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/control/plane.rs::Core::propose_detached",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 123,
+      "stratum": "struct",
+      "path": "shoal-spike-bytes/src/report.rs",
+      "line": 537,
+      "col": 18,
+      "call": "row",
+      "slot": "argument 0",
+      "value": "alone",
+      "bound_line": 525,
+      "via": null,
+      "func": "shoal-spike-bytes/src/report.rs::neighbour",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike-bytes/src/table.rs::Table::row",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 124,
+      "stratum": "struct",
+      "path": "shoal-core/src/server/shard/objects/mod.rs",
+      "line": 855,
+      "col": 32,
+      "call": "hold_row",
+      "slot": "argument 0",
+      "value": "consumer",
+      "bound_line": 854,
+      "via": null,
+      "func": "shoal-core/src/server/shard/objects/mod.rs::Meta::mark_missed",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/shard/objects/mod.rs::MetaClient::hold_row",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 125,
+      "stratum": "through",
+      "path": "shoal-core/src/server/tables/storage/fs/map.rs",
+      "line": 1452,
+      "col": 13,
+      "call": "apply_change",
+      "slot": "argument 2",
+      "value": "entry",
+      "bound_line": 1449,
+      "via": null,
+      "func": "shoal-core/src/server/tables/storage/fs/map.rs::ArchiveMap::set_partition",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/tables/storage/fs/map.rs::ArchiveMap::apply_change",
+          3
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 126,
+      "stratum": "through",
+      "path": "shoal/tests/scan_pages.rs",
+      "line": 253,
+      "col": 13,
+      "call": "scan_page",
+      "slot": "argument 0",
+      "value": "asked",
+      "bound_line": 249,
+      "via": null,
+      "func": "shoal/tests/scan_pages.rs::Scan::page",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server.rs::ShoalPool::scan_page",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 127,
+      "stratum": "through",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 4504,
+      "col": 26,
+      "call": "wait_failure",
+      "slot": "argument 0",
+      "value": "cluster",
+      "bound_line": 4465,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::duplicate_node_identity_is_fenced",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal/tests/cluster/mod.rs::Cluster::wait_failure",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 128,
+      "stratum": "through",
+      "path": "shoaladm/src/bench/s3.rs",
+      "line": 771,
+      "col": 32,
+      "call": "start",
+      "slot": "argument 0",
+      "value": "credentials",
+      "bound_line": 767,
+      "via": null,
+      "func": "shoaladm/src/bench/s3.rs::tests::a_run_against_local_servers_writes_a_capture",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-loadgen/src/objects/s3_local.rs::LocalStore::start",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 129,
+      "stratum": "through",
+      "path": "shoal-core/src/server/tables/storage/fs/map.rs",
+      "line": 3342,
+      "col": 35,
+      "call": "framed",
+      "slot": "argument 0",
+      "value": "fragmented",
+      "bound_line": 3328,
+      "via": null,
+      "func": "shoal-core/src/server/tables/storage/fs/map.rs::tests::an_archive_written_since_the_last_commit_is_known_after_a_restart",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/tables/storage/fs/map.rs::tests::framed",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 130,
+      "stratum": "through",
+      "path": "shoal-bench/src/render/arms.rs",
+      "line": 73,
+      "col": 32,
+      "call": "bytes",
+      "slot": "argument 0",
+      "value": "self",
+      "bound_line": 70,
+      "via": null,
+      "func": "shoal-bench/src/render/arms.rs::Arm::width_label",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-bench/src/fmt.rs::bytes",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 131,
+      "stratum": "computed",
+      "path": "shoal-bench/src/compare/macro_layer.rs",
+      "line": 426,
+      "col": 22,
+      "call": "row",
+      "slot": "argument 5",
+      "value": "op",
+      "bound_line": 418,
+      "via": null,
+      "func": "shoal-bench/src/compare/macro_layer.rs::compare_one",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 132,
+      "stratum": "computed",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 27896,
+      "col": 24,
+      "call": "object_eventually",
+      "slot": "argument 0",
+      "value": "cluster",
+      "bound_line": 27872,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::stale_stager_cannot_commit",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 133,
+      "stratum": "computed",
+      "path": "shoal-spike/src/device/short.rs",
+      "line": 489,
+      "col": 23,
+      "call": "delta",
+      "slot": "argument 0",
+      "value": "devices",
+      "bound_line": 397,
+      "via": null,
+      "func": "shoal-spike/src/device/short.rs::run_side",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 134,
+      "stratum": "computed",
+      "path": "shoal-core/src/server/peer/listener.rs",
+      "line": 707,
+      "col": 34,
+      "call": "header_at",
+      "slot": "argument 2",
+      "value": "archived",
+      "bound_line": 660,
+      "via": null,
+      "func": "shoal-core/src/server/peer/listener.rs::peer_tx_relay",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 135,
+      "stratum": "computed",
+      "path": "shoal-bench/src/workloads/harness/background.rs",
+      "line": 647,
+      "col": 43,
+      "call": "millis",
+      "slot": "argument 0",
+      "value": "from",
+      "bound_line": 646,
+      "via": null,
+      "func": "shoal-bench/src/workloads/harness/background.rs::migration_cut",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 136,
+      "stratum": "computed",
+      "path": "shoal/tests/fields_records.rs",
+      "line": 336,
+      "col": 4,
+      "call": "put_all",
+      "slot": "argument 2",
+      "value": "at",
+      "bound_line": 336,
+      "via": null,
+      "func": "shoal/tests/fields_records.rs::a_pass_gives_old_records_fields_records_and_a_cut_reads_as_it_did",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 137,
+      "stratum": "receiver",
+      "path": "shoal-core/src/server/tables/walk/reads.rs",
+      "line": 860,
+      "col": 38,
+      "call": "is_read",
+      "slot": "receiver",
+      "value": "record",
+      "bound_line": 859,
+      "via": null,
+      "func": "shoal-core/src/server/tables/walk/reads.rs::read_one",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/tables/partitions.rs::RecordBytes::is_read",
+          0
+        ],
+        [
+          "shoal-core/src/server/tables/walk/reads.rs::ReadState::is_read",
+          0
+        ]
+      ],
+      "resolved": 2
+    },
+    {
+      "n": 138,
+      "stratum": "receiver",
+      "path": "shoal/tests/resident_reads.rs",
+      "line": 835,
+      "col": 34,
+      "call": "memory",
+      "slot": "receiver",
+      "value": "harness",
+      "bound_line": 823,
+      "via": null,
+      "func": "shoal/tests/resident_reads.rs::a_divergent_read_of_a_resident_sorted_partition_is_reported",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/conf.rs::Resources::memory#2",
+          0
+        ],
+        [
+          "shoal/tests/resident_reads.rs::Harness::memory#2",
+          0
+        ]
+      ],
+      "resolved": 2
+    },
+    {
+      "n": 139,
+      "stratum": "receiver",
+      "path": "shoal-client/src/client/scans.rs",
+      "line": 1842,
+      "col": 36,
+      "call": "hand_out",
+      "slot": "receiver",
+      "value": "self",
+      "bound_line": 1834,
+      "via": null,
+      "func": "shoal-client/src/client/scans.rs::Scan::take_page",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-client/src/client/scans.rs::Scan::hand_out",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 140,
+      "stratum": "receiver",
+      "path": "shoal/tests/buckets.rs",
+      "line": 288,
+      "col": 9,
+      "call": "exit",
+      "slot": "receiver",
+      "value": "pool",
+      "bound_line": 280,
+      "via": null,
+      "func": "shoal/tests/buckets.rs::bucket_field_generates_its_two_tables",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server.rs::ShoalPool::exit",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 141,
+      "stratum": "receiver",
+      "path": "shoal-core/src/server/memory.rs",
+      "line": 342,
+      "col": 14,
+      "call": "publish",
+      "slot": "receiver",
+      "value": "board",
+      "bound_line": 338,
+      "via": null,
+      "func": "shoal-core/src/server/memory.rs::tests::a_nodes_rows_are_every_shards_last_published",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/memory.rs::NodeRows::publish",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 142,
+      "stratum": "receiver",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 23203,
+      "col": 21,
+      "call": "send_one",
+      "slot": "receiver",
+      "value": "client0",
+      "bound_line": 23198,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::a_write_through_a_lagging_copy_is_answered_within_two_heartbeats",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-client/src/client.rs::Shoal::send_one",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 143,
+      "stratum": "receiver-not",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 22600,
+      "col": 9,
+      "call": "start",
+      "slot": "receiver",
+      "value": "write_timeout",
+      "bound_line": 22590,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::a_write_to_a_silently_cut_leader_fails_fast",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 144,
+      "stratum": "receiver-not",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 34443,
+      "col": 9,
+      "call": "retained_entries",
+      "slot": "receiver",
+      "value": "pools",
+      "bound_line": 34435,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::fields_records_follow_wire_19",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 145,
+      "stratum": "receiver-not",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 38645,
+      "col": 9,
+      "call": "page",
+      "slot": "receiver",
+      "value": "client",
+      "bound_line": 38625,
+      "via": null,
+      "func": "shoal/tests/cluster_fixture.rs::an_ordered_scan_reads_a_clusters_placement_value_in_order",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 146,
+      "stratum": "receiver-not",
+      "path": "shoal-core/src/server/tables/walk/reads.rs",
+      "line": 1348,
+      "col": 100,
+      "call": "in_order",
+      "slot": "receiver",
+      "value": "named",
+      "bound_line": 1334,
+      "via": null,
+      "func": "shoal-core/src/server/tables/walk/reads.rs::tests::named_page_of",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 147,
+      "stratum": "receiver-not",
+      "path": "shoal-loadgen/src/scans.rs",
+      "line": 1488,
+      "col": 13,
+      "call": "copies",
+      "slot": "receiver",
+      "value": "client",
+      "bound_line": 1478,
+      "via": null,
+      "func": "shoal-loadgen/src/scans.rs::ScanDriver::list_once_client",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 148,
+      "stratum": "receiver-not",
+      "path": "shoal/tests/ordered_pages.rs",
+      "line": 693,
+      "col": 50,
+      "call": "scans",
+      "slot": "receiver",
+      "value": "temp_dir",
+      "bound_line": 676,
+      "via": null,
+      "func": "shoal/tests/ordered_pages.rs::an_ordered_page_its_device_holds_back_ends_short",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 149,
+      "stratum": "closure",
+      "path": "shoal-spike-bytes/src/ceiling.rs",
+      "line": 96,
+      "col": 25,
+      "call": "label",
+      "slot": "argument 1",
+      "value": "host",
+      "bound_line": 74,
+      "via": null,
+      "func": "shoal-spike-bytes/src/ceiling.rs::run",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike-bytes/src/record.rs::Record::label",
+          2
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 150,
+      "stratum": "closure",
+      "path": "shoal-spike/src/device/deep.rs",
+      "line": 110,
+      "col": 72,
+      "call": "runs",
+      "slot": "receiver",
+      "value": "ctx",
+      "bound_line": 88,
+      "via": null,
+      "func": "shoal-spike/src/device/deep.rs::sides",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike/src/device/mod.rs::X12Flags::runs",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 151,
+      "stratum": "closure",
+      "path": "shoal-core/src/server/shard/outbox.rs",
+      "line": 561,
+      "col": 25,
+      "call": "cancel",
+      "slot": "argument 0",
+      "value": "owner",
+      "bound_line": 561,
+      "via": null,
+      "func": "shoal-core/src/server/shard/outbox.rs::tests::cancel_leaves_other_ids_and_later_attempts",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/shard/outbox.rs::Outbox::cancel",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 152,
+      "stratum": "closure",
+      "path": "shoal-core/src/server/objects/store/slice/tests.rs",
+      "line": 296,
+      "col": 4,
+      "call": "on_executor",
+      "slot": "argument 0",
+      "value": "writer",
+      "bound_line": 307,
+      "via": null,
+      "func": "shoal-core/src/server/objects/store/slice/tests.rs::a_whole_chunk_in_pieces_is_placed_or_staged",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/objects/store/slice/tests.rs::on_executor",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 153,
+      "stratum": "closure",
+      "path": "shoal-model/src/stripe/actors.rs",
+      "line": 2023,
+      "col": 51,
+      "call": "arrival",
+      "slot": "argument 0",
+      "value": "mover",
+      "bound_line": 2011,
+      "via": [
+        "pos",
+        2014
+      ],
+      "func": "shoal-model/src/stripe/actors.rs::StripeWorld::mover_receive",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-model/src/stripe/group.rs::PgState::arrival",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 154,
+      "stratum": "closure",
+      "path": "shoal-spike-small/src/report.rs",
+      "line": 482,
+      "col": 51,
+      "call": "interval",
+      "slot": "argument 0",
+      "value": "leg",
+      "bound_line": 467,
+      "via": null,
+      "func": "shoal-spike-small/src/report.rs::parts",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike-small/src/report.rs::Index::interval",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 155,
+      "stratum": "closure-not",
+      "path": "shoal-core/src/server/tables/storage/fs/index/mod.rs",
+      "line": 1444,
+      "col": 69,
+      "call": "scan_points",
+      "slot": "receiver",
+      "value": "dir",
+      "bound_line": 1407,
+      "via": [
+        "index",
+        1408
+      ],
+      "func": "shoal-core/src/server/tables/storage/fs/index/mod.rs::tests::a_scan_of_points_hands_out_exactly_their_chains",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 156,
+      "stratum": "closure-not",
+      "path": "shoal-bench/src/render/chart/sweep.rs",
+      "line": 220,
+      "col": 13,
+      "call": "draw",
+      "slot": "receiver",
+      "value": "spec",
+      "bound_line": 155,
+      "via": [
+        "spec",
+        198
+      ],
+      "func": "shoal-bench/src/render/chart/sweep.rs::draw_coloured",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 3
+    },
+    {
+      "n": 157,
+      "stratum": "closure-not",
+      "path": "shoal-spike/src/device/rebuild.rs",
+      "line": 710,
+      "col": 25,
+      "call": "write",
+      "slot": "argument 7",
+      "value": "windows",
+      "bound_line": 656,
+      "via": [
+        "window",
+        667
+      ],
+      "func": "shoal-spike/src/device/rebuild.rs::run_granularity",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 158,
+      "stratum": "closure-not",
+      "path": "shoal/tests/scan_edges.rs",
+      "line": 486,
+      "col": 74,
+      "call": "wide",
+      "slot": "argument 0",
+      "value": "tablet",
+      "bound_line": 483,
+      "via": [
+        "second",
+        481
+      ],
+      "func": "shoal/tests/scan_edges.rs::two_pages_of_partitions_the_budget_holds_once_each_read_at_once",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 159,
+      "stratum": "closure-not",
+      "path": "shoal-bench/src/render/chart/noise_band.rs",
+      "line": 151,
+      "col": 16,
+      "call": "draw",
+      "slot": "argument 1",
+      "value": "index",
+      "bound_line": 106,
+      "via": [
+        "entries",
+        103
+      ],
+      "func": "shoal-bench/src/render/chart/noise_band.rs::draw",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 160,
+      "stratum": "closure-not",
+      "path": "shoal-spike/src/device/slices.rs",
+      "line": 241,
+      "col": 47,
+      "call": "open",
+      "slot": "argument 0",
+      "value": "payloads",
+      "bound_line": 226,
+      "via": [
+        "path",
+        238
+      ],
+      "func": "shoal-spike/src/device/slices.rs::slice",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 161,
+      "stratum": "let",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 9553,
+      "col": 17,
+      "call": "pinned",
+      "slot": "argument 0",
+      "value": "cluster",
+      "bound_line": 9536,
+      "via": [
+        "addr0",
+        9552
+      ],
+      "func": "shoal/tests/cluster_fixture.rs::scheduled_scrub_quarantines_without_an_operator",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal/tests/cluster_fixture.rs::pinned",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 162,
+      "stratum": "let",
+      "path": "shoal-spike/src/device/rebuild.rs",
+      "line": 544,
+      "col": 22,
+      "call": "side",
+      "slot": "argument 0",
+      "value": "rs21",
+      "bound_line": 526,
+      "via": [
+        "rig",
+        539
+      ],
+      "func": "shoal-spike/src/device/rebuild.rs::run",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-spike/src/device/rebuild.rs::side",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 163,
+      "stratum": "let",
+      "path": "shoal-core/src/server/tables/storage/fs/order_index/tests.rs",
+      "line": 1209,
+      "col": 14,
+      "call": "commit",
+      "slot": "receiver",
+      "value": "maps",
+      "bound_line": 1202,
+      "via": [
+        "index",
+        1204
+      ],
+      "func": "shoal-core/src/server/tables/storage/fs/order_index/tests.rs::a_snapshot_reads_its_entries_as_they_stood",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/tables/storage/fs/order_index/mod.rs::OrderIndex::commit",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 164,
+      "stratum": "let",
+      "path": "shoal-bench/src/run.rs",
+      "line": 145,
+      "col": 18,
+      "call": "execute",
+      "slot": "argument 1",
+      "value": "conf",
+      "bound_line": 87,
+      "via": [
+        "inputs",
+        100
+      ],
+      "func": "shoal-bench/src/run.rs::run_capture",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-bench/src/run.rs::execute",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 165,
+      "stratum": "let",
+      "path": "shoal-core/src/server/control/plane.rs",
+      "line": 1829,
+      "col": 31,
+      "call": "new",
+      "slot": "argument 1",
+      "value": "startup",
+      "bound_line": 1740,
+      "via": [
+        "dial",
+        1741
+      ],
+      "func": "shoal-core/src/server/control/plane.rs::serve",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/control/network.rs::PeerNetwork::new",
+          1
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 166,
+      "stratum": "let",
+      "path": "shoal-proto/src/shared/pool_placement/tests.rs",
+      "line": 420,
+      "col": 22,
+      "call": "new",
+      "slot": "argument 0",
+      "value": "map",
+      "bound_line": 414,
+      "via": [
+        "balanced",
+        418
+      ],
+      "func": "shoal-proto/src/shared/pool_placement/tests.rs::exceptions_keep_the_domain_rule_and_even_the_fill",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-proto/src/shared/pool_placement.rs::View::new",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 167,
+      "stratum": "let-not",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 13754,
+      "col": 8,
+      "call": "write_notes_batch",
+      "slot": "argument 1",
+      "value": "keys",
+      "bound_line": 13752,
+      "via": [
+        "chunk",
+        13753
+      ],
+      "func": "shoal/tests/cluster_fixture.rs::a_crash_mid_compaction_leaves_every_note_readable",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 168,
+      "stratum": "let-not",
+      "path": "shoal-spike-small/src/wire.rs",
+      "line": 347,
+      "col": 8,
+      "call": "frame",
+      "slot": "argument 0",
+      "value": "seed",
+      "bound_line": 321,
+      "via": [
+        "kind",
+        321
+      ],
+      "func": "shoal-spike-small/src/wire.rs::Request::frame",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 169,
+      "stratum": "let-not",
+      "path": "shoal-client/src/client/scans.rs",
+      "line": 2257,
+      "col": 13,
+      "call": "count_page",
+      "slot": "argument 2",
+      "value": "body",
+      "bound_line": 2201,
+      "via": [
+        "bytes",
+        2230
+      ],
+      "func": "shoal-client/src/client/scans.rs::Scan::settle_cluster",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 170,
+      "stratum": "let-not",
+      "path": "shoal/tests/cluster_fixture.rs",
+      "line": 1707,
+      "col": 28,
+      "call": "auth",
+      "slot": "receiver",
+      "value": "request",
+      "bound_line": 1448,
+      "via": [
+        "conf",
+        1488
+      ],
+      "func": "shoal/tests/cluster_fixture.rs::cluster_server_child",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 171,
+      "stratum": "let-not",
+      "path": "shoal-core/src/server/shard/migrate.rs",
+      "line": 249,
+      "col": 28,
+      "call": "borrow_watched",
+      "slot": "receiver",
+      "value": "self",
+      "bound_line": 247,
+      "via": [
+        "watch",
+        248
+      ],
+      "func": "shoal-core/src/server/shard/migrate.rs::MoveContext::committed_nodes",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 2
+    },
+    {
+      "n": 172,
+      "stratum": "let-not",
+      "path": "shoal-spike-small/src/wire.rs",
+      "line": 347,
+      "col": 8,
+      "call": "frame",
+      "slot": "argument 0",
+      "value": "slot",
+      "bound_line": 321,
+      "via": [
+        "kind",
+        321
+      ],
+      "func": "shoal-spike-small/src/wire.rs::Request::frame",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 173,
+      "stratum": "macro",
+      "path": "shoal-core/src/server/scans.rs",
+      "line": 1059,
+      "col": 24,
+      "call": "foreground_reads",
+      "slot": "receiver",
+      "value": "pace",
+      "bound_line": 1050,
+      "via": null,
+      "func": "shoal-core/src/server/scans.rs::tests::a_devices_pace_is_shared_by_its_shards",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-core/src/server/scans.rs::TablePace::foreground_reads",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 174,
+      "stratum": "macro",
+      "path": "shoaladm/src/cluster/stats/history.rs",
+      "line": 236,
+      "col": 24,
+      "call": "series",
+      "slot": "receiver",
+      "value": "history",
+      "bound_line": 213,
+      "via": null,
+      "func": "shoaladm/src/cluster/stats/history.rs::tests::history_dedupes_skips_stale_and_trims",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoaladm/src/cluster/stats/history.rs::History::series",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 175,
+      "stratum": "macro",
+      "path": "shoal-proto/src/shared/aggregates/tests.rs",
+      "line": 236,
+      "col": 21,
+      "call": "term",
+      "slot": "receiver",
+      "value": "first",
+      "bound_line": 221,
+      "via": null,
+      "func": "shoal-proto/src/shared/aggregates/tests.rs::partials_fold_their_rows_and_each_term",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-proto/src/shared/aggregates.rs::Partial::term",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 176,
+      "stratum": "macro",
+      "path": "shoal-loadgen/src/spec.rs",
+      "line": 1462,
+      "col": 24,
+      "call": "takes_default_objects",
+      "slot": "receiver",
+      "value": "no_scan",
+      "bound_line": 1461,
+      "via": null,
+      "func": "shoal-loadgen/src/spec.rs::tests::a_listing_by_the_scan_event_takes_no_default_object_mix",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-loadgen/src/spec.rs::BenchSpec::takes_default_objects",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 177,
+      "stratum": "macro",
+      "path": "shoal-proto/src/shared/aggregates/tests.rs",
+      "line": 344,
+      "col": 21,
+      "call": "terms",
+      "slot": "receiver",
+      "value": "asked",
+      "bound_line": 340,
+      "via": null,
+      "func": "shoal-proto/src/shared/aggregates/tests.rs::an_aggregate_asks_each_term_once_and_an_average_by_its_sum",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-proto/src/shared/aggregates.rs::Aggregates::terms#2",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 178,
+      "stratum": "macro",
+      "path": "shoal-proto/src/shared/routes.rs",
+      "line": 492,
+      "col": 26,
+      "call": "holders",
+      "slot": "receiver",
+      "value": "routes",
+      "bound_line": 488,
+      "via": null,
+      "func": "shoal-proto/src/shared/routes.rs::tests::holders_skip_what_cannot_serve",
+      "param": null,
+      "follows": true,
+      "claims": [
+        [
+          "shoal-proto/src/shared/routes.rs::RouteTable::holders",
+          0
+        ]
+      ],
+      "resolved": 1
+    },
+    {
+      "n": 179,
+      "stratum": "macro-not",
+      "path": "shoaladm/src/bench/orchestrate.rs",
+      "line": 1952,
+      "col": 69,
+      "call": "remote_dir",
+      "slot": "receiver",
+      "value": "cluster",
+      "bound_line": 1877,
+      "via": [
+        "deployment",
+        1879
+      ],
+      "func": "shoaladm/src/bench/orchestrate.rs::event_plan",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 180,
+      "stratum": "macro-not",
+      "path": "shoal-spike/src/device/listing.rs",
+      "line": 422,
+      "col": 16,
+      "call": "fmt",
+      "slot": "argument 0",
+      "value": "warm_written",
+      "bound_line": 409,
+      "via": [
+        "warm_s",
+        406
+      ],
+      "func": "shoal-spike/src/device/listing.rs::run_with",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 181,
+      "stratum": "macro-not",
+      "path": "shoal-bench/src/render/pages/row_size.rs",
+      "line": 337,
+      "col": 13,
+      "call": "thousands",
+      "slot": "argument 0",
+      "value": "report",
+      "bound_line": 313,
+      "via": [
+        "widths",
+        310
+      ],
+      "func": "shoal-bench/src/render/pages/row_size.rs::by_stage",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 182,
+      "stratum": "macro-not",
+      "path": "shoal-spike/src/device/deep.rs",
+      "line": 457,
+      "col": 179,
+      "call": "show",
+      "slot": "receiver",
+      "value": "paths",
+      "bound_line": 386,
+      "via": [
+        "span",
+        394
+      ],
+      "func": "shoal-spike/src/device/deep.rs::run",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 3
+    },
+    {
+      "n": 183,
+      "stratum": "macro-not",
+      "path": "shoal-spike/src/device/read.rs",
+      "line": 249,
+      "col": 16,
+      "call": "fmt",
+      "slot": "argument 0",
+      "value": "root",
+      "bound_line": 240,
+      "via": [
+        "out",
+        241
+      ],
+      "func": "shoal-spike/src/device/read.rs::run",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 184,
+      "stratum": "macro-not",
+      "path": "shoal-spike/src/device/partial.rs",
+      "line": 486,
+      "col": 12,
+      "call": "fmt",
+      "slot": "argument 0",
+      "value": "outs",
+      "bound_line": 379,
+      "via": [
+        "out",
+        476
+      ],
+      "func": "shoal-spike/src/device/partial.rs::run_with",
+      "param": null,
+      "follows": false,
+      "claims": [],
+      "resolved": 1
+    },
+    {
+      "n": 185,
+      "stratum": "returns-kept",
+      "path": "shoal-model/src/scan.rs",
+      "line": 408,
+      "col": 0,
+      "call": "shoal-model/src/scan.rs::tests::write",
+      "slot": null,
+      "value": "key",
+      "bound_line": 408,
+      "via": null,
+      "func": "shoal-model/src/scan.rs::tests::write",
+      "param": 2,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 186,
+      "stratum": "returns-kept",
+      "path": "shoal-spike/src/device/background.rs",
+      "line": 182,
+      "col": 0,
+      "call": "shoal-spike/src/device/background.rs::DestPool::make",
+      "slot": null,
+      "value": "form",
+      "bound_line": 182,
+      "via": null,
+      "func": "shoal-spike/src/device/background.rs::DestPool::make",
+      "param": 3,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 187,
+      "stratum": "returns-kept",
+      "path": "shoal-client/src/client.rs",
+      "line": 3589,
+      "col": 0,
+      "call": "shoal-client/src/client.rs::TcpProxy::new",
+      "slot": null,
+      "value": "dead_conns",
+      "bound_line": 3589,
+      "via": null,
+      "func": "shoal-client/src/client.rs::TcpProxy::new",
+      "param": 3,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 188,
+      "stratum": "returns-kept",
+      "path": "shoal-loadgen/src/objects.rs",
+      "line": 722,
+      "col": 0,
+      "call": "shoal-loadgen/src/objects.rs::ObjectDriver::new",
+      "slot": null,
+      "value": "preload",
+      "bound_line": 722,
+      "via": null,
+      "func": "shoal-loadgen/src/objects.rs::ObjectDriver::new",
+      "param": 2,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 189,
+      "stratum": "returns-kept",
+      "path": "shoal-spike-small/src/stats.rs",
+      "line": 114,
+      "col": 0,
+      "call": "shoal-spike-small/src/stats.rs::Interval::of",
+      "slot": null,
+      "value": "values",
+      "bound_line": 114,
+      "via": null,
+      "func": "shoal-spike-small/src/stats.rs::Interval::of",
+      "param": 0,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 190,
+      "stratum": "returns-kept",
+      "path": "shoal-bench/src/workloads/harness/conf.rs",
+      "line": 418,
+      "col": 0,
+      "call": "shoal-bench/src/workloads/harness/conf.rs::storage_dirs",
+      "slot": null,
+      "value": "conf",
+      "bound_line": 418,
+      "via": null,
+      "func": "shoal-bench/src/workloads/harness/conf.rs::storage_dirs",
+      "param": 0,
+      "follows": true,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 191,
+      "stratum": "returns-computed",
+      "path": "shoal-core/src/server/trace.rs",
+      "line": 585,
+      "col": 0,
+      "call": "shoal-core/src/server/trace.rs::tests::RecordingExporter::attribute",
+      "slot": null,
+      "value": "key",
+      "bound_line": 585,
+      "via": null,
+      "func": "shoal-core/src/server/trace.rs::tests::RecordingExporter::attribute",
+      "param": 1,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 192,
+      "stratum": "returns-computed",
+      "path": "shoal-spike-rows/src/report.rs",
+      "line": 524,
+      "col": 0,
+      "call": "shoal-spike-rows/src/report.rs::bytes",
+      "slot": null,
+      "value": "size",
+      "bound_line": 524,
+      "via": null,
+      "func": "shoal-spike-rows/src/report.rs::bytes",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 193,
+      "stratum": "returns-computed",
+      "path": "shoal-core/src/server/tables/partitions.rs",
+      "line": 2041,
+      "col": 0,
+      "call": "shoal-core/src/server/tables/partitions.rs::MaybeLoaded::collect_archived",
+      "slot": null,
+      "value": "found",
+      "bound_line": 2041,
+      "via": null,
+      "func": "shoal-core/src/server/tables/partitions.rs::MaybeLoaded::collect_archived",
+      "param": 2,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 194,
+      "stratum": "returns-computed",
+      "path": "shoal-proto/src/shared/placement_state.rs",
+      "line": 57,
+      "col": 0,
+      "call": "shoal-proto/src/shared/placement_state.rs::pairs::serialize",
+      "slot": null,
+      "value": "map",
+      "bound_line": 57,
+      "via": null,
+      "func": "shoal-proto/src/shared/placement_state.rs::pairs::serialize",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 195,
+      "stratum": "returns-computed",
+      "path": "shoaladm/src/deploy/state.rs",
+      "line": 217,
+      "col": 0,
+      "call": "shoaladm/src/deploy/state.rs::State::read_secret",
+      "slot": null,
+      "value": "self",
+      "bound_line": 217,
+      "via": null,
+      "func": "shoaladm/src/deploy/state.rs::State::read_secret",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    },
+    {
+      "n": 196,
+      "stratum": "returns-computed",
+      "path": "shoal/tests/scans.rs",
+      "line": 208,
+      "col": 0,
+      "call": "shoal/tests/scans.rs::Meddler::start",
+      "slot": null,
+      "value": "server",
+      "bound_line": 208,
+      "via": null,
+      "func": "shoal/tests/scans.rs::Meddler::start",
+      "param": 0,
+      "follows": false,
+      "claims": [],
+      "resolved": 0
+    }
+  ]
+}
