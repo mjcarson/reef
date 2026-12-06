@@ -665,7 +665,8 @@ pub async fn confirm_tie(
 /// * `plan` - The plan's name within it
 /// * `open` - The crates and modules open, each id on a line of its own
 ///   ([`reef_api::CodeOpen::to_query`])
-#[get("/app/code-graph?project&plan&open")]
+/// * `code` - Whether each fn's box carries its source, to draw inlined (C209)
+#[get("/app/code-graph?project&plan&open&code")]
 #[cfg_attr(
     feature = "server",
     tracing::instrument(name = "calls::code_graph", skip_all, err(Debug))
@@ -674,6 +675,7 @@ pub async fn code_graph(
     project: String,
     plan: String,
     open: String,
+    code: bool,
 ) -> Result<Option<reef_api::CodeGraph>, ServerFnError> {
     // a name that breaks the naming rule, or a line naming neither a crate nor a module, is
     // refused before the store is read
@@ -684,7 +686,7 @@ pub async fn code_graph(
     // read as the caller, whose own notes' ties badge it too
     let caller = caller();
     crate::server::service()
-        .code_graph(&name, &open, caller.asker())
+        .code_graph(&name, &open, code, caller.asker())
         .await
         .map_err(failed)
 }
@@ -703,7 +705,8 @@ pub async fn code_graph(
 /// * `maybe` - Whether maybe calls are followed too
 /// * `open` - The fns, modules and crates opened further, each id on a line of its own
 ///   ([`reef_api::CodeCalls::open_query`])
-#[get("/app/code-calls?project&plan&from&depth&maybe&open")]
+/// * `code` - Whether each fn's box carries its source, to draw inlined (C209)
+#[get("/app/code-calls?project&plan&from&depth&maybe&open&code")]
 #[cfg_attr(
     feature = "server",
     tracing::instrument(name = "calls::code_calls", skip_all, err(Debug))
@@ -715,6 +718,7 @@ pub async fn code_calls(
     depth: u32,
     maybe: bool,
     open: String,
+    code: bool,
 ) -> Result<Option<reef_api::CodeGraph>, ServerFnError> {
     // a name that breaks the naming rule is refused before the store is read
     let name = plan_name(project, plan)?;
@@ -727,7 +731,7 @@ pub async fn code_calls(
     // read as the caller, whose own notes' ties badge it too
     let caller = caller();
     crate::server::service()
-        .code_calls(&name, &asked, caller.asker())
+        .code_calls(&name, &asked, code, caller.asker())
         .await
         .map_err(failed)
 }

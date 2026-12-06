@@ -3,6 +3,10 @@ name: reef-js-line-shift
 type: gotcha
 description: Adding code to reef-draw above existing functions, or a whole new module, changes the reef.js bundle, forcing a rebuild of three committed copies; add new fns at the end of a file, and a new module behind a feature reef-view leaves off
 links:
+- node:C209
+- crates/reef-layout/src/lib.rs
+- code:crates/reef-layout/src/lib.rs::layout_ported
+- code:crates/reef-draw/src/view.rs::Scene::with_code
 - note:browser-checks
 - node:C182
 - crates/reef-draw/src/view.rs
@@ -17,12 +21,13 @@ links:
 - crates/reef-draw/src/lib.rs
 - crates/reef-draw/Cargo.toml
 written:
-  commit: 20b9ad00b484c5f5fcac2c283828e4c96d3744d0
+  commit: 03194cea8f773691332001d5d65617caba8470b7
   paths:
     crates/reef-draw/Cargo.toml: bbbf619dde42b71f0eb1d267b4957eb8842becbb
-    crates/reef-draw/src/boxes.rs: dde0c461f907ae821c9fcde7669f8b7a9a0dca2b
+    crates/reef-draw/src/boxes.rs: 7f1c925f30354727dc8487196a3eceb7803d61a6
     crates/reef-draw/src/lib.rs: 85d6a8b80dec26c5844cde299fb7fe2834332c72
-    crates/reef-draw/src/view.rs: 33110ad0f38711883c945f92bc5d629d7cfd0ac4
+    crates/reef-draw/src/view.rs: 297c1559c914fd788f80bf2c898e4cc759184325
+    crates/reef-layout/src/lib.rs: 909135580d06bf22631459ad0c834ac142c53942
     xtask/src/main.rs: c013ee379bdf78a486bf273346bc20ac8267dc02
   code:
     code:crates/reef-draw/src/markup.rs::rows_sized:
@@ -35,11 +40,21 @@ written:
       kind: fn
       sig: 9c8c0f96161b32e2
       body: 11a934e0f1113c2e
+    code:crates/reef-draw/src/view.rs::Scene::with_code:
+      name: Scene::with_code
+      kind: fn
+      sig: 91e1858ca834ff0c
+      body: 5a821e80efad4cfd
     code:crates/reef-draw/src/view.rs::Scene::with_rows:
       name: Scene::with_rows
       kind: fn
       sig: 7d2a9d7efac4b79f
       body: 9f4753a19deb70a0
+    code:crates/reef-layout/src/lib.rs::layout_ported:
+      name: layout_ported
+      kind: fn
+      sig: ca466e44b8ce4dbe
+      body: 1c1950618c03d117
 ---
 `cargo xtask wasm` builds `crates/mdbook-reef/assets/reef.js` byte-for-byte reproducibly, and the repo keeps `example-book/reef.js` and `plan/reef.js` identical to it. Inserting even an unused `pub fn` into a reef-draw file shifts the line numbers of code below it, and the panic locations baked into reef-view's wasm change (4 bytes differed on C28, 2026-11-22), so the bundle no longer matches the committed copies.
 
@@ -50,6 +65,8 @@ Moving reef-view's own code counts too. On C182 (2026-12-03), `search` was made 
 **What a reef-app-only feature can add without changing it (C205, 2026-12-05):** a default method at the end of the `Boxes` trait (`rows`), which shifted `impl Boxes for Graph` about 14 lines down, and new fns and an `impl Scene` block placed just before `markup.rs`'s and `view.rs`'s `#[cfg(test)] mod tests` (`rows_sized`, `rows_svg`, `Scene::with_rows`) left the bundle byte-identical, before and after rustfmt. What reef-view builds was left alone: `Scene::of`, `markup::sizes` and `markup::diagram` unchanged, and no field added to `BoxSize` or `Scene`, so the rows travel beside the scene (`Vec<BoxRows>` in reef-app's `Drawing`), and `Scene::with_rows` keeps its own copy of the layout's input rather than `Scene::of` calling a shared helper.
 
 **A new module changes it too, even one reef-view never calls (C207, 2026-12-05):** `pub mod series;` in `crates/reef-draw/src/lib.rs`, its code reaching only perf's public `ChartView`, `Hover`, `nice_ticks` and `tick`, changed 277 bytes of reef.js, while lib.rs as it was at HEAD rebuilt it byte for byte. Declaring it `#[cfg(any(test, feature = "series"))]`, with `series = []` in reef-draw's features and `features = ["series"]` on reef-app's dependency alone, left the bundle identical: reef-view's wasm compiles reef-draw as before, and reef-draw's own `cargo test` still runs the module's tests.
+
+**A clean HEAD no longer rebuilds the committed bundle (found C209, 2026-12-06):** `git stash`, then `cargo xtask wasm` with no wasm-opt on PATH, gave a reef.js whose wasm was 10 KiB larger than the committed one (2,270 functions against 2,244), with `RUSTFLAGS` set (`-C target-cpu=native`) or unset alike, so something outside the repo drifted since C193 last built it. So judge a change against HEAD built in the same sitting: build at HEAD (stashed), copy the bundle aside, `git stash pop`, build again, `cmp` the two, then `git checkout -- crates/mdbook-reef/assets/reef.js`. On C209 the two were byte-identical, with two default methods added at the end of the `Boxes` trait (`code`, `call_lines`), which moved `impl Boxes for Graph` about 25 lines, `pub` fns and types after reef-layout's `svg_path` (`layout_ported`, `Port`, `Ports`), and new fns and types before `markup.rs`'s and `view.rs`'s tests (`code_sized`, `code_svg`, `BoxCode`, `Inlined`, `Scene::with_code`).
 
 **Why:** a reef-app-only helper (C28's `reef_draw::web::docs::forget`) would otherwise drag in a rebuild and three changed 834 KiB bundles.
 **How to apply:** when adding something to reef-draw that reef-view doesn't use, put it at the end of the file, or a module of it behind a feature only reef-app turns on, then run `cargo xtask wasm` and check `git diff --quiet crates/mdbook-reef/assets/reef.js`. If reef-view's behaviour really changes, rebuild and run `mdbook-reef install` on both books. Related: [browser-checks](note:browser-checks).

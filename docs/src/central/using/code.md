@@ -270,6 +270,14 @@ on a folded box draws them. A fn whose calls go past the depth or the cap shows 
 click on that pill, or a right-click on its box, draws them in place. × or Escape goes back to
 the whole graph as it was.
 
+**Code** in the graph's bar draws each fn's source in its box (C209), under its pills in place
+of its signature. The source is highlighted as the docs highlight code, numbered as its file
+numbers its lines, and a line past 100 characters is cut. Each call's arrow then leaves its box
+from the side facing the fn it calls, level with the line the call is written on, so two calls
+on two lines draw two arrows. It enters a fn drawing its source level with the line that
+declares it. Uses and implements still draw one arrow between two boxes. A fn's calls graph
+inlines its code too, and the browser keeps the choice for the plan.
+
 ## At commit
 
 The agent that changed the code knows best whether a section that ties it still holds, so it

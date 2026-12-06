@@ -9302,7 +9302,7 @@ async fn calls_from_a_fn_walk_through_traits_and_maybe_edges() -> anyhow::Result
         let plan = plan.clone();
         async move {
             service
-                .code_calls(&plan, &asked, reef_service::Asker::default())
+                .code_calls(&plan, &asked, false, reef_service::Asker::default())
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("no code was answered"))
         }
@@ -9464,7 +9464,7 @@ async fn an_ingest_keeps_a_fns_signature_and_serves_it() -> anyhow::Result<()> {
     let mut open = CodeOpen::default();
     for kind in [CodeKind::Crate, CodeKind::Module] {
         let graph = service
-            .code_graph(&plan, &open, reef_service::Asker::default())
+            .code_graph(&plan, &open, false, reef_service::Asker::default())
             .await?
             .expect("ingested");
         let opened = graph
@@ -9478,7 +9478,7 @@ async fn an_ingest_keeps_a_fns_signature_and_serves_it() -> anyhow::Result<()> {
         };
     }
     let graph = service
-        .code_graph(&plan, &open, reef_service::Asker::default())
+        .code_graph(&plan, &open, false, reef_service::Asker::default())
         .await?
         .expect("ingested");
     // an impl of a type the module holds is drawn as the type's box, so has none of its own
@@ -9534,6 +9534,133 @@ async fn an_ingest_keeps_a_fns_signature_and_serves_it() -> anyhow::Result<()> {
         branch: Some("main".to_string()),
     };
     assert!(client.add_code_commit("signed", &add).await.is_err());
+    Ok(())
+}
+
+/// A crate whose first fn calls a second on two lines and a third on one, for C209's code
+/// inlined: its lines, from 1, are the doc comment, `fn start`, the two calls to `helper`, the
+/// call to `other` and the closing brace
+const INLINED_LIB: &str = "\
+/// Starts it
+pub fn start() -> u32 {
+    let a = helper(1);
+    let b = helper(2);
+    a + other(b)
+}
+
+/// Helps it
+pub fn helper(n: u32) -> u32 {
+    n + 1
+}
+
+/// Doubles it
+pub fn other(n: u32) -> u32 {
+    n * 2
+}
+";
+
+/// A code graph asked with code inlined carries each fn's source, numbered as its file and
+/// highlighted, its declaring line found, and each arrow from a fn keeps the lines of the calls
+/// it stands for; asked without, no box carries any (C209)
+#[tokio::test]
+async fn a_graph_asked_with_code_carries_each_fns_lines() -> anyhow::Result<()> {
+    use reef_api::{CodeKind, CodeOpen, CodeRun, Hl};
+    let cx = Cx::new("inlined").await?;
+    let repo = cx.repo("inlined")?;
+    commit_file(&repo, "Cargo.toml", "[package]\nname = \"inlined\"\n")?;
+    commit_file(&repo, "src/lib.rs", INLINED_LIB)?;
+    cx.reef(&repo, &["project", "add", "inlined"]).await?;
+    cx.reef(&repo, &["plan", "new", "central"]).await?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    // the crate and its module opened
+    let service = &cx.ax.service;
+    let plan = PlanName::new("inlined", "central")?;
+    let mut open = CodeOpen::default();
+    for kind in [CodeKind::Crate, CodeKind::Module] {
+        let graph = service
+            .code_graph(&plan, &open, false, reef_service::Asker::default())
+            .await?
+            .expect("ingested");
+        let opened = graph
+            .nodes
+            .iter()
+            .find(|node| node.kind == kind)
+            .unwrap_or_else(|| panic!("no {kind:?}"));
+        match kind {
+            CodeKind::Crate => open.crates.insert(opened.id.clone()),
+            _ => open.modules.insert(opened.id.clone()),
+        };
+    }
+    // asked without code, no box carries any, though its arrows keep their lines
+    let bare = service
+        .code_graph(&plan, &open, false, reef_service::Asker::default())
+        .await?
+        .expect("ingested");
+    assert!(bare.nodes.iter().all(|node| node.code.is_none()));
+    let at = |graph: &reef_api::CodeGraph, name: &str| {
+        graph
+            .nodes
+            .iter()
+            .position(|node| node.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("no box for {name}"))
+    };
+    let lines = |graph: &reef_api::CodeGraph, from: &str, to: &str| {
+        let (from, to) = (at(graph, from), at(graph, to));
+        graph
+            .arrows
+            .iter()
+            .find(|arrow| arrow.from == from && arrow.to == to)
+            .unwrap_or_else(|| panic!("no arrow from {from} to {to}"))
+            .lines
+            .clone()
+    };
+    assert_eq!(lines(&bare, "start", "helper"), [3, 4]);
+    assert_eq!(lines(&bare, "start", "other"), [5]);
+    // asked with code, each fn's box carries its source
+    let graph = service
+        .code_graph(&plan, &open, true, reef_service::Asker::default())
+        .await?
+        .expect("ingested");
+    let start = graph.nodes[at(&graph, "start")]
+        .code
+        .clone()
+        .expect("start's code");
+    assert_eq!((start.first, start.head), (1, 1));
+    assert_eq!(start.lines.len(), 6);
+    assert_eq!(
+        start.lines[0],
+        [CodeRun(Some(Hl::Comment), "/// Starts it".to_string())]
+    );
+    assert!(start.lines[1].contains(&CodeRun(Some(Hl::Title), "start".to_string())));
+    let text: String = start.lines[2].iter().map(|run| run.1.as_str()).collect();
+    assert_eq!(text, "    let a = helper(1);");
+    let other = graph.nodes[at(&graph, "other")]
+        .code
+        .clone()
+        .expect("other's code");
+    assert_eq!((other.first, other.head, other.lines.len()), (13, 1, 4));
+    // the crate's box and the module's carry none, and the arrows are as they were
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .filter(|node| node.kind.opens())
+            .all(|node| node.code.is_none())
+    );
+    assert_eq!(graph.arrows, bare.arrows);
+    // a fn's calls graph carries them too
+    let asked = reef_api::CodeCalls {
+        from: graph.nodes[at(&graph, "start")].id.clone(),
+        depth: 1,
+        maybe: false,
+        open: Default::default(),
+    };
+    let calls = service
+        .code_calls(&plan, &asked, true, reef_service::Asker::default())
+        .await?
+        .expect("ingested");
+    assert!(calls.nodes[at(&calls, "helper")].code.is_some());
+    assert_eq!(lines(&calls, "start", "helper"), [3, 4]);
     Ok(())
 }
 

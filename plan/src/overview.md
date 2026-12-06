@@ -3658,6 +3658,7 @@ nodes:
   - id: C209
     kind: feature
     title: Code inlined, each call's arrow from its line
+    status: done
     needs:
     - C205
     docs:
@@ -3665,11 +3666,71 @@ nodes:
     description:
       why: Arrows leave a box from the centre of its side, so with a fn's code in view nothing shows which line makes which call.
       what: With code inlined, each fn's box shows its highlighted source, and each call's arrow leaves from the line of the call, entering its callee at its signature.
+      details: |
+        Settled in this node's plan: code is inlined for fns alone, in place of their signature's
+        rows, in the whole graph and in a fn's calls graph. Only calls leave from their lines; uses
+        and implements still leave a box as a whole, and every arrow into a box drawing code enters
+        at the line declaring it. An arrow leaves from the side facing its other end, out level with
+        its line, then down a leg beside the box.
+
+        As built ([As built](../../../design/code-view.md#code-inlined)): `reef_layout::layout_ported`
+        lays out as `layout` does, then moves each ported end; the service keeps each call's lines
+        on the index and on each arrow from a fn drawn as itself, and with `code` asked gives each
+        fn's box its lines, highlighted line by line into the theme's six kinds by
+        `reef_render::highlight::lines`; reef-draw's `Scene::with_code` sizes the code under the
+        pills and splits each arrow from a box drawing code into one a line. reef.js is unchanged:
+        built from this change and from its start in the same sitting, the two bundles are byte for
+        byte the same.
+
+        Found along the way: `layout` routes one graph differently between calls ([C212](overview.md)).
+    performance:
+      labels:
+      - Code hidden
+      - Code inlined
+      metrics:
+      - name: This repo's largest module open in its crate, its fns' code inlined, laid out, ms
+        key: code-inline-layout-ms
+        unit: ms
+        before:
+        - 3.0
+        - 2.9
+        - 4.4
+        after:
+        - 3.3
+        - 3.2
+        - 3.6
+      note: |
+        `check.py --release --only=c203_the_largest,c209` against a release build of the app on an
+        AMD Ryzen 9 9950X, headless Chromium: this repo at C209's start (03194ce, 17,298 items, 86
+        crates, 733 modules) cloned and ingested, its largest module by items (`reef_api::code`, 300
+        items) kept open in its crate, drawn as 448 boxes; 847 arrows with code hidden, and 852
+        arrows and 613 lines of code with it inlined. The page was opened ten times afresh with
+        code hidden, then ten with it inlined, in one sitting, each layout's `data-layout-ms` read
+        (`c209_the_largest_module_inlined_lays_out`). In the same run C205's three largest modules
+        (`reef_api::code`, `reef_service::schema`, `reef::cli`) with their code inlined, 1,276 boxes,
+        3,775 arrows and 3,698 lines, laid out in 20.6 ms (19.3 to 21.4), C203's check gave 19.8 ms
+        for them hidden, and the service answered the largest module with its code in 28.6 ms (27.2
+        to 34.4, five reads, 197 KB). Natively (`cargo run --release -p reef-app --example
+        code_layout` on the same answer), 1.5 ms hidden and 1.7 ms inlined.
     acceptance:
     - feature: With code inlined, each fn's box shows its source highlighted, numbered as its file
+      status: met
+      test: central/reef-app/check.py::c209_code_inlined_draws_each_call_from_its_line, central/reef-app/tests/diagram.rs::the_code_graph_draws_code_as_reef_draw_does, central/reef-service/tests/cli.rs::a_graph_asked_with_code_carries_each_fns_lines, central/reef-service/src/code_graph/inlined.rs::tests::a_fns_code_is_numbered_and_headed, crates/reef-render/src/highlight.rs::tests::a_rust_fn_is_highlighted_line_by_line, crates/reef-draw/src/boxes.rs::tests::a_boxs_code_is_sized_numbered_and_ported
+      evidence:
+      - reef-app-c209-code-light.png
+      - reef-app-c209-code-dark.png
     - feature: Each call's arrow leaves its box from the line of the call, two calls on two lines drawing two arrows
+      status: met
+      test: central/reef-app/check.py::c209_code_inlined_draws_each_call_from_its_line, crates/reef-draw/src/boxes.rs::tests::two_calls_on_two_lines_draw_two_arrows, central/reef-service/src/code_graph.rs::tests::an_arrow_keeps_its_calls_lines, central/reef-app/tests/diagram.rs::the_code_graph_draws_code_as_reef_draw_does
+      evidence:
+      - reef-app-c209-code-light.png
     - unit: reef-layout routes an edge from a port at an offset along its box's side, and boxes with no ports lay out as before
+      status: met
+      test: crates/reef-layout/src/tests.rs::a_port_starts_its_route_at_its_offset, crates/reef-layout/src/tests.rs::a_ported_end_in_a_group_drops_beside_its_box, crates/reef-layout/src/tests.rs::no_ports_lay_out_as_before, crates/reef-draw/src/boxes.rs::tests::a_plans_boxes_lay_out_as_before_with_code
     - perf: This repo's largest module with code inlined lays out in at most 100 ms (code-inline-layout-ms)
+      test: central/reef-app/check.py::c209_the_largest_module_inlined_lays_out
+      metric: code-inline-layout-ms
+      at-most: 100.0
   - id: X12
     kind: spike
     title: A value followed through calls, priced
@@ -3733,6 +3794,27 @@ nodes:
     acceptance:
     - integration: A code graph read whose open set is past 16 KB answers in a browser over HTTP/2
     - feature: A plan whose kept open set holds 800 modules shows its Code view
+  - id: C212
+    kind: issue
+    title: One graph laid out twice routes its arrows differently
+    description:
+      why: reef-layout spreads the arrows' ends along a box's side in a hash map's order, so laying out one graph twice can place them differently, and a redraw can move them.
+      what: Laying out one graph gives the same routes every time, for any graph.
+      details: |
+        Found on [C209](overview.md) (2026-12-06). Calling `reef_layout::layout` five times on each
+        of `crates/reef-layout/src/tests.rs`'s random graphs (40 seeds, top to bottom) gave other
+        routes for 11 of them. `spread_ports` collects each side's ends in a
+        `HashMap<(usize, bool), Vec<(usize, f64)>>` and spreads the sides in its iteration order,
+        which is random per map. Where an edge's both ends are spread, the second side sorts its
+        ends by the neighbouring point the first one may have moved, so the order changes the result.
+        The `deterministic` test passes only because its one graph (seed 7, 40 boxes) happens not to
+        show it. Spreading the sides in key order, such as from a `BTreeMap`, would fix it, and
+        changes reef.js, so its three copies are rebuilt.
+
+        C209's `no_ports_lay_out_as_before` compares the ports pass alone against `layout`'s output,
+        rather than two layouts, for this reason.
+    acceptance:
+    - unit: Each of `tests.rs`'s random graphs, laid out again and again, gets the same routes every time
 ---
 # Centralized reef
 

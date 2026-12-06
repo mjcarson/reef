@@ -300,10 +300,12 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   **Calls** in its panel, draws every fn it reaches by its calls in the graph's place, to a depth
   picked, each in its crate and module, the fn at the top, those past 250 folded and counted;
   a fn's `+N calls` pill draws its calls past the depth in place, and × goes back (C208,
-  [Code](code.md#the-code-graph)). The code graph moves to the sidebar as
-  the other views do, its panel below it there, and the browser keeps what is open, the camera
-  and the item selected for the plan over a reload. With no code ingested on the branch, it says
-  that `reef code ingest` sends it.
+  [Code](code.md#the-code-graph)). **Code** in its bar draws each fn's source in its box,
+  highlighted and numbered as its file, each call's arrow leaving from the line it is written
+  on and entering the fn it calls at the line declaring it (C209). The code graph moves to the
+  sidebar as the other views do, its panel below it there, and the browser keeps what is open,
+  the camera and the item selected for the plan over a reload. With no code ingested on the
+  branch, it says that `reef code ingest` sends it.
 - **A plan's activity calendar** sits atop its timeline: a cell a day over the last 53 weeks,
   as GitHub's contribution graph draws them, or with **Hours** a cell an hour of each day over
   the last 28 days, so when in the day work happens shows. Each cell is shaded by how many

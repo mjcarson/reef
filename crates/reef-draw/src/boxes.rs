@@ -8,7 +8,7 @@
 //! them, as the plan's acceptance filter does.
 
 use crate::markup::status_class;
-use reef_model::{Graph, Shape, Status};
+use reef_model::{Graph, Shape, Status, Visible};
 
 /// A pill a box shows in the row under its label, as its graph gives it, before it is measured
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +115,31 @@ pub trait Boxes: Shape {
     fn rows(&self, i: usize) -> Vec<Row> {
         let _ = i;
         Vec::new()
+    }
+
+    /// The code a box draws inlined under its pills, such as a fn's source, or none, as a
+    /// plan's boxes have (C209)
+    ///
+    /// Only [`Scene::with_code`](crate::Scene::with_code) sizes and places it, so a view laid
+    /// out any other way draws its boxes as it always has.
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn code(&self, i: usize) -> Option<Code> {
+        let _ = i;
+        None
+    }
+
+    /// The lines of its box's code each arrow a view shows leaves from, by the arrow's index
+    /// among the view's, in order, a line twice for two calls on it, or none for an arrow that
+    /// leaves its box as a whole, as each of a plan's does (C209)
+    ///
+    /// # Arguments
+    ///
+    /// * `vis` - What the view shows
+    fn call_lines(&self, vis: &Visible) -> Vec<Vec<u32>> {
+        vec![Vec::new(); vis.edges.len()]
     }
 }
 
@@ -230,6 +255,20 @@ pub struct Row {
     pub value: String,
 }
 
+/// The code a box draws inlined, as its graph gives it, before it is cut to fit: its lines,
+/// numbered as its file numbers them, each as runs of text with the class each is coloured by
+/// (C209)
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Code {
+    /// The number its file gives its first line
+    pub first: u32,
+    /// Which of its lines declares it, from 0, which arrows into its box enter at
+    pub head: u32,
+    /// Its lines, each as its runs: the class a run is coloured by, such as `k-keyword`, and
+    /// its text
+    pub lines: Vec<Vec<(String, String)>>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +297,11 @@ mod tests {
         ties: Vec<usize>,
         /// The rows each item lists under its pills, such as a fn's params (C205)
         rows: Vec<Vec<Row>>,
+        /// The code each item draws inlined, such as a fn's source (C209)
+        code: Vec<Option<super::Code>>,
+        /// The lines of its caller's code each call is written on, by the caller and the
+        /// callee (C209)
+        call_lines: std::collections::HashMap<(usize, usize), Vec<u32>>,
     }
 
     impl Code {
@@ -286,6 +330,8 @@ mod tests {
                 callers: vec![Vec::new(); items.len()],
                 ties: vec![0, 0, 2, 0, 0, 1, 0],
                 rows: vec![Vec::new(); items.len()],
+                code: vec![None; items.len()],
+                call_lines: std::collections::HashMap::new(),
             };
             // index each item under its parent, or as a root
             for (i, it) in items.iter().enumerate() {
@@ -465,6 +511,34 @@ mod tests {
         /// * `i` - The item
         fn rows(&self, i: usize) -> Vec<Row> {
             self.rows[i].clone()
+        }
+
+        /// The code an item draws, as it was given it
+        ///
+        /// # Arguments
+        ///
+        /// * `i` - The item
+        fn code(&self, i: usize) -> Option<super::Code> {
+            self.code[i].clone()
+        }
+
+        /// The lines each arrow shown leaves from, where it joins a caller and a callee each
+        /// drawn as itself
+        ///
+        /// # Arguments
+        ///
+        /// * `vis` - What the view shows
+        fn call_lines(&self, vis: &Visible) -> Vec<Vec<u32>> {
+            vis.edges
+                .iter()
+                .map(|edge| {
+                    let (from, to) = (vis.items[edge.from].node, vis.items[edge.to].node);
+                    self.call_lines
+                        .get(&(from, to))
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect()
         }
     }
 
@@ -795,6 +869,244 @@ mod tests {
                 Scene::with_rows(&g, None, false, &expanded, &pills, Dir::TB, &measure);
             // no box lists a row, each is the same size in the same place, and it draws alike
             assert!(rows.iter().all(|r| r.is_empty()), "{rows:?}");
+            assert_eq!(scene.sizes, plain.sizes);
+            assert_eq!(scene.out.rects, plain.out.rects);
+            assert_eq!(scene.out.edges, plain.out.edges);
+            let drawn =
+                |s: &Scene| markup::diagram(&g, &s.vis, &s.out, &s.sizes, Dir::TB, "u", None);
+            assert_eq!(drawn(&scene), drawn(&plain));
+        }
+    }
+
+    /// A fn's code of some lines, each a keyword's run then a plain one, numbered from a line
+    /// of its file, declared on its second
+    ///
+    /// # Arguments
+    ///
+    /// * `first` - The number its file gives its first line
+    /// * `texts` - Each line's text after its keyword
+    fn code_of(first: u32, texts: &[&str]) -> super::Code {
+        super::Code {
+            first,
+            head: 1,
+            lines: texts
+                .iter()
+                .map(|text| {
+                    vec![
+                        ("k-keyword".to_string(), "let".to_string()),
+                        ("k-plain".to_string(), text.to_string()),
+                    ]
+                })
+                .collect(),
+        }
+    }
+
+    /// A box whose graph gives it code is made room for it under its pills: widened to its
+    /// numbers and its widest line, up to the most a line draws, each line numbered as its file
+    /// numbers it, a long one cut, with each line's middle a port, while every other box keeps
+    /// the size `Scene::with_rows` gives it, and its code drawn as numbers and runs (C209)
+    #[test]
+    fn a_boxs_code_is_sized_numbered_and_ported() {
+        use crate::markup::{BoxCode, CODE_MAX_CHARS, PAD_X, ROW_CHAR_W, ROW_H};
+        // `draw` is ten lines from line 95 of its file, one of them past the widest drawn
+        let mut code = Code::new();
+        let draw = code.at("draw");
+        let long = "x".repeat(150);
+        let mut texts = vec![" a = 1;"; 10];
+        texts[4] = &long;
+        code.code[draw] = Some(code_of(95, &texts));
+        let pills = |i: usize, deep: bool| code.pills(i, deep);
+        let open = HashSet::from([code.at("reef"), code.at("outline"), code.at("graph")]);
+        let (plain, _) = Scene::with_rows(&code, None, false, &open, &pills, Dir::TB, &measure);
+        let (scene, rows, inlined) =
+            Scene::with_code(&code, None, false, &open, &pills, Dir::TB, &measure, true);
+        assert_eq!(rows.len(), scene.vis.items.len());
+        assert_eq!(inlined.code.len(), scene.vis.items.len());
+        let item = |name: &str| scene.own_item(code.at(name)).unwrap();
+        // every other box keeps its size and draws no code
+        for name in ["reef", "outline", "parse", "items", "graph", "layout"] {
+            assert_eq!(scene.sizes[item(name)], plain.sizes[item(name)], "{name}");
+            assert!(inlined.code[item(name)].is_empty(), "{name}");
+        }
+        // `draw`'s lines numbered from 95, its numbers as wide as `104`, its code after them
+        let drawn = &inlined.code[item("draw")];
+        let numbers: Vec<u32> = drawn.lines.iter().map(|line| line.number).collect();
+        assert_eq!(numbers, (95..=104).collect::<Vec<u32>>());
+        assert_eq!(drawn.numbers, PAD_X + 3.0 * ROW_CHAR_W);
+        assert!(drawn.text > drawn.numbers);
+        assert_eq!(drawn.lines[1].y - drawn.lines[0].y, ROW_H);
+        // its long line cut to the most a line draws, ending in `…`
+        let cut: String = drawn.lines[4]
+            .runs
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect();
+        assert_eq!(cut.chars().count(), CODE_MAX_CHARS);
+        assert!(cut.ends_with('…'), "{cut}");
+        assert_eq!(
+            drawn.lines[4].runs[0],
+            ("k-keyword".to_string(), "let".to_string())
+        );
+        // widened to that line, and made taller for its rule and its lines, laid out so
+        let sized = &scene.sizes[item("draw")];
+        let was = &plain.sizes[item("draw")];
+        assert_eq!(
+            sized.w,
+            (drawn.text + CODE_MAX_CHARS as f64 * ROW_CHAR_W + PAD_X).ceil()
+        );
+        assert!(drawn.rule > was.h - 10.0, "{drawn:?} under {was:?}");
+        assert!(
+            sized.h > drawn.lines[9].y && sized.h > was.h + 9.0 * ROW_H,
+            "{sized:?}"
+        );
+        let laid = scene.out.rects[item("draw")];
+        assert_eq!((laid.w, laid.h), (sized.w, sized.h));
+        // each line's middle is a port, the line declaring it the head's, a line it lacks none
+        assert_eq!(drawn.port(95), Some(drawn.lines[0].y - 3.5));
+        assert_eq!(drawn.head_port(), drawn.port(96));
+        assert_eq!(drawn.port(94), None);
+        assert_eq!(BoxCode::default().head_port(), None);
+        // drawn as a rule across the box, then each line's number and its runs
+        let svg = markup::code_svg(drawn, sized.w);
+        assert!(
+            svg.starts_with(r#"<g class="reef-code"><line class="reef-rows-rule" x1="0" y1=""#),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(&format!(
+                r#"<text class="reef-code-no" x="{:.1}" y="{:.1}">95</text><text class="reef-code-line" data-line="95" x="{:.1}" y="{:.1}"><tspan class="k-keyword">let</tspan><tspan class="k-plain"> a = 1;</tspan></text>"#,
+                drawn.numbers, drawn.lines[0].y, drawn.text, drawn.lines[0].y
+            )),
+            "{svg}"
+        );
+        assert_eq!(markup::code_svg(&BoxCode::default(), 100.0), "");
+        // with the modules collapsed no box draws code, and each is sized as before
+        let shut = HashSet::from([code.at("reef")]);
+        let (plain, _) = Scene::with_rows(&code, None, false, &shut, &pills, Dir::TB, &measure);
+        let (scene, _, inlined) =
+            Scene::with_code(&code, None, false, &shut, &pills, Dir::TB, &measure, true);
+        assert!(inlined.code.iter().all(BoxCode::is_empty));
+        assert_eq!(scene.sizes, plain.sizes);
+    }
+
+    /// Two calls on two lines of a box drawing code draw two arrows, each leaving the box's side
+    /// level with its line, and an arrow into a box drawing code enters it level with the line
+    /// declaring it, while an arrow from a box drawing none leaves it as before (C209)
+    #[test]
+    fn two_calls_on_two_lines_draw_two_arrows() {
+        // `draw` calls `parse` on lines 12 and 14 and `layout` on 13; `parse` declares itself on
+        // its second line
+        let mut code = Code::new();
+        let (parse, items, draw, layout) = (
+            code.at("parse"),
+            code.at("items"),
+            code.at("draw"),
+            code.at("layout"),
+        );
+        code.code[draw] = Some(code_of(10, &[" a;"; 6]));
+        code.code[parse] = Some(code_of(1, &[" b;"; 3]));
+        code.call_lines.insert((draw, parse), vec![14, 12]);
+        code.call_lines.insert((draw, layout), vec![13]);
+        let pills = |i: usize, deep: bool| code.pills(i, deep);
+        let open = HashSet::from([code.at("reef"), code.at("outline"), code.at("graph")]);
+        let (scene, _, inlined) =
+            Scene::with_code(&code, None, false, &open, &pills, Dir::TB, &measure, false);
+        assert_eq!(inlined.lines.len(), scene.vis.edges.len());
+        assert_eq!(scene.out.edges.len(), scene.vis.edges.len());
+        let item = |i: usize| scene.own_item(i).unwrap();
+        // each arrow by its ends, with the line it leaves from
+        let arrows = |from: usize, to: usize| -> Vec<(usize, Option<(u32, usize)>)> {
+            scene
+                .vis
+                .edges
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.from == item(from) && e.to == item(to))
+                .map(|(k, _)| (k, inlined.lines[k]))
+                .collect()
+        };
+        // `draw` to `parse` is two arrows, one a line in order, each one call
+        let to_parse = arrows(draw, parse);
+        let lines: Vec<Option<(u32, usize)>> = to_parse.iter().map(|(_, line)| *line).collect();
+        assert_eq!(lines, [Some((12, 1)), Some((14, 1))]);
+        assert_eq!(
+            arrows(draw, layout)
+                .iter()
+                .map(|(_, line)| *line)
+                .collect::<Vec<_>>(),
+            [Some((13, 1))]
+        );
+        // each leaves `draw`'s side level with its line
+        let (rect, drawn) = (scene.out.rects[item(draw)], &inlined.code[item(draw)]);
+        for (k, line) in &to_parse {
+            let start = scene.out.edges[*k][0];
+            assert!(
+                start.x == rect.x || start.x == rect.right(),
+                "{start:?} off {rect:?}"
+            );
+            assert_eq!(start.y, rect.y + drawn.port(line.unwrap().0).unwrap());
+            assert_eq!(scene.vis.edges[*k].count, 1);
+        }
+        let (a, b) = (
+            scene.out.edges[to_parse[0].0][0],
+            scene.out.edges[to_parse[1].0][0],
+        );
+        assert_eq!(b.y - a.y, 2.0 * crate::markup::ROW_H);
+        // and enters `parse` level with the line declaring it, as does `items`' arrow, which
+        // leaves `items` from its bottom as before
+        let (target, head) = (
+            scene.out.rects[item(parse)],
+            inlined.code[item(parse)].head_port().unwrap(),
+        );
+        let from_items = arrows(items, parse);
+        assert_eq!(
+            from_items.iter().map(|(_, line)| *line).collect::<Vec<_>>(),
+            [None]
+        );
+        for (k, _) in to_parse.iter().chain(&from_items) {
+            let end = *scene.out.edges[*k].last().unwrap();
+            assert!(
+                end.x == target.x || end.x == target.right(),
+                "{end:?} off {target:?}"
+            );
+            assert_eq!(end.y, target.y + head);
+        }
+        let start = scene.out.edges[from_items[0].0][0];
+        assert_eq!(start.y, scene.out.rects[item(items)].bottom());
+    }
+
+    /// A plan's boxes draw no code and leave from no line, so a plan laid out with code inlined
+    /// lays out as it always has, collapsed and open (C209)
+    #[test]
+    fn a_plans_boxes_lay_out_as_before_with_code() {
+        use crate::accept::{Filter, box_pills};
+        use reef_model::Node;
+        // a group holding two nodes, one needing the other, and a node needing the group
+        let node = |id: &str, parent: Option<&str>, needs: &[&str]| Node {
+            id: id.into(),
+            title: format!("{id} does its work, more than fits on one line"),
+            parent: parent.map(Into::into),
+            needs: needs.iter().map(|s| s.to_string()).collect(),
+            ..Node::default()
+        };
+        let (g, problems) = Graph::build(vec![
+            node("g", None, &[]),
+            node("a", Some("g"), &[]),
+            node("b", Some("g"), &["a"]),
+            node("c", None, &["g"]),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let filter = Filter::default();
+        let pills = |i: usize, deep: bool| box_pills(&g, i, &filter, deep);
+        let group = g.index_of("g").unwrap();
+        for expanded in [HashSet::new(), HashSet::from([group])] {
+            let plain = Scene::build(&g, None, false, &expanded, &filter, Dir::TB, &measure);
+            let (scene, _, inlined) =
+                Scene::with_code(&g, None, false, &expanded, &pills, Dir::TB, &measure, true);
+            // no box draws code, no arrow leaves from a line, and it lays out and draws alike
+            assert!(inlined.code.iter().all(|c| c.is_empty()));
+            assert!(inlined.lines.iter().all(Option::is_none));
+            assert_eq!(scene.vis.edges, plain.vis.edges);
             assert_eq!(scene.sizes, plain.sizes);
             assert_eq!(scene.out.rects, plain.out.rects);
             assert_eq!(scene.out.edges, plain.out.edges);

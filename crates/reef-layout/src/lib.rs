@@ -333,5 +333,176 @@ pub fn svg_path(points: &[Point], dir: Dir) -> String {
     d
 }
 
+// What follows routes an edge's end from a port at an offset along its box (C209). It sits after
+// everything reef-view lays out with, and `layout` is left as it was, since moving or changing
+// that code changes reef.js.
+
+/// How far beside its box a ported end's leg runs, under half the gap between two boxes
+const PORT_GAP: f64 = 8.0;
+
+/// Where an edge's end meets its box, rather than the middle of the side facing the next layer
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Port {
+    /// How far below its box's top the end meets it, on whichever of its upright sides faces
+    /// the rest of the route
+    pub along: f64,
+}
+
+/// The ports an edge's two ends meet their boxes at, either left where the layout puts it
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Ports {
+    /// Where it leaves its source, if at a port
+    pub from: Option<Port>,
+    /// Where it enters its target, if at a port
+    pub to: Option<Port>,
+}
+
+/// Lays out a compound graph as [`layout`] does, then moves each ported end of an edge to its
+/// port (C209)
+///
+/// With layers running top to bottom, a ported end meets its box on the upright side facing the
+/// rest of its route, level with its port, and runs beside the box to the side the layout left
+/// it on, so the box's rows each send their own arrow. With layers running left to right, the
+/// end slides along its own side to the port. An edge with no ports, or past the end of
+/// `ports`, is routed as [`layout`] routes it, so a graph with none lays out as before.
+///
+/// # Arguments
+///
+/// * `input` - The graph to lay out
+/// * `ports` - Each edge's ports, by its index in `input.edges`
+///
+/// # Examples
+///
+/// ```
+/// use reef_layout::{Dir, Input, LEdge, LNode, Port, Ports, Spacing, layout_ported};
+///
+/// let node = LNode { parent: None, w: 100.0, h: 120.0, container: false };
+/// let input = Input {
+///     dir: Dir::TB,
+///     nodes: vec![node; 2],
+///     edges: vec![LEdge { from: 0, to: 1 }],
+///     spacing: Spacing::default(),
+/// };
+/// let ports = [Ports { from: Some(Port { along: 30.0 }), to: None }];
+/// let out = layout_ported(&input, &ports);
+/// // the route leaves its source's side, 30 below its top
+/// let start = out.edges[0][0];
+/// let source = out.rects[0];
+/// assert_eq!(start.y, source.y + 30.0);
+/// assert!(start.x == source.x || start.x == source.right());
+/// ```
+pub fn layout_ported(input: &Input, ports: &[Ports]) -> Output {
+    // laid out as any graph is, then each ported end moved to its port
+    let mut out = layout(input);
+    port_ends(input, &mut out, ports);
+    out
+}
+
+/// Moves each ported end of a laid out graph's edges to its port, leaving every other end where
+/// the layout put it
+///
+/// # Arguments
+///
+/// * `input` - The graph laid out
+/// * `out` - Where the layout put it
+/// * `ports` - Each edge's ports, by its index in `input.edges`
+fn port_ends(input: &Input, out: &mut Output, ports: &[Ports]) {
+    for (k, (edge, port)) in input.edges.iter().zip(ports).enumerate() {
+        if out.edges[k].len() < 2 {
+            continue;
+        }
+        if let Some(port) = port.from {
+            let route = std::mem::take(&mut out.edges[k]);
+            out.edges[k] = ported_start(input, &out.rects, edge.from, port, route);
+        }
+        if let Some(port) = port.to {
+            // the target's end is its source's end of the route reversed
+            let mut route = std::mem::take(&mut out.edges[k]);
+            route.reverse();
+            let mut route = ported_start(input, &out.rects, edge.to, port, route);
+            route.reverse();
+            out.edges[k] = route;
+        }
+    }
+}
+
+/// A route moved to start at a port of its first box: on the upright side facing the rest of
+/// the route and down a leg beside the box, with layers running top to bottom, or slid along its
+/// side, with layers running left to right
+///
+/// # Arguments
+///
+/// * `input` - The graph laid out
+/// * `rects` - Each box, where the layout put it
+/// * `node` - The box the route starts at
+/// * `port` - Where on it the route starts
+/// * `route` - The route, from that box
+fn ported_start(input: &Input, rects: &[Rect], node: usize, port: Port, mut route: Vec<Point>) -> Vec<Point> {
+    let r = rects[node];
+    let old = route[0];
+    // level with the port, kept on the box
+    let y = (r.y + port.along).clamp(r.y, r.bottom());
+    // whether the next point drops to the border of a group holding the box, which moves too
+    let drops = route.len() > 2 && on_a_holders_border(input, rects, node, route[1]);
+    match input.dir {
+        Dir::TB => {
+            // the side facing the first point of the route that leaves the box's column
+            let ahead = route[1..]
+                .iter()
+                .find(|p| (p.x - old.x).abs() > 1e-6)
+                .map_or(r.cx(), |p| p.x);
+            let (side, leg) = match ahead >= r.cx() {
+                true => (r.right(), r.right() + PORT_GAP),
+                false => (r.x, r.x - PORT_GAP),
+            };
+            // out level with the port, then down the leg to where the end was
+            if drops {
+                route[1].x = leg;
+            }
+            let mut ported = Vec::with_capacity(route.len() + 2);
+            ported.push(Point { x: side, y });
+            ported.push(Point { x: leg, y });
+            ported.push(Point { x: leg, y: old.y });
+            ported.extend_from_slice(&route[1..]);
+            ported
+        }
+        Dir::LR => {
+            // slid along its own side, the drop to its group's border with it
+            route[0].y = y;
+            if drops {
+                route[1].y = y;
+            }
+            route
+        }
+    }
+}
+
+/// Whether a point lies on the border of a group holding a box, across from where an edge
+/// leaves it for a level outside that group
+///
+/// # Arguments
+///
+/// * `input` - The graph laid out
+/// * `rects` - Each box, where the layout put it
+/// * `node` - The box
+/// * `point` - The point
+fn on_a_holders_border(input: &Input, rects: &[Rect], node: usize, point: Point) -> bool {
+    let n = input.nodes.len();
+    let mut at = input.nodes[node].parent;
+    // up through each group holding the box
+    while let Some(group) = at.filter(|&p| p < n && input.nodes[p].container) {
+        let g = rects[group];
+        let (lo, hi, along) = match input.dir {
+            Dir::TB => (g.y, g.bottom(), point.y),
+            Dir::LR => (g.x, g.right(), point.x),
+        };
+        if (along - lo).abs() < 1e-6 || (along - hi).abs() < 1e-6 {
+            return true;
+        }
+        at = input.nodes[group].parent;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests;

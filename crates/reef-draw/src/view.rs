@@ -495,6 +495,135 @@ fn laid_out(vis: &Visible, sizes: &[BoxSize], dir: Dir) -> Output {
     reef_layout::layout(&input)
 }
 
+// What follows lays out a view whose boxes draw their code inlined, each call's arrow leaving
+// from its line (C209). It sits after everything reef-view lays out with, and keeps its own
+// copy of the layout's input, since moving or changing that code changes reef.js.
+
+impl Scene {
+    /// Lays out what a view of any graph shows, as [`Scene::with_rows`] does, each box made room
+    /// for the code its graph gives it, drawn inlined under its pills, and each arrow from a box
+    /// drawing code split into one for each line of it the arrow's calls are written on,
+    /// leaving from that line and entering a box drawing code at the line declaring it (C209)
+    ///
+    /// # Arguments
+    ///
+    /// * `g` - The graph, which gives each box its rows and its code
+    /// * `root` - The group the view is of, or `None` for the whole graph
+    /// * `ghosts` - Whether the root's outside neighbours are drawn faded around it
+    /// * `expanded` - The groups open, by index
+    /// * `pills` - The pills a box shows, given its index and whether it is drawn collapsed,
+    ///   counting its members'
+    /// * `dir` - Which way the arrows run
+    /// * `measure` - How wide a string is in the boxes' 13px font
+    /// * `rows` - Whether boxes list their rows too, as [`Scene::with_rows`] lists them
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_code<G: Boxes + ?Sized>(
+        g: &G,
+        root: Option<usize>,
+        ghosts: bool,
+        expanded: &HashSet<usize>,
+        pills: &dyn Fn(usize, bool) -> Vec<Pill>,
+        dir: Dir,
+        measure: &dyn Fn(&str) -> f64,
+        rows: bool,
+    ) -> (Scene, Vec<BoxRows>, markup::Inlined) {
+        // what is visible, how big each box is, and the room its rows and its code take
+        let mut vis = g.visible(root, ghosts, expanded);
+        let mut sizes = markup::sizes(g, &vis, pills, measure);
+        let listed = match rows {
+            true => markup::rows_sized(g, &vis, &mut sizes),
+            false => vec![BoxRows::default(); vis.items.len()],
+        };
+        let code = markup::code_sized(g, &vis, &mut sizes);
+        // each arrow from a box drawing code split into one a line its calls are written on
+        let called = g.call_lines(&vis);
+        let mut edges = Vec::with_capacity(vis.edges.len());
+        let mut lines = Vec::with_capacity(vis.edges.len());
+        for (k, edge) in vis.edges.iter().enumerate() {
+            let mut at = called.get(k).cloned().unwrap_or_default();
+            if code[edge.from].is_empty() || at.is_empty() {
+                edges.push(*edge);
+                lines.push(None);
+                continue;
+            }
+            at.sort_unstable();
+            for same in at.chunk_by(|a, b| a == b) {
+                edges.push(reef_model::VisEdge {
+                    count: same.len(),
+                    ..*edge
+                });
+                lines.push(Some((same[0], same.len())));
+            }
+        }
+        vis.edges = edges;
+        // each arrow leaving from its line, and entering a box drawing code at its head
+        let ports: Vec<reef_layout::Ports> = vis
+            .edges
+            .iter()
+            .zip(&lines)
+            .map(|(edge, line)| reef_layout::Ports {
+                from: line
+                    .and_then(|(number, _)| code[edge.from].port(number))
+                    .map(|along| reef_layout::Port { along }),
+                to: code[edge.to]
+                    .head_port()
+                    .map(|along| reef_layout::Port { along }),
+            })
+            .collect();
+        let out = laid_out_ported(&vis, &sizes, dir, &ports);
+        let inlined = markup::Inlined { code, lines };
+        (Scene { vis, sizes, out }, listed, inlined)
+    }
+}
+
+/// Where the layout puts what a view shows, as [`laid_out`] does, each arrow's ends at its
+/// ports (C209)
+///
+/// # Arguments
+///
+/// * `vis` - What the view shows
+/// * `sizes` - Each visible item's size
+/// * `dir` - Which way the arrows run
+/// * `ports` - Each arrow's ports, by its index
+fn laid_out_ported(
+    vis: &Visible,
+    sizes: &[BoxSize],
+    dir: Dir,
+    ports: &[reef_layout::Ports],
+) -> Output {
+    // each item as a box of its size, an open group as a container
+    let nodes = vis
+        .items
+        .iter()
+        .zip(sizes)
+        .map(|(it, s)| LNode {
+            parent: it.parent,
+            w: s.w,
+            h: s.h,
+            container: it.open,
+        })
+        .collect();
+    // each arrow between two of them
+    let edges = vis
+        .edges
+        .iter()
+        .map(|e| LEdge {
+            from: e.from,
+            to: e.to,
+        })
+        .collect();
+    let input = Input {
+        dir,
+        nodes,
+        edges,
+        spacing: Spacing {
+            header: HEADER_H,
+            ..Spacing::default()
+        },
+    };
+    reef_layout::layout_ported(&input, ports)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

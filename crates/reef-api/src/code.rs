@@ -1218,6 +1218,58 @@ pub struct CodeNode {
     /// holds but doesn't draw (C208)
     #[serde(default, skip_serializing_if = "is_zero")]
     pub folded: u32,
+    /// A fn's source, highlighted, where its graph was asked for with code inlined and its file
+    /// keeps text (C209)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<CodeLines>,
+}
+
+/// A fn's source as its box draws it inlined: its lines, numbered as its file numbers them,
+/// each highlighted (C209)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeLines {
+    /// The number its file gives its first line, from 1
+    pub first: u32,
+    /// Which of its lines declares it, from 0, which an arrow into it enters at
+    pub head: u32,
+    /// Its lines, each as its runs of text
+    pub lines: Vec<Vec<CodeRun>>,
+}
+
+/// A run of a line of code, coloured as one kind, or plain where it has none (C209)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeRun(pub Option<Hl>, pub String);
+
+/// What a run of highlighted code is coloured as: the six kinds the app's theme colours (C209)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Hl {
+    /// A comment
+    Comment,
+    /// A string, or raw markup
+    String,
+    /// A keyword, or a storage word such as `fn` or `struct`
+    Keyword,
+    /// A number or another constant, a built-in type or an annotation
+    Number,
+    /// A name being declared, a section's heading, or a function or macro named
+    Title,
+    /// A variable read or written, or a tag's name
+    Variable,
+}
+
+impl Hl {
+    /// Its name, as a class names it
+    pub fn name(self) -> &'static str {
+        match self {
+            Hl::Comment => "comment",
+            Hl::String => "string",
+            Hl::Keyword => "keyword",
+            Hl::Number => "number",
+            Hl::Title => "title",
+            Hl::Variable => "variable",
+        }
+    }
 }
 
 /// Whether a count is zero, for serde to leave it out
@@ -1231,7 +1283,7 @@ fn is_zero(n: &u32) -> bool {
 
 /// An arrow of a code graph, from one box to another: the nearest shown boxes holding the ends
 /// of the edges it stands for (C194, C203)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CodeArrow {
     /// The box it starts at, by its index
     pub from: usize,
@@ -1243,6 +1295,10 @@ pub struct CodeArrow {
     /// How many edges between items it stands for (C203)
     #[serde(default = "one")]
     pub count: u32,
+    /// Where its box is one fn, the lines of that fn's file each call it stands for is written
+    /// on, in order, a line twice for two calls on it, which its code's arrows leave from (C209)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<u32>,
 }
 
 /// One edge, which an arrow stands for unless it says otherwise

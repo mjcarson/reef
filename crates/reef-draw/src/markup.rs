@@ -841,6 +841,211 @@ pub fn rows_svg(rows: &BoxRows, w: f64) -> String {
     s
 }
 
+// What follows sizes and draws a box's code inlined, and says where its arrows leave and enter
+// it (C209). It sits after everything reef-view draws with, since moving that code changes
+// reef.js.
+
+/// The most characters of a line of code a box draws, as many as rustfmt writes on one; a
+/// longer line is cut, ending in `…`
+pub const CODE_MAX_CHARS: usize = 100;
+
+/// The room between a line's number and its code
+const CODE_NUMBER_GAP: f64 = 8.0;
+
+/// A line of a box's code as drawn, cut to fit (C209)
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodeLine {
+    /// The number its file gives it
+    pub number: u32,
+    /// Its runs: the class a run is coloured by, and its text
+    pub runs: Vec<(String, String)>,
+    /// Its baseline, from its box's top
+    pub y: f64,
+}
+
+/// A box's code as drawn: the rule over it, where its numbers end and its lines start, and each
+/// line, or none (C209)
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BoxCode {
+    /// Where the rule over the code is, from the box's top
+    pub rule: f64,
+    /// Where each line's number ends, from the box's left
+    pub numbers: f64,
+    /// Where each line's code starts, from the box's left
+    pub text: f64,
+    /// Which of its lines declares it, from 0
+    pub head: usize,
+    /// Each line, in order
+    pub lines: Vec<CodeLine>,
+}
+
+impl BoxCode {
+    /// Whether the box draws no code
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// How far below its box's top the middle of a line of its file is, or none for a line
+    /// it doesn't draw
+    ///
+    /// # Arguments
+    ///
+    /// * `number` - The number its file gives the line
+    pub fn port(&self, number: u32) -> Option<f64> {
+        self.lines
+            .iter()
+            .find(|line| line.number == number)
+            .map(|line| line.y - ROW_BASE + ROW_H / 2.0)
+    }
+
+    /// How far below its box's top the middle of the line declaring it is, where an arrow into
+    /// it enters, or none for a box with no code
+    pub fn head_port(&self) -> Option<f64> {
+        let line = self.lines.get(self.head)?;
+        self.port(line.number)
+    }
+}
+
+/// What a view with code inlined draws beside its scene: each box's code, and the line of its
+/// box's code each arrow leaves from, with how many calls it stands for, by the arrow's index
+/// (C209)
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Inlined {
+    /// Each visible item's code, none for a box that draws none
+    pub code: Vec<BoxCode>,
+    /// For each arrow, the number of the line it leaves from and the calls on it, or none for
+    /// an arrow that leaves its box as a whole
+    pub lines: Vec<Option<(u32, usize)>>,
+}
+
+/// A line's runs cut to [`CODE_MAX_CHARS`] characters, its last kept run ending in `…`, or as
+/// they are where they fit
+///
+/// # Arguments
+///
+/// * `runs` - The line's runs
+fn code_cut(runs: &[(String, String)]) -> Vec<(String, String)> {
+    // as they are where they fit
+    let chars: usize = runs.iter().map(|(_, text)| row_chars(text)).sum();
+    if chars <= CODE_MAX_CHARS {
+        return runs.to_vec();
+    }
+    // else the runs that fit before the `…`, the last of them cut
+    let mut room = CODE_MAX_CHARS - 1;
+    let mut kept = Vec::new();
+    for (class, text) in runs {
+        let count = row_chars(text);
+        if count >= room {
+            kept.push((class.clone(), cut(text, room)));
+            break;
+        }
+        room -= count;
+        kept.push((class.clone(), text.clone()));
+    }
+    kept
+}
+
+/// The code each box draws inlined under its pills, each line numbered as its file numbers it
+/// and cut to [`CODE_MAX_CHARS`], each box made room for: widened to its numbers and its widest
+/// line, and made taller for a rule and its lines (C209)
+///
+/// Only a box drawn as itself draws code; an open group's frame and a collapsed group draw
+/// none, and a box whose graph gives it none keeps its size.
+///
+/// # Arguments
+///
+/// * `g` - The graph, which gives each box its code
+/// * `vis` - What the view shows of it
+/// * `sizes` - Each item's size, made room for its code
+pub fn code_sized<G: Boxes + ?Sized>(g: &G, vis: &Visible, sizes: &mut [BoxSize]) -> Vec<BoxCode> {
+    vis.items
+        .iter()
+        .zip(sizes.iter_mut())
+        .map(|(it, size)| {
+            // an open group's frame and a collapsed group draw no code
+            if it.open || it.collapsed {
+                return BoxCode::default();
+            }
+            let Some(code) = g.code(it.node).filter(|code| !code.lines.is_empty()) else {
+                return BoxCode::default();
+            };
+            // its lines cut to fit, and its numbers as wide as its last one
+            let runs: Vec<Vec<(String, String)>> =
+                code.lines.iter().map(|line| code_cut(line)).collect();
+            let last = code.first + runs.len() as u32 - 1;
+            let numbers = PAD_X + last.to_string().len() as f64 * ROW_CHAR_W;
+            let text = numbers + CODE_NUMBER_GAP;
+            // the box widened to its widest line
+            let widest = runs
+                .iter()
+                .map(|line| line.iter().map(|(_, text)| row_chars(text)).sum::<usize>())
+                .max()
+                .unwrap_or(0);
+            size.w = size.w.max(text + widest as f64 * ROW_CHAR_W + PAD_X).ceil();
+            // the rule under what the box drew before, then each line under it
+            let rule = size.h - PAD_Y + ROW_RULE_GAP;
+            let top = rule + ROW_TOP;
+            let lines: Vec<CodeLine> = runs
+                .into_iter()
+                .enumerate()
+                .map(|(n, runs)| CodeLine {
+                    number: code.first + n as u32,
+                    runs,
+                    y: top + n as f64 * ROW_H + ROW_BASE,
+                })
+                .collect();
+            // and the box made taller for them
+            size.h = (top + lines.len() as f64 * ROW_H + ROW_FOOT).ceil();
+            let head = (code.head as usize).min(lines.len() - 1);
+            BoxCode {
+                rule,
+                numbers,
+                text,
+                head,
+                lines,
+            }
+        })
+        .collect()
+}
+
+/// A box's code as SVG, inside its box's own translated group: the rule across it, then each
+/// line's number and its runs, as the app's canvas draws them (C209)
+///
+/// # Arguments
+///
+/// * `code` - The box's code
+/// * `w` - The box's width
+pub fn code_svg(code: &BoxCode, w: f64) -> String {
+    // a box with no code draws none
+    if code.is_empty() {
+        return String::new();
+    }
+    let mut s = String::with_capacity(code.lines.len() * 240 + 120);
+    // the rule across the box
+    let _ = write!(
+        s,
+        r#"<g class="reef-code"><line class="reef-rows-rule" x1="0" y1="{y:.1}" x2="{w:.1}" y2="{y:.1}"/>"#,
+        y = code.rule,
+    );
+    // each line's number, then its runs
+    for line in &code.lines {
+        let _ = write!(
+            s,
+            r#"<text class="reef-code-no" x="{x:.1}" y="{y:.1}">{n}</text><text class="reef-code-line" data-line="{n}" x="{t:.1}" y="{y:.1}">"#,
+            x = code.numbers,
+            t = code.text,
+            y = line.y,
+            n = line.number,
+        );
+        for (class, text) in &line.runs {
+            let _ = write!(s, r#"<tspan class="{}">{}</tspan>"#, esc(class), esc(text));
+        }
+        s.push_str("</text>");
+    }
+    s.push_str("</g>");
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

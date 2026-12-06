@@ -432,6 +432,57 @@ BM25 alone answers in 0.14 ms at p99 over this repo, and in 0.28 ms over shoal.
 - **Ports in the layout.** `reef-layout`'s boxes gain ends at offsets along a side, so a route
   starts at its row. The plan's boxes keep none and lay out as before.
 
+### As built
+
+[C209](../overview.md) built it as designed, with these choices made along the way:
+
+- **Ports beside the layout.** [`layout_ported`](code:crates/reef-layout/src/lib.rs::layout_ported)
+  lays a graph out as `layout` does, then moves each ported end. With layers running top to
+  bottom, the end goes onto the upright side facing the rest of its route, level with its
+  [`Port`](code:crates/reef-layout/src/lib.rs::Port)'s offset, and runs down an 8 px leg beside the
+  box to where `layout` left it, a drop to a group's border moved onto the leg with it. An edge
+  with no ports keeps `layout`'s route, and `layout` itself is unchanged, so the plan draws as
+  before and reef.js builds as it did.
+- **Lines kept on arrows.** The index keeps the lines of each call from its edges' ends
+  ([`Index::with_call_lines`](code:central/reef-service/src/code_graph.rs::Index::with_call_lines)),
+  and an arrow from a fn drawn as itself keeps the lines of the calls it stands for, in order,
+  a line twice for two calls on it ([`CodeArrow`](code:crates/reef-api/src/code.rs::CodeArrow)'s
+  `lines`), in the whole graph and in a fn's calls graph. An arrow lifted to a group keeps none.
+- **Source asked for, highlighted by line.** `/app/code-graph` and `/app/code-calls` take
+  `code`, and with it
+  [`Service::inline_code`](code:central/reef-service/src/service/code_graph.rs::Service::inline_code)
+  reads the blob of each drawn fn's file once and gives its box
+  [`CodeLines`](code:crates/reef-api/src/code.rs::CodeLines)
+  ([`code_lines`](code:central/reef-service/src/code_graph/inlined.rs::code_lines)):
+  - its span's lines, its attributes and doc comments with them, numbered from its first;
+  - each line as runs of the six kinds the app's theme colours, highlighted line by line by
+    [`highlight::lines`](code:crates/reef-render/src/highlight.rs::lines), each kind that of the
+    innermost scope a theme rule colours, as nested spans would be;
+  - a line past 100 characters cut with `…`;
+  - and the line declaring it, the first writing `fn` and its own name, where arrows enter.
+
+  The fns are highlighted across the cores, off the async threads.
+- **Drawn as rows are.** [`Boxes::code`](code:crates/reef-draw/src/boxes.rs::Boxes::code) gives a
+  box's code, none by default, and
+  [`code_sized`](code:crates/reef-draw/src/markup.rs::code_sized) makes room for it under the
+  pills, in place of the signature's rows, its numbers right-aligned before it.
+  [`Scene::with_code`](code:crates/reef-draw/src/view.rs::Scene::with_code) splits each solid
+  arrow from a box drawing code into one a line, counting the calls on that line, and lays them
+  out with their ports. The canvas draws the code as
+  [`code_svg`](code:crates/reef-draw/src/markup.rs::code_svg) does, and each arrow from a line
+  names it in `data-line`.
+- **Every arrow into a box drawing code enters at its head,** a use's too. Uses and implements
+  still leave a box as a whole.
+- **The bar's Code toggle** asks again with code, keeping the item selected where it was on
+  screen, and the choice is kept per plan as
+  [`CodeKept`](code:central/reef-app/src/code_graph/mod.rs::CodeKept)'s `inline_code`.
+- **Within 100 ms.** This repo's largest module by items, `reef_api::code` (300 items), open in
+  its crate with its code inlined, draws as 448 boxes, 852 arrows and 613 lines of code. It lays
+  out in 3.3 ms (3.2 to 3.6) against 3.0 ms with code hidden, in a release build of the app
+  (`check.py`'s `c209_the_largest_module_inlined_lays_out`), and in 1.7 ms natively. C205's three
+  largest modules with their code inlined, 3,698 lines and 3,775 arrows, lay out in 20.6 ms. The
+  service answers the largest module with its code in 28.6 ms (27.2 to 34.4), 197 KB.
+
 ## Following a value
 
 ### Design choices

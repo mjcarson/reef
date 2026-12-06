@@ -145,6 +145,7 @@ fn drawing(g: &Rc<Graph>, spec: &ViewSpec, selected: Option<&str>) -> (Rc<Drawin
         graph: g.clone(),
         scene,
         rows: Vec::new(),
+        inlined: Default::default(),
         dir,
         root,
         ms: 0.0,
@@ -1316,6 +1317,7 @@ fn a_graph_that_isnt_a_plan_draws_as_reef_view_does() {
             graph: code.clone(),
             scene,
             rows: Vec::new(),
+            inlined: Default::default(),
             dir: Dir::TB,
             root: None,
             ms: 0.0,
@@ -1375,6 +1377,7 @@ fn code_node(
         signature: None,
         more: 0,
         folded: 0,
+        code: None,
     }
 }
 
@@ -1423,6 +1426,7 @@ fn the_code_graph_draws_open_crates_and_counted_arrows() {
         to,
         calls,
         count,
+        lines: Vec::new(),
     };
     let arrows = vec![
         arrow(5, 2, true, 1),
@@ -1493,6 +1497,7 @@ fn the_code_graph_draws_open_crates_and_counted_arrows() {
         graph: code.clone(),
         scene,
         rows: Vec::new(),
+        inlined: Default::default(),
         dir: Dir::TB,
         root: None,
         ms: 0.0,
@@ -1559,6 +1564,7 @@ fn a_calls_graph_lays_out_its_start_at_the_top() {
         to,
         calls,
         count: 1,
+        lines: Vec::new(),
     };
     let arrows = vec![
         arrow(2, 3, true),
@@ -1623,6 +1629,7 @@ fn a_calls_graph_lays_out_its_start_at_the_top() {
         graph: code.clone(),
         scene,
         rows: Vec::new(),
+        inlined: Default::default(),
         dir: Dir::TB,
         root: None,
         ms: 0.0,
@@ -1742,12 +1749,14 @@ fn the_code_graph_draws_signatures_as_reef_draw_does() {
             to: 3,
             calls: true,
             count: 1,
+            lines: Vec::new(),
         },
         CodeArrow {
             from: 2,
             to: 5,
             calls: true,
             count: 1,
+            lines: Vec::new(),
         },
     ];
     let graph = CodeGraph {
@@ -1821,6 +1830,7 @@ fn the_code_graph_draws_signatures_as_reef_draw_does() {
         graph: code.clone(),
         scene,
         rows,
+        inlined: Default::default(),
         dir: Dir::TB,
         root: None,
         ms: 0.0,
@@ -1829,6 +1839,220 @@ fn the_code_graph_draws_signatures_as_reef_draw_does() {
     let drawn = native(Rc::new(d), None);
     let (ours, our_rows) = without_rows(parse(&drawn));
     assert_eq!(our_rows, listed, "--- dioxus\n{drawn}");
+    assert_eq!(
+        ours,
+        parse(&reference),
+        "--- dioxus\n{drawn}\n--- markup\n{reference}"
+    );
+}
+
+/// The trees drawn with what reef-draw's markup draws none of taken out: the rest, each box's
+/// code by its item, and each arrow's line by the arrow's index (C209)
+type WithoutCode = (Vec<Tree>, Vec<(String, Tree)>, Vec<(String, String)>);
+
+/// The trees drawn with each box's code taken out, by its item, and each arrow's line taken
+/// off it, by the arrow's index, which reef-draw's markup draws none of (C209)
+///
+/// # Arguments
+///
+/// * `trees` - The trees drawn
+fn without_code(trees: Vec<Tree>) -> WithoutCode {
+    let (mut taken, mut lines) = (Vec::new(), Vec::new());
+    let kept = trees
+        .into_iter()
+        .map(|tree| match tree {
+            // a box's code is a `g.reef-code` among its children
+            Tree::El(name, attrs, kids) if name == "g" && attrs.contains_key("data-item") => {
+                let item = attrs["data-item"].clone();
+                let mut rest = Vec::with_capacity(kids.len());
+                for kid in kids {
+                    match &kid {
+                        Tree::El(kid_name, kid_attrs, _)
+                            if kid_name == "g"
+                                && kid_attrs.get("class").map(String::as_str)
+                                    == Some("reef-code") =>
+                        {
+                            taken.push((item.clone(), kid));
+                        }
+                        _ => rest.push(kid),
+                    }
+                }
+                Tree::El(name, attrs, rest)
+            }
+            // and an arrow's line is its `data-line`
+            Tree::El(name, mut attrs, kids) if name == "path" => {
+                if let Some(line) = attrs.remove("data-line") {
+                    lines.push((attrs["data-edge"].clone(), line));
+                }
+                Tree::El(name, attrs, kids)
+            }
+            tree => tree,
+        })
+        .collect();
+    (kept, taken, lines)
+}
+
+/// With code inlined, a fn's box draws its source under its pills, each line numbered as its
+/// file numbers it and coloured by its kinds, and its two calls to one fn on two lines draw two
+/// arrows, each saying its line: Dioxus draws the code as reef-draw's `code_svg` does, and the
+/// rest of the graph as its markup does (C209)
+#[test]
+fn the_code_graph_draws_code_as_reef_draw_does() {
+    use reef_api::{CodeArrow, CodeGraph, CodeKind, CodeLines, CodeOpen, CodeRun, Hl, ItemKind};
+    use reef_app::code_graph::CodeBoxes;
+    // crate `a` open around module `a`, which holds `start`, lines 1 to 5 of its file, calling
+    // `helper` on lines 3 and 4, and `helper`, lines 7 to 9, declared on its second
+    let item = |kind| CodeKind::Item(kind);
+    let run = |kind: Option<Hl>, text: &str| CodeRun(kind, text.to_string());
+    let mut start = code_node(
+        "src/lib.rs::start",
+        "start",
+        item(ItemKind::Fn),
+        Some(1),
+        (0, 0),
+    );
+    start.code = Some(CodeLines {
+        first: 1,
+        head: 1,
+        lines: vec![
+            vec![run(Some(Hl::Comment), "/// Starts it, if a < b && \"c\"")],
+            vec![
+                run(Some(Hl::Keyword), "fn"),
+                run(None, " "),
+                run(Some(Hl::Title), "start"),
+                run(None, "() {"),
+            ],
+            vec![
+                run(None, "    helper("),
+                run(Some(Hl::String), "\"one\""),
+                run(None, ");"),
+            ],
+            vec![
+                run(None, "    helper("),
+                run(Some(Hl::String), "\"two\""),
+                run(None, ");"),
+            ],
+            vec![run(None, "}")],
+        ],
+    });
+    let mut helper = code_node(
+        "src/lib.rs::helper",
+        "helper",
+        item(ItemKind::Fn),
+        Some(1),
+        (0, 0),
+    );
+    helper.code = Some(CodeLines {
+        first: 7,
+        head: 1,
+        lines: vec![
+            vec![run(Some(Hl::Comment), "/// Helps")],
+            vec![
+                run(Some(Hl::Keyword), "fn"),
+                run(None, " helper(_: &str) {}"),
+            ],
+            Vec::new(),
+        ],
+    });
+    let nodes = vec![
+        code_node("crate:#a", "a", CodeKind::Crate, None, (0, 0)),
+        code_node("mod:#a", "a", CodeKind::Module, Some(0), (0, 0)),
+        start,
+        helper,
+    ];
+    let arrows = vec![CodeArrow {
+        from: 2,
+        to: 3,
+        calls: true,
+        count: 2,
+        lines: vec![3, 4],
+    }];
+    let graph = CodeGraph {
+        commit: "c".repeat(40),
+        branch: "main".to_string(),
+        open: CodeOpen::default(),
+        nodes,
+        arrows,
+        calls: None,
+    };
+    let code = Rc::new(CodeBoxes::new(graph));
+    // laid out as the code graph is with code inlined, every group open, each arrow from a
+    // line counting the calls on it
+    let open = HashSet::from([0, 1]);
+    let pills = |i: usize, deep: bool| code.pills(i, deep);
+    let (mut scene, rows, inlined) =
+        Scene::with_code(&*code, None, false, &open, &pills, Dir::TB, &measure, true);
+    code.count_arrows(&mut scene);
+    for (edge, line) in scene.vis.edges.iter_mut().zip(&inlined.lines) {
+        if let Some((_, calls)) = line {
+            edge.count = *calls;
+        }
+    }
+    let at = |node: usize| scene.own_item(node).unwrap();
+    // `start`'s two calls are two arrows, from lines 3 and 4, each one call
+    assert_eq!(inlined.lines, [Some((3, 1)), Some((4, 1))]);
+    assert!(
+        scene
+            .vis
+            .edges
+            .iter()
+            .all(|e| e.count == 1 && e.from == at(2) && e.to == at(3))
+    );
+    // both fns draw their code, numbered from their first lines, in place of their rows
+    let numbers =
+        |i: usize| -> Vec<u32> { inlined.code[i].lines.iter().map(|l| l.number).collect() };
+    assert_eq!(numbers(at(2)), [1, 2, 3, 4, 5]);
+    assert_eq!(numbers(at(3)), [7, 8, 9]);
+    assert!(rows.iter().all(|r| r.is_empty()));
+    assert_eq!(
+        inlined.code[at(2)].lines[1].runs[0],
+        ("k-keyword".to_string(), "fn".to_string())
+    );
+    assert_eq!(
+        inlined.code[at(2)].lines[1].runs[1],
+        ("k-plain".to_string(), " ".to_string())
+    );
+    let reference = markup::diagram(
+        &*code,
+        &scene.vis,
+        &scene.out,
+        &scene.sizes,
+        Dir::TB,
+        UID,
+        None,
+    );
+    // each box's code as reef-draw draws it, inside its box
+    let listed: Vec<(String, Tree)> = (0..scene.vis.items.len())
+        .filter(|&i| !inlined.code[i].is_empty())
+        .map(|i| {
+            let mut svg = parse(&markup::code_svg(&inlined.code[i], scene.out.rects[i].w));
+            assert_eq!(svg.len(), 1, "{i}");
+            (i.to_string(), svg.remove(0))
+        })
+        .collect();
+    assert_eq!(listed.len(), 2);
+    // and Dioxus draws it alike, each arrow saying its line, and the rest as the markup does
+    let d = Drawing {
+        graph: code.clone(),
+        scene,
+        rows,
+        inlined,
+        dir: Dir::TB,
+        root: None,
+        ms: 0.0,
+        draws: 1,
+    };
+    let drawn = native(Rc::new(d), None);
+    let (ours, our_code, our_lines) = without_code(parse(&drawn));
+    assert_eq!(our_code, listed, "--- dioxus\n{drawn}");
+    assert_eq!(
+        our_lines,
+        [
+            ("0".to_string(), "3".to_string()),
+            ("1".to_string(), "4".to_string())
+        ],
+        "--- dioxus\n{drawn}"
+    );
     assert_eq!(
         ours,
         parse(&reference),

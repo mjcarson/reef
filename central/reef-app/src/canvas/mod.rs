@@ -1029,6 +1029,7 @@ fn use_view(
             graph: g.clone(),
             scene,
             rows: Vec::new(),
+            inlined: Default::default(),
             dir,
             root,
             ms: dom::now() - started,

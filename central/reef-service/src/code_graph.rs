@@ -22,6 +22,9 @@
 //!   commit is indexed where none is kept.
 //! - **A fn's calls (C208, [`calls`]):** every fn a fn reaches by its calls, to a depth, each
 //!   drawn once in its crate and module, the start first, past a cap folded and counted.
+//! - **Code inlined (C209, [`inlined`]):** each call's lines are kept, so an arrow from a fn
+//!   drawn as itself names the lines of the calls it stands for, and a graph asked with code
+//!   gives each fn's box its lines, numbered and highlighted.
 
 use reef_api::code::{
     CallsDrawn, CodeArrow, CodeBlob, CodeFile, CodeFound, CodeGraph, CodeItem, CodeKind, CodeNode,
@@ -31,6 +34,7 @@ use reef_model::code::{CodeLink, FlaggedTie, ItemKind, Tie, TieChange};
 use std::collections::{BTreeMap, HashMap};
 
 pub mod calls;
+pub mod inlined;
 pub mod reach;
 
 pub use reach::{KeptReach, REACH_VERSION, Reach, TestReach};
@@ -155,6 +159,9 @@ pub struct Index {
     into: Vec<Vec<(usize, EdgeKind)>>,
     /// Each test fn's reach, and each item's tests from it, none until it is given one (C195)
     reach: Reach,
+    /// The lines of its caller's file each call between two items is written on, in order, by
+    /// the caller and the callee, none until it is given them (C209)
+    call_lines: HashMap<(usize, usize), Vec<u32>>,
 }
 
 /// A package's directory, from the path of one of its files: what comes before its first
@@ -512,6 +519,64 @@ impl Index {
         self
     }
 
+    /// The index with the lines each call between its items is written on, from its edges'
+    /// ends, so a fn's arrows can leave from its lines (C209)
+    ///
+    /// # Arguments
+    ///
+    /// * `ends` - Each edge, with the lines of its own file it is written on
+    pub fn with_call_lines<'a>(
+        mut self,
+        ends: impl IntoIterator<Item = (EdgeRef<'a>, &'a [u32])>,
+    ) -> Index {
+        for ((path, from, kind, to_path, to), lines) in ends {
+            // only calls between items it holds
+            if kind != EdgeKind::Calls || lines.is_empty() {
+                continue;
+            }
+            let ends = (
+                self.at.get(&(path.to_string(), from.to_string())),
+                self.at.get(&(to_path.to_string(), to.to_string())),
+            );
+            if let (Some(&from), Some(&to)) = ends {
+                self.call_lines
+                    .entry((from, to))
+                    .or_default()
+                    .extend_from_slice(lines);
+            }
+        }
+        // each pair's lines in order
+        for lines in self.call_lines.values_mut() {
+            lines.sort_unstable();
+        }
+        self
+    }
+
+    /// The lines of its caller's file each call from one item to another is written on, in
+    /// order, or none for items with no calls between them (C209)
+    ///
+    /// # Arguments
+    ///
+    /// * `from` - The caller, by its index
+    /// * `to` - The callee, by its index
+    pub fn call_lines(&self, from: usize, to: usize) -> &[u32] {
+        self.call_lines.get(&(from, to)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether a box is an item's own, rather than a group or a type standing for it (C209)
+    ///
+    /// # Arguments
+    ///
+    /// * `nodes` - The boxes shown
+    /// * `at` - The box
+    /// * `item` - The item, by its index
+    fn is_own_box(&self, nodes: &[CodeNode], at: usize, item: usize) -> bool {
+        let placed = &self.items[item];
+        let node = &nodes[at];
+        node.name.as_deref() == Some(placed.item.name.as_str())
+            && node.file.as_deref() == Some(placed.file.as_str())
+    }
+
     /// Each test fn's reach, and each item's tests from it (C195)
     pub fn reach(&self) -> &Reach {
         &self.reach
@@ -662,6 +727,7 @@ impl Index {
             signature: None,
             more: 0,
             folded: 0,
+            code: None,
         }
     }
 
@@ -698,6 +764,7 @@ impl Index {
             signature: None,
             more: 0,
             folded: 0,
+            code: None,
         }
     }
 
@@ -728,6 +795,7 @@ impl Index {
             signature: placed.item.signature.clone(),
             more: 0,
             folded: 0,
+            code: None,
         }
     }
 
@@ -752,7 +820,7 @@ impl Index {
             }
             false
         };
-        let mut pairs: HashMap<(usize, usize), (bool, u32)> = HashMap::new();
+        let mut pairs: HashMap<(usize, usize), (bool, u32, Vec<u32>)> = HashMap::new();
         for (from, out) in self.out.iter().enumerate() {
             for &(to, kind) in out {
                 // maybe calls aren't drawn, and contains are the groups
@@ -768,15 +836,24 @@ impl Index {
                 let pair = pairs.entry((a, b)).or_default();
                 pair.0 |= calls;
                 pair.1 += 1;
+                // a call from a fn drawn as itself keeps the lines it is written on (C209)
+                let lines = self.call_lines(from, to);
+                if calls && !lines.is_empty() && self.is_own_box(nodes, a, from) {
+                    pair.2.extend_from_slice(lines);
+                }
             }
         }
         let mut arrows: Vec<CodeArrow> = pairs
             .into_iter()
-            .map(|((from, to), (calls, count))| CodeArrow {
-                from,
-                to,
-                calls,
-                count,
+            .map(|((from, to), (calls, count, mut lines))| {
+                lines.sort_unstable();
+                CodeArrow {
+                    from,
+                    to,
+                    calls,
+                    count,
+                    lines,
+                }
             })
             .collect();
         arrows.sort();
@@ -1675,6 +1752,57 @@ mod tests {
             .find(|a| module_open.nodes[a.to].label == "more" && !a.calls)
             .map(|a| module_open.nodes[a.from].kind);
         assert_eq!(frame, Some(CodeKind::Module));
+    }
+
+    /// An arrow from a fn drawn as itself keeps the lines of the calls it stands for, in order,
+    /// a line twice for two calls on it, and one lifted to a group, or standing for uses alone,
+    /// keeps none (C209)
+    #[test]
+    fn an_arrow_keeps_its_calls_lines() {
+        // `u` calls `p` on lines 2 and 2 again and `q` on 2, `p` calls `inner::r` on line 1,
+        // and `v` uses `inner::r` on line 4 and calls `t` on 4
+        let lib = "x/src/lib.rs";
+        let (more, it) = ("x/src/more.rs", "y/tests/it.rs");
+        let ends: [(EdgeRef, &[u32]); 5] = [
+            ((it, "u", EdgeKind::Calls, lib, "p"), &[2, 2]),
+            ((it, "u", EdgeKind::Calls, lib, "q"), &[2]),
+            ((it, "v", EdgeKind::Uses, lib, "inner::r"), &[4]),
+            ((it, "v", EdgeKind::Calls, more, "t"), &[4]),
+            ((lib, "p", EdgeKind::Calls, lib, "inner::r"), &[1]),
+        ];
+        let index = nested().with_call_lines(ends);
+        let none = Badges::new();
+        let lines = |drawn: &Drawn, from: &str, to: &str| {
+            drawn
+                .arrows
+                .iter()
+                .find(|a| drawn.nodes[a.from].label == from && drawn.nodes[a.to].label == to)
+                .map(|a| a.lines.clone())
+                .unwrap_or_else(|| panic!("no arrow from {from} to {to}"))
+        };
+        // the lib's root module open: `p`'s call into the closed module `inner` keeps its line,
+        // while the test's crate is closed, so its arrows keep none
+        let module_open = index.opened(&open(&["crate:x#x"], &["mod:x#x"]), &none);
+        assert_eq!(lines(&module_open, "p", "inner"), [1]);
+        assert!(lines(&module_open, "it", "p").is_empty());
+        assert!(lines(&module_open, "it", "inner").is_empty());
+        // the test's module open too: its fns' calls keep theirs, its use of `inner::r` none
+        let both = index.opened(
+            &open(&["crate:x#x", "crate:y#it"], &["mod:x#x", "mod:y#it"]),
+            &none,
+        );
+        assert_eq!(lines(&both, "u", "p"), [2, 2]);
+        assert_eq!(lines(&both, "u", "q"), [2]);
+        assert_eq!(lines(&both, "v", "more"), [4]);
+        assert!(lines(&both, "v", "inner").is_empty());
+        // and the index answers a pair's lines, none for a pair with no call
+        let at = |file: &str, name: &str| index.find(file, name).unwrap();
+        assert_eq!(index.call_lines(at(it, "u"), at(lib, "p")), [2, 2]);
+        assert!(
+            index
+                .call_lines(at(it, "v"), at(lib, "inner::r"))
+                .is_empty()
+        );
     }
 
     /// A search of the commit's names and paths lists its crates, modules and items, those

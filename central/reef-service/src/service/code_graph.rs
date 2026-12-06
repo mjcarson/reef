@@ -21,8 +21,8 @@
 //!   crates and modules, badged as the graph's boxes are ([`Index::calls`]).
 
 use reef_api::code::{
-    CALLS_DEPTH_MAX, CALLS_MAX, CodeCalls, CodeGraph, CodeHit, CodeItemView, CodeOpen,
-    ITEM_TESTS_MAX, ItemSection, ItemTest, StoredCommit,
+    CALLS_DEPTH_MAX, CALLS_MAX, CodeCalls, CodeGraph, CodeHit, CodeItem, CodeItemView, CodeKind,
+    CodeLines, CodeOpen, ITEM_TESTS_MAX, ItemSection, ItemTest, StoredCommit,
 };
 use reef_api::{PagesOf, SEARCH_MAX};
 use reef_model::PlanName;
@@ -38,9 +38,14 @@ use super::Service;
 use super::tied_code::highlighted;
 use super::users::Asker;
 use crate::backend::Backend;
+use crate::code_graph::inlined::code_lines;
 use crate::code_graph::{Badges, Index, REACH_VERSION, Reach};
 use crate::index::code::linked;
 use crate::store::NoCode;
+
+/// The fewest fns a thread highlights when a graph's code is inlined, so a small graph isn't
+/// spread across threads for nothing (C209)
+const INLINE_CHUNK_MIN: usize = 16;
 
 /// What reading the code graph keeps in memory between reads: each project's newest commit
 /// read, and its code indexed
@@ -146,7 +151,16 @@ impl<B: Backend> Service<B> {
                 (path, from, end.kind, end.path.as_str(), end.name.as_str())
             })
         });
-        let index = Index::build(files, &blobs, edges);
+        // with the lines each call is written on, so a fn's arrows leave from them (C209)
+        let lines = graph.iter().flat_map(|graph| {
+            graph.each().map(|(path, from, end)| {
+                (
+                    (path, from, end.kind, end.path.as_str(), end.name.as_str()),
+                    end.lines.as_slice(),
+                )
+            })
+        });
+        let index = Index::build(files, &blobs, edges).with_call_lines(lines);
         // each test fn's reach, as its ingest kept it at this walk's and these edges' versions
         let kept = match &graph {
             Some(graph) => match self.store.commit_reach(project, sha).await {
@@ -261,12 +275,14 @@ impl<B: Backend> Service<B> {
     ///
     /// * `plan` - The plan's full name
     /// * `open` - The crates and modules open
+    /// * `code` - Whether each fn's box carries its source, to draw inlined (C209)
     /// * `asker` - Who reads it, whose own notes' ties badge it too
     #[instrument(name = "Service::code_graph", skip_all, err(Debug))]
     pub async fn code_graph(
         &self,
         plan: &PlanName,
         open: &CodeOpen,
+        code: bool,
         asker: Asker<'_>,
     ) -> anyhow::Result<Option<CodeGraph>> {
         // the newest commit ingested on the plan's branch, indexed
@@ -285,7 +301,13 @@ impl<B: Backend> Service<B> {
         }
         // and what is open, drawn
         let drawn = index.opened(open, &badges);
-        Ok(Some(drawn.answer(&head.commit.commit.sha, &head.branch)))
+        let mut graph = drawn.answer(&head.commit.commit.sha, &head.branch);
+        // with each fn's source, if asked
+        if code {
+            self.inline_code(&plan.project, &head.commit, &index, &mut graph)
+                .await?;
+        }
+        Ok(Some(graph))
     }
 
     /// The calls of a fn of a plan's newest ingested commit: every fn it reaches by its calls
@@ -301,12 +323,14 @@ impl<B: Backend> Service<B> {
     /// * `plan` - The plan's full name
     /// * `asked` - The fn it starts at, by its id, the depth, whether maybe calls are followed,
     ///   and the fns, modules and crates opened further
+    /// * `code` - Whether each fn's box carries its source, to draw inlined (C209)
     /// * `asker` - Who reads it, whose own notes' ties badge it too
     #[instrument(name = "Service::code_calls", skip_all, err(Debug))]
     pub async fn code_calls(
         &self,
         plan: &PlanName,
         asked: &CodeCalls,
+        code: bool,
         asker: Asker<'_>,
     ) -> anyhow::Result<Option<CodeGraph>> {
         // a depth past what the walk offers is refused before the store is read
@@ -347,7 +371,108 @@ impl<B: Backend> Service<B> {
         }
         // and its calls, drawn
         let drawn = index.calls(from, asked, &badges, CALLS_MAX);
-        Ok(Some(drawn.answer(sha, &head.branch)))
+        let mut graph = drawn.answer(sha, &head.branch);
+        // with each fn's source, if asked
+        if code {
+            self.inline_code(&plan.project, &head.commit, &index, &mut graph)
+                .await?;
+        }
+        Ok(Some(graph))
+    }
+
+    /// Each fn's box of a graph given its source, numbered and highlighted, read once from the
+    /// blob of each file holding one, a fn whose file keeps no text left without (C209)
+    ///
+    /// # Arguments
+    ///
+    /// * `project` - The project's name
+    /// * `commit` - The commit the graph was read at
+    /// * `index` - The commit's code, indexed
+    /// * `graph` - The graph, whose fns' boxes are given their source
+    #[instrument(name = "Service::inline_code", skip_all, err(Debug))]
+    async fn inline_code(
+        &self,
+        project: &str,
+        commit: &StoredCommit,
+        index: &Index,
+        graph: &mut CodeGraph,
+    ) -> anyhow::Result<()> {
+        // each fn's box, and the item it is
+        let fns: Vec<(usize, usize)> = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.kind == CodeKind::Item(ItemKind::Fn))
+            .filter_map(|(at, node)| {
+                let item = index.find(node.file.as_deref()?, node.name.as_deref()?)?;
+                Some((at, item))
+            })
+            .collect();
+        if fns.is_empty() {
+            return Ok(());
+        }
+        // the blob of each file holding one, each read once
+        let blob_of: HashMap<&str, &str> = commit
+            .commit
+            .files
+            .iter()
+            .map(|file| (file.path.as_str(), file.blob.as_str()))
+            .collect();
+        let ids: Vec<String> = fns
+            .iter()
+            .filter_map(|&(_, item)| blob_of.get(index.items[item].file.as_str()))
+            .map(|blob| blob.to_string())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect();
+        let texts: HashMap<String, Arc<str>> = self
+            .store
+            .code_blobs(project, &ids, commit.commit.version)
+            .await?
+            .into_iter()
+            .filter_map(|blob| Some((blob.id, Arc::from(blob.text?))))
+            .collect();
+        // each fn's lines, of those whose files keep text
+        let work: Vec<(usize, String, CodeItem, Arc<str>)> = fns
+            .into_iter()
+            .filter_map(|(at, item)| {
+                let placed = &index.items[item];
+                let text = texts.get(*blob_of.get(placed.file.as_str())?)?;
+                Some((at, placed.file.clone(), placed.item.clone(), text.clone()))
+            })
+            .collect();
+        // highlighted off the async threads, shared across the cores
+        let inlined = tokio::task::spawn_blocking(move || {
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let chunk = work.len().div_ceil(threads).max(INLINE_CHUNK_MIN);
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = work
+                    .chunks(chunk)
+                    .map(|part| {
+                        scope.spawn(move || {
+                            part.iter()
+                                .map(|(at, file, item, text)| (*at, code_lines(file, item, text)))
+                                .collect::<Vec<(usize, CodeLines)>>()
+                        })
+                    })
+                    .collect();
+                // a thread that panicked fails the read, rather than leaving its fns bare
+                let mut inlined = Vec::new();
+                for handle in handles {
+                    let part = handle
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("highlighting a graph's code panicked"))?;
+                    inlined.extend(part);
+                }
+                anyhow::Ok(inlined)
+            })
+        })
+        .await??;
+        // each set on its box
+        for (at, code) in inlined {
+            graph.nodes[at].code = Some(code);
+        }
+        Ok(())
     }
 
     /// What the Code view's search lists for some text, at most a number of them, or `None` if

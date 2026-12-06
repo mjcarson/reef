@@ -28,12 +28,16 @@
 //!   or a right-click on it, opens its calls in place, and a click on a folded box opens what it
 //!   folds. The bar picks the depth, whether maybe calls are followed, and goes back to the
 //!   whole graph as it was.
+//! - **Code inlined (C209).** The bar's **Code** asks for each fn's source, which its box draws
+//!   under its pills, highlighted and numbered as its file, in place of its signature, laid out
+//!   by reef-draw's `Scene::with_code`. Each call's arrow leaves its box from the line of the
+//!   call, and an arrow into a fn drawing its code enters at the line declaring it.
 //! - **One state for both panes.** It is made once for a plan's page by [`use_code_view`], so
 //!   what is open, the camera and the selection carry over as it moves between the main area
 //!   and the sidebar, as the plan's graph does.
-//! - **Kept per plan.** The browser keeps what is open, the camera, the item selected and
-//!   whether signatures are hidden under `reef-app-code:{project}/{plan}`, so a reload shows
-//!   them as they were.
+//! - **Kept per plan.** The browser keeps what is open, the camera, the item selected, whether
+//!   signatures are hidden and whether code is inlined under `reef-app-code:{project}/{plan}`,
+//!   so a reload shows them as they were.
 //! - **Read on first showing.** Nothing is read until the view first shows.
 
 mod board;
@@ -44,9 +48,11 @@ use reef_api::{
     CALLS_DEPTH_MAX, CALLS_FOLDED, CallsDrawn, CodeCalls, CodeFound, CodeGraph, CodeHit, CodeKind,
     CodeNode, CodeOpen, ItemKind, Signature,
 };
+use reef_draw::boxes::Code;
+use reef_draw::markup::Inlined;
 use reef_draw::{Boxes, Camera, Pill, Row, Scene};
 use reef_layout::{Dir, Rect};
-use reef_model::{EdgeKind, Shape};
+use reef_model::{EdgeKind, Shape, Visible};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -471,8 +477,9 @@ impl Boxes for CodeBoxes {
     ///
     /// * `i` - The box
     fn rows(&self, i: usize) -> Vec<Row> {
-        // only a fn keeps a signature
-        let Some(signature) = &self.node(i).signature else {
+        // only a fn keeps a signature, and one drawing its code shows it there (C209)
+        let node = self.node(i);
+        let Some(signature) = node.signature.as_ref().filter(|_| node.code.is_none()) else {
             return Vec::new();
         };
         let mut rows = Vec::with_capacity(signature.params.len() + 1);
@@ -499,6 +506,80 @@ impl Boxes for CodeBoxes {
             });
         }
         rows
+    }
+
+    /// A fn's source, inlined, as the service answered it: its lines numbered from its first,
+    /// each run classed by the kind it is coloured as, or `k-plain`, or none for a box the
+    /// answer gave no code (C209)
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - The box
+    fn code(&self, i: usize) -> Option<Code> {
+        let code = self.node(i).code.as_ref()?;
+        let lines = code
+            .lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .map(|run| {
+                        let class = match run.0 {
+                            Some(kind) => format!("k-{}", kind.name()),
+                            None => "k-plain".to_string(),
+                        };
+                        (class, run.1.clone())
+                    })
+                    .collect()
+            })
+            .collect();
+        Some(Code {
+            first: code.first,
+            head: code.head,
+            lines,
+        })
+    }
+
+    /// The lines each arrow shown leaves from: the lines of the calls each arrow the service
+    /// answered stands for, where its caller is drawn as itself, gathered under the arrow shown
+    /// between the boxes drawing its two ends (C209)
+    ///
+    /// # Arguments
+    ///
+    /// * `vis` - What the view shows
+    fn call_lines(&self, vis: &Visible) -> Vec<Vec<u32>> {
+        // each pair of boxes shown, and the lines of the calls between them
+        let mut lines: HashMap<(usize, usize), Vec<u32>> = HashMap::new();
+        for arrow in self
+            .graph
+            .arrows
+            .iter()
+            .filter(|arrow| !arrow.lines.is_empty())
+        {
+            let shown = |at: usize| vis.shown_as.get(at).copied().flatten();
+            let (Some(from), Some(to)) = (shown(arrow.from), shown(arrow.to)) else {
+                continue;
+            };
+            // only a caller drawn as itself leaves from its lines, not a type folding it
+            if vis.items[from].node != arrow.from {
+                continue;
+            }
+            lines.entry((from, to)).or_default().extend(&arrow.lines);
+        }
+        // each solid arrow shown given its calls' lines, and a dashed one, for uses alone, none
+        vis.edges
+            .iter()
+            .map(|edge| match edge.kind {
+                EdgeKind::Needs => {
+                    let mut at = lines
+                        .get(&(edge.from, edge.to))
+                        .cloned()
+                        .unwrap_or_default();
+                    at.sort_unstable();
+                    at
+                }
+                EdgeKind::Helps => Vec::new(),
+            })
+            .collect()
     }
 }
 
@@ -559,8 +640,8 @@ impl From<KeptCamera> for Camera {
 }
 
 /// What the browser keeps of a plan's code graph: the crates and modules open, the item
-/// selected, the camera (C203), whether fns' signatures are hidden (C205), and the fn whose
-/// calls are drawn (C208)
+/// selected, the camera (C203), whether fns' signatures are hidden (C205), the fn whose calls
+/// are drawn (C208), and whether fns' code is inlined (C209)
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodeKept {
@@ -572,6 +653,9 @@ pub struct CodeKept {
     pub camera: Option<KeptCamera>,
     /// Whether each fn's params and return type are hidden, which they aren't at first (C205)
     pub hide_signatures: bool,
+    /// Whether each fn's source is drawn inlined in its box, which it isn't at first (C209)
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inline_code: bool,
     /// The fn whose calls are drawn in the whole graph's place, as asked for, if one is (C208)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calls: Option<CodeCalls>,
@@ -610,13 +694,15 @@ impl CodeKept {
     ///     selected: Some("a/src/b.rs::f".to_string()),
     ///     camera: Some(KeptCamera { k: 0.5, tx: 10.0, ty: -4.0 }),
     ///     hide_signatures: true,
+    ///     inline_code: true,
     ///     calls: Some(calls),
     /// };
     /// assert_eq!(CodeKept::from_stored(&kept.to_stored()), kept);
-    /// // what C203 kept shows the signatures, and the whole graph
+    /// // what C203 kept shows the signatures, the whole graph, and no code inlined
     /// let open = r#"{"open":{"crates":["crate:a#a"],"modules":[]}}"#;
     /// assert!(!CodeKept::from_stored(open).hide_signatures);
     /// assert!(CodeKept::from_stored(open).calls.is_none());
+    /// assert!(!CodeKept::from_stored(open).inline_code);
     /// assert_eq!(CodeKept::from_stored("not what was kept"), CodeKept::default());
     /// let level = r#"{"level":{"level":"module","id":"mod:a#a::b"}}"#;
     /// assert_eq!(CodeKept::from_stored(level), CodeKept::default());
@@ -667,6 +753,8 @@ pub struct CodeView {
     pub selected: Signal<Option<String>>,
     /// Whether each fn's box lists its params and its return type (C205)
     pub signatures: Signal<bool>,
+    /// Whether each fn's box draws its source inlined, each call's arrow from its line (C209)
+    pub inlined: Signal<bool>,
     /// Whether the view has shown, so its graph is read
     wanted: Signal<bool>,
     /// The graph as read, once it has been
@@ -725,6 +813,7 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
     let mut open = use_signal(CodeOpen::default);
     let mut selected = use_signal(|| None::<String>);
     let mut signatures = use_signal(|| true);
+    let mut inlined = use_signal(|| false);
     let mut camera = use_signal(Camera::default);
     let mut fitted = use_signal(|| false);
     let wanted = use_signal(|| false);
@@ -737,16 +826,17 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
         open.set(kept.open);
         selected.set(kept.selected);
         signatures.set(!kept.hide_signatures);
+        inlined.set(kept.inline_code);
         called.set(kept.calls);
         if let Some(kept) = kept.camera {
             camera.set(kept.into());
             fitted.set(true);
         }
     });
-    // read again for each open or close, or a fn's calls as asked for (C208), once the view has
-    // shown, the last read standing meanwhile
+    // read again for each open or close, or a fn's calls as asked for (C208), or code inlined
+    // or not (C209), once the view has shown, the last read standing meanwhile
     let answer = use_resource(move || async move {
-        let (open, asked, wanted) = (open(), called(), wanted());
+        let (open, asked, code, wanted) = (open(), called(), inlined(), wanted());
         if !wanted {
             std::future::pending::<()>().await;
         }
@@ -760,10 +850,11 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
                     asked.depth,
                     asked.maybe,
                     query,
+                    code,
                 )
                 .await
             }
-            None => calls::code_graph(project(), plan(), open.to_query()).await,
+            None => calls::code_graph(project(), plan(), open.to_query(), code).await,
         }
     });
     let boxes = use_memo(move || match &*answer.read() {
@@ -774,9 +865,10 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
     let measure = use_signal(|| None::<Rc<Measure>>);
     // how many layouts it has done
     let draws = use_hook(|| Rc::new(Cell::new(0u64)));
-    // what is drawn: laid out again when the answer, the types folded, the font or whether
-    // signatures show change, every other group open, each fn listing its signature while they
-    // show, and each arrow counting the edges it stands for
+    // what is drawn: laid out again when the answer, the types folded, the font, whether
+    // signatures show or whether code is inlined change, every other group open, each fn
+    // listing its signature while they show or drawing its code while it is inlined, and each
+    // arrow counting the edges it stands for
     let shown = use_memo(move || {
         let Boxed(boxes) = boxes.read().clone()?;
         let measure = measure.read().clone()?;
@@ -788,19 +880,35 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
         let started = dom::now();
         let pills = |i: usize, deep: bool| boxes.pills(i, deep);
         let width = |s: &str| measure.width(s);
-        let (mut scene, rows) = match *signatures.read() {
-            true => Scene::with_rows(&*boxes, None, false, &open, &pills, Dir::TB, &width),
-            false => (
+        let signed = *signatures.read();
+        let (mut scene, rows, inlined) = match (*inlined.read(), signed) {
+            (true, _) => {
+                Scene::with_code(&*boxes, None, false, &open, &pills, Dir::TB, &width, signed)
+            }
+            (false, true) => {
+                let (scene, rows) =
+                    Scene::with_rows(&*boxes, None, false, &open, &pills, Dir::TB, &width);
+                (scene, rows, Inlined::default())
+            }
+            (false, false) => (
                 Scene::of(&*boxes, None, false, &open, &pills, Dir::TB, &width),
                 Vec::new(),
+                Inlined::default(),
             ),
         };
         boxes.count_arrows(&mut scene);
+        // an arrow from a line counts the calls on that line alone (C209)
+        for (edge, line) in scene.vis.edges.iter_mut().zip(&inlined.lines) {
+            if let Some((_, calls)) = line {
+                edge.count = *calls;
+            }
+        }
         draws.set(draws.get() + 1);
         Some(Shown(Rc::new(Drawing {
             graph: boxes.clone(),
             scene,
             rows,
+            inlined,
             dir: Dir::TB,
             root: None,
             ms: dom::now() - started,
@@ -814,6 +922,7 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
         open,
         selected,
         signatures,
+        inlined,
         wanted,
         answer,
         boxes,
@@ -874,6 +983,7 @@ impl CodeView {
                 .peek()
                 .then(|| KeptCamera::from(*self.camera.peek())),
             hide_signatures: !*self.signatures.peek(),
+            inline_code: *self.inlined.peek(),
             calls: self.calls.peek().clone(),
         };
         dom::store(&CodeKept::key(&self.name.peek()), &kept.to_stored());
@@ -884,6 +994,21 @@ impl CodeView {
     fn flip_signatures(mut self) {
         let shown = !*self.signatures.peek();
         self.signatures.set(shown);
+        self.keep();
+    }
+
+    /// Draws each fn's source inlined in its box, each call's arrow leaving from its line, or
+    /// stops, keeping the item selected where it is on screen once the answer is drawn, and
+    /// keeps the choice for the plan (C209)
+    fn flip_inlined(mut self) {
+        // the item selected stays where it is, as an open or a close keeps its box
+        let selected = self.selected.peek().clone();
+        let at = selected.and_then(|id| self.boxes_now()?.index_of(&id));
+        if let Some(at) = at {
+            self.hold(at);
+        }
+        let inlined = !*self.inlined.peek();
+        self.inlined.set(inlined);
         self.keep();
     }
 
@@ -1561,6 +1686,12 @@ fn CodeHead(#[props(default)] side: bool) -> Element {
         true => "Hide each fn's params and return type",
         false => "Show each fn's params and return type",
     };
+    // whether each fn's box draws its source, which its toggle flips (C209)
+    let inlined = *code.inlined.read();
+    let inlined_title = match inlined {
+        true => "Stop drawing each fn's source in its box",
+        false => "Draw each fn's source in its box, each call's arrow from its line",
+    };
     rsx! {
         div { class: if side { "reef-app-code-bar side" } else { "reef-app-code-bar" },
             if let Some((commit, branch)) = at {
@@ -1612,6 +1743,14 @@ fn CodeHead(#[props(default)] side: bool) -> Element {
                 title: signed_title,
                 onclick: move |_| code.flip_signatures(),
                 "Signatures"
+            }
+            button {
+                class: "reef-button reef-app-code-inline",
+                "data-act": "code-inline",
+                "aria-pressed": "{inlined}",
+                title: inlined_title,
+                onclick: move |_| code.flip_inlined(),
+                "Code"
             }
             div { class: "reef-app-side-zoom", role: "group", "aria-label": "Zoom the code graph",
                 button {

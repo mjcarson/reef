@@ -186,3 +186,110 @@ fn separate_chains_sit_side_by_side() {
     // and the drawing is just the two columns, the gap and the margins
     assert!((out.width - (200.0 + sp.node_gap + 2.0 * sp.margin)).abs() < 1e-6, "{}", out.width);
 }
+
+/// A graph whose edges have no ports, or are past the end of the ports given, keeps the routes
+/// `layout` gave it, in either direction (C209)
+///
+/// It is the ports' pass that is compared, not two layouts, since `layout` spreads the ends on a
+/// side in a hash map's order, which differs between calls.
+#[test]
+fn no_ports_lay_out_as_before() {
+    for seed in 0..40 {
+        for dir in [Dir::TB, Dir::LR] {
+            let input = random_input(seed, 5 + (seed as usize % 40), dir);
+            let before = layout(&input);
+            // no ports given, and none set on any edge
+            let none = vec![Ports::default(); input.edges.len()];
+            for ports in [&[][..], &none[..]] {
+                let mut after = before.clone();
+                port_ends(&input, &mut after, ports);
+                assert_eq!(after.rects, before.rects, "seed {seed}, {dir:?}");
+                assert_eq!(after.edges, before.edges, "seed {seed}, {dir:?}");
+                assert_eq!((after.width, after.height), (before.width, before.height));
+            }
+            // and the boxes are where `layout` puts them
+            assert_eq!(layout_ported(&input, &none).rects, before.rects, "seed {seed}, {dir:?}");
+        }
+    }
+}
+
+/// A ported end leaves its box level with its port, on the side facing the rest of its route,
+/// and a ported target is entered level with its port, the arrow's last leg running into its
+/// side (C209)
+#[test]
+fn a_port_starts_its_route_at_its_offset() {
+    // a tall box calling two boxes below it from two of its rows, and once more from a third
+    // row into the second's own row
+    let tall = LNode { parent: None, w: 200.0, h: 160.0, container: false };
+    let small = LNode { parent: None, w: 100.0, h: 80.0, container: false };
+    let edges = vec![LEdge { from: 0, to: 1 }, LEdge { from: 0, to: 1 }, LEdge { from: 0, to: 2 }];
+    let input = Input { dir: Dir::TB, nodes: vec![tall, small, small], edges, spacing: Spacing::default() };
+    let ports = [
+        Ports { from: Some(Port { along: 30.0 }), to: None },
+        Ports { from: Some(Port { along: 60.0 }), to: None },
+        Ports { from: Some(Port { along: 90.0 }), to: Some(Port { along: 50.0 }) },
+    ];
+    let out = layout_ported(&input, &ports);
+    check(&input, &out);
+    let (source, left, right) = (out.rects[0], out.rects[1], out.rects[2]);
+    assert!(left.cx() < right.cx(), "{:?}", out.rects);
+    // the two calls to one box leave from two rows, each on the side facing it
+    for (k, along) in [(0, 30.0), (1, 60.0), (2, 90.0)] {
+        let pts = &out.edges[k];
+        let target = out.rects[input.edges[k].to];
+        let side = if target.cx() >= source.cx() { source.right() } else { source.x };
+        assert_eq!(pts[0], Point { x: side, y: source.y + along }, "edge {k}: {pts:?}");
+        // out level with its row, then down a leg beside the box to its bottom
+        assert_eq!(pts[1].y, pts[0].y);
+        assert!((pts[1].x - side).abs() > 1.0);
+        assert_eq!(pts[2], Point { x: pts[1].x, y: source.bottom() });
+    }
+    assert_ne!(out.edges[0][0], out.edges[1][0]);
+    // and an unported end still meets its box's top
+    let last = *out.edges[0].last().unwrap();
+    assert!((last.y - left.y).abs() < 1e-6, "{last:?} on {left:?}");
+    // a ported target is entered on its side, level with its port, from a leg beside it
+    let pts = &out.edges[2];
+    let end = pts[pts.len() - 1];
+    let leg = pts[pts.len() - 2];
+    assert_eq!(end.y, right.y + 50.0);
+    assert!(end.x == right.x || end.x == right.right(), "{end:?} on {right:?}");
+    assert_eq!(leg.y, end.y);
+    assert_eq!(pts[pts.len() - 3], Point { x: leg.x, y: right.y });
+
+    // left to right, a ported end slides along its own side
+    let input = Input { dir: Dir::LR, ..input };
+    let out = layout_ported(&input, &ports);
+    check(&input, &out);
+    let source = out.rects[0];
+    for (k, along) in [(0, 30.0), (1, 60.0), (2, 90.0)] {
+        assert_eq!(out.edges[k][0], Point { x: source.right(), y: source.y + along }, "edge {k}");
+    }
+    let target = out.rects[2];
+    assert_eq!(*out.edges[2].last().unwrap(), Point { x: target.x, y: target.y + 50.0 });
+}
+
+/// A ported end of a box inside a group runs its leg down to the group's border, the drop to
+/// the border moved onto the leg with it (C209)
+#[test]
+fn a_ported_end_in_a_group_drops_beside_its_box() {
+    // a group holding a tall box, and a box outside it the tall box calls
+    let nodes = vec![
+        LNode { parent: None, w: 80.0, h: 30.0, container: true },
+        LNode { parent: Some(0), w: 200.0, h: 160.0, container: false },
+        LNode { parent: None, w: 100.0, h: 80.0, container: false },
+    ];
+    let input = Input { dir: Dir::TB, nodes, edges: vec![LEdge { from: 1, to: 2 }], spacing: Spacing::default() };
+    let plain = layout(&input);
+    let out = layout_ported(&input, &[Ports { from: Some(Port { along: 40.0 }), to: None }]);
+    check(&input, &out);
+    let (group, source) = (out.rects[0], out.rects[1]);
+    let pts = &out.edges[0];
+    // the unported route drops from the box's bottom to its group's
+    assert_eq!(plain.edges[0][1].y, group.bottom());
+    // the ported one leaves the box's side, runs down a leg to its bottom, then on to the group's
+    assert_eq!(pts[0].y, source.y + 40.0);
+    assert_eq!(pts[2], Point { x: pts[1].x, y: source.bottom() });
+    assert_eq!(pts[3], Point { x: pts[1].x, y: group.bottom() });
+}
+

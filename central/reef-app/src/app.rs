@@ -677,7 +677,7 @@ strong.reef-app-code-crumb { color: inherit; cursor: default; }
 .reef-app-code-hit-path { font-size: 0.8rem; overflow-wrap: anywhere; }
 .reef-app-code-hit-snippet { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
 .reef-app-code-hits mark { color: inherit; background: color-mix(in srgb, var(--links) 28%, transparent); border-radius: 2px; }
-.reef-app-code-bar .reef-app-code-signatures[aria-pressed="true"] { background: var(--panel); border-color: var(--fg); font-weight: 600; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18); }
+.reef-app-code-bar .reef-app-code-signatures[aria-pressed="true"], .reef-app-code-bar .reef-app-code-inline[aria-pressed="true"] { background: var(--panel); border-color: var(--fg); font-weight: 600; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18); }
 .reef-app-code-body-row { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
 .reef-app-code { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .reef-app-code > .reef-svg { position: absolute; inset: 0; }
@@ -728,6 +728,15 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-row-name { fill: var(--reef-muted); }
 .reef-row-value { fill: var(--fg); }
 .reef-row.k-returns .reef-row-name { fill: var(--reef-kind-fn, var(--reef-muted)); font-weight: 700; }
+.reef-code-no, .reef-code-line { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 11px; white-space: pre; }
+.reef-code-no { fill: var(--reef-muted); text-anchor: end; }
+.reef-code-line { fill: var(--fg); }
+.reef-code-line .k-comment { fill: var(--hl-comment); }
+.reef-code-line .k-string { fill: var(--hl-string); }
+.reef-code-line .k-keyword { fill: var(--hl-keyword); }
+.reef-code-line .k-number { fill: var(--hl-number); }
+.reef-code-line .k-title { fill: var(--hl-title); }
+.reef-code-line .k-variable { fill: var(--hl-variable); }
 .reef-app-code-mark { flex: none; padding: 0 0.4rem; border: 1px solid currentColor; border-radius: 999px; font-family: monospace; font-size: 0.72rem; font-weight: 600; line-height: 1.4; }
 .reef-app-code-mark.k-async { color: #8250df; }
 .reef-app-code-mark.k-const, .reef-app-code-mark.k-unsafe { color: #bc4c00; }

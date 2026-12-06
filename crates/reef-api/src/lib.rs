@@ -111,9 +111,9 @@ pub use code::{
     AddCodeBlobs, AddCodeCommit, AddEdgeSets, CALLS_DEPTH, CALLS_DEPTH_MAX, CALLS_FOLDED,
     CALLS_MAX, CODE_VERSION, CallsDrawn, CodeArrow, CodeBlob, CodeBlobsAdded, CodeCalls,
     CodeCommit, CodeCommitAdded, CodeEdge, CodeFile, CodeFileItems, CodeFound, CodeGraph, CodeHead,
-    CodeHit, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks, CodeNode, CodeOpen,
-    CodeSource, CommitEdges, CommitEdgesAdded, EDGES_VERSION, EdgeEnd, EdgeKind, EdgeSet,
-    EdgeSetsAdded, EdgesLacking, EdgesLacks, Fingerprint, ITEM_TESTS_MAX, ItemEdges,
+    CodeHit, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks, CodeLines, CodeNode,
+    CodeOpen, CodeRun, CodeSource, CommitEdges, CommitEdgesAdded, EDGES_VERSION, EdgeEnd, EdgeKind,
+    EdgeSet, EdgeSetsAdded, EdgesLacking, EdgesLacks, Fingerprint, Hl, ITEM_TESTS_MAX, ItemEdges,
     ItemEdgesQuery, ItemSection, ItemTest, Param, Signature, StoredCommit, Unread, Unresolved,
 };
 pub use comment::{

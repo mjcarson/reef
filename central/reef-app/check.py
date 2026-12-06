@@ -5678,7 +5678,7 @@ def self_ingested(page):
     # every crate open, read as the app reads it, and the three modules with the most items
     largest = page.evaluate("""async () => {
         const read = async (ids) => {
-            const answer = await fetch(`/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}`);
+            const answer = await fetch(`/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}&code=false`);
             return answer.json();
         };
         const crates = await read([]);
@@ -5694,7 +5694,7 @@ def self_ingested(page):
     kept = {"open": {"crates": crates, "modules": [m["id"] for m in top]}}
     # the answer laid out, saved for `examples/code_layout.rs` to time natively
     answer = page.evaluate("""async (ids) => {
-        const answer = await fetch(`/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}`);
+        const answer = await fetch(`/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}&code=false`);
         return answer.text();
     }""", crates + [m["id"] for m in top])
     (WORK / "c203-open.json").write_text(answer)
@@ -5705,7 +5705,7 @@ def self_ingested(page):
 def timed_openings(page, kept, label):
     """Opens `reefself`'s code graph afresh LAYOUT_ROUNDS times with what the browser keeps set to `kept`, reading each
     layout's `data-layout-ms` once its answer has every crate and module kept open; returns the figures, sorted, and
-    the boxes, arrows and signature rows the last one drew (C203, C205)."""
+    the boxes, arrows, signature rows and lines of code the last one drew (C203, C205, C209)."""
     key = "reef-app-code:reefself/self"
     opened = str(len(kept["open"]["crates"]) + len(kept["open"]["modules"]))
     figures, drawn = [], None
@@ -5723,10 +5723,11 @@ def timed_openings(page, kept, label):
         laid = page.evaluate("(s) => { const b = document.querySelector(s)?.closest('.reef-app-code');"
                              " return b ? [b.dataset.layoutMs, b.dataset.boxes, b.dataset.open,"
                              " document.querySelectorAll(s + ' .reef-edge').length,"
-                             " document.querySelectorAll(s + ' .reef-rows .reef-row').length] : null; }", CODE_SVG)
+                             " document.querySelectorAll(s + ' .reef-rows .reef-row').length,"
+                             " document.querySelectorAll(s + ' .reef-code-line').length] : null; }", CODE_SVG)
         if laid and laid[0] is not None and laid[2] == opened:
             figures.append(float(laid[0]))
-            drawn = [int(laid[1]), laid[3], laid[4]]
+            drawn = [int(laid[1]), laid[3], laid[4], laid[5]]
         print(f"{label} laid out: {laid}")
     figures.sort()
     return figures, drawn
@@ -6290,6 +6291,229 @@ def c205_fn_boxes_list_their_signatures(page):
           {"hidden": hidden, "reloaded": reloaded, "shown": shown})
 
 
+# C209's project, `inlined`: a repo of its own holding a crate whose `start`, after three lines of doc comments, calls
+# `helper` on its lines 5 and 6 and `other` on line 7, and whose `other` is declared under an attribute, in its plan
+# `inl`
+INLINED_LIB = """/// Starts it
+///
+/// Two calls to `helper`, then one to `other`
+pub fn start() -> u32 {
+    let a = helper(1);
+    let b = helper(2);
+    a + other(b)
+}
+
+/// Helps it
+pub fn helper(n: u32) -> u32 {
+    n + 1
+}
+
+/// Doubles it, "twice"
+#[inline]
+pub fn other(n: u32) -> u32 {
+    n * 2
+}
+"""
+INLINED_REPO = WORK / "inlined"
+INLINED_MADE = []
+INLINED = "/plans/inlined/inl"
+INLINED_KEPT = "reef-app-code:inlined/inl"
+
+
+def inlined_plan():
+    """C209's project and plan, made once: the crate committed and its code ingested."""
+    if INLINED_MADE:
+        return
+    if INLINED_REPO.exists():
+        shutil.rmtree(INLINED_REPO)
+    INLINED_REPO.mkdir(parents=True)
+    git = lambda *args: run("git", "-C", INLINED_REPO, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+                            "-c", "init.defaultBranch=main", *args)
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "start")
+    reef("project", "add", "inlined", "--repo", str(INLINED_REPO), cwd=INLINED_REPO)
+    reef("plan", "new", "inl", cwd=INLINED_REPO)
+    (INLINED_REPO / "src").mkdir()
+    (INLINED_REPO / "Cargo.toml").write_text('[package]\nname = "inlined"\n')
+    (INLINED_REPO / "src/lib.rs").write_text(INLINED_LIB)
+    git("add", "-A")
+    git("commit", "-q", "-m", "a crate")
+    reef("code", "ingest", cwd=INLINED_REPO)
+    INLINED_MADE.append(True)
+
+
+def inline_toggle(page, pressed):
+    """Clicks the code graph's Code toggle until it reads pressed or not as asked, since a click before the page is
+    live does nothing, then waits for fns' code to show or go (C209)."""
+    toggle = CODE_MAIN + " .reef-app-code-bar [data-act=code-inline]"
+    for _ in range(40):
+        if page.get_attribute(toggle, "aria-pressed") == str(pressed).lower():
+            break
+        page.click(toggle)
+        page.wait_for_timeout(250)
+    try:
+        page.wait_for_function("([svg, shown]) => !!document.querySelector(svg + ' .reef-code') === shown",
+                               arg=[CODE_SVG, pressed], timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+
+
+def inlined_drawn(page):
+    """What C209's code graph draws: each fn's box by its label, where it is, its size and each line of its code, its
+    number, the line its text gives and the middle of its line, its runs' classes and texts, and each arrow, its two
+    boxes by their labels, the line it says it leaves from, and its first and last points."""
+    return page.evaluate(r"""(svg) => {
+        const boxes = {};
+        const labels = {};
+        for (const b of document.querySelectorAll(svg + ' .reef-node')) {
+            const label = b.querySelector('.reef-label tspan')?.textContent ?? '';
+            labels[b.dataset.item] = label;
+            const at = (b.getAttribute('transform') ?? '').match(/translate\(([-\d.]+),([-\d.]+)\)/);
+            const rect = b.querySelector('.reef-box');
+            const lines = [...b.querySelectorAll('.reef-code-line')].map((t) => ({
+                line: t.dataset.line, y: parseFloat(t.getAttribute('y')),
+                runs: [...t.querySelectorAll('tspan')].map((s) => [s.getAttribute('class'), s.textContent])}));
+            const numbers = [...b.querySelectorAll('.reef-code-no')].map((t) => t.textContent);
+            boxes[label] = {x: at ? parseFloat(at[1]) : null, y: at ? parseFloat(at[2]) : null,
+                            w: parseFloat(rect?.getAttribute('width') ?? '0'),
+                            h: parseFloat(rect?.getAttribute('height') ?? '0'),
+                            numbers, lines, rows: b.querySelectorAll('.reef-rows .reef-row').length};
+        }
+        const arrows = [...document.querySelectorAll(svg + ' path.reef-edge')].map((p) => {
+            const points = [...(p.getAttribute('d') ?? '').matchAll(/(-?[\d.]+),(-?[\d.]+)/g)]
+                .map((m) => [parseFloat(m[1]), parseFloat(m[2])]);
+            return {from: labels[p.dataset.from], to: labels[p.dataset.to], line: p.dataset.line ?? null,
+                    first: points[0], last: points[points.length - 1]};
+        });
+        return {boxes, arrows};
+    }""", CODE_SVG)
+
+
+def c209_code_inlined_draws_each_call_from_its_line(page):
+    """C209: with the bar's Code pressed, each fn's box draws its source under its pills, highlighted, each line numbered
+    as its file numbers it, in the light theme and the dark; each call's arrow leaves its box's side level with the
+    line of the call, two calls on two lines drawing two arrows, and enters its callee's side level with the line
+    declaring it; the choice stays across a reload, and unpressed the boxes list their signatures again."""
+    inlined_plan()
+    page.goto(URL + INLINED)
+    page.evaluate("([key, kept]) => localStorage.setItem(key, JSON.stringify(kept))",
+                  [INLINED_KEPT, {"open": {"crates": ["crate:#inlined"], "modules": ["mod:#inlined"]}}])
+    page.goto(URL + INLINED)
+    show_code(page)
+    wait_code_open(page, [["inlined", "crate"], ["inlined", "mod"]])
+    before = inlined_drawn(page)
+    inline_toggle(page, True)
+    drawn = inlined_drawn(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c209-code-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    boxes, arrows = drawn["boxes"], drawn["arrows"]
+    start, helper, other = (boxes.get(name, {}) for name in ("start", "helper", "other"))
+    texts = lambda box: ["".join(text for _, text in line["runs"]) for line in box.get("lines", [])]
+    classed = lambda box, at: box.get("lines", [{}] * (at + 1))[at].get("runs", []) if len(box.get("lines", [])) > at else []
+    # each line's middle on screen, in the board's own units, by the number its file gives it
+    middle = lambda box, number: next((box["y"] + line["y"] - 3.5 for line in box.get("lines", [])
+                                       if line["line"] == str(number)), None)
+    on_side = lambda box, x: abs(x - box["x"]) < 0.6 or abs(x - (box["x"] + box["w"])) < 0.6
+    calls = lambda to: sorted((a for a in arrows if a["from"] == "start" and a["to"] == to),
+                              key=lambda a: a["line"] or "")
+    to_helper, to_other = calls("helper"), calls("other")
+    left = lambda arrow, box, number: (arrow.get("first") and on_side(box, arrow["first"][0])
+                                       and abs(arrow["first"][1] - middle(box, number)) < 0.6)
+    entered = lambda arrow, box, number: (arrow.get("last") and on_side(box, arrow["last"][0])
+                                          and abs(arrow["last"][1] - middle(box, number)) < 0.6)
+    check("C209 with code inlined, each fn's box draws its source, highlighted and numbered as its file",
+          start.get("numbers") == [str(n) for n in range(1, 9)]
+          and helper.get("numbers") == [str(n) for n in range(10, 14)]
+          and other.get("numbers") == [str(n) for n in range(15, 20)]
+          and texts(start)[:1] == ["/// Starts it"] and texts(start)[3] == "pub fn start() -> u32 {"
+          and texts(start)[4] == "    let a = helper(1);"
+          and ["k-comment", "/// Starts it"] in classed(start, 0)
+          and ["k-keyword", "fn"] in classed(start, 3) and ["k-title", "start"] in classed(start, 3)
+          and classed(other, 0) == [["k-comment", '/// Doubles it, "twice"']]
+          and all(box.get("rows") == 0 for box in (start, helper, other))
+          and start.get("h", 0) > before["boxes"].get("start", {}).get("h", 0),
+          {"start": start, "helper": helper, "other": other})
+    check("C209 each call's arrow leaves its box from the line of the call, two calls on two lines drawing two arrows,"
+          " and enters its callee at its signature",
+          [a["line"] for a in to_helper] == ["5", "6"] and [a["line"] for a in to_other] == ["7"]
+          and all(left(a, start, int(a["line"])) for a in to_helper + to_other)
+          and to_helper[0]["first"][1] != to_helper[1]["first"][1]
+          and all(entered(a, helper, 11) for a in to_helper) and all(entered(a, other, 17) for a in to_other),
+          {"arrows": arrows, "before": before["arrows"]})
+    # the choice stays across a reload, and unpressed the boxes list their signatures again
+    page.goto(URL + INLINED)
+    show_code(page)
+    wait_code_open(page, [["inlined", "crate"], ["inlined", "mod"]])
+    try:
+        page.wait_for_selector(CODE_SVG + " .reef-code", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    reloaded = {"pressed": page.get_attribute(CODE_MAIN + " [data-act=code-inline]", "aria-pressed"),
+                "kept": page.evaluate("(key) => JSON.parse(localStorage.getItem(key) ?? '{}').inline_code ?? null",
+                                      INLINED_KEPT),
+                "numbers": inlined_drawn(page)["boxes"].get("start", {}).get("numbers")}
+    inline_toggle(page, False)
+    after = inlined_drawn(page)
+    check("C209 the Code toggle stays pressed across a reload, and unpressed draws signatures and box-to-box arrows again",
+          reloaded["pressed"] == "true" and reloaded["kept"] is True and reloaded["numbers"] == start.get("numbers")
+          and all(not b["lines"] for b in after["boxes"].values())
+          and after["boxes"].get("start", {}).get("rows", 0) > 0
+          and all(a["line"] is None for a in after["arrows"])
+          and len([a for a in after["arrows"] if a["from"] == "start" and a["to"] == "helper"]) == 1,
+          {"reloaded": reloaded, "after": after})
+
+
+def c209_the_largest_module_inlined_lays_out(page):
+    """C209: this repo's largest module by its items, open in its crate with each fn's code inlined, lays out within
+    100 ms in a release build, timed as C203 times the graph, beside the same with code hidden, ten openings each
+    (code-inline-layout-ms); how long the service takes to answer it with code, five reads; and, reported alone, how
+    long C205's three largest modules take to lay out with their code inlined."""
+    kept, top, largest, _ = self_ingested(page)
+    module = top[0]
+    opened = {"open": {"crates": [module["crate"]], "modules": [module["id"]]}}
+    hidden, bare = timed_openings(page, {**opened, "inline_code": False}, "C209 code hidden")
+    inlined, drawn = timed_openings(page, {**opened, "inline_code": True}, "C209 code inlined")
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c209-largest.png"))
+    # and, to say how it grows, C205's three largest modules open with their code inlined
+    three, heavy = timed_openings(page, {**kept, "inline_code": True}, "C209 three modules inlined")
+    # the answer with code, timed as read and saved for `examples/code_layout.rs` to time natively
+    ids = [module["crate"], module["id"]]
+    answered = page.evaluate("""async (ids) => {
+        const url = `/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}&code=true`;
+        const times = [];
+        let text = '';
+        for (let round = 0; round < 5; round++) {
+            const started = performance.now();
+            text = await (await fetch(url)).text();
+            times.push(performance.now() - started);
+        }
+        times.sort((a, b) => a - b);
+        return {times, text};
+    }""", ids)
+    (WORK / "c209-inline.json").write_text(answered["text"])
+    times = answered["times"]
+    timing = {"hidden": spread(hidden), "inlined": spread(inlined),
+              "boxes, arrows, rows, lines hidden": bare, "boxes, arrows, rows, lines inlined": drawn,
+              "rounds": [len(hidden), len(inlined)], "module": module["path"], "items": module["items"],
+              "three inlined": spread(three), "boxes, arrows, rows, lines three": heavy,
+              "three": [m["path"] for m in top],
+              "answer-ms": [round(times[len(times) // 2], 1), round(times[0], 1), round(times[-1], 1)],
+              "answer-bytes": len(answered["text"]), "build": "release" if RELEASE else "debug"}
+    print("C209 timing:", json.dumps(timing))
+    median = inlined[len(inlined) // 2] if inlined else None
+    in_time = median is not None and median <= 100 if RELEASE else median is not None
+    check("C209 this repo's largest module, its fns' code inlined, lays out"
+          + (" within 100 ms" if RELEASE else " (timed in a release build alone)"),
+          in_time and len(inlined) == LAYOUT_ROUNDS and len(hidden) == LAYOUT_ROUNDS
+          and bool(drawn) and drawn[3] > 0 and bool(bare) and bare[3] == 0
+          and drawn[1] > bare[1],
+          timing)
+
+
 # C208: the calls graph of C194's `S::new`, the most calls deep a calls graph walks, and the key the timing keeps it
 # under
 GRAPHED_NEW = "src/lib.rs::S::new"
@@ -6416,7 +6640,7 @@ def widest_fn():
     a dashed one from a fn to a trait's own fn an impl's, which the trait's fn steps to; with how many it reaches, of
     how many fns (C208)."""
     def read(ids):
-        query = urllib.parse.urlencode({"project": "reefself", "plan": "self", "open": "\n".join(ids)})
+        query = urllib.parse.urlencode({"project": "reefself", "plan": "self", "open": "\n".join(ids), "code": "false"})
         return json.loads(app_get("/app/code-graph?" + query))
     crates = [node["id"] for node in read([])["nodes"]]
     modules = [node["id"] for node in read(crates)["nodes"] if node["kind"] == "module"]
@@ -6485,7 +6709,7 @@ def c208_the_widest_calls_lay_out(page):
     asked = {"from": widest["id"], "depth": CALLS_DEPTH_MAX, "maybe": False, "open": []}
     # the answer timed, saved for `examples/code_layout.rs` to time natively
     query = urllib.parse.urlencode({"project": "reefself", "plan": "self", "from": widest["id"],
-                                    "depth": CALLS_DEPTH_MAX, "maybe": "false", "open": ""})
+                                    "depth": CALLS_DEPTH_MAX, "maybe": "false", "open": "", "code": "false"})
     answer = app_get("/app/code-calls?" + query)
     (WORK / "c208-widest.json").write_text(answer)
     served = json.loads(answer).get("calls") or {}
@@ -10590,6 +10814,8 @@ def main():
                 c206_code_search_lists_and_opens,
                 c208_calls_from_a_fn_open_in_place,
                 c208_the_widest_calls_lay_out,
+                c209_code_inlined_draws_each_call_from_its_line,
+                c209_the_largest_module_inlined_lays_out,
                 c207_embedding_progress_falls_live,
                 c207_charts_hover_hide_and_zoom,
                 c182_one_search_field,

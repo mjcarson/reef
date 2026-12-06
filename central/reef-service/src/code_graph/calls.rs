@@ -416,6 +416,7 @@ impl Index {
                 signature: None,
                 more: 0,
                 folded: folded.len() as u32,
+                code: None,
             });
         }
     }
@@ -435,12 +436,12 @@ impl Index {
         maybe: bool,
         fn_box: &HashMap<usize, usize>,
     ) -> Vec<CodeArrow> {
-        let mut pairs: HashMap<(usize, usize), (bool, u32)> = HashMap::new();
+        let mut pairs: HashMap<(usize, usize), (bool, u32, Vec<u32>)> = HashMap::new();
         for &at in &walked.drawn {
             let from = fn_box[&at];
-            for (to, solid) in self.callees(at, maybe) {
+            for (callee, solid) in self.callees(at, maybe) {
                 // a callee no box shows draws none, nor one its own box shows
-                let Some(&to) = fn_box.get(&to) else {
+                let Some(&to) = fn_box.get(&callee) else {
                     continue;
                 };
                 if to == from {
@@ -449,15 +450,21 @@ impl Index {
                 let pair = pairs.entry((from, to)).or_default();
                 pair.0 |= solid;
                 pair.1 += 1;
+                // each drawn fn is its own box, so its calls keep their lines (C209)
+                pair.2.extend_from_slice(self.call_lines(at, callee));
             }
         }
         let mut arrows: Vec<CodeArrow> = pairs
             .into_iter()
-            .map(|((from, to), (calls, count))| CodeArrow {
-                from,
-                to,
-                calls,
-                count,
+            .map(|((from, to), (calls, count, mut lines))| {
+                lines.sort_unstable();
+                CodeArrow {
+                    from,
+                    to,
+                    calls,
+                    count,
+                    lines,
+                }
             })
             .collect();
         arrows.sort();
