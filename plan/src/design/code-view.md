@@ -334,6 +334,32 @@ BM25 alone answers in 0.14 ms at p99 over this repo, and in 0.28 ms over shoal.
   with every series' figure, legend toggles and a drag to zoom.
 - **Each reader sees the projects they can read.**
 
+### As built
+
+[C207](../overview.md) built it as designed, with these choices made along the way:
+
+- **Waiting is what the model will embed.** The index's queue holds documents to judge, which
+  after a restart is every one, so a sample judges each queued or taken document by its text's
+  hash as the worker would ([`Service::sample_embedding`](code:central/reef-service/src/service/embedding.rs::Service::sample_embedding)), and counts an index whose kept vectors
+  aren't read yet as unread, not waiting. The keys the worker holds stay counted until it is
+  done with them ([`Progress::in_flight`](code:central/reef-service/src/service/embedding.rs::Progress::in_flight)).
+- **Windows cut a few hundred a sample,** each text's count kept by its hash, the rest estimated
+  at the mean of those cut.
+- **Sampled every 5 s beside the worker,** once the model is loaded, and read in buckets of whole
+  samples, at most 360 a range ([`Service::embedding_progress`](code:central/reef-service/src/service/embedding.rs::Service::embedding_progress)). The time left is every shown
+  queue's windows over their rate in the last minute, since one model embeds them all in turn.
+- **The page reads again every 5 s** rather than over the change stream, which a sample every few
+  seconds would flood. It is linked from the front page's header and the menu under the bar's
+  name.
+- **Charts of their own, drawn as perf's are** ([`reef_draw::series::chart`](code:crates/reef-draw/src/series.rs::chart)): perf's line
+  charts are private and draw two colours, so time series take eight, reusing perf's classes,
+  its [`ChartView`](code:crates/reef-draw/src/perf.rs::ChartView) and its ticks. They sit behind reef-draw's `series` feature, since a module more
+  in reef-view's wasm changed the committed bundle.
+- **A drag zooms every panel at once,** as Grafana's does, and the zoom's own times are read
+  again finer; Reset or a double-click goes back.
+- **Every signed-in reader reads every project,** as the front page lists them: reef has no rule
+  that keeps a project from a reader.
+
 ## Calls from a fn
 
 ### Design choices

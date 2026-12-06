@@ -188,6 +188,48 @@ whole source. The documents are `index::code`, the indexes `service/code_search.
   scope for it. [`Service::code_find`](code:central/reef-service/src/service/code_graph.rs::Service::code_find) lists the Code view's names first ([`code_graph::Index::named`](code:central/reef-service/src/code_graph.rs::Index::named)),
   then the search's hits each as the box it opens ([`Index::target`](code:central/reef-service/src/code_graph.rs::Index::target)).
 
+## Embedding progress
+
+How deep each project's embedding queues are, how fast the worker drains them and how long its
+batches take are sampled by the service (C207, `service/embedding.rs`), and the app's embedding
+page charts them (`design/code-view.md#embedding-progress`). Nothing is kept in the store: the
+last day's samples live in the process that took them, so a restart starts afresh, and each
+server of a cluster samples its own worker.
+
+- **A queue is a project's documents or its code** ([`reef_api::embedding::Queue`](code:crates/reef-api/src/embedding.rs::Queue)), as the
+  worker drains them: its knowledge index, or every built branch of its code. A user's own notes
+  sit in every project's index, so they count once a project.
+- **The worker tallies each batch** it embeds: its windows (its vectors' length over the model's
+  dimensions) and how long [`embed_documents`](code:central/reef-service/src/service/semantic.rs::embed_documents) took off the async threads, by queue, until the
+  next sample takes them. A batch whose documents all took kept or lent vectors embedded nothing
+  and isn't tallied.
+- **What the worker took still waits.** The keys `take_pending` hands it are held in flight
+  ([`Progress::in_flight`](code:central/reef-service/src/service/embedding.rs::Progress::in_flight)) until the guard drops, as it does once they are embedded, kept, queued
+  again or the pass is cancelled, so the 256 documents a knowledge pass judges at once don't drop
+  out of the depth while they embed.
+- **Waiting is judged as the worker judges** ([`Service::sample_embedding`](code:central/reef-service/src/service/embedding.rs::Service::sample_embedding)): a queued or taken
+  document whose text no vector of its index is of, by [`text_hash`](code:central/reef-service/src/semantic.rs::text_hash), nor for code any vector of
+  its project's branches, counted once a text. Before the worker reads an index's kept vectors it
+  can't tell what changed, so that index's queue is counted as `unread`, not waiting, and a
+  restart draws no false spike. A document whose kept row matches is still counted until the
+  worker reads the row, which it does in moments.
+- **A sample never waits on a lock.** Each index is read with `try_read_owned`, and one being
+  written keeps its queue's last figures. The texts are hashed off the async threads under the
+  read, then the reads are let go before any window is cut.
+- **Windows are cut once a text,** at most 512 a sample, each count kept by its hash while it
+  waits; the rest are estimated at the mean of those cut, and the figure says so.
+- **Sampled every 5 s beside the worker** (`search_by_meaning` races its loop against the
+  sampler's), once the model is loaded, so nothing samples while search by meaning is off.
+  Before the model loads the page says it is loading.
+- **A range is read in buckets** ([`Service::embedding_progress`](code:central/reef-service/src/service/embedding.rs::Service::embedding_progress)) of whole samples, at most 360 and
+  starting on a whole step: a bucket's depth is its last sample's, its rate the windows embedded
+  over the time its samples cover, and its batch time the mean of its batches; a bucket with no
+  sample has no figures. Where each queue stands is the newest sample's depth, the rate over the
+  last minute, and the time left the windows waiting over the rate of every queue shown, since
+  one model embeds them all in turn.
+- **Each reader sees the projects they may read,** which to any signed-in reader is every
+  project, as the front page lists them.
+
 ## Grep
 
 `Service::grep` takes what `Service::search` takes, with a `GrepQuery` for its query, and answers

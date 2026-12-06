@@ -27,7 +27,8 @@ use tracing::{instrument, warn};
 
 use super::Service;
 use super::knowledge::BadSearch;
-use super::semantic::{EMBEDDED_AT_ONCE, embed_documents};
+use super::semantic::{EMBEDDED_AT_ONCE, embed_documents, windows_of};
+use super::sessions::now_ms;
 use crate::backend::Backend;
 use crate::index::code::{file_documents, ranked};
 use crate::index::documents::Document;
@@ -46,6 +47,13 @@ pub(super) struct CodeIndex {
     files: HashMap<String, (String, String)>,
     /// Its items' BM25, and their vectors once read
     index: Index,
+}
+
+impl CodeIndex {
+    /// Its items' BM25 and vectors, which embedding's progress reads (C207)
+    pub(super) fn index(&self) -> &Index {
+        &self.index
+    }
 }
 
 /// One branch's code index: built, or not yet
@@ -101,7 +109,7 @@ impl CodeSearch {
     }
 
     /// Every project's branches' indexes, by project, then branch
-    fn by_project(&self) -> BTreeMap<String, Vec<(String, CodeSlot)>> {
+    pub(super) fn by_project(&self) -> BTreeMap<String, Vec<(String, CodeSlot)>> {
         self.with(|slots| {
             let mut projects: BTreeMap<String, Vec<(String, CodeSlot)>> = BTreeMap::new();
             for ((project, branch), slot) in slots.iter() {
@@ -583,8 +591,8 @@ impl<B: Backend> Service<B> {
         self.load_code_vectors(project, branches, embedder).await?;
         // then what changed, index by index
         let mut embedded = 0;
-        for (_, slot) in branches {
-            match self.embed_branch(project, slot, embedder).await? {
+        for (branch, slot) in branches {
+            match self.embed_branch(project, branch, slot, embedder).await? {
                 Pass::Done(count) => embedded += count,
                 Pass::GaveWay(count) => return Ok(Pass::GaveWay(embedded + count)),
             }
@@ -712,11 +720,13 @@ impl<B: Backend> Service<B> {
     /// # Arguments
     ///
     /// * `project` - The project's name
+    /// * `branch` - The branch
     /// * `slot` - The branch's index
     /// * `embedder` - The model
     async fn embed_branch(
         &self,
         project: &str,
+        branch: &str,
         slot: &CodeSlot,
         embedder: &Arc<dyn Embedder>,
     ) -> anyhow::Result<Pass> {
@@ -734,6 +744,13 @@ impl<B: Backend> Service<B> {
             if keys.is_empty() {
                 break Pass::Done(embedded);
             }
+            // what was taken waits until it is embedded, kept or queued again (C207)
+            let _flight = self.semantic.progress.in_flight(
+                project,
+                reef_api::embedding::Source::Code,
+                branch,
+                &keys,
+            );
             match self.embed_code_keys(project, slot, embedder, &keys).await {
                 Ok((count, old)) => {
                     embedded += count;
@@ -829,8 +846,19 @@ impl<B: Backend> Service<B> {
         // the rest embedded off the async threads, every window of them at once
         let docs: Vec<Document> = fresh.iter().map(|item| item.doc.clone()).collect();
         let model_ref = embedder.clone();
+        let started = std::time::Instant::now();
         let vectors =
             tokio::task::spawn_blocking(move || embed_documents(&*model_ref, &docs)).await??;
+        // tallied by its windows and its time, if the model embedded any (C207)
+        if !fresh.is_empty() {
+            self.semantic.progress.embedded(
+                project,
+                reef_api::embedding::Source::Code,
+                windows_of(&vectors, embedder.dims()),
+                started.elapsed(),
+                now_ms(),
+            );
+        }
         let embedded = fresh.len();
         done.extend(
             fresh

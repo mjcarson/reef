@@ -17,6 +17,7 @@ use reef_render::markdown::ATTACHED;
 use reef_render::notes::note_path;
 use reef_render::paths;
 use reef_service::MemoryBackend;
+use reef_service::semantic::Embedder;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -7878,6 +7879,184 @@ async fn code_is_found_by_meaning_and_a_commit_embeds_what_it_changed() -> anyho
         first_line(&found).starts_with("code:src/lib.rs::verify  "),
         "{found}"
     );
+    Ok(())
+}
+
+/// A toy model whose first batch once it is shut holds the worker until the test lets it go, so
+/// the queues can be sampled while the batch is in flight (C207)
+struct Gated {
+    /// The toy that embeds
+    toy: common::knowledge_cases::Concepts,
+    /// Whether the next batch is held
+    shut: std::sync::atomic::AtomicBool,
+    /// Rung as a held batch starts
+    entered: tokio::sync::Notify,
+    /// What lets a held batch go, taken by the batch it holds
+    release: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl Embedder for Gated {
+    /// The toy's name
+    fn model(&self) -> &str {
+        self.toy.model()
+    }
+
+    /// The toy's dimensions
+    fn dims(&self) -> usize {
+        self.toy.dims()
+    }
+
+    /// The toy's windows, one a document
+    ///
+    /// # Arguments
+    ///
+    /// * `doc` - The document
+    fn windows(&self, doc: &reef_service::index::Document) -> anyhow::Result<Vec<String>> {
+        self.toy.windows(doc)
+    }
+
+    /// The toy's vectors, once the test lets a held batch go
+    ///
+    /// # Arguments
+    ///
+    /// * `windows` - The windows
+    fn passages(&self, windows: &[String]) -> anyhow::Result<Vec<f32>> {
+        use std::sync::atomic::Ordering;
+        // a shut gate holds this batch, on the worker's blocking thread, until it is let go
+        if self.shut.swap(false, Ordering::SeqCst) {
+            self.entered.notify_one();
+            let release = self.release.lock().unwrap().take();
+            if let Some(release) = release {
+                let _ = release.recv();
+            }
+        }
+        self.toy.passages(windows)
+    }
+
+    /// The toy's query vector
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The query
+    fn query(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        self.toy.query(text)
+    }
+}
+
+/// The service samples each project's queues by source across an embedding run: what waits on
+/// its documents and its code before the run, the same while a batch is in flight, and nothing
+/// after, with each queue's rate and batch time, and only to readers of the project (C207)
+#[tokio::test]
+async fn embedding_is_sampled_by_project_and_source_across_a_run() -> anyhow::Result<()> {
+    use reef_api::embedding::{Model, SAMPLE_EVERY_MS, Source};
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    let cx = Cx::new("embedding-progress").await?;
+    let repo = searched_crate(&cx, "sampled", MEANING_LIB, true).await?;
+    let (release, held) = std::sync::mpsc::channel();
+    let model = Arc::new(Gated {
+        toy: common::knowledge_cases::Concepts::default(),
+        shut: std::sync::atomic::AtomicBool::new(false),
+        entered: tokio::sync::Notify::new(),
+        release: std::sync::Mutex::new(Some(held)),
+    });
+    cx.ax.service.set_embedder(model.clone());
+    let service = &cx.ax.service;
+    // a node put, then the project's documents and its code indexed and embedded whole, its
+    // batches swept into a first sample
+    let file = cx.yaml("S1.yml", &work("S1", &[]))?;
+    cx.reef(&repo, &["node", "put", &file]).await?;
+    cx.reef(&repo, &["search", "something"]).await?;
+    code_search(&cx, &repo, "render").await?;
+    service.embed_pending().await?;
+    let base = 1_796_472_000_000;
+    service.sample_embedding(base).await;
+    // then two nodes more, and a commit changing one fn's body, its index moved by a search
+    for id in ["S2", "S3"] {
+        let file = cx.yaml(&format!("{id}.yml"), &work(id, &[]))?;
+        cx.reef(&repo, &["node", "put", &file]).await?;
+    }
+    commit_file(
+        &repo,
+        "src/lib.rs",
+        &MEANING_LIB.replace("ends_with", "starts_with"),
+    )?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    code_search(&cx, &repo, "render").await?;
+    // what waits before the run: the new nodes' documents and the changed fn, a window each
+    let (t0, t1, t2) = (
+        base + 60_000,
+        base + 60_000 + SAMPLE_EVERY_MS,
+        base + 60_000 + 2 * SAMPLE_EVERY_MS,
+    );
+    service.sample_embedding(t0).await;
+    let readable = vec!["sampled".to_string()];
+    let before = service.embedding_progress(&readable, None, t0, t0, t0);
+    let now = |progress: &reef_api::embedding::Progress, source: Source| {
+        progress
+            .now
+            .iter()
+            .find(|now| now.queue.project == "sampled" && now.queue.source == source)
+            .cloned()
+    };
+    let docs = now(&before, Source::Documents).expect("the documents' queue");
+    let code = now(&before, Source::Code).expect("the code's queue");
+    assert!(docs.documents >= 2, "{docs:?}");
+    assert_eq!(docs.windows, docs.documents);
+    assert_eq!((code.documents, code.windows, code.unread), (1, 1, 0));
+    assert!(!docs.estimated && !code.estimated);
+    // while the first batch is held, what the worker took still waits
+    model.shut.store(true, Ordering::SeqCst);
+    let (embedded, ()) = tokio::join!(service.embed_pending(), async {
+        model.entered.notified().await;
+        service.sample_embedding(t1).await;
+        release.send(()).unwrap();
+    });
+    assert_eq!(embedded?, docs.documents as usize + 1);
+    let during = service.embedding_progress(&readable, None, t1, t1, t1);
+    assert_eq!(
+        now(&during, Source::Documents).map(|now| now.documents),
+        Some(docs.documents)
+    );
+    assert_eq!(now(&during, Source::Code).map(|now| now.documents), Some(1));
+    // after the run nothing waits, and each queue's rate and batch time are its own
+    service.sample_embedding(t2).await;
+    let after = service.embedding_progress(&readable, None, t0, t2 + SAMPLE_EVERY_MS - 1, t2);
+    assert_eq!(after.model, Model::On);
+    assert_eq!((after.documents(), after.windows()), (0, 0));
+    let span = (60_000 + 2 * SAMPLE_EVERY_MS) as f64;
+    let docs_after = now(&after, Source::Documents).expect("the documents' queue");
+    let code_after = now(&after, Source::Code).expect("the code's queue");
+    assert_eq!(docs_after.rate, docs.windows as f64 * 1000.0 / span);
+    assert_eq!(code_after.rate, 1000.0 / span);
+    assert!(docs_after.last_batch_ms.is_some() && code_after.last_batch_ms.is_some());
+    // each source's series: its depth over the three samples, falling as the run ends
+    let depths = |source: Source| -> Vec<Option<u64>> {
+        after
+            .series
+            .iter()
+            .find(|series| series.queue.source == source)
+            .map(|series| series.points.iter().map(|point| point.windows).collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        depths(Source::Documents),
+        vec![Some(docs.windows), Some(docs.windows), Some(0)]
+    );
+    assert_eq!(depths(Source::Code), vec![Some(1), Some(1), Some(0)]);
+    let rates: Vec<Option<f64>> = after
+        .series
+        .iter()
+        .find(|series| series.queue.source == Source::Code)
+        .map(|series| series.points.iter().map(|point| point.rate).collect())
+        .unwrap_or_default();
+    assert_eq!(rates, vec![Some(0.0), Some(0.0), Some(0.2)]);
+    // a reader of other projects alone is shown none of it
+    let other = service.embedding_progress(&["other".to_string()], None, t0, t2, t2);
+    assert!(other.now.is_empty() && other.series.is_empty());
+    // nor is a reader who picked another project
+    let picked = service.embedding_progress(&readable, Some("other"), t0, t2, t2);
+    assert!(picked.now.is_empty() && picked.series.is_empty());
     Ok(())
 }
 

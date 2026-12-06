@@ -44,6 +44,9 @@ Run the checks with a Python that has Playwright (1.65.2 works) and its Chromium
 
 - **C165's "one row at 1280 and 900 px" fails since C180/C181 (found C182, confirmed C183, 2026-12-03):** at 900 px with "1 waiting" on the Sessions button the bar scrolls ~55–61 px over, alone (`--only=c165`) as in a full run. It is [C199](node:C199), not a regression of the change at hand: judge a full run by every other check until C199 is done, and check the plan for a node before filing a failure found in a full run. Since C184 (2026-12-03) moved Sign out into the menu under the name, `--only=c165` passes, and a full run, with 49 plans, is 11 px over.
 
+- **The check server is a debug build, whose model embeds about half a window a second (C207, 2026-12-05):** a batch of sixteen short fns took 25–30 s, some 35 times slower than a release build. A check that waits on embedding sizes its work by `RELEASE` (C207's `drained_plan` embeds 60 fns in debug, about two minutes, and 900 in release) rather than a figure that only suits one.
+- **A `select_option` before hydration shows the pick but the page never reads it (C207):** the DOM's select says the project while the page's own state says none, and with one project sampled its charts even look picked. Have the page put its state on an attribute (C207's `.reef-app-embedding-bar[data-project]`) and pick again until it reads the pick.
+
 **Why:** most of M4's criteria are browser features, and finding a working driver cost a round trip with the user.
 **How to apply:** when a reef-view or reef-app criterion needs a browser, use these directly. Related: [live-claude-check](note:live-claude-check), [rustfmt-scope](note:rustfmt-scope).
 

@@ -1321,6 +1321,51 @@ pub async fn runners(project: String) -> Result<Runners, ServerFnError> {
     Ok(Runners { sessions, loops })
 }
 
+/// Embedding's progress over a range, of the projects the reader may read: the last minutes
+/// picked, or a zoom's own times (C207)
+///
+/// Every signed-in reader may read every project, as the front page lists them, so each is
+/// shown to anyone the guard let in.
+///
+/// # Arguments
+///
+/// * `project` - The one project to show, or empty for every one
+/// * `span` - How many minutes back from now the range reaches, unless it is a zoom
+/// * `from` - When a zoom starts, in milliseconds since the epoch, or 0 for none
+/// * `to` - When a zoom ends, or 0 for none
+#[get("/app/embedding?project&span&from&to")]
+#[cfg_attr(
+    feature = "server",
+    tracing::instrument(name = "calls::embedding", skip_all, err(Debug))
+)]
+pub async fn embedding(
+    project: String,
+    span: u64,
+    from: u64,
+    to: u64,
+) -> Result<reef_api::embedding::Progress, ServerFnError> {
+    use reef_api::embedding::{SPANS_MIN, ZOOM_MIN_MS};
+    let now = now_ms();
+    // every project the reader may read
+    let service = crate::server::service();
+    let readable: Vec<String> = service
+        .projects()
+        .await
+        .map_err(failed)?
+        .into_iter()
+        .map(|project| project.name)
+        .collect();
+    // a zoom's own times, never narrower than a minute, else the minutes picked up to now
+    let (from, to) = if from > 0 && to > from {
+        (from, to.max(from + ZOOM_MIN_MS))
+    } else {
+        let span = span.clamp(SPANS_MIN[0], SPANS_MIN[SPANS_MIN.len() - 1]);
+        (now.saturating_sub(span * 60_000), now)
+    };
+    let only = (!project.is_empty()).then_some(project.as_str());
+    Ok(service.embedding_progress(&readable, only, from, to, now))
+}
+
 /// A project's test runs, newest first, each gone if its client went silent and each failure's
 /// output left out
 ///

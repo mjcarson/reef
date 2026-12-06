@@ -164,6 +164,13 @@ fn UserMenu(name: String) -> Element {
                         onclick: move |_| menu.set(None),
                         "Preferences"
                     }
+                    Link {
+                        class: "reef-app-menu-item",
+                        "data-act": "embedding",
+                        to: Route::EmbeddingPage {},
+                        onclick: move |_| menu.set(None),
+                        "Embedding"
+                    }
                     // a plain post, as the bar's button was, which the service answers by
                     // sending the browser to sign in
                     form { method: "post", action: paths::SIGN_OUT,

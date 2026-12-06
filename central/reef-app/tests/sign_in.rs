@@ -179,6 +179,7 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
             ("/plans/reef/central", "%2Fplans%2Freef%2Fcentral"),
             ("/account", "%2Faccount"),
             ("/preferences", "%2Fpreferences"),
+            ("/embedding", "%2Fembedding"),
         ] {
             let answer = get(path).header(ACCEPT, "text/html").send().await?;
             assert_eq!(answer.status(), StatusCode::SEE_OTHER, "GET {path}");
@@ -203,6 +204,10 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
             (reqwest::Method::POST, "/app/save"),
             (reqwest::Method::GET, "/app/account"),
             (reqwest::Method::GET, "/app/preferences"),
+            (
+                reqwest::Method::GET,
+                "/app/embedding?project=&span=15&from=0&to=0",
+            ),
             (reqwest::Method::POST, "/app/account/password"),
             (reqwest::Method::POST, "/app/account/revoke"),
             (reqwest::Method::POST, "/app/account/remove"),
@@ -323,6 +328,25 @@ fn one_layer_guards_the_app_and_the_api() -> anyhow::Result<()> {
         assert_eq!(preferences.places.len(), 1);
         assert_eq!(preferences.places[0].project, "reef");
         assert_eq!(preferences.places[0].plans, vec!["central".to_string()]);
+        // the embedding page renders its tiles, and its call answers every project she reads
+        // (C207)
+        let answer = get("/embedding")
+            .header(ACCEPT, "text/html")
+            .header(COOKIE, &cookie)
+            .send()
+            .await?;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let body = answer.text().await?;
+        assert!(body.contains("data-tile=\"waiting\""), "{body}");
+        let progress: reef_api::embedding::Progress =
+            get("/app/embedding?project=&span=60&from=0&to=0")
+                .header(COOKIE, &cookie)
+                .send()
+                .await?
+                .json()
+                .await?;
+        assert_eq!(progress.projects, vec!["reef".to_string()]);
+        assert_eq!(progress.to - progress.from, 60 * 60_000);
         // but a page on another port of this host, the same site, posts with the cookie and is
         // refused, whether its browser says so or only names its origin
         let elsewhere = "http://127.0.0.1:1";

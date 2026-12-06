@@ -125,6 +125,7 @@ mod coverage;
 mod decisions;
 mod docs;
 mod edges;
+mod embedding;
 mod history;
 mod judging;
 mod knowledge;

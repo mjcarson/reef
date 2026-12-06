@@ -11,6 +11,9 @@ default = []
 # cast and expand a picture in a pop-up.
 # Both viewers turn it on in their wasm; without it the crate is pure and tested natively.
 web = ["dep:web-sys", "dep:js-sys", "dep:wasm-bindgen", "dep:wasm-bindgen-futures"]
+# Time series charts, which reef-app draws its embedding page with (C207). reef-view's wasm leaves
+# them out, since a module more changes its committed bundle.
+series = []
 
 [dependencies]
 reef-model.workspace = true

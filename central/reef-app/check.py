@@ -5830,6 +5830,275 @@ def c206_code_search_lists_and_opens(page):
           [(hit["id"], hit["by"]) for hit in meaning])
 
 
+DRAINED_REPO = WORK / "drained"
+DRAINED_MADE = []
+# a debug build's model embeds about half a window a second, a release build's some twenty, so either drains over a
+# couple of minutes, long enough to be sampled many times
+DRAINED_FILES = 9 if RELEASE else 3
+DRAINED_FNS = 100 if RELEASE else 20
+DRAIN_WORDS = ["ledger", "orchard", "kumquat", "harbor", "lantern", "meadow", "copper", "tundra"]
+
+
+def embed_panel(key):
+    """The selector of one of the embedding page's panels, by its key (C207)."""
+    return f'.reef-app-embedding-panel[data-panel="{key}"]'
+
+
+def drained_module(m):
+    """One module of C207's crate: fns that are each a text of their own, so none lends another its vectors, each long
+    enough to take the model a while, and every twenty-fifth long enough to cut into two windows."""
+    parts = []
+    for n in range(DRAINED_FNS):
+        k = m * DRAINED_FNS + n
+        lines = 40 if n % 25 == 0 else 4
+        doc = "".join(f"/// The {DRAIN_WORDS[(k + j) % 8]} tally {j} of batch {k} is weighed against the "
+                      f"{DRAIN_WORDS[(k * 3 + j) % 8]} before it is folded in\n" for j in range(lines))
+        body = "".join(f"    let step_{j} = xs.iter().map(|x| x * {k + j + 1} + {j}).sum::<u64>();\n" for j in range(6))
+        total = " + ".join(f"step_{j}" for j in range(6))
+        parts.append(f"{doc}pub fn fold_{k}(xs: &[u64]) -> u64 {{\n{body}    {total}\n}}\n")
+    return "\n".join(parts)
+
+
+def drained(*args):
+    """Runs the reef CLI from C207's repo, in its project's plan `drain` where a command takes one."""
+    return reef(*args, cwd=DRAINED_REPO)
+
+
+def drained_plan():
+    """C207's project and plan, made once: a node put and searched, so its documents are indexed, then a crate of many
+    fns committed, its code ingested and searched, so its branch's index is built and queued to embed."""
+    if DRAINED_MADE:
+        return
+    if DRAINED_REPO.exists():
+        shutil.rmtree(DRAINED_REPO)
+    DRAINED_REPO.mkdir(parents=True)
+    git = lambda *args: run("git", "-C", DRAINED_REPO, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+                            "-c", "init.defaultBranch=main", *args)
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "start")
+    drained("project", "add", "drained", "--repo", str(DRAINED_REPO))
+    drained("plan", "new", "drain")
+    node = WORK / "drained-node.yaml"
+    node.write_text(node_yaml("D1", "D1 Drain the queue"))
+    drained("node", "put", str(node), "--plan", "drain")
+    drained("search", "drain")
+    (DRAINED_REPO / "src").mkdir()
+    (DRAINED_REPO / "Cargo.toml").write_text('[package]\nname = "drained"\n')
+    (DRAINED_REPO / "src/lib.rs").write_text("".join(f"pub mod m{m};\n" for m in range(DRAINED_FILES)))
+    for m in range(DRAINED_FILES):
+        (DRAINED_REPO / f"src/m{m}.rs").write_text(drained_module(m))
+    git("add", "-A")
+    git("commit", "-q", "-m", "a crate of many fns")
+    drained("code", "ingest")
+    drained("search", "fold", "--in", "code")
+    DRAINED_MADE.append(True)
+
+
+def embedding_tiles(page):
+    """The embedding page's tiles as their attributes say them, and the time left as its tile reads (C207)."""
+    return page.evaluate("""() => {
+        const tile = (key) => document.querySelector(`.reef-app-embedding-tile[data-tile=${key}]`);
+        if (!tile('waiting')) return null;
+        return {windows: +tile('waiting').dataset.windows, documents: +tile('waiting').dataset.documents,
+                rate: +tile('rate').dataset.rate, left: tile('left').dataset.left,
+                left_text: tile('left').querySelector('.reef-app-embedding-tile-value').textContent};
+    }""")
+
+
+def embedding_legend(page, key):
+    """Each legend item of one of the embedding page's panels: its label and whether it is hidden (C207)."""
+    return page.eval_on_selector_all(embed_panel(key) + " .reef-perf-legend-item",
+                                     """items => items.map(i => [i.querySelector('.reef-perf-legend').textContent,
+                                                                 i.classList.contains('off')])""")
+
+
+def embedding_ticks(page, key):
+    """The time ticks one of the embedding page's panels labels (C207)."""
+    return page.eval_on_selector_all(
+        embed_panel(key) + " svg text.reef-perf-axis-text[text-anchor=middle]", "ts => ts.map(t => t.textContent)")
+
+
+def pick_embedding_project(page, name):
+    """Picks a project on the embedding page, again until the page holds the pick and its charts show that project
+    alone, as a pick before hydration does nothing (C207)."""
+    for _ in range(60):
+        page.select_option(".reef-app-embedding-project", name)
+        page.wait_for_timeout(700)
+        picked = page.get_attribute(".reef-app-embedding-bar", "data-project") == name
+        labels = [label for label, _ in embedding_legend(page, "windows")]
+        if picked and labels and all(label.startswith(f"{name} · ") for label in labels):
+            return True
+    return False
+
+
+def c207_embedding_progress_falls_live(page):
+    """C207: the front page links the embedding page, which, left open while a repo's code embeds, shows its queue's
+    depth falling, its rate and the time left, read again every few seconds, until nothing waits."""
+    drained_plan()
+    seen = {}
+    readings = []
+    try:
+        # the front page's link opens it
+        page.goto(URL + "/")
+        page.wait_for_selector(".reef-app-picker-head [data-act=embedding]", timeout=20000)
+        page.click(".reef-app-picker-head [data-act=embedding]")
+        page.wait_for_selector(".reef-app-embedding-tiles", timeout=20000)
+        seen["opened"] = page.url.removeprefix(URL)
+        seen["picked"] = pick_embedding_project(page, "drained")
+        # then read without reloading, as it reads itself again, until nothing waits
+        began = time.monotonic()
+        shot = False
+        while time.monotonic() - began < 360:
+            tiles = embedding_tiles(page)
+            if tiles and (not readings or {k: v for k, v in readings[-1].items() if k != "at"} != tiles):
+                readings.append(dict(tiles, at=round(time.monotonic() - began, 1)))
+            draining = tiles and tiles["windows"] > 0 and tiles["rate"] > 0 and tiles["left"].isdigit()
+            fallen = [r["windows"] for r in readings if r["windows"] > 0]
+            if draining and not shot and len(set(fallen)) >= 3:
+                page.screenshot(path=str(SHOTS / "reef-app-c207-draining.png"), full_page=True)
+                shot = True
+            if tiles and tiles["windows"] == 0 and any(r["windows"] > 0 for r in readings):
+                break
+            page.wait_for_timeout(1000)
+        seen["url after"] = page.url.removeprefix(URL)
+        seen["legend"] = embedding_legend(page, "windows")
+        page.screenshot(path=str(SHOTS / "reef-app-c207-drained.png"), full_page=True)
+        page.emulate_media(color_scheme="dark")
+        page.screenshot(path=str(SHOTS / "reef-app-c207-dark.png"), full_page=True)
+        page.emulate_media(color_scheme="light")
+    except Exception as error:
+        seen["error"] = repr(error)
+    seen["readings"] = readings
+    waiting = [r["windows"] for r in readings if r["windows"] > 0]
+    # a first sample may estimate some windows, so only the run as a whole must fall
+    falling = len(set(waiting)) >= 2 and waiting[-1] < waiting[0]
+    check("C207 the front page's Embedding link opens the embedding page",
+          "error" not in seen and seen.get("opened") == "/embedding", seen.get("opened"))
+    check("C207 while a repo's code embeds, the page left open shows its queue's depth falling, its rate and the "
+          "time left, read again live",
+          "error" not in seen and seen.get("picked") and falling and seen.get("url after") == "/embedding"
+          and any(r["rate"] > 0 and r["windows"] > 0 for r in readings)
+          and any(r["left"].isdigit() and r["windows"] > 0 and r["left_text"] not in ("Done", "—") for r in readings)
+          and any(label == "drained · code" for label, _ in seen.get("legend", [])),
+          seen)
+    check("C207 once nothing waits the page says the queue is done",
+          bool(readings) and readings[-1]["windows"] == 0 and readings[-1]["left"] == "done"
+          and readings[-1]["left_text"] == "Done",
+          readings[-1:])
+
+
+def c207_charts_hover_hide_and_zoom(page):
+    """C207: each of the embedding page's charts names every shown series' figure under the pointer, hides a series by
+    its legend, and a drag across one zooms every panel to the times it covered, which Reset undoes; each range from
+    15 minutes to 24 hours is picked and drawn."""
+    drained_plan()
+    seen = {}
+    panels = ["windows", "documents", "rate", "batch"]
+    try:
+        page.goto(URL + "/embedding")
+        pick_embedding_project(page, "drained")
+        plot = embed_panel("windows") + " rect.reef-perf-plot"
+        page.wait_for_selector(plot, timeout=20000)
+        box = page.locator(plot).bounding_box()
+        y = box["y"] + box["height"] / 2
+
+        def tip_rows():
+            """The tooltip's rows: each series' name and figure."""
+            return page.eval_on_selector_all(".reef-app-embedding-tip .reef-tip-row", """rows => rows.map(r =>
+                [r.querySelector('.reef-tip-name').textContent, r.querySelector('.reef-tip-val').textContent])""")
+
+        def hover_at(fraction):
+            """Moves the pointer over the plot until the tooltip shows, answering its rows and the crosshairs drawn."""
+            for _ in range(40):
+                page.mouse.move(box["x"] + 2, box["y"] - 20)
+                page.mouse.move(box["x"] + box["width"] * fraction, y, steps=3)
+                try:
+                    page.wait_for_selector(".reef-app-embedding-tip", timeout=500)
+                    break
+                except PlaywrightTimeout:
+                    pass
+            return tip_rows(), page.locator(embed_panel("windows") + " .reef-perf-overlay .reef-perf-cross").count()
+
+        # the pointer over the plot: a crosshair, and every series the legend shows named with its figure
+        legend = embedding_legend(page, "windows")
+        rows, crosses = hover_at(0.5)
+        page.screenshot(path=str(SHOTS / "reef-app-c207-hover.png"), full_page=True)
+        seen["hover"] = {"legend": legend, "rows": rows, "crosses": crosses,
+                         "picked": page.eval_on_selector(".reef-app-embedding-project", "s => s.value"),
+                         "head": page.text_content(".reef-app-embedding-tip .reef-tip-head")}
+        # a click on the first legend item shows it alone, its line alone drawn, the tooltip naming it alone
+        page.click(embed_panel("windows") + ' .reef-perf-legend-item[data-series="0"]')
+        page.wait_for_timeout(400)
+        alone = embedding_legend(page, "windows")
+        lines = page.locator(embed_panel("windows") + " path.reef-series-line").evaluate_all(
+            "ps => [...new Set(ps.map(p => p.dataset.series))]")
+        rows_alone, _ = hover_at(0.5)
+        others = embedding_legend(page, "documents")
+        seen["legend"] = {"alone": alone, "lines": lines, "rows": rows_alone, "other panel": others}
+        # and again shows them all
+        page.click(embed_panel("windows") + ' .reef-perf-legend-item[data-series="0"]')
+        page.wait_for_timeout(400)
+        seen["legend"]["again"] = embedding_legend(page, "windows")
+        # a drag across the newest minutes, where the drain is, zooms every panel, read again for its times
+        before = embedding_ticks(page, "windows")
+        page.mouse.move(box["x"] + box["width"] * 0.8, y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * 0.99, y, steps=8)
+        page.mouse.up()
+        page.wait_for_selector(".reef-app-embedding-zoomed", timeout=10000)
+        page.wait_for_function("() => document.querySelectorAll('[data-chart-act=reset]').length === 4", timeout=10000)
+        page.wait_for_timeout(1500)
+        page.screenshot(path=str(SHOTS / "reef-app-c207-zoomed.png"), full_page=True)
+        seen["zoom"] = {"said": page.text_content(".reef-app-embedding-zoomed"), "before": before,
+                        "after": embedding_ticks(page, "windows"),
+                        "resets": page.locator("[data-chart-act=reset]").count(),
+                        "pressed": page.locator(".reef-app-embedding-span.on").count()}
+        # Reset on a chart goes back to the range picked
+        page.click(embed_panel("rate") + " [data-chart-act=reset]")
+        page.wait_for_selector(".reef-app-embedding-zoomed", state="detached", timeout=10000)
+        seen["zoom"]["reset"] = {"resets": page.locator("[data-chart-act=reset]").count(),
+                                 "pressed": page.locator(".reef-app-embedding-span.on").get_attribute("data-span")}
+        # each range picked is pressed and drawn, its ticks spaced to suit it
+        seen["ranges"] = {}
+        for minutes in [60, 180, 360, 720, 1440, 15]:
+            page.click(f'.reef-app-embedding-span[data-span="{minutes}"]')
+            page.wait_for_selector(f'.reef-app-embedding-span.on[data-span="{minutes}"]', timeout=10000)
+            page.wait_for_timeout(1200)
+            seen["ranges"][minutes] = {panel: embedding_ticks(page, panel) for panel in ["windows"]}
+            if minutes == 1440:
+                page.screenshot(path=str(SHOTS / "reef-app-c207-day.png"), full_page=True)
+        seen["panels"] = [page.locator(embed_panel(panel) + " svg.reef-perf-chart").count() for panel in panels]
+    except Exception as error:
+        seen["error"] = repr(error)
+    hover = seen.get("hover", {})
+    shown = [label for label, off in hover.get("legend", []) if not off]
+    check("C207 the pointer over a chart draws a crosshair and names every shown series' figure at its time",
+          "error" not in seen and len(shown) >= 2 and [name for name, _ in hover.get("rows", [])] == shown
+          and hover.get("picked") == "drained"
+          and all(value for _, value in hover.get("rows", [])) and hover.get("crosses") == 1
+          and (hover.get("head") or "").endswith(" UTC"),
+          hover)
+    legend = seen.get("legend", {})
+    check("C207 a legend click shows its series alone, hiding the rest in that chart alone, and again shows them all",
+          "error" not in seen and [off for _, off in legend.get("alone", [])][:1] == [False]
+          and all(off for _, off in legend.get("alone", [])[1:]) and legend.get("lines") == ["0"]
+          and len(legend.get("rows", [])) == 1 and not any(off for _, off in legend.get("other panel", []))
+          and not any(off for _, off in legend.get("again", [])),
+          legend)
+    zoom = seen.get("zoom", {})
+    check("C207 a drag across a chart zooms every panel to its times, and Reset goes back to the range picked",
+          "error" not in seen and (zoom.get("said") or "").startswith("Zoomed to") and zoom.get("resets") == 4
+          and zoom.get("pressed") == 0 and zoom.get("after") != zoom.get("before")
+          and zoom.get("reset", {}) == {"resets": 0, "pressed": "15"},
+          zoom)
+    ranges = seen.get("ranges", {})
+    check("C207 each range from 15 minutes to 24 hours is picked and drawn with its own ticks",
+          "error" not in seen and len(ranges) == 6
+          and all(2 <= len(r["windows"]) <= 7 for r in ranges.values())
+          and len({tuple(r["windows"]) for r in ranges.values()}) == 6 and seen.get("panels") == [1, 1, 1, 1],
+          {"ranges": ranges, "panels": seen.get("panels")})
+
+
 def c205_signatures_drawn_lay_out(page):
     """C205: this repo's crates, with its three largest modules open in their crates, lay out within 100 ms in a release
     build with each fn's signature drawn under its pills, timed as C203 times them, beside the same with signatures
@@ -6634,11 +6903,12 @@ def c184_a_menu_under_the_users_name(page):
     def menu_ok(name):
         """Whether a page's menu listed its three items under the name at its bar's right, and closed as it should."""
         at = seen.get(name, {})
-        return (at.get("items") == ["Account", "Preferences", "Sign out"] and at.get("head") == f"Signed in as {ADMIN}"
+        return (at.get("items") == ["Account", "Preferences", "Embedding", "Sign out"] and at.get("head") == f"Signed in as {ADMIN}"
                 and at.get("focused") == "Account" and at.get("under") and at.get("inside") and at.get("last")
                 and at.get("escape") and (at.get("outside") or [None, False])[1])
 
-    check("C184 the user's name opens a menu of Account, Preferences and Sign out in every page's bar, which Escape or "
+    check("C184 the user's name opens a menu of Account, Preferences, Embedding (C207) and Sign out in every page's "
+          "bar, which Escape or "
           "a press outside closes",
           "error" not in seen and all(menu_ok(name) for name in pages), seen)
     prefs = seen.get("preferences page", {})
@@ -10104,6 +10374,8 @@ def main():
                 c205_signatures_drawn_lay_out,
                 c205_fn_boxes_list_their_signatures,
                 c206_code_search_lists_and_opens,
+                c207_embedding_progress_falls_live,
+                c207_charts_hover_hide_and_zoom,
                 c182_one_search_field,
                 c174_the_review_panel_promotes_and_leaves,
                 c184_a_menu_under_the_users_name,

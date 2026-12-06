@@ -28,7 +28,8 @@ reef-api = { workspace = true }
 reef-model = { workspace = true }
 reef-service = { path = "../reef-service", optional = true }
 # what the canvas draws: box sizes, the layout, the camera, the search, the criteria and the charts
-reef-draw = { workspace = true }
+# the time series charts the embedding page draws (C207)
+reef-draw = { workspace = true, features = ["series"] }
 # the layout's direction and paths, which the canvas's arrows are drawn along
 reef-layout = { workspace = true }
 web-sys = { version = "0.3", features = [

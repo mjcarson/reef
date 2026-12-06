@@ -14,14 +14,20 @@
 //!   embedded again, never swapped in stale.
 //! - **A search embeds its query only once its project has vectors,** and answers by BM25 alone
 //!   if the query can't be embedded.
+//! - **The queues are sampled beside the worker** every few seconds once the model is loaded,
+//!   each batch the worker embeds tallied and each key it takes held as waiting until it is done
+//!   (C207, [`embedding`](super::embedding)).
 
+use reef_api::embedding::Source as Queued;
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 use tracing::{instrument, warn};
 
 use super::Service;
+use super::embedding::Progress;
 use super::knowledge::Slot;
+use super::sessions::now_ms;
 use crate::backend::Backend;
 use crate::conf::SearchSettings;
 use crate::index::documents::Document;
@@ -52,6 +58,8 @@ pub(super) struct Semantic {
     embedder: RwLock<Option<Arc<dyn Embedder>>>,
     /// Rung by each index built or brought up to date, so the worker looks again
     wake: Notify,
+    /// What waits on each queue and what the worker embedded, sampled every few seconds (C207)
+    pub(super) progress: Progress,
 }
 
 /// Where a scope's documents' vectors are kept: the project and the scope's partition name
@@ -131,6 +139,7 @@ impl<B: Backend> Service<B> {
             return std::future::pending().await;
         }
         // the model, from shoal or fetched once, tried again until it loads
+        self.loading_model();
         let model = loop {
             match self.load_model(settings).await {
                 Ok((model, taken)) => {
@@ -163,24 +172,28 @@ impl<B: Backend> Service<B> {
             }
         };
         self.set_embedder(model);
-        // then each project's documents, whenever an index is built or written
-        loop {
-            match self.embed_pending().await {
-                Ok(embedded) => {
-                    if embedded >= EMBEDDED_AT_ONCE {
-                        say(format!("search by meaning: embedded {embedded} documents"));
+        // then each project's documents, whenever an index is built or written, its queues
+        // sampled beside it
+        let worker = async {
+            loop {
+                match self.embed_pending().await {
+                    Ok(embedded) => {
+                        if embedded >= EMBEDDED_AT_ONCE {
+                            say(format!("search by meaning: embedded {embedded} documents"));
+                        }
+                        self.semantic.wake.notified().await;
                     }
-                    self.semantic.wake.notified().await;
-                }
-                Err(error) => {
-                    say(format!(
-                        "search by meaning: embedding failed partway, trying again in a \
-                         minute: {error:#}"
-                    ));
-                    tokio::time::sleep(PASS_RETRY).await;
+                    Err(error) => {
+                        say(format!(
+                            "search by meaning: embedding failed partway, trying again in a \
+                             minute: {error:#}"
+                        ));
+                        tokio::time::sleep(PASS_RETRY).await;
+                    }
                 }
             }
-        }
+        };
+        self.sampled(worker).await;
     }
 
     /// Reads the model's files from shoal, or fetches them once, and loads the model
@@ -268,6 +281,11 @@ impl<B: Backend> Service<B> {
             if keys.is_empty() {
                 break;
             }
+            // what was taken waits until it is embedded, kept or queued again
+            let _flight = self
+                .semantic
+                .progress
+                .in_flight(project, Queued::Documents, "", &keys);
             match self.embed_keys(project, slot, embedder, &keys).await {
                 Ok(count) => embedded += count,
                 // what was taken is queued again for the next pass
@@ -428,8 +446,20 @@ impl<B: Backend> Service<B> {
             // embedded off the async threads, every window of the batch's documents at once
             let docs: Vec<Document> = fresh.iter().map(|judged| judged.doc.clone()).collect();
             let model_ref = embedder.clone();
+            let started = Instant::now();
             let vectors =
                 tokio::task::spawn_blocking(move || embed_documents(&*model_ref, &docs)).await??;
+            // tallied by its windows and its time, if the model embedded any
+            if !fresh.is_empty() {
+                let windows = windows_of(&vectors, embedder.dims());
+                self.semantic.progress.embedded(
+                    project,
+                    Queued::Documents,
+                    windows,
+                    started.elapsed(),
+                    now_ms(),
+                );
+            }
             let made: Vec<(Key, u64, Vec<f32>)> = fresh
                 .iter()
                 .zip(vectors)
@@ -555,6 +585,19 @@ impl<B: Backend> Service<B> {
             }
         }
     }
+}
+
+/// How many windows some documents' vectors are of
+///
+/// # Arguments
+///
+/// * `vectors` - Each document's vectors, one after another in one buffer
+/// * `dims` - How many dimensions each vector has
+pub(super) fn windows_of(vectors: &[Vec<f32>], dims: usize) -> u64 {
+    vectors
+        .iter()
+        .map(|vectors| (vectors.len() / dims.max(1)) as u64)
+        .sum()
 }
 
 /// Each document's windows embedded, every window of them all at once, then split back into

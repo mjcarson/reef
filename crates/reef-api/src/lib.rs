@@ -52,6 +52,8 @@
 //!   and remove them, sign them in and out, change their passwords and list their tokens.
 //! - **Preferences** ([`preference`]): what a user prefers reef to do for them, such as the mode
 //!   a node is worked in, for everything they work or overridden for a project or a plan.
+//! - **Embedding** ([`embedding`]): how deep each project's embedding queue is, how fast it
+//!   drains and how long its batches take, as the service samples them (C207).
 //! - **History** ([`history`]): who made each edit of a node, a page or a queue, what it changed
 //!   and when.
 //! - **Changes** ([`change`]): what the change stream tells of each write.
@@ -75,6 +77,7 @@ pub mod config;
 pub mod decision;
 #[cfg(feature = "diff")]
 pub mod diff;
+pub mod embedding;
 pub mod error;
 pub mod grep;
 pub mod history;

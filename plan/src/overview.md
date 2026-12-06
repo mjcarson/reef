@@ -3557,6 +3557,7 @@ nodes:
   - id: C207
     kind: feature
     title: Embedding's progress, charted
+    status: done
     needs:
     - C206
     docs:
@@ -3566,9 +3567,25 @@ nodes:
       what: A page charts the embedding queue's depth, its rate and each batch's time, by project and source, as Grafana's panels do, live, with the time left to empty.
     acceptance:
     - feature: While a repo's code embeds, the page shows its queue's depth falling, its rate and the time left, updated live
+      status: met
+      test: central/reef-app/check.py::c207_embedding_progress_falls_live
+      evidence:
+      - reef-app-c207-draining.png
+      - reef-app-c207-drained.png
+      - reef-app-c207-dark.png
     - feature: Each chart shows every series' figure on hover, hides a series by its legend and zooms by a drag, over a range picked from 15 minutes to 24 hours
+      status: met
+      test: central/reef-app/check.py::c207_charts_hover_hide_and_zoom
+      evidence:
+      - reef-app-c207-hover.png
+      - reef-app-c207-zoomed.png
+      - reef-app-c207-day.png
     - integration: The service samples each project's queue depth and rate by source across an embedding run
+      status: met
+      test: central/reef-service/tests/cli.rs::embedding_is_sampled_by_project_and_source_across_a_run
     - unit: reef-draw draws a time series chart with a crosshair, a legend and a zoom
+      status: met
+      test: crates/reef-draw/src/series.rs::tests
   - id: C208
     kind: feature
     title: Everything a fn calls, graphed

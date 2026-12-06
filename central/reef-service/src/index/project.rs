@@ -99,6 +99,11 @@ impl Index {
         !self.pending.is_empty() || !self.gone.is_empty() || self.vectors.is_none()
     }
 
+    /// The documents queued to be judged, in key order, which embedding's progress counts (C207)
+    pub fn pending(&self) -> impl Iterator<Item = &Key> {
+        self.pending.iter()
+    }
+
     /// Sets the vectors read from the store, which the documents still queued are judged against
     ///
     /// # Arguments

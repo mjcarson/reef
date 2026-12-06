@@ -6,6 +6,7 @@ use crate::preferences::PreferencesPage;
 use crate::calls::{self, ProjectPlans};
 use crate::canvas::{Canvas, FIELDS, Keyed, dom};
 use crate::docs::DocsPage;
+use crate::embedding::EmbeddingPage;
 use crate::explorer::Explorer;
 use crate::live::{use_changes, use_project_changes};
 use crate::panes::{PaneSwitch, use_panes};
@@ -808,6 +809,35 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-app-note-type { color: var(--links); border-color: var(--links); }
 .reef-app-note-stale { padding: 0 0.4rem; font-size: 0.75rem; color: var(--reef-progress); border: 1px solid var(--reef-progress); border-radius: 999px; cursor: help; }
 .reef-app-note-description { font-size: 0.85rem; color: var(--muted); }
+.reef-app-picker.reef-app-embedding { max-width: 84rem; --reef-muted: var(--muted); --reef-perf-grid: color-mix(in srgb, var(--fg) 11%, var(--bg)); --reef-perf-axis: color-mix(in srgb, var(--fg) 30%, var(--bg)); --reef-perf-after: #2a78d6;
+  --reef-series-0: #2a78d6; --reef-series-1: #eb6834; --reef-series-2: #2f9e6e; --reef-series-3: #c2417e; --reef-series-4: #8a63d2; --reef-series-5: #b38600; --reef-series-6: #1f9bb5; --reef-series-7: #7a7a7a; }
+@media (prefers-color-scheme: dark) {
+  .reef-app-picker.reef-app-embedding { --reef-perf-after: #3987e5; --reef-series-0: #3987e5; --reef-series-1: #f07a45; --reef-series-2: #3fbf87; --reef-series-3: #e05a9a; --reef-series-4: #a080ea; --reef-series-5: #d9a514; --reef-series-6: #35b8d4; --reef-series-7: #a0a0a0; }
+}
+.reef-series-0 { --reef-series: var(--reef-series-0); } .reef-series-1 { --reef-series: var(--reef-series-1); } .reef-series-2 { --reef-series: var(--reef-series-2); } .reef-series-3 { --reef-series: var(--reef-series-3); }
+.reef-series-4 { --reef-series: var(--reef-series-4); } .reef-series-5 { --reef-series: var(--reef-series-5); } .reef-series-6 { --reef-series: var(--reef-series-6); } .reef-series-7 { --reef-series: var(--reef-series-7); }
+.reef-series-line { fill: none; stroke: var(--reef-series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.reef-series-dot, .reef-series-swatch { fill: var(--reef-series); }
+.reef-series-ring { fill: var(--reef-series); stroke: var(--bg); stroke-width: 2; pointer-events: none; }
+.reef-tip .reef-swatch { background: var(--reef-series, var(--muted)); }
+.reef-app-head-link { font-size: 0.95rem; }
+.reef-app-embedding-model { margin: 0 0 1rem; padding: 0.5rem 0.8rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.reef-app-embedding-bar { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin: 0 0 1rem; }
+.reef-app-embedding-spans { display: inline-flex; gap: 0.25rem; }
+.reef-app-embedding-span.on { background: var(--links); color: var(--bg); border-color: var(--links); }
+.reef-app-embedding-zoomed { display: inline-flex; gap: 0.4rem; align-items: center; font-size: 0.85rem; }
+.reef-app-embedding-sampled { margin-left: auto; font-size: 0.85rem; }
+.reef-app-embedding-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.8rem; margin: 0 0 1rem; }
+.reef-app-embedding-tile { padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.reef-app-embedding-tile-name, .reef-app-embedding-tile-note { font-size: 0.8rem; color: var(--muted); }
+.reef-app-embedding-tile-value { font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; margin: 0.15rem 0; }
+.reef-app-embedding-quiet { margin: 0 0 0.8rem; }
+.reef-app-embedding-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; }
+@media (max-width: 900px) { .reef-app-embedding-panels { grid-template-columns: minmax(0, 1fr); } }
+.reef-app-embedding-panel { min-width: 0; padding: 0.6rem 0.8rem 0.2rem; border: 1px solid var(--line); border-radius: 8px; }
+.reef-app-embedding-panel h2 { margin: 0 0 0.3rem; font-size: 0.95rem; }
+.reef-app-embedding-chart { position: relative; }
+.reef-tip.reef-app-embedding-tip { position: fixed; }
 "#;
 
 /// The app's pages, by path
@@ -830,6 +860,10 @@ pub enum Route {
     /// Your preferences, their overrides, and those set for everyone (C184)
     #[route("/preferences")]
     PreferencesPage {},
+    /// How deep each project's embedding queue is, how fast it drains and how long its batches
+    /// take (C207)
+    #[route("/embedding")]
+    EmbeddingPage {},
 }
 
 /// The app: its stylesheets, then whichever page the path names

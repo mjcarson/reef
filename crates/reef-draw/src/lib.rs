@@ -7,6 +7,9 @@
 //! charts, and the diagram and sidebar as markup, which reef-view writes into the page and the
 //! canvas is checked against. It is pure, so it is tested natively.
 //!
+//! The `series` feature adds the time series charts the app's embedding page draws (`series`),
+//! which reef-view leaves out.
+//!
 //! The plan is one graph it draws: any graph whose boxes give their own label, kind and state
 //! ([`Boxes`]) is laid out, drawn and searched as the plan is (C193).
 //!
@@ -19,6 +22,9 @@ pub mod boxes;
 pub mod kinds;
 pub mod markup;
 pub mod perf;
+// apart from reef-view's wasm, whose bundle a module more would change (C207)
+#[cfg(any(test, feature = "series"))]
+pub mod series;
 mod view;
 #[cfg(feature = "web")]
 pub mod web;

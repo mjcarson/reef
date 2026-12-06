@@ -70,6 +70,8 @@ pub fn Explorer() -> Element {
         main { class: "reef-app-picker",
             header { class: "reef-app-picker-head",
                 h1 { "reef" }
+                // how far embedding has got, for search by meaning (C207)
+                Link { class: "reef-app-head-link", "data-act": "embedding", to: Route::EmbeddingPage {}, "Embedding" }
                 SignedInAs {}
             }
             if let Some(error) = failed {

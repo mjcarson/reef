@@ -21,6 +21,20 @@ the pages and the JSON API alike.
   resource, which keeps what it showed until its answer lands, where a server future would
   suspend the page again. A session or run that goes silent reads as gone only once its
   project is next read, as the sessions panel's does.
+- **The embedding page charts the embedding queues** (C207, `embedding.rs`) at `/embedding`,
+  linked from the front page's header and the menu under the bar's name. [`calls::embedding`](code:central/reef-app/src/calls.rs::embedding)
+  answers `Service::embedding_progress` over the minutes picked, from 15 to 24 hours, or a zoom's
+  own times, for every project or the one picked. Its tiles sum the queues shown, and four panels
+  chart each queue's windows and documents waiting, its windows embedded a second and its batch
+  time with reef-draw's time series charts (`reef_draw::series`, its `series` feature, which
+  reef-view leaves out so the committed bundle is unchanged). Each chart follows the pointer as
+  the sidebar's performance charts do, writing a crosshair into its overlay and a tooltip beside
+  the pointer, and draws them again under a still pointer when a read draws the chart again. A
+  legend click hides series by their labels, so a queue that comes or goes keeps the rest hidden.
+  A drag zooms every panel at once: the charts show the zoom from what they hold, and the read of
+  the zoom's own times fills it in finer. The page reads again every 5 s, as often as the service
+  samples, on a timer it re-arms after each read lands, rather than over the change stream, which
+  a sample every few seconds would flood; a zoom holds its times still, so it stops reading.
 - **A plan's docs read as a book** (C123, `docs.rs`) at `/plans/{project}/{plan}/docs/{path}`,
   `#anchor` naming a heading. `calls::book` answers the chapters C122's `Service::read` reads.
   `calls::chapter` answers one doc as reef-model's `ChapterText`, and `calls::node_chapter`
