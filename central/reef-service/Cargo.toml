@@ -57,7 +57,7 @@ tokenizers.workspace = true
 # shoal (C178)
 reqwest.workspace = true
 # a remote project's docs, read from its bare clone at a commit, and git URLs read as git reads them
-gix = { version = "=0.90.0", default-features = false, features = ["sha1"] }
+gix = { version = "=0.90.0", default-features = false, features = ["sha1", "sha256"] }
 # every listener's TLS, and the head of a plain-HTTP request, answered with a redirect to it
 tokio-rustls.workspace = true
 httparse = "1"

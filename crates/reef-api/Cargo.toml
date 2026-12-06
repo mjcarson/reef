@@ -15,7 +15,7 @@ serde.workspace = true
 rustix = { version = "1", features = ["termios"], optional = true }
 # two texts diffed into hunks as git cuts them, at the version gix =0.90.0 uses, for the CLI's
 # captures and the service's tied items (C191), never a browser's build
-gix-diff = { version = "=0.70.0", default-features = false, features = ["blob", "sha1"], optional = true }
+gix-diff = { version = "=0.70.0", default-features = false, features = ["blob", "sha1", "sha256"], optional = true }
 
 [features]
 # asking for a password on the terminal, or reading one from a file
