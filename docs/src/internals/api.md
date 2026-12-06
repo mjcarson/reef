@@ -89,7 +89,7 @@ that `Service::shared` opens. Every route is one service call, and every body an
 | `POST /api/v1/test-runs/{run}` `RunReport` | the `TestRun` as reported, or 404 if the service doesn't hold it, so its client opens it again |
 | `GET /api/v1/projects/{project}/test-runs` | every `TestRun` it keeps, newest first, each failure's output left out |
 | `POST /api/v1/projects/{project}/code/lacks` `CodeLacks` | `CodeLacking`: the blobs named it keeps no items for at the walker's version, and whether it keeps the commit; 400 for an id that is no git object's (C186) |
-| `POST /api/v1/projects/{project}/code/blobs` `AddCodeBlobs` | `CodeBlobsAdded` once the blobs are kept; 400 for an id that is no git object's or a text over 1 MiB |
+| `POST /api/v1/projects/{project}/code/blobs` `AddCodeBlobs` | `CodeBlobsAdded` once the blobs are kept; 400 for an id that is no git object's or a text over 2 MiB |
 | `POST /api/v1/projects/{project}/code/commits` `AddCodeCommit` | `CodeCommitAdded` once the commit is kept and made its branch's newest; 400 while it names a blob not kept |
 | `GET /api/v1/projects/{project}/code/commits/{commit}` | the `StoredCommit`, or `null` if it isn't ingested |
 | `GET /api/v1/projects/{project}/code/commits/{commit}/items?path=` | `CodeFileItems`: one file's items; 404 if the commit or the file isn't kept |

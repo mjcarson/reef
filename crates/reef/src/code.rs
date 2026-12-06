@@ -480,6 +480,7 @@ pub fn read_blob(
         text,
         items: Vec::new(),
         unread: Some(unread),
+        values: None,
     };
     if bytes.len() > CODE_TEXT_MAX {
         return Ok(unread(Unread::TooLarge, None));
@@ -487,13 +488,14 @@ pub fn read_blob(
     let Ok(text) = String::from_utf8(bytes) else {
         return Ok(unread(Unread::NotUtf8, None));
     };
-    // and one that doesn't parse keeps its text alone
-    match grammar.code(&text) {
-        Some(items) => Ok(CodeBlob {
+    // and one that doesn't parse keeps its text alone, else its items and its values (C210)
+    match grammar.code_values(&text) {
+        Some((items, values)) => Ok(CodeBlob {
             id: blob.to_string(),
             text: Some(text),
             items,
             unread: None,
+            values,
         }),
         None => Ok(unread(Unread::Unparsed, Some(text))),
     }

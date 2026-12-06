@@ -327,6 +327,15 @@ the pages and the JSON API alike.
   where it was. A right-click on a box (the board's `oncontextmenu`) or a press on a fn's
   `+N calls` pill (`CodeNode::more`) calls `CodeView::context`, and `settle` shows a new start at
   the top. A calls graph's maybe arrows are its dashed ones, faded by `.reef-app-code[data-calls]`.
+  A value's graph (C210) is a calls graph whose `CodeCalls::value` names a param or `let` of its
+  fn, as the item panel's **Values** (`ValueRow`, `CodeView::value_from`) lists them from
+  `CodeItemView::values`. The service walks `Index::values` (`code_graph/values.rs`) over the
+  steps `Chains` builds from each blob's `CodeValues` and the call sites its edges keep
+  (`CodeEdge::sites`), and answers each arrow's `label` and each fn's `lit` lines.
+  `CodeBoxes::marks` lays them beside the scene as `Drawing::marks`, never in `VisEdge`, so
+  reef.js is unchanged: `Diagram` draws each label at the middle of its arrow's route
+  (`.reef-edge-label`), and `InlinedCode` lights each line (`.reef-code-line.lit` over a
+  `.reef-code-lit` band).
 - **A picture expands in a pop-up shared with a book** (C166, `reef_draw::web::zoom`). A
   criterion's thumbnail carries `data-reef-zoom` as `accept::evidence_items` draws it, and still
   links its file with `target="_blank"`. A picture in a node's text is marked as it is mounted

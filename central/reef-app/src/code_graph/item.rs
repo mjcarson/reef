@@ -9,7 +9,7 @@
 //! draws those its box doesn't yet, in place (C208).
 
 use dioxus::prelude::*;
-use reef_api::{CodeItemView, EdgeEnd, EdgeKind, ItemKind, ItemSection, ItemTest};
+use reef_api::{CodeBinding, CodeItemView, EdgeEnd, EdgeKind, ItemKind, ItemSection, ItemTest};
 
 use super::{CodeView, marks};
 use crate::calls;
@@ -200,6 +200,7 @@ pub fn ItemBody(view: CodeItemView) -> Element {
     );
     let at = short(&view.commit).to_string();
     let more = view.tests_found.saturating_sub(view.tests.len());
+    let id = format!("{}::{}", view.file.path, view.item.name);
     rsx! {
         p { class: "reef-app-code-where",
             span { class: "reef-app-tied-kind", "{view.item.kind.label()}" }
@@ -207,6 +208,21 @@ pub fn ItemBody(view: CodeItemView) -> Element {
             code { "{view.path}" }
             " in {lines} at "
             code { {at} }
+        }
+        if !view.values.is_empty() {
+            section { class: "reef-app-code-part", "data-part": "values",
+                h3 { "Values" span { class: "reef-app-code-n", "{view.values.len()}" } }
+                p { class: "reef-app-muted",
+                    "Follow a param or a "
+                    code { "let" }
+                    " through the calls it is passed to."
+                }
+                ul { class: "reef-app-code-list reef-app-code-values",
+                    for binding in view.values.iter().cloned() {
+                        ValueRow { key: "{binding.name}", id: id.clone(), binding }
+                    }
+                }
+            }
         }
         section { class: "reef-app-code-part", "data-part": "sections",
             h3 { "Sections" span { class: "reef-app-code-n", "{view.sections.len()}" } }
@@ -258,6 +274,35 @@ pub fn ItemBody(view: CodeItemView) -> Element {
                 None => rsx! {
                     p { class: "reef-app-muted", "Its file keeps no text to show." }
                 },
+            }
+        }
+    }
+}
+
+/// A param or `let` of a fn its panel offers to follow: its name, what it is and its line,
+/// following it through its calls in the graph's place (C210)
+///
+/// # Arguments
+///
+/// * `id` - The fn's id
+/// * `binding` - The param or `let`
+#[component]
+fn ValueRow(id: String, binding: CodeBinding) -> Element {
+    let code = use_context::<CodeView>();
+    let what = match binding.param {
+        Some(param) => format!("param {param}, line {}", binding.line),
+        None => format!("let, line {}", binding.line),
+    };
+    let name = binding.name.clone();
+    rsx! {
+        li { class: "reef-app-code-row", "data-value": "{binding.name}",
+            button {
+                class: "reef-app-code-open",
+                "data-act": "value-from",
+                title: "Follow {binding.name} through the calls it is passed to",
+                onclick: move |_| code.value_from(id.clone(), name.clone()),
+                code { class: "reef-app-code-name", "{binding.name}" }
+                span { class: "reef-app-muted", {what} }
             }
         }
     }

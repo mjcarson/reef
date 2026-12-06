@@ -4,11 +4,12 @@
 //! about, read back across a restart, and removed with their project
 
 use reef_api::code::{
-    AddEdgeSets, CODE_VERSION, COVERAGE_VERSION, CodeEdge, CodeItem, CodeLacks, CommitEdges,
-    CoverageMap, CoveredItem, EDGES_VERSION, EdgeKind, EdgeSet, EdgesLacks, Fingerprint,
-    TestCoverage,
+    AddEdgeSets, CODE_TEXT_MAX, CODE_VERSION, COVERAGE_VERSION, CodeEdge, CodeItem, CodeLacks,
+    CommitEdges, CoverageMap, CoveredItem, EDGES_VERSION, EdgeKind, EdgeSet, EdgesLacks,
+    Fingerprint, TestCoverage,
 };
 use reef_api::outline::{ItemKind, Span};
+use reef_api::values::{CodeValues, Form, ValueCall, ValueFn, ValueLocal, ValueRead};
 use reef_api::{AddCodeBlobs, AddCodeCommit, Author, CodeBlob, CodeCommit, CodeFile};
 use reef_service::code_graph::{KeptReach, REACH_VERSION, TestReach};
 use reef_service::{Backend, RowKey, Unkeepable};
@@ -48,6 +49,7 @@ fn blob(id: &str, name: &str) -> CodeBlob {
         }],
         text: Some(text),
         unread: None,
+        values: None,
     }
 }
 
@@ -93,6 +95,74 @@ async fn lacking<B: Reopen>(
     };
     let lacking = fx.store.code_lacking("reef", &lacks).await?;
     Ok((lacking.commit_known, lacking.blobs))
+}
+
+/// A blob of nearly the most text a blob keeps, past the 1 MiB kept before C210, is kept with
+/// its items and its values, and read back whole across a restart (C210)
+///
+/// # Arguments
+///
+/// * `fx` - The store and its plan
+pub async fn a_blob_near_the_most_text_is_kept_with_its_values<B: Reopen>(
+    fx: Fx<B>,
+) -> anyhow::Result<()> {
+    // a fn reading its param, then comments up to nearly the most text kept
+    let head = "pub fn keep(x: u32) {\n    take(x);\n}\n";
+    let mut text = head.to_string();
+    while text.len() + 64 < CODE_TEXT_MAX {
+        text.push_str("// a line of a fixture as long as shoal's cluster_fixture.rs is\n");
+    }
+    assert!(text.len() > 1 << 20);
+    let read = ValueRead {
+        local: 0,
+        line: 2,
+        form: Form::Plain,
+        via: None,
+    };
+    let values = CodeValues {
+        locals: vec![ValueLocal {
+            name: "x".to_string(),
+            line: 1,
+            func: 0,
+        }],
+        fns: vec![ValueFn {
+            item: Some(0),
+            home: 0,
+            params: vec![vec![0]],
+            returns: Vec::new(),
+        }],
+        calls: vec![ValueCall {
+            line: 2,
+            col: 4,
+            args: vec![vec![read]],
+            ..ValueCall::default()
+        }],
+        binders: Vec::new(),
+    };
+    let big = id("3c", 'd');
+    let kept = CodeBlob {
+        text: Some(text),
+        values: Some(values),
+        ..blob(&big, "keep")
+    };
+    let blobs = AddCodeBlobs {
+        version: CODE_VERSION,
+        blobs: vec![kept.clone()],
+    };
+    assert_eq!(fx.store.add_code_blobs("reef", &blobs).await?, 1);
+    // read back whole, and again across a restart
+    let read_back = fx
+        .store
+        .code_blobs("reef", std::slice::from_ref(&big), CODE_VERSION)
+        .await?;
+    assert_eq!(read_back, vec![kept.clone()]);
+    let fx = fx.reopen().await?;
+    let read_back = fx
+        .store
+        .code_blobs("reef", std::slice::from_ref(&big), CODE_VERSION)
+        .await?;
+    assert_eq!(read_back, vec![kept]);
+    Ok(())
 }
 
 /// A project lacks what it was never sent, and keeps what it was, read back by key alone and
@@ -206,6 +276,7 @@ fn set(first: &str, to: &str) -> EdgeSet {
             path: "src/b.rs".to_string(),
             to: to.to_string(),
             lines: vec![1],
+            sites: vec![(1, 4)],
         }],
     }
 }

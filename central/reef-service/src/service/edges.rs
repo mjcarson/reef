@@ -242,6 +242,7 @@ impl<B: Backend> Service<B> {
                         name: edge.to.clone(),
                         crate_path: crate_path(module_of(&edge.path), &edge.to),
                         lines: edge.lines.clone(),
+                        sites: edge.sites.clone(),
                     });
                 graph
                     .into
@@ -253,6 +254,7 @@ impl<B: Backend> Service<B> {
                         name: edge.from.clone(),
                         crate_path: crate_path(module_of(path), &edge.from),
                         lines: edge.lines.clone(),
+                        sites: edge.sites.clone(),
                     });
             }
         }

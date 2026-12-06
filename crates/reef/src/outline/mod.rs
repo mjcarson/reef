@@ -28,6 +28,7 @@ use crate::git::Checkout;
 use reef_api::code::{CodeEdge, CodeFile, CodeItem, EdgeSet, Fingerprint};
 use reef_api::outline::{Item, ItemChange, ItemKind, Outline, Owner, Span, attribute};
 use reef_api::revision::{FileDiff, Hunk, LineKind};
+use reef_api::values::CodeValues;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -89,6 +90,17 @@ pub trait Grammar {
     ///
     /// * `text` - The file's text
     fn code(&self, text: &str) -> Option<Vec<CodeItem>>;
+
+    /// Every item of a file for a commit's code, as `code` finds them, with what its fns do
+    /// with their values where the grammar reads them (C210), or `None` if it doesn't parse
+    /// cleanly
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The file's text
+    fn code_values(&self, text: &str) -> Option<(Vec<CodeItem>, Option<CodeValues>)> {
+        self.code(text).map(|items| (items, None))
+    }
 
     /// The module path of each file the grammar reads among a commit's paths, as its language
     /// names modules, reading what it needs to, such as Rust's manifests, at the commit
@@ -180,6 +192,7 @@ pub struct Edges {
 ///     path: "src/lib.rs".to_string(),
 ///     to: to.to_string(),
 ///     lines: vec![3],
+///     sites: vec![(3, 4)],
 /// };
 /// // the same edges in another order are the same set
 /// let one = edge_set(vec![edge("b"), edge("c")]);

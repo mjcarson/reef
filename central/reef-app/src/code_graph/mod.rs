@@ -60,7 +60,7 @@ use std::rc::Rc;
 
 use crate::calls;
 use crate::canvas::dom::{self, El, Measure};
-use crate::canvas::{Drawing, Shown};
+use crate::canvas::{Drawing, Marks, Shown};
 use crate::code::short;
 use crate::panes::{Panes, SideHead};
 use crate::search::Marked;
@@ -284,6 +284,52 @@ impl CodeBoxes {
                 edge.count = count.max(1);
             }
         }
+    }
+
+    /// What a value's graph marks on what is shown (C210): each arrow shown named by what the
+    /// value becomes at the arrows the service answered that it stands for, and each box shown
+    /// as its own fn lit at the lines that read the value; none at all for any other graph
+    ///
+    /// # Arguments
+    ///
+    /// * `vis` - What the view shows
+    pub fn marks(&self, vis: &Visible) -> Marks {
+        // only a value's graph marks anything
+        if self.calls().is_none_or(|calls| calls.asked.value.is_none()) {
+            return Marks::default();
+        }
+        // each pair of boxes shown, and the labels of the arrows between them
+        let shown = |at: usize| vis.shown_as.get(at).copied().flatten();
+        let mut named: HashMap<(usize, usize), Vec<String>> = HashMap::new();
+        for arrow in &self.graph.arrows {
+            let (Some(from), Some(to), Some(label)) =
+                (shown(arrow.from), shown(arrow.to), arrow.label.as_ref())
+            else {
+                continue;
+            };
+            let labels = named.entry((from, to)).or_default();
+            for one in label.split(", ") {
+                if !labels.iter().any(|kept| kept == one) {
+                    labels.push(one.to_string());
+                }
+            }
+        }
+        let labels = vis
+            .edges
+            .iter()
+            .map(|edge| {
+                named
+                    .get(&(edge.from, edge.to))
+                    .map(|labels| labels.join(", "))
+            })
+            .collect();
+        // each box shown as its own fn, lit where it reads the value
+        let lit = vis
+            .items
+            .iter()
+            .map(|item| self.node(item.node).lit.clone())
+            .collect();
+        Marks { labels, lit }
     }
 }
 
@@ -847,6 +893,7 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
                     project(),
                     plan(),
                     asked.from,
+                    asked.value,
                     asked.depth,
                     asked.maybe,
                     query,
@@ -903,12 +950,15 @@ pub fn use_code_view(project: String, plan: String, panes: Option<Panes>) -> Cod
                 edge.count = *calls;
             }
         }
+        // a value's graph names its arrows and lights its lines (C210)
+        let marks = boxes.marks(&scene.vis);
         draws.set(draws.get() + 1);
         Some(Shown(Rc::new(Drawing {
             graph: boxes.clone(),
             scene,
             rows,
             inlined,
+            marks,
             dir: Dir::TB,
             root: None,
             ms: dom::now() - started,
@@ -1072,6 +1122,33 @@ impl CodeView {
         }
         // asked for at the depth picked, nothing opened further
         let mut asked = CodeCalls::new(id.clone());
+        if let Some(up) = up {
+            asked.depth = up.depth;
+            asked.maybe = up.maybe;
+        }
+        self.anchor.set(None);
+        self.asked.set(None);
+        self.top.set(Some(id));
+        self.calls.set(Some(asked));
+        self.keep();
+    }
+
+    /// Follows a fn's param or `let` through its calls in the whole graph's place, at the depth
+    /// and with the maybe steps of the graph drawn now, if one is, its start shown at the top
+    /// once drawn (C210)
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The fn's id
+    /// * `value` - The param or `let`, by its name, `#2` and on for a name bound again
+    pub fn value_from(mut self, id: String, value: String) {
+        // the whole graph's camera, to go back to
+        let up = self.calls.peek().clone();
+        if up.is_none() {
+            self.graph_camera.set(Some(*self.camera.peek()));
+        }
+        // asked for at the depth picked, nothing opened further
+        let mut asked = CodeCalls::of_value(id.clone(), value);
         if let Some(up) = up {
             asked.depth = up.depth;
             asked.maybe = up.maybe;
@@ -1607,6 +1684,8 @@ fn CodeStage() -> Element {
         ),
         None => (None, None, None, None),
     };
+    // and the value it follows, for a value's graph (C210)
+    let value = calls.as_ref().and_then(|calls| calls.asked.value.clone());
     let said = match &*code.answer.read() {
         None => Some(rsx! {
             p { class: "reef-app-muted reef-app-over", "Loading the code…" }
@@ -1633,6 +1712,7 @@ fn CodeStage() -> Element {
             "data-layout-ms": layout_ms,
             "data-draws": draws,
             "data-calls": from,
+            "data-value": value,
             "data-depth": depth,
             "data-reached": reached,
             "data-folded": folded,
@@ -1810,16 +1890,32 @@ fn CallsBar() -> Element {
             calls.folded
         )
     });
-    let maybe_title = match asked.maybe {
-        true => "Stop following maybe calls, each one of several fns may answer",
-        false => "Follow maybe calls too, each one of several fns may answer, drawn faint",
+    let maybe_title = match (asked.maybe, asked.value.is_some()) {
+        (true, false) => "Stop following maybe calls, each one of several fns may answer",
+        (false, false) => "Follow maybe calls too, each one of several fns may answer, drawn faint",
+        (true, true) => {
+            "Stop following maybe steps: a receiver's, or a call several fns may answer"
+        }
+        (false, true) => {
+            "Follow maybe steps too: a receiver's, or a call several fns may answer, drawn faint"
+        }
+    };
+    // a value's graph says which value it follows, and in which fn (C210)
+    let (said, maybe_said) = match &asked.value {
+        Some(_) => ("Value", "Maybe steps"),
+        None => ("Calls from", "Maybe calls"),
     };
     rsx! {
         div {
             class: "reef-app-code-calls",
             "data-depth": "{asked.depth}",
             "data-maybe": "{asked.maybe}",
-            span { class: "reef-app-code-calls-label", "Calls from" }
+            "data-value": asked.value.clone(),
+            span { class: "reef-app-code-calls-label", {said} }
+            if let Some(value) = asked.value.clone() {
+                code { class: "reef-app-code-calls-value", {value} }
+                span { class: "reef-app-code-calls-label", "in" }
+            }
             code { class: "reef-app-code-calls-from", title: path.clone(), {path.clone()} }
             label { class: "reef-app-code-calls-depth",
                 "Depth "
@@ -1847,7 +1943,7 @@ fn CallsBar() -> Element {
                 "aria-pressed": "{asked.maybe}",
                 title: maybe_title,
                 onclick: move |_| code.calls_maybe(),
-                "Maybe calls"
+                {maybe_said}
             }
             if let Some(counted) = counted {
                 span { class: "reef-app-code-calls-n", {counted} }

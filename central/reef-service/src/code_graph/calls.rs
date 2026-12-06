@@ -27,23 +27,24 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{Badge, Badges, Drawn, Index};
 
-/// The fns a calls graph draws and folds, in the order it came to them
-struct Walked {
+/// The fns a calls graph draws and folds, in the order it came to them, as a value's graph
+/// draws them too (C210)
+pub(super) struct Walked {
     /// The fns drawn: the start, the first the walk reached, then those opened
-    drawn: Vec<usize>,
+    pub(super) drawn: Vec<usize>,
     /// Whether each fn is drawn, by its index
-    is_drawn: HashSet<usize>,
+    pub(super) is_drawn: HashSet<usize>,
     /// The fns the walk reached that aren't drawn, in the order it reached them
-    folded: Vec<usize>,
+    pub(super) folded: Vec<usize>,
     /// How many fns the walk reached within its depth, the start left out
-    reached: usize,
+    pub(super) reached: usize,
 }
 
 /// The crates and modules holding a calls graph's fns, each in the order its first fn came
 #[derive(Default)]
-struct Grouped {
+pub(super) struct Grouped {
     /// The crates, by their indexes
-    crates: Vec<usize>,
+    pub(super) crates: Vec<usize>,
     /// Each crate's modules, by their indexes
     modules: HashMap<usize, Vec<usize>>,
     /// Each module's fns drawn
@@ -60,7 +61,7 @@ impl Grouped {
     /// * `index` - The commit's code, indexed
     /// * `at` - The fn, by its index
     /// * `folded` - Whether it is folded rather than drawn
-    fn add(&mut self, index: &Index, at: usize, folded: bool) {
+    pub(super) fn add(&mut self, index: &Index, at: usize, folded: bool) {
         // its module and crate
         let module = index.items[at].module;
         let krate = index.modules[module].krate;
@@ -204,21 +205,20 @@ impl Index {
         // each crate, its modules in it, and their fns drawn and folded, each fn told its box
         let mut nodes = Vec::new();
         let mut fn_box: HashMap<usize, usize> = HashMap::new();
+        let more = |at: usize| {
+            self.callees(at, asked.maybe)
+                .iter()
+                .filter(|(to, _)| !walked.is_drawn.contains(to))
+                .count() as u32
+        };
         for &krate in &grouped.crates {
-            self.calls_crate(
-                krate,
-                &grouped,
-                &walked,
-                asked,
-                badges,
-                &mut nodes,
-                &mut fn_box,
-            );
+            self.calls_crate(krate, &grouped, &more, badges, &mut nodes, &mut fn_box);
         }
         // the arrows out of each fn drawn, and what was asked for as the commit holds it
         let arrows = self.calls_arrows(&walked, asked.maybe, &fn_box);
         let answered = CodeCalls {
             from: self.items[from].id(),
+            value: None,
             depth: asked.depth,
             maybe: asked.maybe,
             open: asked
@@ -246,7 +246,7 @@ impl Index {
     /// # Arguments
     ///
     /// * `id` - The id
-    fn opens_in_calls(&self, id: &str) -> bool {
+    pub(super) fn opens_in_calls(&self, id: &str) -> bool {
         self.crate_ids.contains_key(id)
             || self.module_ids.contains_key(id)
             || self
@@ -323,18 +323,16 @@ impl Index {
     ///
     /// * `krate` - The crate, by its index
     /// * `grouped` - The graph's fns in their crates and modules
-    /// * `walked` - The fns drawn and folded
-    /// * `asked` - What was asked for
+    /// * `more` - How many fns past each drawn fn aren't drawn, which opening it draws
     /// * `badges` - Each item's ties
     /// * `nodes` - The boxes, which its own are added to
     /// * `fn_box` - The box showing each fn
     #[allow(clippy::too_many_arguments)]
-    fn calls_crate(
+    pub(super) fn calls_crate(
         &self,
         krate: usize,
         grouped: &Grouped,
-        walked: &Walked,
-        asked: &CodeCalls,
+        more: &dyn Fn(usize) -> u32,
         badges: &Badges,
         nodes: &mut Vec<CodeNode>,
         fn_box: &mut HashMap<usize, usize>,
@@ -384,11 +382,7 @@ impl Index {
                 fn_box.insert(at, nodes.len());
                 let label = self.member_label(at, true);
                 let mut node = self.item_node(at, label, badges, module_at);
-                node.more = self
-                    .callees(at, asked.maybe)
-                    .iter()
-                    .filter(|(to, _)| !walked.is_drawn.contains(to))
-                    .count() as u32;
+                node.more = more(at);
                 nodes.push(node);
             }
             // and a box counting those it folds, which opens them
@@ -417,6 +411,7 @@ impl Index {
                 more: 0,
                 folded: folded.len() as u32,
                 code: None,
+                lit: Vec::new(),
             });
         }
     }
@@ -464,6 +459,7 @@ impl Index {
                     calls,
                     count,
                     lines,
+                    label: None,
                 }
             })
             .collect();
@@ -578,6 +574,7 @@ mod tests {
     fn asked(depth: u32, maybe: bool, open: &[&str]) -> CodeCalls {
         CodeCalls {
             from: "src/lib.rs::start".to_string(),
+            value: None,
             depth,
             maybe,
             open: open.iter().map(|id| id.to_string()).collect(),

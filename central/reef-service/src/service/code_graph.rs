@@ -160,7 +160,18 @@ impl<B: Backend> Service<B> {
                 )
             })
         });
-        let index = Index::build(files, &blobs, edges).with_call_lines(lines);
+        // and each call's site, so a value can step through its calls (C210)
+        let sites = graph.iter().flat_map(|graph| {
+            graph.each().map(|(path, from, end)| {
+                (
+                    (path, from, end.kind, end.path.as_str(), end.name.as_str()),
+                    end.sites.as_slice(),
+                )
+            })
+        });
+        let index = Index::build(files, &blobs, edges)
+            .with_call_lines(lines)
+            .with_call_sites(sites);
         // each test fn's reach, as its ingest kept it at this walk's and these edges' versions
         let kept = match &graph {
             Some(graph) => match self.store.commit_reach(project, sha).await {
@@ -318,11 +329,14 @@ impl<B: Backend> Service<B> {
     /// A start that names no item, or an item that isn't a fn, is refused, as is a depth outside
     /// 1 to [`CALLS_DEPTH_MAX`].
     ///
+    /// With a value asked, it follows that param or `let` of the fn through its calls instead
+    /// (C210): a value the fn doesn't bind is refused, as is a fn whose blob keeps no values.
+    ///
     /// # Arguments
     ///
     /// * `plan` - The plan's full name
-    /// * `asked` - The fn it starts at, by its id, the depth, whether maybe calls are followed,
-    ///   and the fns, modules and crates opened further
+    /// * `asked` - The fn it starts at, by its id, the value it follows if any, the depth,
+    ///   whether maybe calls are followed, and the fns, modules and crates opened further
     /// * `code` - Whether each fn's box carries its source, to draw inlined (C209)
     /// * `asker` - Who reads it, whose own notes' ties badge it too
     #[instrument(name = "Service::code_calls", skip_all, err(Debug))]
@@ -369,8 +383,33 @@ impl<B: Backend> Service<B> {
                 badge.flagged += 1;
             }
         }
-        // and its calls, drawn
-        let drawn = index.calls(from, asked, &badges, CALLS_MAX);
+        // and its calls drawn, or the value asked followed through them
+        let drawn = match &asked.value {
+            None => index.calls(from, asked, &badges, CALLS_MAX),
+            Some(value) => {
+                // what the commit's values do, built off the async threads the first time
+                let built = index.clone();
+                tokio::task::spawn_blocking(move || {
+                    built.chains();
+                })
+                .await?;
+                if index.chains().values_of(from).is_none() {
+                    return Err(NoCode(format!(
+                        "`{}`'s file keeps no values at {sha}: `reef code ingest` with a reef \
+                         from C210 on sends them",
+                        asked.from
+                    ))
+                    .into());
+                }
+                let start = index.binding_named(from, value).ok_or_else(|| {
+                    NoCode(format!(
+                        "`{}` binds no param or `let` `{value}`",
+                        asked.from
+                    ))
+                })?;
+                index.values(from, start, asked, &badges, CALLS_MAX)
+            }
+        };
         let mut graph = drawn.answer(sha, &head.branch);
         // with each fn's source, if asked
         if code {
@@ -702,6 +741,7 @@ impl<B: Backend> Service<B> {
             tests_found,
             out,
             into,
+            values: index.bindings(at),
         })
     }
 }

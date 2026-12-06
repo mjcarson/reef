@@ -71,6 +71,7 @@ macro_rules! suite {
 
 suite!(
     code_is_kept_by_blob_and_commit,
+    a_blob_near_the_most_text_is_kept_with_its_values,
     code_is_removed_with_its_project,
     edges_are_kept_by_set_and_commit,
     reach_is_kept_for_a_commit_and_let_go,

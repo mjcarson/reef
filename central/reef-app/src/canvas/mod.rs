@@ -17,7 +17,7 @@ pub mod float;
 mod menu;
 mod toolbar;
 
-pub use diagram::{Diagram, Drawing, Hit, Hits, Shown, use_hits};
+pub use diagram::{Diagram, Drawing, Hit, Hits, Marks, Shown, use_hits};
 pub use float::DockToggle;
 pub use menu::Menu;
 pub use toolbar::Chip;
@@ -1030,6 +1030,7 @@ fn use_view(
             scene,
             rows: Vec::new(),
             inlined: Default::default(),
+            marks: Default::default(),
             dir,
             root,
             ms: dom::now() - started,

@@ -22,7 +22,7 @@ use crate::test_runs::{BoxRun, BoxRuns};
 use dioxus::prelude::*;
 use reef_draw::markup::{
     BoxCode, CHEV_W, HEADER_H, Inlined, KIND_GAP, KIND_HEAD_Y, KindBadge, LINE_H, PAD_X, PAD_Y,
-    PILL_H,
+    PILL_H, ROW_H,
 };
 use reef_draw::{BoxRows, Boxes, Scene};
 use reef_layout::{Dir, svg_path};
@@ -80,6 +80,61 @@ mod dioxus_elements {
     }
 }
 
+/// What a value's graph marks on its drawing (C210): what the value becomes where each arrow
+/// ends, and the lines of each box's code that read it, none at all for any other graph
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Marks {
+    /// Each arrow's label, by its place in `scene.vis.edges`, none where it has none
+    pub labels: Vec<Option<String>>,
+    /// The lines of each visible item's code that read the value, by its place in
+    /// `scene.vis.items`, as its file numbers them
+    pub lit: Vec<Vec<u32>>,
+}
+
+/// How far from where an arrow enters its box its label sits, back along its route (C210)
+const LABEL_BACK: f64 = 26.0;
+
+/// Where an arrow's label sits: back along its route from where it enters its box, so it names
+/// what the value becomes there, and two arrows between the same boxes each way part, or none
+/// for a route with no leg (C210)
+///
+/// # Arguments
+///
+/// * `route` - The arrow's route
+/// * `dir` - Which way the arrows run, which shapes each leg's curve as `svg_path` draws it
+fn label_at(route: &[reef_layout::Point], dir: Dir) -> Option<(f64, f64)> {
+    let end = *route.last()?;
+    // a point of one leg's curve, as `svg_path` draws it
+    let on = |p: reef_layout::Point, q: reef_layout::Point, t: f64| {
+        let (c1, c2) = match dir {
+            Dir::TB => {
+                let dy = (q.y - p.y) / 2.0;
+                ((p.x, p.y + dy), (q.x, q.y - dy))
+            }
+            Dir::LR => {
+                let dx = (q.x - p.x) / 2.0;
+                ((p.x + dx, p.y), (q.x - dx, q.y))
+            }
+        };
+        let u = 1.0 - t;
+        let mix = |a: f64, b: f64, c: f64, d: f64| {
+            u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+        };
+        (mix(p.x, c1.0, c2.0, q.x), mix(p.y, c1.1, c2.1, q.y))
+    };
+    // back along each leg from the end, until a label's distance from it
+    for leg in route.windows(2).rev() {
+        for step in (0..=50).rev() {
+            let (x, y) = on(leg[0], leg[1], f64::from(step) / 50.0);
+            if (x - end.x).hypot(y - end.y) >= LABEL_BACK {
+                return Some((x, y));
+            }
+        }
+    }
+    // a route shorter than that is labelled at its start
+    route.first().map(|start| (start.x, start.y))
+}
+
 /// A graph laid out, such as a plan, with what it was laid out from
 pub struct Drawing {
     /// The graph, whose boxes give their own label, kind and state (C193)
@@ -92,6 +147,9 @@ pub struct Drawing {
     /// The code each visible item draws inlined and the line each arrow leaves from, or none
     /// at all, as a plan draws none (C209)
     pub inlined: Inlined,
+    /// What a value's graph marks: each arrow's label and each box's lit lines, or none at all
+    /// (C210)
+    pub marks: Marks,
     /// Which way the arrows run
     pub dir: Dir,
     /// The group the view is of, if any
@@ -113,6 +171,7 @@ impl std::fmt::Debug for Drawing {
             .field("scene", &self.scene)
             .field("rows", &self.rows)
             .field("inlined", &self.inlined)
+            .field("marks", &self.marks)
             .field("dir", &self.dir)
             .field("root", &self.root)
             .field("ms", &self.ms)
@@ -295,6 +354,18 @@ pub fn Diagram(
             )
         })
         .collect();
+    // each arrow's label, back along its route from the box it enters, drawn over the boxes (C210)
+    let labels: Vec<(usize, String, f64, f64)> = d
+        .marks
+        .labels
+        .iter()
+        .enumerate()
+        .filter_map(|(k, label)| {
+            let label = label.clone()?;
+            let (x, y) = label_at(out.edges.get(k)?, d.dir)?;
+            Some((k, label, x, y))
+        })
+        .collect();
     rsx! {
         for (i, badges) in frames {
             Frame {
@@ -319,6 +390,17 @@ pub fn Diagram(
                 hits,
                 run,
                 badges,
+            }
+        }
+        for (k, label, x, y) in labels {
+            text {
+                class: "reef-edge-label",
+                "data-edge": "{k}",
+                x: "{x:.1}",
+                y: "{y:.1}",
+                text_anchor: "middle",
+                dominant_baseline: "middle",
+                {label}
             }
         }
     }
@@ -844,6 +926,8 @@ fn NodeBox(
             .get(i)
             .filter(|code| !code.is_empty())
             .cloned();
+    // and its lines reading a value followed, lit (C210)
+    let lit_lines = d.0.marks.lit.get(i).cloned().unwrap_or_default();
     // a collapsed group's progress bar and count
     let collapsed = it.collapsed;
     let (pdone, ptotal) = g.count(it.node);
@@ -906,7 +990,7 @@ fn NodeBox(
                 Rows { rows, w }
             }
             if let Some(code) = code {
-                InlinedCode { code, w }
+                InlinedCode { code, w, lit: lit_lines }
             }
             if collapsed {
                 g {
@@ -1022,9 +1106,15 @@ fn Rows(rows: BoxRows, w: f64) -> Element {
 ///
 /// * `code` - The box's code
 /// * `w` - The box's width
+/// * `lit` - The lines that read a value followed, as its file numbers them (C210)
 #[component]
-fn InlinedCode(code: BoxCode, w: f64) -> Element {
+fn InlinedCode(code: BoxCode, w: f64, lit: Vec<u32>) -> Element {
     let (rule, numbers, text) = (code.rule, code.numbers, code.text);
+    // each lit line's band, behind its text, a row high about its middle
+    let bands: Vec<(u32, f64)> = lit
+        .iter()
+        .filter_map(|&number| Some((number, code.port(number)? - ROW_H / 2.0)))
+        .collect();
     rsx! {
         g { class: "reef-code",
             line {
@@ -1034,6 +1124,16 @@ fn InlinedCode(code: BoxCode, w: f64) -> Element {
                 x2: "{w:.1}",
                 y2: "{rule:.1}",
             }
+            for (number, top) in bands {
+                rect {
+                    class: "reef-code-lit",
+                    "data-line": "{number}",
+                    x: "1",
+                    y: "{top:.1}",
+                    width: "{w - 2.0:.1}",
+                    height: "{ROW_H}",
+                }
+            }
             for line in code.lines {
                 text {
                     class: "reef-code-no",
@@ -1042,7 +1142,7 @@ fn InlinedCode(code: BoxCode, w: f64) -> Element {
                     "{line.number}"
                 }
                 text {
-                    class: "reef-code-line",
+                    class: if lit.contains(&line.number) { "reef-code-line lit" } else { "reef-code-line" },
                     "data-line": "{line.number}",
                     x: "{text:.1}",
                     y: "{line.y:.1}",

@@ -34,6 +34,8 @@
 //!   line is, and the groups the app draws them in.
 //! - **Code** ([`code`]): a commit's code as an ingest sends it (C186): each file's items by its
 //!   blob, their fingerprints, each commit's files, and the newest commit ingested on a branch.
+//! - **Values** ([`values`]): what a blob's fns do with their values, each call's slots' reads,
+//!   each binder's and each return point's, for following a value through its calls (C210).
 //! - **Comments** ([`comment`]): threads on a line of a node's revision or on the node as a
 //!   whole, each open or resolved, where a line's thread followed it to in later revisions, the
 //!   changes that resolved it, and what came of a comment, a mark or a resolve.
@@ -100,6 +102,7 @@ pub mod test_result;
 pub mod test_run;
 pub mod tie;
 pub mod user;
+pub mod values;
 pub mod work;
 
 pub use attachment::{
@@ -109,12 +112,13 @@ pub use build::Build;
 pub use change::{Change, FollowedThread, PutNode, PutPage};
 pub use code::{
     AddCodeBlobs, AddCodeCommit, AddEdgeSets, CALLS_DEPTH, CALLS_DEPTH_MAX, CALLS_FOLDED,
-    CALLS_MAX, CODE_VERSION, CallsDrawn, CodeArrow, CodeBlob, CodeBlobsAdded, CodeCalls,
-    CodeCommit, CodeCommitAdded, CodeEdge, CodeFile, CodeFileItems, CodeFound, CodeGraph, CodeHead,
-    CodeHit, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks, CodeLines, CodeNode,
-    CodeOpen, CodeRun, CodeSource, CommitEdges, CommitEdgesAdded, EDGES_VERSION, EdgeEnd, EdgeKind,
-    EdgeSet, EdgeSetsAdded, EdgesLacking, EdgesLacks, Fingerprint, Hl, ITEM_TESTS_MAX, ItemEdges,
-    ItemEdgesQuery, ItemSection, ItemTest, Param, Signature, StoredCommit, Unread, Unresolved,
+    CALLS_MAX, CODE_VERSION, CallsDrawn, CodeArrow, CodeBinding, CodeBlob, CodeBlobsAdded,
+    CodeCalls, CodeCommit, CodeCommitAdded, CodeEdge, CodeFile, CodeFileItems, CodeFound,
+    CodeGraph, CodeHead, CodeHit, CodeItem, CodeItemView, CodeKind, CodeLacking, CodeLacks,
+    CodeLines, CodeNode, CodeOpen, CodeRun, CodeSource, CommitEdges, CommitEdgesAdded,
+    EDGES_VERSION, EdgeEnd, EdgeKind, EdgeSet, EdgeSetsAdded, EdgesLacking, EdgesLacks,
+    Fingerprint, Hl, ITEM_TESTS_MAX, ItemEdges, ItemEdgesQuery, ItemSection, ItemTest, Param,
+    Signature, StoredCommit, Unread, Unresolved,
 };
 pub use comment::{
     COMMENT_BODY_MAX, Comment, Commented, MarkReview, MarkThread, Marked, NewReply, NewThread,

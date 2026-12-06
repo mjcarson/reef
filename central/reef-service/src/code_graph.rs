@@ -32,12 +32,15 @@ use reef_api::code::{
 };
 use reef_model::code::{CodeLink, FlaggedTie, ItemKind, Tie, TieChange};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 
 pub mod calls;
 pub mod inlined;
 pub mod reach;
+pub mod values;
 
 pub use reach::{KeptReach, REACH_VERSION, Reach, TestReach};
+pub use values::{Binding, Chains, FileValues, Slot, Step};
 
 /// The directories a package keeps its targets' sources in, below its own
 const TARGET_DIRS: [&str; 4] = ["src", "tests", "benches", "examples"];
@@ -162,6 +165,15 @@ pub struct Index {
     /// The lines of its caller's file each call between two items is written on, in order, by
     /// the caller and the callee, none until it is given them (C209)
     call_lines: HashMap<(usize, usize), Vec<u32>>,
+    /// Each file's values, where its blob keeps them (C210)
+    values: Vec<FileValues>,
+    /// Each file with values, by its path, its index among them
+    values_at: HashMap<String, u32>,
+    /// The fns each call resolves to, and how, by its file among those with values and its
+    /// name's 1-based line and column, none until it is given them (C210)
+    sites: HashMap<(u32, u32, u32), Vec<(usize, EdgeKind)>>,
+    /// What the commit's values do, built the first time a value is followed (C210)
+    chains: OnceLock<Chains>,
 }
 
 /// A package's directory, from the path of one of its files: what comes before its first
@@ -331,6 +343,16 @@ impl Index {
                 let Some(blob) = blobs.get(&file.blob) else {
                     continue;
                 };
+                // its values, where its blob keeps them (C210)
+                if let Some(values) = &blob.values {
+                    index
+                        .values_at
+                        .insert(file.path.clone(), index.values.len() as u32);
+                    index.values.push(FileValues {
+                        path: file.path.clone(),
+                        values: values.clone(),
+                    });
+                }
                 let base = match file.module.is_empty() {
                     true => name.clone(),
                     false => file.module.clone(),
@@ -552,6 +574,37 @@ impl Index {
         self
     }
 
+    /// The index with the fns each call resolves to, by its file and its name's line and column,
+    /// from its edges' ends, so a value can step through its calls (C210)
+    ///
+    /// # Arguments
+    ///
+    /// * `ends` - Each edge, with the sites of its own file its calls are written at
+    pub fn with_call_sites<'a>(
+        mut self,
+        ends: impl IntoIterator<Item = (EdgeRef<'a>, &'a [(u32, u32)])>,
+    ) -> Index {
+        for ((path, _, kind, to_path, to), sites) in ends {
+            // only calls from a file with values, to an item it holds
+            if !matches!(kind, EdgeKind::Calls | EdgeKind::Maybe) || sites.is_empty() {
+                continue;
+            }
+            let Some(&file) = self.values_at.get(path) else {
+                continue;
+            };
+            let Some(&to) = self.at.get(&(to_path.to_string(), to.to_string())) else {
+                continue;
+            };
+            for &(line, col) in sites {
+                let targets = self.sites.entry((file, line, col)).or_default();
+                if !targets.iter().any(|(at, _)| *at == to) {
+                    targets.push((to, kind));
+                }
+            }
+        }
+        self
+    }
+
     /// The lines of its caller's file each call from one item to another is written on, in
     /// order, or none for items with no calls between them (C209)
     ///
@@ -728,6 +781,7 @@ impl Index {
             more: 0,
             folded: 0,
             code: None,
+            lit: Vec::new(),
         }
     }
 
@@ -765,6 +819,7 @@ impl Index {
             more: 0,
             folded: 0,
             code: None,
+            lit: Vec::new(),
         }
     }
 
@@ -796,6 +851,7 @@ impl Index {
             more: 0,
             folded: 0,
             code: None,
+            lit: Vec::new(),
         }
     }
 
@@ -853,6 +909,7 @@ impl Index {
                     calls,
                     count,
                     lines,
+                    label: None,
                 }
             })
             .collect();
@@ -1280,6 +1337,7 @@ mod tests {
                     text: Some(text.to_string()),
                     items,
                     unread: None,
+                    values: None,
                 },
             );
         }

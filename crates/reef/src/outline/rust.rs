@@ -24,9 +24,11 @@ pub mod facts;
 mod modules;
 mod reach;
 pub mod resolve;
+pub mod values;
 
 use super::{EdgeInputs, Edges, Found, Grammar};
 use reef_api::code::CodeItem;
+use reef_api::values::CodeValues;
 use std::path::Path;
 use reef_api::outline::{ItemKind, Span};
 use std::collections::BTreeMap;
@@ -87,6 +89,22 @@ impl Grammar for Rust {
     /// * `text` - The file's text
     fn code(&self, text: &str) -> Option<Vec<CodeItem>> {
         code::code(text)
+    }
+
+    /// Every item of a Rust file for a commit's code, as `code` finds them, with what its fns
+    /// do with their values (C210), all from one parse, or `None` if it holds a syntax error
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The file's text
+    fn code_values(&self, text: &str) -> Option<(Vec<CodeItem>, Option<CodeValues>)> {
+        // one parse, its items found and fingerprinted, then its facts and values over it
+        let tree = code::parse(text)?;
+        let root = tree.root_node();
+        let items = code::items_of(root, text, true);
+        let facts = facts::read(root, text, &items);
+        let values = values::read(root, text, &facts);
+        Some((items.items, values))
     }
 
     /// The module path of each Rust file among a commit's paths, its crate's name first, from

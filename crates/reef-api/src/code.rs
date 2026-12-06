@@ -21,17 +21,20 @@ use reef_model::code::{CodeLink, Tie};
 use crate::outline::{ItemKind, Span};
 use crate::search::Snippet;
 use crate::user::Author;
+use crate::values::CodeValues;
 
 /// The fingerprint, kept in reef-model beside the ties that stamp it (C187)
 pub use reef_model::code::Fingerprint;
 
 /// The version of the walker that finds a file's items and prints them, which keys the items
 /// kept for a blob, so a walker that changes sends its blobs again: 2 since fns keep their
-/// signatures (C204)
-pub const CODE_VERSION: u32 = 2;
+/// signatures (C204), and 3 since each blob keeps what its fns do with their values (C210)
+pub const CODE_VERSION: u32 = 3;
 
-/// The most text a file's blob keeps, past which it is kept unread, as a file's outline is
-pub const CODE_TEXT_MAX: usize = 1 << 20;
+/// The most text a file's blob keeps, past which it is kept unread: 2 MiB since C210, so a
+/// test fixture of a couple of megabytes, as shoal's `cluster_fixture.rs` is, keeps its items,
+/// edges and values, where a file's outline keeps 1 MiB
+pub const CODE_TEXT_MAX: usize = 2 << 20;
 
 /// The most blob text an ingest sends in one request, well under the route's body limit
 pub const CODE_BATCH_BYTES: usize = 8 << 20;
@@ -595,6 +598,10 @@ pub struct CodeBlob {
     /// Why it has no items, if it has none for a reason
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<Unread>,
+    /// What its fns do with their values, for following a value through its calls, where its
+    /// grammar reads them (C210)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<CodeValues>,
 }
 
 /// One file of a commit's code: where it sits, its blob, and the module it names
@@ -755,8 +762,9 @@ pub struct CodeSource {
 }
 
 /// The version of the resolver that finds a commit's edges (C192), which keys each file's edge
-/// set and each commit's map of them, so a resolver that changes sends them again
-pub const EDGES_VERSION: u32 = 1;
+/// set and each commit's map of them, so a resolver that changes sends them again: 2 since each
+/// call keeps its column (C210)
+pub const EDGES_VERSION: u32 = 2;
 
 /// What an edge from one item to another says (C192)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -840,6 +848,10 @@ pub struct CodeEdge {
     /// The 1-based lines of its own file where it is written, for a call or a use
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<u32>,
+    /// For a call or a maybe call, each call's name's 1-based line and byte column, in order,
+    /// which a blob's values key their calls by (C210)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<(u32, u32)>,
 }
 
 /// The edges out of one file's items at a commit, kept once by its content's id, as a blob is
@@ -931,6 +943,10 @@ pub struct EdgeEnd {
     /// The 1-based lines where the edge is written, in the file it starts in
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<u32>,
+    /// For a call or a maybe call, each call's name's 1-based line and byte column in the file
+    /// it starts in (C210)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<(u32, u32)>,
 }
 
 /// An item's edges at an ingested commit, both ways (C192)
@@ -1046,10 +1062,17 @@ pub const CALLS_FOLDED: &str = "folded:";
 /// depth. What it reaches past the cap folds into the modules holding it. A fn opened draws
 /// every fn it calls, past the depth or the cap, and a crate or a module opened draws every fn
 /// the walk reached that it holds.
+///
+/// With a `value`, it follows one of the fn's values instead (C210): into each fn the value is
+/// passed to, as the param it becomes, and back out where a fn gives it back.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CodeCalls {
     /// The fn it starts at, by its id: its file, then its name in it
     pub from: String,
+    /// The fn's param or `let` whose value it follows, by its name, `#2` and on for the second
+    /// and later of a name the fn binds, its params first; none to follow every call (C210)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
     /// How many calls deep it walks, from 1 to [`CALLS_DEPTH_MAX`]
     pub depth: u32,
     /// Whether it follows maybe calls too, each a call one of several fns may answer
@@ -1080,9 +1103,34 @@ impl CodeCalls {
     pub fn new<T: Into<String>>(from: T) -> Self {
         CodeCalls {
             from: from.into(),
+            value: None,
             depth: CALLS_DEPTH,
             maybe: false,
             open: BTreeSet::new(),
+        }
+    }
+
+    /// A graph of a value a fn binds, followed through its calls, at the depth a calls graph
+    /// walks unless asked otherwise (C210)
+    ///
+    /// # Arguments
+    ///
+    /// * `from` - The fn's id: its file, then its name in it
+    /// * `value` - The param or `let`, by its name, `#2` and on for a name bound again
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use reef_api::code::CodeCalls;
+    ///
+    /// let chain = CodeCalls::of_value("src/lib.rs::h", "path#2");
+    /// assert_eq!(chain.value.as_deref(), Some("path#2"));
+    /// assert_eq!(chain.from, "src/lib.rs::h");
+    /// ```
+    pub fn of_value<T: Into<String>, V: Into<String>>(from: T, value: V) -> Self {
+        CodeCalls {
+            value: Some(value.into()),
+            ..CodeCalls::new(from)
         }
     }
 
@@ -1222,6 +1270,10 @@ pub struct CodeNode {
     /// keeps text (C209)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<CodeLines>,
+    /// In a value's graph, the 1-based lines of a fn's file that read the value, which its code
+    /// lights where it is inlined (C210)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lit: Vec<u32>,
 }
 
 /// A fn's source as its box draws it inlined: its lines, numbered as its file numbers them,
@@ -1299,6 +1351,10 @@ pub struct CodeArrow {
     /// on, in order, a line twice for two calls on it, which its code's arrows leave from (C209)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<u32>,
+    /// In a value's graph, what the value becomes where the arrow ends: the params it is passed
+    /// as, or the `let` a fn gives it back into, marked `↩` (C210)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// One edge, which an arrow stands for unless it says otherwise
@@ -1433,6 +1489,23 @@ pub struct CodeItemView {
     /// The edges into it, by kind, then by the other end
     #[serde(default)]
     pub into: Vec<EdgeEnd>,
+    /// A fn's params and `let`s, each a value its panel can follow through its calls, where its
+    /// blob keeps its values (C210)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<CodeBinding>,
+}
+
+/// One param or `let` of a fn, a value its panel can follow through its calls (C210)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeBinding {
+    /// Its name as a value's graph asks for it: its own, then `#2` and on for the second and
+    /// later of a name the fn binds
+    pub name: String,
+    /// The 1-based line it is bound on
+    pub line: u32,
+    /// Its position among the fn's params, `self` first, or none for a `let`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param: Option<u32>,
 }
 
 /// The most tests an item's panel lists (C194)

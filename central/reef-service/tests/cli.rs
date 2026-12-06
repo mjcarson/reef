@@ -9277,6 +9277,152 @@ fn calls_drawn(graph: &reef_api::CodeGraph) -> (Vec<String>, Vec<(String, String
     (fns, arrows)
 }
 
+/// A crate a value of another crate's is passed into, which gives it back
+const VALUED_LIB: &str = "pub fn store(conf: &Conf) -> Conf {
+    check(conf);
+    conf.clone()
+}
+pub fn check(c: &Conf) {}
+#[derive(Clone)]
+pub struct Conf;
+";
+
+/// A binary passing its `conf` into the other crate, and on with what comes back
+const VALUED_MAIN: &str = "use lib::{store, Conf};
+fn main() {
+    let conf = Conf;
+    run(&conf);
+}
+fn run(conf: &Conf) {
+    let kept = store(conf);
+    show(&kept);
+}
+fn show(c: &Conf) {}
+";
+
+/// A param followed through its calls crosses into the crate it is passed to, each arrow named
+/// by the param it becomes, back out into the `let` a fn gives it back to, and on, each fn's
+/// lines reading it lit; its fn's panel offers its params and `let`s, and a value the fn
+/// doesn't bind is refused (C210)
+#[tokio::test]
+async fn a_param_followed_crosses_crates_named_by_each_param() -> anyhow::Result<()> {
+    use reef_api::CodeCalls;
+    let cx = Cx::new("value-chain").await?;
+    let repo = cx.repo("valued")?;
+    commit_file(
+        &repo,
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"lib\"]\n",
+    )?;
+    commit_file(&repo, "lib/Cargo.toml", "[package]\nname = \"lib\"\n")?;
+    commit_file(&repo, "lib/src/lib.rs", VALUED_LIB)?;
+    commit_file(
+        &repo,
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+    )?;
+    let head = commit_file(&repo, "app/src/main.rs", VALUED_MAIN)?;
+    cx.reef(&repo, &["project", "add", "valued"]).await?;
+    cx.reef(&repo, &["plan", "new", "central"]).await?;
+    cx.reef(&repo, &["code", "ingest"]).await?;
+    cx.ax.service.reach_settled().await;
+    let service = &cx.ax.service;
+    let plan = PlanName::new("valued", "central")?;
+    // `run`'s `conf`, with its code
+    let asked = CodeCalls::of_value("app/src/main.rs::run", "conf");
+    let graph = service
+        .code_calls(&plan, &asked, true, reef_service::Asker::default())
+        .await?
+        .expect("code is ingested");
+    let label = |at: usize| graph.nodes[at].label.clone();
+    let mut arrows: Vec<(String, String, String)> = graph
+        .arrows
+        .iter()
+        .map(|arrow| {
+            (
+                label(arrow.from),
+                label(arrow.to),
+                arrow.label.clone().unwrap_or_default(),
+            )
+        })
+        .collect();
+    arrows.sort();
+    assert_eq!(
+        arrows,
+        [
+            ("run", "show", "c"),
+            ("run", "store", "conf"),
+            ("store", "check", "c"),
+            ("store", "run", "\u{21a9} kept"),
+        ]
+        .map(|(from, to, label)| (from.to_string(), to.to_string(), label.to_string()))
+    );
+    // across both crates, each fn lit where it reads the value
+    let crates: Vec<&str> = graph
+        .nodes
+        .iter()
+        .filter(|node| node.kind == reef_api::CodeKind::Crate)
+        .map(|node| node.label.as_str())
+        .collect();
+    assert_eq!(crates, ["app", "lib"]);
+    let lit = |name: &str| {
+        graph
+            .nodes
+            .iter()
+            .find(|node| node.name.as_deref() == Some(name))
+            .map(|node| node.lit.clone())
+            .unwrap_or_else(|| panic!("a box for {name}"))
+    };
+    assert_eq!(lit("run"), [7, 8]);
+    assert_eq!(lit("store"), [2, 3]);
+    assert!(
+        graph
+            .nodes
+            .iter()
+            .all(|node| node.code.is_some() || node.kind.opens())
+    );
+    let drawn = graph.calls.expect("it says what it drew");
+    assert_eq!(drawn.asked.value.as_deref(), Some("conf"));
+    assert_eq!(drawn.reached, 3);
+    // its fn's panel offers its param, then its `let`
+    let panel = service
+        .code_item(
+            &plan,
+            &head,
+            "app/src/main.rs",
+            "run",
+            reef_service::Asker::default(),
+        )
+        .await?;
+    let offered: Vec<(String, Option<u32>, u32)> = panel
+        .values
+        .iter()
+        .map(|binding| (binding.name.clone(), binding.param, binding.line))
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            ("conf".to_string(), Some(0), 6),
+            ("kept".to_string(), None, 7)
+        ]
+    );
+    // and a value it doesn't bind is refused
+    let refused = service
+        .code_calls(
+            &plan,
+            &CodeCalls::of_value("app/src/main.rs::run", "nope"),
+            false,
+            reef_service::Asker::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("binds no param"),
+        "{refused:#}"
+    );
+    Ok(())
+}
+
 /// The service's calls from a fn walk its call edges, through a trait's own fn to each impl's,
 /// a call deeper, and its maybe edges only when asked, drawn dashed, each fn once, counting the
 /// calls of those at the depth (C208)
@@ -9295,6 +9441,7 @@ async fn calls_from_a_fn_walk_through_traits_and_maybe_edges() -> anyhow::Result
     let read = |depth: u32, maybe: bool| {
         let asked = CodeCalls {
             from: "src/lib.rs::start".to_string(),
+            value: None,
             depth,
             maybe,
             open: BTreeSet::new(),
@@ -9651,6 +9798,7 @@ async fn a_graph_asked_with_code_carries_each_fns_lines() -> anyhow::Result<()> 
     // a fn's calls graph carries them too
     let asked = reef_api::CodeCalls {
         from: graph.nodes[at(&graph, "start")].id.clone(),
+        value: None,
         depth: 1,
         maybe: false,
         open: Default::default(),

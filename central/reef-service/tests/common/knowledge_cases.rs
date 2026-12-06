@@ -1200,6 +1200,7 @@ async fn ingest_code<B: Backend>(sx: &Sx<B>) -> anyhow::Result<String> {
             item("draw", ItemKind::Fn, 4, 5),
         ],
         unread: None,
+        values: None,
     };
     let project = &sx.plan.project;
     let blobs = AddCodeBlobs {

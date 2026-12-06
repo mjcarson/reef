@@ -146,6 +146,7 @@ fn drawing(g: &Rc<Graph>, spec: &ViewSpec, selected: Option<&str>) -> (Rc<Drawin
         scene,
         rows: Vec::new(),
         inlined: Default::default(),
+        marks: Default::default(),
         dir,
         root,
         ms: 0.0,
@@ -1318,6 +1319,7 @@ fn a_graph_that_isnt_a_plan_draws_as_reef_view_does() {
             scene,
             rows: Vec::new(),
             inlined: Default::default(),
+            marks: Default::default(),
             dir: Dir::TB,
             root: None,
             ms: 0.0,
@@ -1378,6 +1380,7 @@ fn code_node(
         more: 0,
         folded: 0,
         code: None,
+        lit: Vec::new(),
     }
 }
 
@@ -1427,6 +1430,7 @@ fn the_code_graph_draws_open_crates_and_counted_arrows() {
         calls,
         count,
         lines: Vec::new(),
+        label: None,
     };
     let arrows = vec![
         arrow(5, 2, true, 1),
@@ -1498,6 +1502,7 @@ fn the_code_graph_draws_open_crates_and_counted_arrows() {
         scene,
         rows: Vec::new(),
         inlined: Default::default(),
+        marks: Default::default(),
         dir: Dir::TB,
         root: None,
         ms: 0.0,
@@ -1565,6 +1570,7 @@ fn a_calls_graph_lays_out_its_start_at_the_top() {
         calls,
         count: 1,
         lines: Vec::new(),
+        label: None,
     };
     let arrows = vec![
         arrow(2, 3, true),
@@ -1630,6 +1636,7 @@ fn a_calls_graph_lays_out_its_start_at_the_top() {
         scene,
         rows: Vec::new(),
         inlined: Default::default(),
+        marks: Default::default(),
         dir: Dir::TB,
         root: None,
         ms: 0.0,
@@ -1750,6 +1757,7 @@ fn the_code_graph_draws_signatures_as_reef_draw_does() {
             calls: true,
             count: 1,
             lines: Vec::new(),
+            label: None,
         },
         CodeArrow {
             from: 2,
@@ -1757,6 +1765,7 @@ fn the_code_graph_draws_signatures_as_reef_draw_does() {
             calls: true,
             count: 1,
             lines: Vec::new(),
+            label: None,
         },
     ];
     let graph = CodeGraph {
@@ -1831,6 +1840,7 @@ fn the_code_graph_draws_signatures_as_reef_draw_does() {
         scene,
         rows,
         inlined: Default::default(),
+        marks: Default::default(),
         dir: Dir::TB,
         root: None,
         ms: 0.0,
@@ -1966,6 +1976,7 @@ fn the_code_graph_draws_code_as_reef_draw_does() {
         calls: true,
         count: 2,
         lines: vec![3, 4],
+        label: None,
     }];
     let graph = CodeGraph {
         commit: "c".repeat(40),
@@ -2037,6 +2048,7 @@ fn the_code_graph_draws_code_as_reef_draw_does() {
         scene,
         rows,
         inlined,
+        marks: Default::default(),
         dir: Dir::TB,
         root: None,
         ms: 0.0,
@@ -2058,4 +2070,132 @@ fn the_code_graph_draws_code_as_reef_draw_does() {
         parse(&reference),
         "--- dioxus\n{drawn}\n--- markup\n{reference}"
     );
+}
+
+/// A value's graph names each arrow by what the value becomes where it ends, drawn over the
+/// boxes at the middle of its route, and with code inlined lights each line reading the value,
+/// a band behind it; no other graph marks anything (C210)
+#[test]
+fn a_values_graph_names_its_arrows_and_lights_its_lines() {
+    use reef_api::{
+        CallsDrawn, CodeArrow, CodeCalls, CodeGraph, CodeKind, CodeLines, CodeOpen, CodeRun,
+        ItemKind,
+    };
+    use reef_app::code_graph::CodeBoxes;
+    // `start` passes its `x` to `helper` on line 2, where it becomes `n`, read on line 8
+    let item = |kind| CodeKind::Item(kind);
+    let run = |text: &str| CodeRun(None, text.to_string());
+    let mut start = code_node(
+        "src/lib.rs::start",
+        "start",
+        item(ItemKind::Fn),
+        Some(1),
+        (0, 0),
+    );
+    start.code = Some(CodeLines {
+        first: 1,
+        head: 0,
+        lines: vec![
+            vec![run("fn start(x: u32) {")],
+            vec![run("    helper(x);")],
+            vec![run("}")],
+        ],
+    });
+    start.lit = vec![2];
+    let mut helper = code_node(
+        "src/lib.rs::helper",
+        "helper",
+        item(ItemKind::Fn),
+        Some(1),
+        (0, 0),
+    );
+    helper.code = Some(CodeLines {
+        first: 7,
+        head: 0,
+        lines: vec![
+            vec![run("fn helper(n: u32) {")],
+            vec![run("    keep(n);")],
+            vec![run("}")],
+        ],
+    });
+    helper.lit = vec![8];
+    let nodes = vec![
+        code_node("crate:#a", "a", CodeKind::Crate, None, (0, 0)),
+        code_node("mod:#a", "a", CodeKind::Module, Some(0), (0, 0)),
+        start,
+        helper,
+    ];
+    let arrows = vec![CodeArrow {
+        from: 2,
+        to: 3,
+        calls: true,
+        count: 1,
+        lines: vec![2],
+        label: Some("n".to_string()),
+    }];
+    let graph = |value: Option<&str>| CodeGraph {
+        commit: "c".repeat(40),
+        branch: "main".to_string(),
+        open: CodeOpen::default(),
+        nodes: nodes.clone(),
+        arrows: arrows.clone(),
+        calls: Some(CallsDrawn {
+            asked: CodeCalls {
+                value: value.map(str::to_string),
+                ..CodeCalls::new("src/lib.rs::start")
+            },
+            reached: 1,
+            folded: 0,
+        }),
+    };
+    // laid out with code inlined, as a value's graph is drawn with it
+    let drawn = |value: Option<&str>| {
+        let code = Rc::new(CodeBoxes::new(graph(value)));
+        let open = HashSet::from([0, 1]);
+        let pills = |i: usize, deep: bool| code.pills(i, deep);
+        let (scene, rows, inlined) =
+            Scene::with_code(&*code, None, false, &open, &pills, Dir::TB, &measure, true);
+        let marks = code.marks(&scene.vis);
+        let d = Drawing {
+            graph: code.clone(),
+            scene,
+            rows,
+            inlined,
+            marks,
+            dir: Dir::TB,
+            root: None,
+            ms: 0.0,
+            draws: 1,
+        };
+        native(Rc::new(d), None)
+    };
+    let valued = drawn(Some("x"));
+    // its arrow named `n`, and `start`'s line 2 and `helper`'s line 8 lit, a band behind each
+    let labels: Vec<String> = valued
+        .match_indices("class=\"reef-edge-label\"")
+        .map(|(at, _)| {
+            let text = &valued[at..];
+            let open = text.find('>').unwrap() + 1;
+            let close = text.find("</text>").unwrap();
+            text[open..close].to_string()
+        })
+        .collect();
+    assert_eq!(labels, ["n"], "{valued}");
+    for line in [2, 8] {
+        assert!(
+            valued.contains(&format!(
+                "class=\"reef-code-line lit\" data-line=\"{line}\""
+            )),
+            "line {line} lit in {valued}"
+        );
+        assert!(
+            valued.contains(&format!("class=\"reef-code-lit\" data-line=\"{line}\"")),
+            "line {line}'s band in {valued}"
+        );
+    }
+    assert!(!valued.contains("class=\"reef-code-line lit\" data-line=\"1\""));
+    // a fn's calls graph, following no value, marks nothing
+    let calls = drawn(None);
+    assert!(!calls.contains("reef-edge-label"), "{calls}");
+    assert!(!calls.contains("reef-code-lit"), "{calls}");
 }

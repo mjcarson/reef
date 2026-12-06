@@ -737,6 +737,7 @@ async fn ingest_wade(ax: &Ax<MemoryBackend>) -> anyhow::Result<()> {
             item("wade", ItemKind::Fn, 3, 4),
         ],
         unread: None,
+        values: None,
     };
     let project = &ax.plan.project;
     let blobs = AddCodeBlobs {

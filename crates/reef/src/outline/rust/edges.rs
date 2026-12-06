@@ -1005,8 +1005,8 @@ fn file_edges(
 ) -> Vec<CodeEdge> {
     let one = &loaded[at];
     let facts = &one.facts;
-    // each edge's lines, by its ends and kind
-    let mut found: BTreeMap<(String, EdgeKind, String, String), BTreeSet<u32>> = BTreeMap::new();
+    // each edge's lines and a call's sites, by its ends and kind
+    let mut found: BTreeMap<(String, EdgeKind, String, String), Lines> = BTreeMap::new();
     let name_of = |file: usize, local: u32| -> Option<(String, String)> {
         let target = &loaded[file];
         let fact = target.facts.items.get(local as usize)?;
@@ -1051,10 +1051,12 @@ fn file_edges(
             if path == one.file.path && &to == from {
                 continue;
             }
-            found
-                .entry((from.clone(), kind, path, to))
-                .or_default()
-                .insert(one_ref.line + 1);
+            let lines = found.entry((from.clone(), kind, path, to)).or_default();
+            lines.0.insert(one_ref.line + 1);
+            // a call keeps each site, which a blob's values key their calls by (C210)
+            if matches!(kind, EdgeKind::Calls | EdgeKind::Maybe) {
+                lines.1.insert((one_ref.line + 1, one_ref.col));
+            }
         }
     }
     // each of its items contains what is declared in it
@@ -1076,7 +1078,7 @@ fn file_edges(
                     one.file.path.clone(),
                     to.clone(),
                 ),
-                BTreeSet::new(),
+                Lines::default(),
             );
         }
     }
@@ -1093,22 +1095,26 @@ fn file_edges(
                         loaded[*child].file.path.clone(),
                         String::new(),
                     ),
-                    BTreeSet::new(),
+                    Lines::default(),
                 );
             }
         }
     }
     found
         .into_iter()
-        .map(|((from, kind, path, to), lines)| CodeEdge {
+        .map(|((from, kind, path, to), (lines, sites))| CodeEdge {
             from,
             kind,
             path,
             to,
             lines: lines.into_iter().collect(),
+            sites: sites.into_iter().collect(),
         })
         .collect()
 }
+
+/// An edge's 1-based lines, and a call's sites: each call's name's 1-based line and column
+type Lines = (BTreeSet<u32>, BTreeSet<(u32, u32)>);
 
 /// Whether a file's module is the one a child file's module sits in: its `mod` line mounts it,
 /// or no other file of the parent's module path does and this one is the library's or first

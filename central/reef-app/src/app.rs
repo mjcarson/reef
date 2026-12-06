@@ -758,6 +758,10 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-code-pill.k-calls rect { stroke: var(--links); }
 .reef-code-pill.k-calls text { fill: var(--links); }
 .reef-code-pill.k-calls:hover rect { fill: color-mix(in srgb, var(--links) 14%, var(--reef-box)); }
+.reef-edge-label { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 10.5px; font-weight: 600; fill: var(--links); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
+.reef-code-lit { fill: color-mix(in srgb, var(--links) 16%, transparent); }
+.reef-code-line.lit { font-weight: 600; }
+.reef-app-code-calls-value { font-weight: 600; color: var(--links); }
 .reef-code-pill.k-folded rect { stroke-dasharray: 3 2; }
 @media (prefers-color-scheme: dark) {
   .reef-app-code, .reef-app-code-hits { --reef-kind-crate: #6e6cd8; --reef-kind-mod: #6e8299; --reef-kind-fn: #1f6feb; --reef-kind-type: #1d8a91; --reef-kind-trait: #8957e5; --reef-kind-impl: #6e7681; --reef-kind-value: #c4561a; --reef-kind-macro: #c03d8f; --reef-kind-member: #6e7681; }

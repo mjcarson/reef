@@ -606,3 +606,72 @@ So:
   to 11 ms. A pass folded into C192's walk would cost less than the spike's own, which wasn't
   measured.
 - **C208's 250-fn cap holds nearly every chain,** so it needs none of its own.
+
+### As built
+
+[C210](../overview.md) built it as designed, with these choices made along the way:
+
+- **One parse at ingest.** Rust's
+  [`code_values`](code:crates/reef/src/outline/rust.rs::Rust::code_values) parses a blob once,
+  then reads its items, C192's facts and its values over the same tree
+  ([`values::read`](code:crates/reef/src/outline/rust/values.rs::read), X12's walk ported). Each
+  read is told its local: the innermost of the facts' locals in scope where it is, or its fn's
+  `self`. A file whose fns don't line up with its facts' keeps none. Each blob carries
+  [`CodeValues`](code:crates/reef-api/src/values.rs::CodeValues), so `CODE_VERSION` is 3 and every
+  blob is sent again. A reef from C210 on is refused by an older reef-serve until it is upgraded.
+- **X12's two faults fixed.**
+  - A closure passed as an argument holds only what it captures: a read inside it whose local
+    is bound inside it is dropped.
+  - A call among a macro's tokens holds what it is passed only through its callee, as a call
+    nested in an expression does
+    ([`loose_reads`](code:crates/reef/src/outline/rust/values.rs::loose_reads)).
+- **Calls stepped by their sites.** Each call and maybe edge keeps each call's line and column
+  ([`CodeEdge`](code:crates/reef-api/src/code.rs::CodeEdge)'s `sites`, `EDGES_VERSION` 2), so the
+  service steps from a call to exactly the fns it resolves to.
+- **Built once, off the hook.** [`Index::chains`](code:central/reef-service/src/code_graph/values.rs::Index::chains)
+  builds each binding's uses, the params each fn gives back (to a fixpoint) and the steps the
+  first time they are asked for. The task the edges route spawns builds them for each branch's
+  head as it keeps its reach.
+- **What a step follows** ([`FOLLOWED`](code:central/reef-service/src/code_graph/values.rs::FOLLOWED)):
+  - **Call steps:** a value passed plain, borrowed, copied or converted, as a part, moved into
+    a struct or a closure, through a call that gives it back, or in any slot of a call among a
+    macro's tokens, its receiver included, as X12's macro stratum held them. Closures and
+    structs met the 90% rule once the faults were fixed: closures 3/3 and 2/2, structs 5/5 and
+    5/5.
+  - **Maybe steps:** any other receiver's, and every step of a call several fns may answer.
+    They are followed only when asked.
+  - **Not followed:** a binder, but for the `let` a fn gives the value back into. A trait's own
+    fn steps on to each impl's, as a fn's calls do.
+- **Drawn as a fn's calls are.**
+  - [`CodeCalls`](code:crates/reef-api/src/code.rs::CodeCalls)'s `value` names the param or
+    `let`: its name, then `#2` and on for a name the fn binds again, its params first. With it,
+    `/app/code-calls` answers [`Index::values`](code:central/reef-service/src/code_graph/values.rs::Index::values),
+    which shares C208's grouping, cap, folding and opening in place.
+  - Each arrow's `label` is its callee's param pattern, `mut` left off. A give-back's label is
+    `↩` and the `let` it comes back into. Each fn's `lit` holds the lines that read the value.
+  - A fn's panel lists its params and `let`s under **Values**
+    ([`CodeItemView`](code:crates/reef-api/src/code.rs::CodeItemView)'s `values`).
+  - The app keeps the labels and the lit lines beside the scene
+    ([`CodeBoxes::marks`](code:central/reef-app/src/code_graph/mod.rs::CodeBoxes::marks)), so
+    reef.js is unchanged. A label is drawn at the middle of its arrow's route, and a lit line
+    over a band.
+- **2 MiB of text a blob, up from 1.** 12 of shoal's 96 units on X12's sample are in
+  `shoal/tests/cluster_fixture.rs`, 1.74 MB. No ingest read it, so no value there could be
+  followed, while X12's walk read every file. [`CODE_TEXT_MAX`](code:crates/reef-api/src/code.rs::CODE_TEXT_MAX)
+  is now 2 MiB, under shoal's 4 MiB a scan page. A blob that large is kept with its values and
+  read back across a restart, on shoal and the twin (`a_blob_near_the_most_text_is_kept_with_its_values`).
+- **On X12's sample**, scored as X12 scored it, the service's own chains asked at each unit's
+  call ([`x12_sample.rs`](code:central/reef-service/tests/x12_sample.rs::c210s_steps_meet_x12s_targets),
+  `spikes/x12-values/runs/c210.md`):
+
+  | | This repo: precision | recall | shoal: precision | recall |
+  |---|---:|---:|---:|---:|
+  | Call steps | 100% (86-100) | 50% (35-65) | 100% (86-100) | 45% (31-61) |
+  | With the maybe steps | 76% (53-90) | 68% (53-81) | 92% (75-98) | 65% (49-78) |
+  | A param given back by a return | 100% (61-100) | 100% (61-100) | 100% (61-100) | 100% (61-100) |
+- **Within 250 ms an ingest.** On C204's ten one-file commits, timed twice in one sitting with a
+  release `reef` from before and one from after against one release `reef-serve`, one commit's
+  ingest takes 143.5 ms (69 to 239) against 130.5 ms (63 to 198) before. A whole ingest of this
+  repo at `7a66983` takes 2,198 ms (2,173 to 2,207) against 1,500 ms (1,469 to 1,516): each blob
+  read for the first time now walks its facts and its values beside its items, one blob at a
+  time.

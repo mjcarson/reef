@@ -163,6 +163,12 @@ impl<B: Backend> Service<B> {
         };
         // its index, whose reach is read from the store if kept there, else walked
         let index = self.code_index(project, &commit).await?;
+        // and what its values do, built off the hook, so a value's first graph needn't (C210)
+        let built = index.clone();
+        tokio::task::spawn_blocking(move || {
+            built.chains();
+        })
+        .await?;
         let reach = index.reach();
         let kept = ReachKept {
             tests: reach.tests(),

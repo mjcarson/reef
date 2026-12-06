@@ -3759,6 +3759,7 @@ nodes:
   - id: C210
     kind: feature
     title: A value followed through its calls
+    status: done
     needs:
     - X12
     - C208
@@ -3786,11 +3787,75 @@ nodes:
         - a call nested in a macro's tokens was read with the macro's form.
 
         Closures and structs built are followed once they meet 90% there.
+
+        As built ([As built](../../../design/code-view.md#as-built-6)):
+        - **The walk:** `crates/reef/src/outline/rust/values.rs`, run over the parse that finds a
+          blob's items (`Rust::code_values`). `CodeBlob` carries `CodeValues`, so `CODE_VERSION` is
+          3; each call edge keeps its calls' sites, so `EDGES_VERSION` is 2.
+        - **The steps:** `central/reef-service/src/code_graph/values.rs` (`Chains`, `Index::values`),
+          built the first time a value is asked for, and by the task the edges route spawns.
+        - **What is followed:** closures and structs met the 90% rule once the faults were fixed. A
+          receiver among a macro's tokens is a call step, as X12's macro stratum held it.
+        - **Drawn:** `/app/code-calls` takes `value`; arrows carry labels, fns their lit lines, and a
+          fn's panel lists its values.
+        - **The text limit:** settled with the user in this node's work, a blob keeps 2 MiB of text,
+          up from 1. 12 of shoal's sampled units were in a 1.74 MB file no ingest read.
+        - **On X12's sample:** call steps are 100% precise on both repos, finding 50% and 45%; with
+          maybe steps, 68% and 65%; give-backs 100% (`spikes/x12-values/runs/c210.md`).
+    performance:
+      labels:
+      - Before
+      - With value facts
+      metrics:
+      - name: One commit's ingest, ms
+        key: code-ingest-ms
+        unit: ms
+        before:
+        - 130.5
+        - 63.0
+        - 198.0
+        after:
+        - 143.5
+        - 69.0
+        - 239.0
+      - name: A whole ingest of this repo, ms
+        key: code-ingest-whole-ms
+        unit: ms
+        before:
+        - 1500.0
+        - 1469.0
+        - 1516.0
+        after:
+        - 2198.0
+        - 2173.0
+        - 2207.0
+      note: |
+        One sitting on an AMD Ryzen 9 9950X, as C204 measured: a release `reef-serve` built with
+        `embedded` on scratch data, shoal in-process on one core, `[search] semantic = false`, and a
+        release `reef` built at C210's start (before) and with it (after), each ingest timed from the
+        process's start to its answer. One commit: C204's ten commits, each appending a fn to one file
+        of a fresh clone of this repo at 7a66983 ingested whole first, timed twice, 20 ingests a
+        binary. Every one of the after's 20 stays within 250 ms; its slowest, `cli.rs` and `api.rs`,
+        take 237 and 239. Whole: three fresh clones a binary, twice, six ingests each.
     acceptance:
     - integration: On X12's sample checked by hand (spikes/x12-values/judged.toml), call steps are at least 95% precise on both repos and find at least 45% of this repo's values and 40% of shoal's, at least 60% of each with the receivers' maybe steps, and a return gives its param back at least 95% precisely
+      status: met
+      test: central/reef-service/tests/x12_sample.rs::c210s_steps_meet_x12s_targets
     - feature: Picking a param draws its chain across crates, each arrow named by the param the value becomes
+      status: met
+      test: central/reef-app/check.py::c210_a_value_followed_through_its_calls, central/reef-service/tests/cli.rs::a_param_followed_crosses_crates_named_by_each_param, central/reef-app/tests/diagram.rs::a_values_graph_names_its_arrows_and_lights_its_lines
+      evidence:
+      - reef-app-c210-value-light.png
+      - reef-app-c210-value-dark.png
     - feature: With code inlined, each line that reads the value is lit
+      status: met
+      test: central/reef-app/check.py::c210_a_value_followed_through_its_calls, central/reef-app/tests/diagram.rs::a_values_graph_names_its_arrows_and_lights_its_lines
+      evidence:
+      - reef-app-c210-lit-light.png
+      - reef-app-c210-lit-dark.png
     - perf: One commit's ingest, its value facts included, stays within 250 ms (code-ingest-ms)
+      metric: code-ingest-ms
+      at-most: 250.0
   - id: C211
     kind: issue
     title: A large open set breaks the Code view over HTTP/2

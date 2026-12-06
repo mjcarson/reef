@@ -696,17 +696,21 @@ pub async fn code_graph(
 /// modules and crates opened further drawn too, or `None` if no commit is ingested on the branch
 /// the plan follows (C208)
 ///
+/// With a `value`, one of the fn's params or `let`s followed through its calls instead (C210).
+///
 /// # Arguments
 ///
 /// * `project` - The project the plan belongs to
 /// * `plan` - The plan's name within it
 /// * `from` - The fn it starts at, by its id: its file, then its name in it
+/// * `value` - The param or `let` whose value it follows, by its name, `#2` and on for a name
+///   bound again, or none to graph every call (C210)
 /// * `depth` - How many calls deep it walks, from 1 to [`reef_api::CALLS_DEPTH_MAX`]
 /// * `maybe` - Whether maybe calls are followed too
 /// * `open` - The fns, modules and crates opened further, each id on a line of its own
 ///   ([`reef_api::CodeCalls::open_query`])
 /// * `code` - Whether each fn's box carries its source, to draw inlined (C209)
-#[get("/app/code-calls?project&plan&from&depth&maybe&open&code")]
+#[get("/app/code-calls?project&plan&from&value&depth&maybe&open&code")]
 #[cfg_attr(
     feature = "server",
     tracing::instrument(name = "calls::code_calls", skip_all, err(Debug))
@@ -715,6 +719,7 @@ pub async fn code_calls(
     project: String,
     plan: String,
     from: String,
+    value: Option<String>,
     depth: u32,
     maybe: bool,
     open: String,
@@ -724,6 +729,7 @@ pub async fn code_calls(
     let name = plan_name(project, plan)?;
     let asked = reef_api::CodeCalls {
         from,
+        value,
         depth,
         maybe,
         open: reef_api::CodeCalls::open_from_query(&open),

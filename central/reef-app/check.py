@@ -6467,6 +6467,146 @@ def c209_code_inlined_draws_each_call_from_its_line(page):
           {"reloaded": reloaded, "after": after})
 
 
+VALUED_LIB = """pub fn store(conf: &Conf) -> Conf {
+    check(conf);
+    conf.clone()
+}
+pub fn check(c: &Conf) {}
+#[derive(Clone)]
+pub struct Conf;
+"""
+VALUED_MAIN = """use lib::{store, Conf};
+fn main() {
+    let conf = Conf;
+    run(&conf);
+}
+fn run(conf: &Conf) {
+    let kept = store(conf);
+    show(&kept);
+}
+fn show(c: &Conf) {}
+"""
+VALUED_REPO = WORK / "valued"
+VALUED_MADE = []
+VALUED = "/plans/valued/val"
+VALUED_KEPT = "reef-app-code:valued/val"
+VALUED_RUN = "app/src/main.rs::run"
+
+
+def valued_plan():
+    """C210's project and plan, made once: a binary passing a value into a library crate, which gives it back, committed
+    and its code ingested."""
+    if VALUED_MADE:
+        return
+    if VALUED_REPO.exists():
+        shutil.rmtree(VALUED_REPO)
+    VALUED_REPO.mkdir(parents=True)
+    git = lambda *args: run("git", "-C", VALUED_REPO, "-c", "user.name=reef", "-c", "user.email=reef@example.invalid",
+                            "-c", "init.defaultBranch=main", *args)
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "start")
+    reef("project", "add", "valued", "--repo", str(VALUED_REPO), cwd=VALUED_REPO)
+    reef("plan", "new", "val", cwd=VALUED_REPO)
+    files = {"Cargo.toml": '[workspace]\nmembers = ["app", "lib"]\n',
+             "lib/Cargo.toml": '[package]\nname = "lib"\n', "lib/src/lib.rs": VALUED_LIB,
+             "app/Cargo.toml": '[package]\nname = "app"\n\n[dependencies]\nlib = { path = "../lib" }\n',
+             "app/src/main.rs": VALUED_MAIN}
+    for path, text in files.items():
+        (VALUED_REPO / path).parent.mkdir(parents=True, exist_ok=True)
+        (VALUED_REPO / path).write_text(text)
+    git("add", "-A")
+    git("commit", "-q", "-m", "two crates")
+    reef("code", "ingest", cwd=VALUED_REPO)
+    VALUED_MADE.append(True)
+
+
+def value_drawn(page):
+    """What a value's graph draws (C210): each arrow's label with its two boxes by their labels, and each box's lit lines
+    and lit bands, by the numbers its file gives them."""
+    return page.evaluate(r"""(svg) => {
+        const labels = {};
+        const lit = {};
+        for (const b of document.querySelectorAll(svg + ' .reef-node')) {
+            const label = b.querySelector('.reef-label tspan')?.textContent ?? '';
+            labels[b.dataset.item] = label;
+            lit[label] = {lines: [...b.querySelectorAll('.reef-code-line.lit')].map((t) => Number(t.dataset.line)),
+                          bands: [...b.querySelectorAll('rect.reef-code-lit')].map((r) => Number(r.dataset.line))};
+        }
+        const arrows = [...document.querySelectorAll(svg + ' text.reef-edge-label')].map((t) => {
+            const path = document.querySelector(svg + ` path.reef-edge[data-edge="${t.dataset.edge}"]`);
+            return [labels[path?.dataset.from], labels[path?.dataset.to], t.textContent];
+        }).sort();
+        const board = document.querySelector(svg)?.closest('.reef-app-code');
+        return {arrows, lit, value: board?.dataset.value ?? null, calls: board?.dataset.calls ?? null};
+    }""", CODE_SVG)
+
+
+def c210_a_value_followed_through_its_calls(page):
+    """C210: a fn's panel lists its params and lets, and a click on one draws every fn the value is passed to across
+    crates, each arrow named by the param it becomes, and back where a fn gives it back into a let, in the light theme
+    and the dark; with code inlined, each line that reads the value is lit."""
+    valued_plan()
+    page.goto(URL + VALUED)
+    page.evaluate("([key, kept]) => localStorage.setItem(key, JSON.stringify(kept))",
+                  [VALUED_KEPT, {"open": {"crates": ["crate:app#app", "crate:lib#lib"],
+                                          "modules": ["mod:app#app", "mod:lib#lib"]}}])
+    page.goto(URL + VALUED)
+    show_code(page)
+    wait_code_open(page, [["app", "crate"], ["lib", "crate"]])
+    # `run` selected, its panel's Values lists its param and its let
+    code_box(page, "run").locator("tspan").first.click()
+    value = CODE_MAIN + " .reef-app-code-item [data-part=values]"
+    try:
+        page.wait_for_selector(value + " [data-act=value-from]", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    offered = page.evaluate("(s) => [...document.querySelectorAll(s + ' li[data-value]')].map((l) => l.dataset.value)",
+                            value)
+    page.click(value + " li[data-value=conf] [data-act=value-from]")
+    try:
+        page.wait_for_function("""(svg) => { const b = document.querySelector(svg)?.closest('.reef-app-code');
+            return b?.dataset.value === 'conf' && document.querySelectorAll(svg + ' text.reef-edge-label').length >= 4; }""",
+                               arg=CODE_SVG, timeout=20000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+    chain = value_drawn(page)
+    shown = code_shown(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c210-value-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    # with code inlined, each line reading it lit
+    inline_toggle(page, True)
+    try:
+        page.wait_for_selector(CODE_SVG + " .reef-code-line.lit", timeout=15000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+    inlined = value_drawn(page)
+    for theme in ["light", "dark"]:
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(200)
+        page.locator(CODE_MAIN).screenshot(path=str(SHOTS / f"reef-app-c210-lit-{theme}.png"))
+    page.emulate_media(color_scheme="light")
+    inline_toggle(page, False)
+    check("C210 picking a param draws its chain across crates, each arrow named by the param the value becomes",
+          offered == ["conf", "kept"] and chain["value"] == "conf" and chain["calls"] == VALUED_RUN
+          and chain["arrows"] == [["run", "show", "c"], ["run", "store", "conf"], ["store", "check", "c"],
+                                  ["store", "run", "\u21a9 kept"]]
+          and code_nodes(shown, "fn") == ["check", "run", "show", "store"]
+          and code_frames(shown, "crate") == ["app", "lib"],
+          {"offered": offered, "chain": chain, "fns": code_nodes(shown, "fn"),
+           "crates": code_frames(shown, "crate")})
+    check("C210 with code inlined, each line that reads the value is lit",
+          inlined["lit"].get("run") == {"lines": [7, 8], "bands": [7, 8]}
+          and inlined["lit"].get("store") == {"lines": [2, 3], "bands": [2, 3]}
+          and inlined["lit"].get("check") == {"lines": [], "bands": []}
+          and all(not box["lines"] for box in chain["lit"].values()),
+          {"inlined": inlined["lit"], "before": chain["lit"]})
+
+
 def c209_the_largest_module_inlined_lays_out(page):
     """C209: this repo's largest module by its items, open in its crate with each fn's code inlined, lays out within
     100 ms in a release build, timed as C203 times the graph, beside the same with code hidden, ten openings each
@@ -10816,6 +10956,7 @@ def main():
                 c208_the_widest_calls_lay_out,
                 c209_code_inlined_draws_each_call_from_its_line,
                 c209_the_largest_module_inlined_lays_out,
+                c210_a_value_followed_through_its_calls,
                 c207_embedding_progress_falls_live,
                 c207_charts_hover_hide_and_zoom,
                 c182_one_search_field,

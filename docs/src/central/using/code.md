@@ -46,7 +46,7 @@ build on it ([Ties](#ties)), all kept with `reef link`.
   method, which `Rust::items` finds too where no other item has that name, `Edited::Promoted`
   for a variant, `tests::works` for a fn in an inline module. Both commands read the service
   alone, so they work from anywhere, with `--project` naming the project.
-- **Only Rust, for now.** A file over 1 MiB, or not UTF-8, is kept with no text, and one that
+- **Only Rust, for now.** A file over 2 MiB (1 MiB before C210), or not UTF-8, is kept with no text, and one that
   doesn't parse with its text alone. A module mounted by `#[path]` is named where its file sits.
 
 ## Edges
@@ -277,6 +277,23 @@ from the side facing the fn it calls, level with the line the call is written on
 on two lines draw two arrows. It enters a fn drawing its source level with the line that
 declares it. Uses and implements still draw one arrow between two boxes. A fn's calls graph
 inlines its code too, and the browser keeps the choice for the plan.
+
+A value draws its way through the calls it is passed to, in the graph's place (C210). A fn's
+panel lists its params and `let`s under **Values**, and a click on one follows it:
+
+- **Into each fn it is passed to,** as the param it becomes, which names the arrow, and on from
+  there, across crates. That covers a value passed plain, borrowed, cloned or converted, as a
+  part of it, moved into a struct or a closure, among a macro's tokens, or through a call that
+  gives it back.
+- **Back out where a fn gives it back,** into the `let` the call's result is bound to, an arrow
+  named `↩` and the `let`, and on from that `let`.
+- **A receiver's steps are maybe steps,** as are a call's that a resolver left with several fns.
+  **Maybe steps** in the bar follows them, drawn faint.
+
+A `let` that copies the value into another is not followed. With **Code** on, each line reading
+the value is lit. The bar picks a depth, folds past 250 fns and opens in place as a fn's calls
+do, and × or Escape goes back to the whole graph. A file's values are sent with its items, so a
+commit ingested by a reef older than C210 has none until it is ingested again.
 
 ## At commit
 
