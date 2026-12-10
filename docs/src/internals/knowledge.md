@@ -178,6 +178,11 @@ whole source. The documents are `index::code`, the indexes `service/code_search.
   one `remove_source`d, and a walker's new version reads every file. A search moves its index
   inline if it is behind; the worker moves each at the start of its code pass, woken by
   `add_code_commit` when the branch's index is built.
+- **Let go once no search uses it** (C214). The server's minute sweep lets go of an index no
+  search has used for an hour, though ingests move it until then, so a branch no longer searched
+  holds nothing. shoal's holds about 150 MiB, and building it peaks 250 MiB above that. Its next
+  search builds it again and reads its rows back by hash, embedding only items whose rows went
+  meanwhile.
 - **Vectors kept by text hash** in the `vectors` table under `(project, "#code")`, which no
   plan's name can be, each row linked by its hash as 16 hex digits, so there is no schema change.
   Items of one text share a row across commits and branches. On load every `#code` row of the

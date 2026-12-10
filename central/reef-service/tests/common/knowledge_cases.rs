@@ -14,12 +14,13 @@ use reef_model::{NodeKind, NoteSpec, PlanName, Status};
 use reef_service::index::{Document, Scope};
 use reef_service::semantic::weights::{Taken, Weights};
 use reef_service::semantic::{Embedder, windows};
+use reef_service::service::CODE_INDEX_UNUSED_FOR;
 use reef_service::{
     Asker, Backend, BadSearch, Checked, NodePut, NodeRemove, NodeWrite, NotListed, PageEdit,
     PageEdited, PageWrite, Puts, WideOf,
 };
 
-use super::{Reopen, Sx, an_admin, work};
+use super::{Reopen, Sx, an_admin, now_ms, work};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1301,6 +1302,41 @@ pub async fn code_vectors_outlive_a_restart<B: Reopen>(sx: Sx<B>) -> anyhow::Res
         .vectors(&sx.plan.project, reef_service::store::CODE_VECTORS)
         .await?;
     assert!(rows.is_empty(), "{} rows left", rows.len());
+    Ok(())
+}
+
+/// A branch's code index no search has used for a while is let go, and its next search builds
+/// it again, its vectors read back with none embedded again (C214)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn an_unused_code_index_is_let_go<B: Backend>(sx: Sx<B>) -> anyhow::Result<()> {
+    let model = with_concepts(&sx);
+    let branch = ingest_code(&sx).await?;
+    // the first code search builds the branch's index, then each item is embedded once
+    let asked = "where are passphrases saved";
+    assert!(code_found(&sx, asked).await?.is_empty());
+    assert_eq!(sx.service.embed_pending().await?, 3);
+    assert_eq!(model.embedded(), 3);
+    // kept while a search has used it lately
+    let now = now_ms();
+    assert!(sx.service.let_go_unused(now).code_indexes.is_empty());
+    // let go once unused past the bound, and only once
+    let unused_for = u64::try_from(CODE_INDEX_UNUSED_FOR.as_millis())?;
+    let later = now + unused_for + 60_000;
+    let gone = sx.service.let_go_unused(later);
+    assert_eq!(gone.code_indexes, vec![(sx.plan.project.clone(), branch)]);
+    assert!(sx.service.let_go_unused(later).is_empty());
+    // its next search builds it again, ranking by BM25 alone until its vectors are read
+    assert!(code_found(&sx, asked).await?.is_empty());
+    // then its kept rows are read by hash, and nothing is embedded again
+    assert_eq!(sx.service.embed_pending().await?, 0);
+    assert_eq!(model.embedded(), 3);
+    assert_eq!(
+        code_found(&sx, asked).await?.first().map(String::as_str),
+        Some("code:src/lib.rs::keep")
+    );
     Ok(())
 }
 

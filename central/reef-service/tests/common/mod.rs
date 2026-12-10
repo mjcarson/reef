@@ -261,6 +261,14 @@ pub fn token_key(dir: &Path) -> Arc<reef_service::seal::TokenKey> {
     Arc::new(key)
 }
 
+/// Now, in milliseconds since the epoch, as the service stamps what it keeps
+pub fn now_ms() -> u64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is past the epoch");
+    u64::try_from(since.as_millis()).expect("the time fits in 64 bits")
+}
+
 /// Adds a service's first user, an admin, from its own host, as only an admin registers what is
 /// on the service's host
 ///

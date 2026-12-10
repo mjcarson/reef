@@ -200,6 +200,8 @@ async fn run(conf: Option<PathBuf>) -> anyhow::Result<()> {
     tokio::select! {
         served = api::serve(listeners, service.clone(), stopped()) => served?,
         () = fill_then_follow(&service) => {}
+        // letting go of the sessions and code indexes nothing uses, on a timer (C214)
+        () = service.let_go_unused_every() => {}
         () = service.search_by_meaning(&conf.search, |line| eprintln!("reef-serve: {line}")) => {}
     }
     // the service is this task's alone once every request has let go of it

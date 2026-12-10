@@ -11,9 +11,9 @@ links:
 - code:central/reef-service/src/semantic.rs::tune_malloc
 promote: true
 written:
-  commit: b9437480ce0f201407153665ab97890bd8196140
+  commit: 581cb2b688ef51709b135ad0223a76d1fd385476
   paths:
-    central/reef-service/src/bin/reef-serve.rs: e000136a9029a3aa131ef6a3b5fd0837bf4245e3
+    central/reef-service/src/bin/reef-serve.rs: 0740216828e9ee074182625f4a8d293b9e1f7414
     central/reef-service/src/malloc.rs: 450409772c980a1c720cc714cda0e8d03e9a66dd
   code:
     code:central/reef-service/src/semantic.rs::tune_malloc:
@@ -60,3 +60,5 @@ root is the CLI.
 - After three commits: 2420M, then 794M.
 - Code embedded: 1410M, then 900M.
 - A hundred searches added about 1M to either.
+- C214's settled reads around one code search, its vectors already kept: shoal's index held
+  148 MiB (515M, then 663M), and building it peaked at 912M.

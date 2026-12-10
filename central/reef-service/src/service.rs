@@ -129,6 +129,7 @@ mod embedding;
 mod history;
 mod judging;
 mod knowledge;
+mod letting_go;
 mod loops;
 mod moving;
 mod notes;
@@ -150,12 +151,16 @@ mod tokens;
 mod users;
 mod work;
 
+pub use code_search::CODE_INDEX_UNUSED_FOR;
 pub use history::Filled;
 pub use knowledge::BadSearch;
+pub use letting_go::{LET_GO_EVERY, LetGo};
 pub use notes::WideOf;
 pub use pushes::Unsigned;
 pub use reach::{PendingReach, ReachKept};
-pub use sessions::{KEPT_ENTRIES, NoSession, ORDERS_WAIT_MAX};
+pub use sessions::{
+    IDLE_SESSION_KEPT_FOR, IDLE_SESSIONS_KEPT, KEPT_ENTRIES, NoSession, ORDERS_WAIT_MAX,
+};
 pub use test_runs::{KEPT_COMMANDS, KEPT_RUNS, NoTestRun};
 pub use throttle::TooManyTries;
 pub use users::{

@@ -21,9 +21,7 @@ use reef_service::{
     StartWork, Started,
 };
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use super::{Fx, Reopen, work};
+use super::{Fx, Reopen, now_ms, work};
 
 /// A check that finds no problem in any write, so each case judges only what it keeps
 ///
@@ -850,14 +848,6 @@ pub async fn rows_kept_before_c89_name_nobody<B: Reopen>(fx: Fx<B>) -> anyhow::R
 
 /// A day in milliseconds, the window the front page counts done nodes in
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
-
-/// Now, in milliseconds since the epoch
-fn now_ms() -> u64 {
-    let since = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("the clock is past the epoch");
-    u64::try_from(since.as_millis()).expect("the time fits in 64 bits")
-}
 
 /// Writes a batch of puts to a plan as an author, checking it was written
 ///

@@ -36,6 +36,10 @@ reef loop run --permission-mode auto -- --model sonnet --effort low
 - **Ctrl-C ends it:** its session ends, its loop lets go of its node, and the app shows it
   detached. A runner unheard from for a minute shows as gone. One whose service restarted
   attaches again with the transcript it holds.
+- **One let go is kept a while, to read** (C214). A session whose runner let go or went quiet
+  stays in memory until it is unheard from for a day, or until its project has eight such
+  sessions heard from since. A server sweeps for them every minute
+  (`Service::let_go_unused_every`). Reading one let go answers that no such session is attached.
 - **Who did each act is kept,** though the session is only in memory (C89). A session says who
   attached it, and each order who gave it from the app. Its project's loops' history, read at
   `GET …/projects/{project}/loops/history` and by `reef loop log`, keeps who attached it, let go

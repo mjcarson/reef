@@ -4,11 +4,13 @@
 //! tree holds the plan's docs.
 
 use reef_api::PutPage;
+use reef_api::{Attach, Author, Pane, SessionState};
 use reef_api::{BinaryState, EndedTest, Eta, RunState, TestOutcome};
 use reef_api::{Change, PutNode, paths};
 use reef_model::{Diagnostic, Graph, NodeSpec, PlanName, nodes_from_records};
 use reef_model::{EntryState, Status, WaitsOn};
 use reef_render::{Layered, MemSource, ROOT, Renderer, RepoSource, Sections};
+use reef_service::service::{IDLE_SESSION_KEPT_FOR, IDLE_SESSIONS_KEPT, NoSession};
 use reef_service::{
     AddedProject, Asker, Backend, Checked, NodePut, NodeRemove, NodeWrite, NotListed,
     NotRegistered, PageEdit, PageEdited, PageWrite, Place, Puts, QueueEdit, Queued, Refusal,
@@ -16,15 +18,15 @@ use reef_service::{
 };
 use std::time::Duration;
 
-use super::{DESIGN, Reopen, Sx, an_admin, doc, git, group, member, test_run_cases, work};
+use super::{DESIGN, Reopen, Sx, an_admin, doc, git, group, member, now_ms, test_run_cases, work};
 
 // the knowledge index's cases over the service, run by the same suite (C170)
 #[allow(unused_imports)]
 pub use super::knowledge_cases::{
     a_grep_is_scoped_as_a_search, a_put_is_found_by_meaning_once_embedded,
-    a_search_is_scoped_as_a_read, code_vectors_outlive_a_restart, removals_drop_their_documents,
-    the_index_is_built_from_the_store_after_a_start, the_model_is_kept_in_the_store,
-    vectors_outlive_a_restart, writes_are_searched_with_no_rebuild,
+    a_search_is_scoped_as_a_read, an_unused_code_index_is_let_go, code_vectors_outlive_a_restart,
+    removals_drop_their_documents, the_index_is_built_from_the_store_after_a_start,
+    the_model_is_kept_in_the_store, vectors_outlive_a_restart, writes_are_searched_with_no_rebuild,
 };
 
 // promotion's cases over the service, run by the same suite (C174)
@@ -2850,5 +2852,84 @@ pub async fn a_plans_book_shows_the_project_pages_its_summary_lists<B: Backend>(
             .await?
             .is_some()
     );
+    Ok(())
+}
+
+/// A terminal's session attaching on a Claude Code process's pane of its own
+///
+/// # Arguments
+///
+/// * `project` - The project it takes nodes from
+/// * `id` - Its own id
+/// * `pid` - The Claude Code process its pane is
+fn terminal(project: &str, id: &str, pid: u32) -> Attach {
+    Attach {
+        id: Some(id.to_string()),
+        pane: Pane::Claude { pid },
+        project: project.to_string(),
+        plan: None,
+        host: "box".to_string(),
+        cwd: "/src/reef".into(),
+        state: SessionState::Working,
+        entries: Vec::new(),
+        prompts: Vec::new(),
+        claude: Some(id.to_string()),
+    }
+}
+
+/// A session whose runner let go is kept to read until its project has more such sessions than
+/// the bound, or it is unheard from for a day, and reading one let go answers that it is gone
+/// (C214)
+///
+/// # Arguments
+///
+/// * `sx` - The service and its plan
+pub async fn idle_sessions_are_let_go_past_their_bound<B: Backend>(
+    sx: Sx<B>,
+) -> anyhow::Result<()> {
+    let project = &sx.plan.project;
+    let author = Author::default();
+    // one session still live, then two more than the bound, each let go of by its runner
+    sx.service
+        .attach_session(terminal(project, "live", 1), &author)
+        .await?;
+    let detached = IDLE_SESSIONS_KEPT + 2;
+    for nth in 0..detached {
+        let id = format!("done-{nth:02}");
+        let pid = 100 + u32::try_from(nth)?;
+        sx.service
+            .attach_session(terminal(project, &id, pid), &author)
+            .await?;
+        sx.service.detach_session(&id, &author).await?;
+    }
+    assert_eq!(
+        sx.service.project_sessions(project).await?.len(),
+        detached + 1
+    );
+    // the two heard from longest ago let go, and the live one kept
+    let now = now_ms();
+    let mut gone = sx.service.let_go_unused(now).sessions;
+    gone.sort();
+    let ids = |names: &[&str]| -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|name| (project.clone(), name.to_string()))
+            .collect()
+    };
+    assert_eq!(gone, ids(&["done-00", "done-01"]));
+    assert!(sx.service.let_go_unused(now).is_empty());
+    // one let go is gone to a reader, and one kept is still read
+    let read = sx.service.session_transcript("done-00", 0).await;
+    let error = read.expect_err("a session let go isn't read");
+    assert!(error.downcast_ref::<NoSession>().is_some(), "{error:#}");
+    sx.service.session_transcript("done-02", 0).await?;
+    let kept = sx.service.project_sessions(project).await?;
+    assert_eq!(kept.len(), IDLE_SESSIONS_KEPT + 1);
+    assert!(kept.iter().any(|session| session.id == "live"));
+    // a day on, every one goes, the live one too, since its runner has gone quiet
+    let kept_for = u64::try_from(IDLE_SESSION_KEPT_FOR.as_millis())?;
+    let gone = sx.service.let_go_unused(now + kept_for + 120_000).sessions;
+    assert_eq!(gone.len(), IDLE_SESSIONS_KEPT + 1);
+    assert!(sx.service.project_sessions(project).await?.is_empty());
     Ok(())
 }

@@ -16,12 +16,18 @@
 //! - **Behind knowledge.** The worker's code pass runs after its knowledge pass, a few items a
 //!   batch, and gives way as soon as any project's knowledge has work, so a repo's first embed
 //!   never holds up a note's.
+//! - **Let go once no search uses it** (C214). An index no search has used for
+//!   [`CODE_INDEX_UNUSED_FOR`] is let go, though ingests still move it, so a branch no longer
+//!   searched holds nothing: shoal's holds about 150 MiB. Its next search builds it again and
+//!   reads its vectors back by hash, embedding only items whose rows went meanwhile, as rows no
+//!   built index holds may.
 
 use reef_api::code::CodeFile;
 use reef_api::{CodeHead, NoteScope, SearchHit, SearchQuery, StoredCommit, Wanted};
 use reef_model::PlanName;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use tokio::sync::RwLock;
 use tracing::{instrument, warn};
 
@@ -56,15 +62,26 @@ impl CodeIndex {
     }
 }
 
+/// How long a branch's code index is kept once no search uses it (C214)
+pub const CODE_INDEX_UNUSED_FOR: Duration = Duration::from_secs(60 * 60);
+
 /// One branch's code index: built, or not yet
 pub(super) type CodeSlot = Arc<RwLock<Option<CodeIndex>>>;
+
+/// A branch's slot as the map keeps it
+struct Used {
+    /// The slot
+    slot: CodeSlot,
+    /// When a search last used it, in milliseconds since the epoch
+    at: u64,
+}
 
 /// Each project's branches' code indexes
 #[derive(Default)]
 pub(super) struct CodeSearch {
     /// Each branch's index, by its project and branch, held only to find or add a slot, never
     /// across a wait
-    slots: Mutex<HashMap<(String, String), CodeSlot>>,
+    slots: Mutex<HashMap<(String, String), Used>>,
 }
 
 impl CodeSearch {
@@ -73,7 +90,7 @@ impl CodeSearch {
     /// # Arguments
     ///
     /// * `with` - What to do with the map
-    fn with<T, F: FnOnce(&mut HashMap<(String, String), CodeSlot>) -> T>(&self, with: F) -> T {
+    fn with<T, F: FnOnce(&mut HashMap<(String, String), Used>) -> T>(&self, with: F) -> T {
         // a lock poisoned by a panic still holds a map whose slots are each whole
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         with(&mut slots)
@@ -89,22 +106,28 @@ impl CodeSearch {
         self.with(|slots| {
             slots
                 .get(&(project.to_string(), branch.to_string()))
-                .cloned()
+                .map(|used| used.slot.clone())
         })
     }
 
-    /// A branch's index, its slot made empty if it has none yet
+    /// A branch's index for a search, its slot made empty if it has none yet, and marked used
+    /// now
     ///
     /// # Arguments
     ///
     /// * `project` - The project's name
     /// * `branch` - The branch
     fn slot_or_new(&self, project: &str, branch: &str) -> CodeSlot {
+        let now = now_ms();
         self.with(|slots| {
-            slots
+            let used = slots
                 .entry((project.to_string(), branch.to_string()))
-                .or_default()
-                .clone()
+                .or_insert_with(|| Used {
+                    slot: CodeSlot::default(),
+                    at: now,
+                });
+            used.at = now;
+            used.slot.clone()
         })
     }
 
@@ -112,11 +135,11 @@ impl CodeSearch {
     pub(super) fn by_project(&self) -> BTreeMap<String, Vec<(String, CodeSlot)>> {
         self.with(|slots| {
             let mut projects: BTreeMap<String, Vec<(String, CodeSlot)>> = BTreeMap::new();
-            for ((project, branch), slot) in slots.iter() {
+            for ((project, branch), used) in slots.iter() {
                 projects
                     .entry(project.clone())
                     .or_default()
-                    .push((branch.clone(), slot.clone()));
+                    .push((branch.clone(), used.slot.clone()));
             }
             for branches in projects.values_mut() {
                 branches.sort_by(|a, b| a.0.cmp(&b.0));
@@ -135,7 +158,7 @@ impl CodeSearch {
             slots
                 .iter()
                 .filter(|((kept, _), _)| kept == project)
-                .map(|(_, slot)| slot.clone())
+                .map(|(_, used)| used.slot.clone())
                 .collect()
         })
     }
@@ -150,10 +173,38 @@ impl CodeSearch {
     fn forget(&self, project: &str, branch: &str, slot: &CodeSlot) {
         self.with(|slots| {
             let key = (project.to_string(), branch.to_string());
-            if slots.get(&key).is_some_and(|kept| Arc::ptr_eq(kept, slot)) {
+            if slots
+                .get(&key)
+                .is_some_and(|kept| Arc::ptr_eq(&kept.slot, slot))
+            {
                 slots.remove(&key);
             }
         });
+    }
+
+    /// Lets go of each branch's index no search has used for [`CODE_INDEX_UNUSED_FOR`],
+    /// answering each one's project and branch (C214)
+    ///
+    /// A request still holding one keeps it until it is done, and a search after builds the
+    /// branch's index again.
+    ///
+    /// # Arguments
+    ///
+    /// * `now` - The time, in milliseconds since the epoch
+    pub(super) fn let_go_unused(&self, now: u64) -> Vec<(String, String)> {
+        let unused_for = u64::try_from(CODE_INDEX_UNUSED_FOR.as_millis()).unwrap_or(u64::MAX);
+        self.with(|slots| {
+            // each used too long ago taken out of the map, which held its index's last owner
+            let unused: Vec<(String, String)> = slots
+                .iter()
+                .filter(|(_, used)| now.saturating_sub(used.at) > unused_for)
+                .map(|(key, _)| key.clone())
+                .collect();
+            for key in &unused {
+                slots.remove(key);
+            }
+            unused
+        })
     }
 
     /// Drops every branch's index of a project, as its removal does

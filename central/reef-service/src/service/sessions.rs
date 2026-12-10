@@ -5,8 +5,12 @@
 //!   machine and reports its transcript here. The app's starts, pauses and stops change the
 //!   runner's loop and wake it; its answers and replies are orders for the runner to carry out.
 //! - **Kept in memory, not in shoal.** Claude Code keeps every transcript on disk, so a session
-//!   lives as long as this process. A runner whose service restarted is told its session is
-//!   unknown, and attaches again with the transcript it holds.
+//!   lives as long as this process at most. A runner whose service restarted is told its session
+//!   is unknown, and attaches again with the transcript it holds.
+//! - **One that isn't live is kept a while, to read** (C214). A session whose runner let go or
+//!   went quiet is let go once it is unheard from for [`IDLE_SESSION_KEPT_FOR`], or once its
+//!   project has [`IDLE_SESSIONS_KEPT`] such sessions heard from since. A terminal's session
+//!   takes a new id with each Claude session, so a loop adds one a node.
 //! - **Each change is a [`Change::SessionChanged`]** to the runner's project, so the app reads
 //!   the session again.
 //! - **An answer is sent once.** A prompt answered leaves the session's pending prompts at once,
@@ -47,6 +51,14 @@ pub const ORDERS_WAIT_MAX: Duration = Duration::from_secs(30);
 
 /// The most characters a terminal's session's own id holds
 pub const SESSION_ID_MAX: usize = 64;
+
+/// The most sessions of a project kept once their runners let go or went quiet, those heard
+/// from longest ago let go past it (C214)
+pub const IDLE_SESSIONS_KEPT: usize = 8;
+
+/// How long a session is kept once its runner let go or went quiet, from when it was last
+/// heard from (C214)
+pub const IDLE_SESSION_KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A session nothing attached, or that this process has never heard of since it started
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +130,13 @@ impl Kept {
         self.notify.notify_one();
     }
 
+    /// Wakes the runner's wait for an order, the one under way and one about to begin, which
+    /// the permit lets through, so it finds its session gone once it is let go
+    fn let_go(self) {
+        self.notify.notify_waiters();
+        self.notify.notify_one();
+    }
+
     /// Takes the prompts a runner reports as waiting, leaving out those already answered, and
     /// forgets an answer once the runner no longer reports its prompt
     ///
@@ -160,9 +179,7 @@ impl Sessions {
                 .collect();
             for id in &ids {
                 if let Some(kept) = sessions.remove(id) {
-                    // the wait under way, and one about to begin, which the permit lets through
-                    kept.notify.notify_waiters();
-                    kept.notify.notify_one();
+                    kept.let_go();
                 }
             }
             ids.len()
@@ -189,12 +206,47 @@ impl Sessions {
                 .collect();
             for id in &ids {
                 if let Some(kept) = sessions.remove(id) {
-                    // the wait under way, and one about to begin, which the permit lets through
-                    kept.notify.notify_waiters();
-                    kept.notify.notify_one();
+                    kept.let_go();
                 }
             }
             ids.len()
+        })
+    }
+
+    /// Lets go of each session whose runner let go or went quiet, once it is unheard from for
+    /// [`IDLE_SESSION_KEPT_FOR`] or its project has [`IDLE_SESSIONS_KEPT`] such sessions heard
+    /// from since, answering each one's project and id (C214)
+    ///
+    /// # Arguments
+    ///
+    /// * `now` - The time, in milliseconds since the epoch
+    pub(super) fn let_go_idle(&self, now: u64) -> Vec<(String, String)> {
+        let kept_for = u64::try_from(IDLE_SESSION_KEPT_FOR.as_millis()).unwrap_or(u64::MAX);
+        self.with(|sessions| {
+            // each project's sessions that aren't live, by when each was last heard from
+            let mut idle: BTreeMap<String, Vec<(u64, String)>> = BTreeMap::new();
+            for (id, kept) in sessions.iter() {
+                if !kept.session.clone().at(now).live() {
+                    idle.entry(kept.session.project.clone())
+                        .or_default()
+                        .push((kept.session.seen_at, id.clone()));
+                }
+            }
+            // each project's heard from most recently kept, unless unheard from for too long
+            let mut gone = Vec::new();
+            for (project, mut idle) in idle {
+                idle.sort_by(|a, b| b.cmp(a));
+                for (nth, (seen_at, id)) in idle.into_iter().enumerate() {
+                    if nth < IDLE_SESSIONS_KEPT && now.saturating_sub(seen_at) <= kept_for {
+                        continue;
+                    }
+                    if let Some(kept) = sessions.remove(&id) {
+                        kept.let_go();
+                        gone.push((project.clone(), id));
+                    }
+                }
+            }
+            gone
         })
     }
 

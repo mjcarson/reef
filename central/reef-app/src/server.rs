@@ -114,6 +114,8 @@ pub async fn serve() -> anyhow::Result<()> {
     tokio::select! {
         served = serving => served?,
         () = service.follow_remotes() => {}
+        // letting go of the sessions and code indexes nothing uses, on a timer (C214)
+        () = service.let_go_unused_every() => {}
         // and loading the model, then embedding each project's documents as they change (C178)
         () = service.search_by_meaning(&conf.search, |line| eprintln!("reef-app: {line}")) => {}
     }
