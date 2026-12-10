@@ -126,6 +126,8 @@ fn main() -> anyhow::Result<()> {
     // glibc's malloc tuned as reef-serve tunes it, before any thread starts
     // SAFETY: nothing has started a thread yet
     unsafe { reef_service::semantic::tune_malloc() };
+    // and trimmed on reef-serve's timer, so its faults count the trims' too (C213)
+    reef_service::malloc::keep_trimming(reef_service::malloc::TRIM_EVERY)?;
     let args = args(std::env::args().skip(1))?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let queries: Queries = toml::from_str(&std::fs::read_to_string(

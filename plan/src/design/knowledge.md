@@ -384,6 +384,12 @@ and ten rounds:
   out, since it would slow every other thread's allocations, and isn't needed: reef/central's
   embedding took 39 minor faults a window. ONNX Runtime stays untried, as it brings a C++
   library.
+- **What the tuning keeps, given back on a timer** ([C213](../milestones/m10.md)). With no trimming, every
+  thread's arena kept its peak for good: on europa, reef-serve ran past 768M within 20 minutes
+  and lived on 0.35 to 2.7G of swap. So each server trims every 30 s, keeping the main heap's
+  top pad as glibc's own trimming does, which costs embedding 78 faults a window where it took
+  39. A scratch server's shoal ingests then left it at 794M, where untrimmed it climbed to 2,420M.
+  mimalloc kept a freed peak too until collected by hand, so glibc stays.
 
 ### What X8 found
 

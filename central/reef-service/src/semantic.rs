@@ -17,7 +17,8 @@
 //!   nothing, and vectors kept by another model are never read as this one's.
 //! - **glibc's malloc is tuned** ([`tune_malloc`]) before a server's threads start, since candle
 //!   allocates every op's output anew and glibc otherwise maps and unmaps each one, faulting its
-//!   pages in again (note `candle-malloc`).
+//!   pages in again (note `candle-malloc`). Since the tuning stops glibc trimming, a server
+//!   gives what it frees back on a timer ([`crate::malloc::keep_trimming`], C213).
 
 pub mod model;
 pub mod weights;
@@ -105,6 +106,10 @@ const M_TRIM_THRESHOLD: i32 = -1;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 const M_TOP_PAD: i32 = -2;
 
+/// How much more than asked [`tune_malloc`] has glibc grow the heap by, and so how much free
+/// memory at the main heap's top a trim keeps ([`crate::malloc::trim`])
+pub const TOP_PAD: usize = 256 << 20;
+
 /// Tunes glibc's malloc for candle, before any thread of the process starts
 ///
 /// candle allocates every op's output tensor anew. glibc maps any request past its threshold on
@@ -113,6 +118,9 @@ const M_TOP_PAD: i32 = -2;
 /// threshold of `i32::MAX` keeps the heap from shrinking under them, and a top pad of 256 MiB
 /// grows it in large steps. X8 also kept glibc to one arena, but that slows every other
 /// thread's allocations, so a server leaves it.
+///
+/// With no trim threshold, no arena ever gives back what it frees, so a server that tunes it
+/// also trims on a timer ([`crate::malloc::keep_trimming`]).
 ///
 /// # Safety
 ///
@@ -123,7 +131,7 @@ pub unsafe fn tune_malloc() {
     for (param, value) in [
         (M_MMAP_THRESHOLD, 32 << 20),
         (M_TRIM_THRESHOLD, i32::MAX),
-        (M_TOP_PAD, 256 << 20),
+        (M_TOP_PAD, TOP_PAD as i32),
     ] {
         // SAFETY: the caller has started no thread, and mallopt only sets a parameter
         let took = unsafe { mallopt(param, value) };

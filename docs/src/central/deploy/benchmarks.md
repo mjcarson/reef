@@ -111,8 +111,9 @@ TimeoutStopSec=10
 LimitMEMLOCK=infinity
 CPUAffinity=15
 AllowedCPUs=15
-MemoryHigh=768M
-MemoryMax=1G
+# the model, shoal's budget and a branch's code index pass 1G, and an ingest's peak more
+MemoryHigh=2G
+MemoryMax=3G
 ```
 
 And in `/etc/reef/config.toml`, its data off every root a benchmark wipes:

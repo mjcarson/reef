@@ -12,9 +12,9 @@ links:
 - central/reef-app/check.py
 - note:browser-checks
 written:
-  commit: 03194cea8f773691332001d5d65617caba8470b7
+  commit: 06c38ba799dad08efce21c93d081dfe8eacbbed4
   paths:
-    central/reef-app/check.py: d8831de5fe4a06a34dfaeb7a94bd501c2a68a726
+    central/reef-app/check.py: d7041c580308659d8e75cddecb1757937d787a44
     central/reef-app/examples/code_layout.rs: 00424d11b2fdaed107d44a62398a4d3abfff7706
 ---
 **In the browser (the recorded figure):** build the app with `env -u RUSTFLAGS dx build --release @server --platform server --features embedded` in `central/reef-app`, then `check.py --release --only=c203_the_largest`. The check clones this repo at HEAD into the check's work (`git clone --local`), ingests it as project `reefself` (about 8 s with the debug CLI), reads every crate open through `/app/code-graph?project&plan&open` (`open` is a line per crate or module id), picks the three modules with the most items, then opens the page ten times with those and their crates kept open in `reef-app-code:reefself/self` (`{"open":{"crates":[…],"modules":[…]}}`), reading each layout's `data-layout-ms` from `.reef-app-code` once its `data-open` counts them all. It prints `C203 timing: {...}` with median, lo and hi, and saves the answer it timed as `c203-open.json` in the check's work. A debug build passes it untimed. C194's `c194_the_largest_module_lays_out`, which timed one module's level, is gone with the levels.

@@ -32,6 +32,11 @@ fn serve() -> i32 {
         // SAFETY: nothing has started a thread yet
         unsafe { reef_service::semantic::tune_malloc() };
     }
+    // what the process frees given back on a timer, so a peak doesn't stay resident; started
+    // after the tuning, which wants no thread running (C213)
+    if let Err(error) = reef_service::malloc::keep_trimming(reef_service::malloc::TRIM_EVERY) {
+        eprintln!("reef-app: starting the trimmer: {error}");
+    }
     // the service, the router and the listener all run on one tokio runtime
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

@@ -131,6 +131,13 @@ fn main() -> ExitCode {
         // SAFETY: nothing has started a thread yet
         unsafe { reef_service::semantic::tune_malloc() };
     }
+    // what a server frees given back on a timer, so a peak doesn't stay resident; started after
+    // the tuning, which wants no thread running (C213)
+    if matches!(args.command, Command::Serve)
+        && let Err(error) = reef_service::malloc::keep_trimming(reef_service::malloc::TRIM_EVERY)
+    {
+        eprintln!("reef-serve: starting the trimmer: {error}");
+    }
     // every request, and the service, on one tokio runtime
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

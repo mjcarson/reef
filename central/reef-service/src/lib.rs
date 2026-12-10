@@ -23,7 +23,9 @@
 //! push webhook sends a delivery its `push` secret signs. A private one's personal access token
 //! is kept sealed under a key file of the service's own (`seal`). The `reef` it hands its users is the stamped one its release
 //! holds (`served`). Before a pool starts,
-//! `checks` refuses a config shoal would fail on obscurely, naming the fix. Without `embedded`
+//! `checks` refuses a config shoal would fail on obscurely, naming the fix. A server gives what
+//! it frees back to the system on a timer (`malloc`), so its resident memory follows what it
+//! holds (C213). Without `embedded`
 //! this is shoal's client half alone and builds on stable.
 
 pub mod api;
@@ -37,6 +39,7 @@ pub mod cluster;
 pub mod code_graph;
 pub mod conf;
 pub mod index;
+pub mod malloc;
 pub mod memory;
 pub mod origin;
 #[cfg(feature = "embedded")]

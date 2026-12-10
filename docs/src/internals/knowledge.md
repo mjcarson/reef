@@ -146,6 +146,12 @@ fused with BM25's by Reciprocal Rank Fusion. The model is `reef_service::semanti
   of `i32::MAX` and a 256 MiB top pad, so candle's tensors stop being mapped and faulted in afresh
   each op (note `candle-malloc`). X8's one arena is left out, since it slows every other
   thread's allocations.
+- **What they free is given back on a timer** (`malloc::keep_trimming`, C213). With no trim
+  threshold, every thread's arena kept its peak for good, so reef-serve's resident memory climbed
+  to the sum of them. So every 30 s a thread of each server's calls `malloc_trim`, keeping the
+  main heap's 256 MiB top pad as glibc's own trimming does: trimmed to nothing, the main heap
+  faulted again on nearly every candle op. A thread arena's top is never trimmed, so each arena
+  may still keep up to one 64 MiB heap of its last peak.
 
 ## Code search
 
