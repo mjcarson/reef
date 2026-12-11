@@ -178,11 +178,25 @@ struct Seen {
     read_at: Instant,
 }
 
+/// What the lookups remember, and how many forgets came since the service started
+#[derive(Debug, Default)]
+struct Remembered {
+    /// Each token's hash and what its lookup found
+    seen: HashMap<String, Seen>,
+    /// How many times a token, or a user's tokens, were forgotten
+    forgets: u64,
+}
+
 /// The tokens looked up lately, by hash
+///
+/// A lookup reads the store across awaits, so a revoke can drop a token between a lookup's read
+/// and its remembering what it read. Each lookup notes the forgets before it reads, and
+/// remembers nothing if one came since, so no revoke's forget is undone by a lookup older than it
+/// (C202).
 #[derive(Debug, Default)]
 pub(super) struct Tokens {
-    /// Each token's hash and what its lookup found
-    seen: Mutex<HashMap<String, Seen>>,
+    /// What the lookups remember, and the forgets that came since the service started
+    remembered: Mutex<Remembered>,
 }
 
 impl Tokens {
@@ -194,28 +208,49 @@ impl Tokens {
     /// * `now` - The time, in milliseconds since the Unix epoch
     fn trusted(&self, hash: &str, now: u64) -> Option<User> {
         // a lock poisoned by a panic still holds a map, which is all this reads
-        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let found = seen.get(hash)?;
+        let remembered = self
+            .remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let found = remembered.seen.get(hash)?;
         // looked up too long ago, or expired since, it is looked up again
         let fresh = found.read_at.elapsed() < TOKEN_TRUST;
         let live = found.expires_at.is_none_or(|expires_at| now < expires_at);
         (fresh && live).then(|| found.user.clone())
     }
 
-    /// Remembers what a token's lookup found
+    /// How many forgets have come so far, which a lookup notes before it reads the store
+    fn forgets(&self) -> u64 {
+        self.remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forgets
+    }
+
+    /// Remembers what a token's lookup found, unless a forget came since it read the store
     ///
     /// # Arguments
     ///
     /// * `hash` - The token's hash
     /// * `user` - The user it signs in
     /// * `expires_at` - When it stops signing anyone in, if it ever does
-    fn remember(&self, hash: &str, user: &User, expires_at: Option<u64>) {
-        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        // forget those no longer trusted before the map grows past its bound
-        if seen.len() >= TOKENS_REMEMBERED {
-            seen.retain(|_, found| found.read_at.elapsed() < TOKEN_TRUST);
+    /// * `forgets` - The forgets the lookup noted before it read the store
+    fn remember(&self, hash: &str, user: &User, expires_at: Option<u64>, forgets: u64) {
+        let mut remembered = self
+            .remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        // a forget since the lookup read the store may have been this token's revoke
+        if remembered.forgets != forgets {
+            return;
         }
-        seen.insert(
+        // forget those no longer trusted before the map grows past its bound
+        if remembered.seen.len() >= TOKENS_REMEMBERED {
+            remembered
+                .seen
+                .retain(|_, found| found.read_at.elapsed() < TOKEN_TRUST);
+        }
+        remembered.seen.insert(
             hash.to_string(),
             Seen {
                 user: user.clone(),
@@ -225,28 +260,36 @@ impl Tokens {
         );
     }
 
-    /// Forgets a token, so its next lookup reads the store
+    /// Forgets a token, so its next lookup reads the store, and no lookup begun before
+    /// remembers anything
     ///
     /// # Arguments
     ///
     /// * `hash` - The token's hash
     fn forget(&self, hash: &str) {
-        self.seen
+        let mut remembered = self
+            .remembered
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(hash);
+            .unwrap_or_else(PoisonError::into_inner);
+        // counted, so a lookup that read the store before this remembers nothing
+        remembered.forgets = remembered.forgets.wrapping_add(1);
+        remembered.seen.remove(hash);
     }
 
-    /// Forgets every token of a user's, so their next lookups read the store
+    /// Forgets every token of a user's, so their next lookups read the store, and no lookup
+    /// begun before remembers anything
     ///
     /// # Arguments
     ///
     /// * `user` - The user's name
     fn forget_user(&self, user: &str) {
-        self.seen
+        let mut remembered = self
+            .remembered
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|_, found| found.user.name != user);
+            .unwrap_or_else(PoisonError::into_inner);
+        // counted, so a lookup that read the store before this remembers nothing
+        remembered.forgets = remembered.forgets.wrapping_add(1);
+        remembered.seen.retain(|_, found| found.user.name != user);
     }
 }
 
@@ -551,6 +594,8 @@ impl<B: Backend> Service<B> {
         if let Some(user) = self.tokens.trusted(&hash, now) {
             return Ok(Some(user));
         }
+        // the forgets so far, noted before the store is read, so a revoke after it isn't undone
+        let forgets = self.tokens.forgets();
         let Some(stored) = self.store.token(&hash).await? else {
             return Ok(None);
         };
@@ -568,7 +613,9 @@ impl<B: Backend> Service<B> {
             self.store.drop_token(&stored).await?;
             return Ok(None);
         }
-        self.tokens.remember(&hash, &user.user, stored.expires_at);
+        // remembered, unless it was forgotten since the store was read
+        self.tokens
+            .remember(&hash, &user.user, stored.expires_at, forgets);
         Ok(Some(user.user))
     }
 
@@ -583,13 +630,15 @@ impl<B: Backend> Service<B> {
         if !is_token_shaped(token) {
             return Ok(false);
         }
-        // forgotten here first, so no lookup trusts it while it is dropped
+        // forgotten before and after the drop, and a lookup that read the store before it
+        // remembers nothing (C202)
         let hash = token_hash(token);
         self.tokens.forget(&hash);
         let Some(stored) = self.store.token(&hash).await? else {
             return Ok(false);
         };
         let dropped = self.store.drop_token(&stored).await?;
+        self.tokens.forget(&hash);
         self.revoked();
         Ok(dropped)
     }
@@ -677,7 +726,8 @@ impl<B: Backend> Service<B> {
         let Some(token) = visible.pop() else {
             return Ok(false);
         };
-        // forgotten here first, so no lookup trusts it while it is dropped
+        // forgotten before and after the drop, and a lookup that read the store before it
+        // remembers nothing (C202)
         self.tokens.forget(&token.hash);
         let dropped = self.store.drop_token(&token).await?;
         self.tokens.forget(&token.hash);
@@ -938,7 +988,8 @@ impl<B: Backend> Service<B> {
     ///
     /// * `name` - The user's name
     async fn revoke_all(&self, name: &str) -> anyhow::Result<usize> {
-        // forgotten before and after the drop, so no lookup between trusts one
+        // forgotten before and after the drop, and a lookup that read the store before it
+        // remembers nothing (C202)
         self.tokens.forget_user(name);
         let revoked = self.store.drop_tokens_of(name).await?;
         self.tokens.forget_user(name);
@@ -999,8 +1050,47 @@ impl<B: Backend> Service<B> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hex, new_token, token_hash};
+    use super::{Tokens, hex, new_token, now_ms, token_hash};
     use reef_api::user::is_token_shaped;
+    use reef_api::{Author, User};
+
+    /// A lookup that read the store before a token was forgotten remembers nothing, so a revoke
+    /// is never undone by an older lookup, while one begun after the forget is remembered (C202)
+    #[test]
+    fn a_lookup_begun_before_a_forget_remembers_nothing() {
+        // ada, and two tokens of hers by their hashes
+        let ada = User {
+            name: "ada".to_string(),
+            admin: false,
+            created_at: 1,
+            added_by: Author::default(),
+        };
+        let first = token_hash("first");
+        let second = token_hash("second");
+        let tokens = Tokens::default();
+        let now = now_ms();
+        // a lookup notes the forgets, then reads the store while the token is revoked
+        let noted = tokens.forgets();
+        tokens.forget(&first);
+        tokens.remember(&first, &ada, None, noted);
+        assert!(
+            tokens.trusted(&first, now).is_none(),
+            "a lookup older than the forget was remembered"
+        );
+        // one begun after the forget is remembered, and trusted
+        tokens.remember(&first, &ada, None, tokens.forgets());
+        assert_eq!(
+            tokens.trusted(&first, now).map(|user| user.name).as_deref(),
+            Some("ada")
+        );
+        // forgetting every token of hers refuses an older lookup too, and forgets the one
+        // remembered
+        let noted = tokens.forgets();
+        tokens.forget_user("ada");
+        tokens.remember(&second, &ada, None, noted);
+        assert!(tokens.trusted(&first, now).is_none());
+        assert!(tokens.trusted(&second, now).is_none());
+    }
 
     /// A token is prefixed, random, and kept by a SHA-256 that names it alone
     #[test]

@@ -2306,6 +2306,7 @@ nodes:
   - id: C202
     kind: issue
     title: An old cookie now and then signs in again just after signing out
+    status: done
     docs:
     - design/architecture.md#design-choices-4
     description:
@@ -2318,8 +2319,25 @@ nodes:
         menu under the name (`sign_out`), waits for `**/sign-in**`, puts the old cookie back and
         opens the plan at once, so the token's revocation seems to land after the sign-in page shows
         rather than before. Nothing C194 changed touches signing in or out.
+
+        **Cause (2026-12-11):** a race in the service's token cache (`Tokens` in
+        `central/reef-service/src/service/users.rs`). `Service::sign_out` forgot the token's cache
+        entry and then dropped its row, forgetting only before the drop. The page's websocket,
+        opened as Sign out posts, reached `Service::signed_in` between the two. It missed the cache,
+        read the row before the drop, and remembered the token after the forget, so the revoked
+        token was trusted for `TOKEN_TRUST` (60 s). In a debug build logging each step, the old code
+        failed C48 on its 6th run: the websocket's lookup remembered the token between Sign out's
+        forget and its drop. A websocket request landed in that window in 3 of 10 runs.
+
+        **Fix:** `Tokens` counts its forgets. `signed_in` notes the count before it reads the store,
+        and `remember` writes nothing if a forget came since. `sign_out` also forgets after the
+        drop, as revoking by id and `revoke_all` already did. With the fix, C48 passed 20 runs in a
+        row: ten with the diagnostics, then ten on the committed code. The unit test
+        `a_lookup_begun_before_a_forget_remembers_nothing` covers the guard.
     acceptance:
     - feature: '`c48_a_browser_signs_in_and_reaches_its_plan` in central/reef-app/check.py passes in ten runs in a row, the old cookie landing on sign-in each time'
+      status: met
+      test: central/reef-app/check.py::c48_a_browser_signs_in_and_reaches_its_plan
 - id: M20
   kind: milestone
   title: Docs tied to code

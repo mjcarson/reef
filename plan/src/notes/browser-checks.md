@@ -7,6 +7,8 @@ links:
 - note:rustfmt-scope
 - node:C194
 - node:C199
+- node:C202
+- note:token-cache-forgets
 ---
 Run the checks with a Python that has Playwright (1.65.2 works) and its Chromium installed; where that lives is a machine's own.
 
@@ -43,7 +45,7 @@ Run the checks with a Python that has Playwright (1.65.2 works) and its Chromium
 
 - **A check with a server of its own needs a port nothing else in check.py uses (C183, 2026-12-03):** 12187–12199 are all taken (12188 is C54's book server, 12189 C89's, 12187 C183's), so grep check.py for `1218` and `1219` before picking one. C183's `c183_nodes_lit_by_who_and_when(browser)` copies C50's pattern (its own work dir, `api_section`, ada and bob each logged in through `worked_reef`), and is called after `stop(server)` beside C50's.
 
-- **C165's one row at 900 px passes again since [C199](node:C199) (2026-12-11):** below 1000 px the bar tightens (← alone, a narrower views' switch, 0.4rem gaps), and a crowded bar's shown plan's tab drops its branch once the name and search are at their least (`.reef-app-plan-tab.on.bare`, `BAR_MEASURE`'s `bare`). In C199's full run (50 plans, a session waiting) the 900 px bar fit with the branch kept, the search 14 px above its least: a new bar control wider than that drops the branch at 900 px, and one wider than about 110 px overflows it again. A failing C165 after a bar change is that change's, not a known issue. C48's old cookie failing a full run now and then is [C202](node:C202); it passes on its own.
+- **C165's one row at 900 px passes again since [C199](node:C199) (2026-12-11):** below 1000 px the bar tightens (← alone, a narrower views' switch, 0.4rem gaps), and a crowded bar's shown plan's tab drops its branch once the name and search are at their least (`.reef-app-plan-tab.on.bare`, `BAR_MEASURE`'s `bare`). In C199's full run (50 plans, a session waiting) the 900 px bar fit with the branch kept, the search 14 px above its least: a new bar control wider than that drops the branch at 900 px, and one wider than about 110 px overflows it again. A failing C165 after a bar change is that change's, not a known issue. C48's old cookie failing now and then was a token-cache race, fixed by [C202](node:C202) (2026-12-11, see [token-cache-forgets](note:token-cache-forgets)), so a C48 failure since is new. `--only=c48` runs on its own server (12191) in about 3 s, so a loop of ten is quick, copying `central/target/tmp/reef-app-check/sign-in/server.log` out after each run, since the next `setup()` wipes it.
 
 - **The check server is a debug build, whose model embeds about half a window a second (C207, 2026-12-05):** a batch of sixteen short fns took 25–30 s, some 35 times slower than a release build. A check that waits on embedding sizes its work by `RELEASE` (C207's `drained_plan` embeds 60 fns in debug, about two minutes, and 900 in release) rather than a figure that only suits one.
 - **A `select_option` before hydration shows the pick but the page never reads it (C207):** the DOM's select says the project while the page's own state says none, and with one project sampled its charts even look picked. Have the page put its state on an attribute (C207's `.reef-app-embedding-bar[data-project]`) and pick again until it reads the pick.
