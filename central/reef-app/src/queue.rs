@@ -13,6 +13,11 @@
 //! - **A group is queued as its members** (C131). The node menu and the sidebar queue each of
 //!   its pieces of work that isn't done, in plan order, in one edit, so each is an entry of its
 //!   own and the panel redraws once.
+//! - **Queue last leaves a group's queued members in place** (C217). Queue first moves every
+//!   member not done to the top, each queued already moved up there, but Queue last adds only
+//!   those not queued yet, itself or through a group queued whole, so work placed earlier keeps
+//!   its place. A group with nothing left to add greys Queue last out, and its title says why,
+//!   as [`NothingToQueue`] names it.
 //! - **A node's needs are offered with it** (C132). Queuing a node whose needs aren't done or
 //!   queued ahead of where it goes asks whether to queue them ahead of it too, naming each. Yes
 //!   queues them and the node in one edit, in plan order, and No queues the node alone. The
@@ -120,6 +125,23 @@ fn key_place(key: &Key, k: usize, order: &[NodeName]) -> Option<Place> {
     }
 }
 
+/// The nodes a queue as read holds as entries, none if it isn't read or its read failed
+///
+/// # Arguments
+///
+/// * `listing` - The queue as read
+fn queued_names(listing: &Option<Result<QueueListing, ServerFnError>>) -> HashSet<NodeName> {
+    match listing {
+        // each entry's node, in full
+        Some(Ok(listing)) => listing
+            .entries
+            .iter()
+            .map(|l| l.entry.node.clone())
+            .collect(),
+        _ => HashSet::new(),
+    }
+}
+
 /// A plan's queue as the page reads it, shared through context with whatever edits it
 #[derive(Clone, Copy)]
 pub struct Queue {
@@ -136,19 +158,9 @@ pub struct Queue {
 }
 
 impl Queue {
-    /// Whether a node is queued, as the queue was last read
-    ///
-    /// # Arguments
-    ///
-    /// * `node` - The node
-    pub fn holds(&self, node: &NodeName) -> bool {
-        match &*self.listing.read() {
-            Some(Ok(listing)) => listing.entries.iter().any(|l| l.entry.node == *node),
-            _ => false,
-        }
-    }
-
     /// What a node's queue actions do, `None` for an id the plan's names can't hold
+    ///
+    /// It follows the queue, so a menu or sidebar that draws them draws again as it changes.
     ///
     /// # Arguments
     ///
@@ -156,15 +168,17 @@ impl Queue {
     /// * `i` - The node
     /// * `plan` - The plan's full name
     pub fn actions(self, graph: &Rc<Graph>, i: usize, plan: &PlanName) -> Option<QueueActions> {
-        // the node in full, and whether it is queued itself
+        // the node in full
         let node = plan.node(graph.node(i).id.clone()).ok()?;
-        let held = self.holds(&node);
+        // what is queued now, followed, and whether the node is queued itself
+        let queued = queued_names(&self.listing.read());
+        let held = queued.contains(&node);
         // and what queuing it at either end puts in the queue
         Some(QueueActions {
             queue: self,
             held,
-            first: queuing(graph, i, plan, Place::Top),
-            last: queuing(graph, i, plan, Place::Bottom),
+            first: queuing(graph, i, plan, Place::Top, &queued),
+            last: queuing(graph, i, plan, Place::Bottom, &queued),
             node,
             graph: graph.clone(),
             index: i,
@@ -183,14 +197,7 @@ impl Queue {
     /// * `alone` - The edit that queues it alone
     pub fn queue(self, graph: &Graph, i: usize, plan: &PlanName, alone: QueueEdit) {
         // what is queued now, as the queue was last read, without following it
-        let queued: HashSet<NodeName> = match &*self.listing.peek() {
-            Some(Ok(listing)) => listing
-                .entries
-                .iter()
-                .map(|l| l.entry.node.clone())
-                .collect(),
-            _ => HashSet::new(),
-        };
+        let queued = queued_names(&self.listing.peek());
         // queued at once, or asked about first
         match queuing_with_needs(graph, i, plan, alone, &queued) {
             Queuing::Now(edit) => self.edit(edit),
@@ -581,10 +588,10 @@ pub struct QueueActions {
     pub node: NodeName,
     /// Whether the node itself is queued, which Off the queue shows for
     pub held: bool,
-    /// The edit that queues it first, `None` for a group with nothing left to do
-    pub first: Option<QueueEdit>,
-    /// The edit that queues it last, `None` for a group with nothing left to do
-    pub last: Option<QueueEdit>,
+    /// The edit that queues it first, or why a group has nothing to queue
+    pub first: Result<QueueEdit, NothingToQueue>,
+    /// The edit that queues it last, or why a group has nothing to add (C217)
+    pub last: Result<QueueEdit, NothingToQueue>,
     /// The plan, built, which its needs are found in
     pub graph: Rc<Graph>,
     /// The node, in the plan
@@ -595,7 +602,7 @@ pub struct QueueActions {
 
 impl QueueActions {
     /// Queues the node at either end, asking first about its needs not done or queued ahead of
-    /// it, and does nothing for a group with nothing left to do
+    /// it, and does nothing for a group with nothing left to queue there
     ///
     /// # Arguments
     ///
@@ -607,7 +614,7 @@ impl QueueActions {
             _ => self.last.clone(),
         };
         // and whether to ask about its needs first
-        if let Some(alone) = alone {
+        if let Ok(alone) = alone {
             self.queue.queue(&self.graph, self.index, &self.plan, alone);
         }
     }
@@ -665,12 +672,7 @@ pub fn queuing_with_needs(
     };
     // at the bottom every entry is ahead of it, and at the top none is
     let last = at == Place::Bottom;
-    // a node held by the queue, itself or through a group queued whole
-    let held = |m: usize| {
-        plan.node(graph.node(m).id.clone())
-            .is_ok_and(|name| queued.contains(&name))
-    };
-    let ahead = |m: usize| last && (held(m) || graph.ancestors(m).into_iter().any(&held));
+    let ahead = |m: usize| last && held(graph, plan, queued, m);
     // its needs not done or queued ahead of it, in plan order
     let found = needs_to_queue(graph, i, ahead);
     if found.is_empty() {
@@ -809,31 +811,73 @@ pub fn QueueQuestion() -> Element {
 ///
 /// # Arguments
 ///
-/// * `edit` - The edit it sends, `None` for a group with nothing left to do
+/// * `edit` - The edit it sends, or why a group has nothing to queue
 /// * `end` - Which end it queues at, "first" or "last"
 ///
 /// # Examples
 ///
 /// ```
-/// use reef_app::queue::queue_title;
+/// use reef_app::queue::{NothingToQueue, queue_title};
 ///
-/// assert_eq!(queue_title(&None, "first"), "Every member is done");
+/// assert_eq!(queue_title(&Err(NothingToQueue::AllDone), "first"), "Every member is done");
+/// assert_eq!(
+///     queue_title(&Err(NothingToQueue::AllQueued), "last"),
+///     "Every member not done is queued already"
+/// );
 /// ```
-pub fn queue_title(edit: &Option<QueueEdit>, end: &str) -> String {
-    // a group's members, a node itself, or nothing left
+pub fn queue_title(edit: &Result<QueueEdit, NothingToQueue>, end: &str) -> String {
     match edit {
-        Some(QueueEdit::AddAll { .. }) => {
+        // a group's members not queued yet, at the bottom, the rest left where they are (C217)
+        Ok(QueueEdit::AddAll {
+            at: Place::Bottom, ..
+        }) => format!(
+            "Put each of its members not done and not queued {end} in the queue, leaving those \
+             queued where they are"
+        ),
+        // a group's members, moved there if queued already
+        Ok(QueueEdit::AddAll { .. }) => {
             format!("Put each of its members not done {end} in the queue, or move them there")
         }
-        Some(_) => format!("Put it {end} in the queue, or move it there"),
-        None => "Every member is done".to_string(),
+        // a node itself
+        Ok(_) => format!("Put it {end} in the queue, or move it there"),
+        // or nothing left to queue
+        Err(NothingToQueue::AllDone) => "Every member is done".to_string(),
+        Err(NothingToQueue::AllQueued) => "Every member not done is queued already".to_string(),
     }
+}
+
+/// Why a group's Queue first or Queue last has nothing to queue, which greys its button out
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NothingToQueue {
+    /// Every member of the group is done
+    AllDone,
+    /// Every member not done is queued already, itself or through a group queued whole, which
+    /// Queue last leaves where they are (C217)
+    AllQueued,
+}
+
+/// Whether the queue holds a node, as an entry of its own or through a group of its queued whole
+///
+/// # Arguments
+///
+/// * `graph` - The plan, built
+/// * `plan` - The plan's full name, which the queue names its nodes in
+/// * `queued` - The nodes queued now
+/// * `m` - The node
+fn held(graph: &Graph, plan: &PlanName, queued: &HashSet<NodeName>, m: usize) -> bool {
+    // the node itself, or any group it is in
+    std::iter::once(m).chain(graph.ancestors(m)).any(|k| {
+        plan.node(graph.node(k).id.clone())
+            .is_ok_and(|name| queued.contains(&name))
+    })
 }
 
 /// The edit that queues a node at a place: the node itself, or for a group each of its pieces
 /// of work that isn't done, in plan order, in one edit
 ///
-/// A group with every member done has nothing to queue, and is `None`.
+/// A node is queued as itself at either end, moved there if it is queued already. A group at the
+/// top moves each of its members queued already up with the rest, but at the bottom leaves them
+/// where they are and adds only those not queued yet (C217).
 ///
 /// # Arguments
 ///
@@ -841,17 +885,39 @@ pub fn queue_title(edit: &Option<QueueEdit>, end: &str) -> String {
 /// * `i` - The node to queue
 /// * `plan` - The plan's full name, which the queue names its nodes in
 /// * `at` - Where it goes, or its first member
-pub fn queuing(graph: &Graph, i: usize, plan: &PlanName, at: Place) -> Option<QueueEdit> {
-    // what it is queued as, each named in full
-    let mut nodes: Vec<NodeName> = queued_as(graph, i)
+/// * `queued` - The nodes queued now
+pub fn queuing(
+    graph: &Graph,
+    i: usize,
+    plan: &PlanName,
+    at: Place,
+    queued: &HashSet<NodeName>,
+) -> Result<QueueEdit, NothingToQueue> {
+    // what it is queued as, a group as its members not done
+    let mut members = queued_as(graph, i);
+    if members.is_empty() {
+        return Err(NothingToQueue::AllDone);
+    }
+    // a group queued last adds only its members not queued yet, the rest left in place
+    let group = graph.is_group(i);
+    if group && at == Place::Bottom {
+        members.retain(|&m| !held(graph, plan, queued, m));
+        if members.is_empty() {
+            return Err(NothingToQueue::AllQueued);
+        }
+    }
+    // each named in full
+    let mut nodes: Vec<NodeName> = members
         .into_iter()
         .filter_map(|m| plan.node(graph.node(m).id.clone()).ok())
         .collect();
-    // a group as all its members at once, and a node as itself
-    match graph.is_group(i) {
-        true if nodes.is_empty() => None,
-        true => Some(QueueEdit::AddAll { nodes, at }),
-        false => nodes.pop().map(|node| QueueEdit::Add { node, at }),
+    // a group as all of them at once, and a node as itself
+    match group {
+        true => Ok(QueueEdit::AddAll { nodes, at }),
+        false => nodes
+            .pop()
+            .map(|node| QueueEdit::Add { node, at })
+            .ok_or(NothingToQueue::AllDone),
     }
 }
 
@@ -1247,8 +1313,8 @@ fn details(node: &NodeName, state: &EntryState) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Asking, Drag, PlanQueue, QueueSpot, Queuing, key_place, ordinal, places, queuing,
-        queuing_with_needs, shown_entries, spots_for,
+        Asking, Drag, NothingToQueue, PlanQueue, QueueSpot, Queuing, key_place, ordinal, places,
+        queue_title, queuing, queuing_with_needs, shown_entries, spots_for,
     };
     use dioxus::prelude::Key;
     use reef_api::{Listed, Place, QueueEdit, QueueListing};
@@ -1437,24 +1503,122 @@ mod tests {
         let plan = PlanName::new("p", "a").unwrap();
         let at = |id: &str| graph.index_of(id).unwrap();
         let named = |n: &str| -> NodeName { n.parse().unwrap() };
+        let none = HashSet::new();
         // the group as its members not done, a group within it as its own, in one edit
         assert_eq!(
-            queuing(&graph, at("G"), &plan, Place::Top),
-            Some(QueueEdit::AddAll {
+            queuing(&graph, at("G"), &plan, Place::Top, &none),
+            Ok(QueueEdit::AddAll {
                 nodes: vec![named("p/a/h1"), named("p/a/b")],
                 at: Place::Top
             })
         );
         // a node as itself, as before
         assert_eq!(
-            queuing(&graph, at("b"), &plan, Place::Bottom),
-            Some(QueueEdit::Add {
+            queuing(&graph, at("b"), &plan, Place::Bottom, &none),
+            Ok(QueueEdit::Add {
                 node: named("p/a/b"),
                 at: Place::Bottom
             })
         );
         // and a group with nothing left to do queues nothing
-        assert_eq!(queuing(&graph, at("E"), &plan, Place::Top), None);
+        assert_eq!(
+            queuing(&graph, at("E"), &plan, Place::Top, &none),
+            Err(NothingToQueue::AllDone)
+        );
+    }
+
+    /// Queue last on a group adds only its members not done and not queued yet, itself or through
+    /// a group queued whole, in plan order, and nothing once all are queued; Queue first moves
+    /// them all, and a node queued already is still moved to either end (C217)
+    #[test]
+    fn queue_last_adds_only_members_not_queued() {
+        // a group with a group inside it, a done member, a node of its own, and a group all done
+        let node = |id: &str, parent: Option<&str>, status: Option<Status>| Node {
+            id: id.into(),
+            parent: parent.map(Into::into),
+            status,
+            ..Node::default()
+        };
+        let (graph, problems) = Graph::build(vec![
+            node("G", None, None),
+            node("a", Some("G"), Some(Status::Done)),
+            node("H", Some("G"), None),
+            node("h1", Some("H"), None),
+            node("b", Some("G"), None),
+            node("E", None, None),
+            node("e1", Some("E"), Some(Status::Done)),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let plan = PlanName::new("p", "a").unwrap();
+        let named = |id: &str| -> NodeName { plan.node(id).unwrap() };
+        // what queuing a node at an end sends, with some nodes queued already
+        let queues = |id: &str, at: Place, held: &[&str]| {
+            let queued: HashSet<NodeName> = held.iter().map(|id| named(id)).collect();
+            queuing(&graph, graph.index_of(id).unwrap(), &plan, at, &queued)
+        };
+        let all = |ids: &[&str], at: Place| -> Result<QueueEdit, NothingToQueue> {
+            let nodes = ids.iter().map(|id| named(id)).collect();
+            Ok(QueueEdit::AddAll { nodes, at })
+        };
+        // with nothing queued, either end queues every member not done
+        assert_eq!(
+            queues("G", Place::Bottom, &[]),
+            all(&["h1", "b"], Place::Bottom)
+        );
+        assert_eq!(queues("G", Place::Top, &[]), all(&["h1", "b"], Place::Top));
+        // with h1 queued, last adds b alone, and first moves h1 up with it
+        assert_eq!(
+            queues("G", Place::Bottom, &["h1"]),
+            all(&["b"], Place::Bottom)
+        );
+        assert_eq!(
+            queues("G", Place::Top, &["h1"]),
+            all(&["h1", "b"], Place::Top)
+        );
+        // a member held by its group queued whole is queued already too
+        assert_eq!(
+            queues("G", Place::Bottom, &["H"]),
+            all(&["b"], Place::Bottom)
+        );
+        // with every member not done queued, last has nothing to add, and first still moves them
+        let queued_already = Err(NothingToQueue::AllQueued);
+        assert_eq!(queues("G", Place::Bottom, &["h1", "b"]), queued_already);
+        assert_eq!(queues("G", Place::Bottom, &["G"]), queued_already);
+        assert_eq!(
+            queues("G", Place::Top, &["h1", "b"]),
+            all(&["h1", "b"], Place::Top)
+        );
+        // a node queued already is still moved to the bottom, since it was named
+        assert_eq!(
+            queues("b", Place::Bottom, &["b"]),
+            Ok(QueueEdit::Add {
+                node: named("b"),
+                at: Place::Bottom
+            })
+        );
+        // and a group all done has nothing at either end, whatever is queued
+        assert_eq!(
+            queues("E", Place::Bottom, &[]),
+            Err(NothingToQueue::AllDone)
+        );
+        assert_eq!(
+            queues("E", Place::Top, &["e1"]),
+            Err(NothingToQueue::AllDone)
+        );
+        // each button's title says what it does, or why it does nothing
+        assert_eq!(
+            queue_title(&queues("G", Place::Bottom, &["h1"]), "last"),
+            "Put each of its members not done and not queued last in the queue, leaving those \
+             queued where they are"
+        );
+        assert_eq!(
+            queue_title(&queues("G", Place::Top, &["h1"]), "first"),
+            "Put each of its members not done first in the queue, or move them there"
+        );
+        assert_eq!(
+            queue_title(&queued_already, "last"),
+            "Every member not done is queued already"
+        );
     }
 
     /// A node whose needs aren't done or queued ahead of where it goes asks about them, and one

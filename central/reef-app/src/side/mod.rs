@@ -367,7 +367,7 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                             button {
                                 class: "reef-button",
                                 "data-act": "queue-top",
-                                disabled: actions.first.is_none(),
+                                disabled: actions.first.is_err(),
                                 title: queue_title(&actions.first, "first"),
                                 onclick: move |_| top.put(Place::Top),
                                 "Queue first"
@@ -375,7 +375,7 @@ pub fn Sidebar(id: String, project: String, plan: String, changes: ReadSignal<u6
                             button {
                                 class: "reef-button",
                                 "data-act": "queue-bottom",
-                                disabled: actions.last.is_none(),
+                                disabled: actions.last.is_err(),
                                 title: queue_title(&actions.last, "last"),
                                 onclick: move |_| bottom.put(Place::Bottom),
                                 "Queue last"

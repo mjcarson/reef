@@ -8230,32 +8230,33 @@ def c131_a_group_is_queued_as_its_members(page):
     order_is(last)
     menu_gone(page)
     seen["queued last"] = (panel_order(page), listed())
-    # queued first from its menu: the members move to the top, each once, and N1 is left last
+    # Q2 queued first from its sidebar: its own members alone move, and no Off the queue for a group not
+    # queued itself (Queue last would leave them where they are, since C217)
+    menu_on(page, head("Q2 The inner group"))
+    page.click(".reef-app-menu [data-act=menu-tab][data-tab=details]")
+    page.wait_for_selector(".reef-side [data-act=queue-top]", timeout=5000)
+    seen["sidebar off"] = page.locator(".reef-side [data-act=unqueue]").count()
+    page.click(".reef-side [data-act=queue-top]")
+    inner = full("Q2A", "Q2B", "N1", "Q1B", "Q1C")
+    order_is(inner)
+    seen["inner first"] = (panel_order(page), listed())
+    page.screenshot(path=str(SHOTS / "reef-app-queue-members.png"))
+    page.click(".reef-side .reef-close")
+    # Q1 queued first from its menu: the members move to the top, each once, and N1 is left last
     menu_on(page, head("Q1 The members"))
     page.click(".reef-app-menu [data-act=menu-queue-top]")
     first = full("Q2A", "Q2B", "Q1B", "Q1C", "N1")
     order_is(first)
     menu_gone(page)
     seen["queued first"] = (panel_order(page), listed())
-    # Q2 queued last from its sidebar: its own members alone move, and no Off the queue for a group not
-    # queued itself
-    menu_on(page, head("Q2 The inner group"))
-    page.click(".reef-app-menu [data-act=menu-tab][data-tab=details]")
-    page.wait_for_selector(".reef-side [data-act=queue-bottom]", timeout=5000)
-    seen["sidebar off"] = page.locator(".reef-side [data-act=unqueue]").count()
-    page.click(".reef-side [data-act=queue-bottom]")
-    inner = full("Q1B", "Q1C", "N1", "Q2A", "Q2B")
-    order_is(inner)
-    seen["inner last"] = (panel_order(page), listed())
-    page.screenshot(path=str(SHOTS / "reef-app-queue-members.png"))
-    page.click(".reef-side .reef-close")
     # its entries taken off again, so no later check sees them
-    reef("queue", "rm", *full("Q1B", "Q1C", "N1", "Q2A", "Q2B"))
+    reef("queue", "rm", *first)
     check("C131 a group is queued as its members, in plan order at the end picked, from its menu and sidebar",
-          seen["menu titles"][0].startswith("Put each of its members not done last") and seen["menu titles"][1] == 0
+          seen["menu titles"][0].startswith("Put each of its members not done and not queued last")
+          and seen["menu titles"][1] == 0
           and seen["queued last"] == (last, last)
-          and seen["queued first"] == (first, first)
-          and seen["sidebar off"] == 0 and seen["inner last"] == (inner, inner),
+          and seen["sidebar off"] == 0 and seen["inner first"] == (inner, inner)
+          and seen["queued first"] == (first, first),
           seen)
 
 
@@ -8382,6 +8383,113 @@ def c132_a_nodes_needs_are_queued_with_it(page):
           and seen["without asking"] == (0, without, without)
           and seen["asked at the top"] == needs and seen["no"] == (alone, alone)
           and seen["sidebar asked"] == needs and seen["sidebar yes"] == (moved, moved),
+          seen)
+
+
+# a milestone of four members not done and one done, and a node beside it, for C217
+LASTS = [
+    """id: LM1
+title: "The last ones"
+kind: milestone
+description:
+  why: "The last ones are loose."
+  what: "The last ones are gathered."
+nodes:
+  - id: LA
+    title: "LA First of them"
+    description:
+      why: "It is missing."
+      what: "It is there."
+  - id: LB
+    title: "LB Placed early"
+    description:
+      why: "It is missing."
+      what: "It is there."
+  - id: LC
+    title: "LC Third of them"
+    description:
+      why: "It is missing."
+      what: "It is there."
+  - id: LD
+    title: "LD Fourth of them"
+    description:
+      why: "It is missing."
+      what: "It is there."
+  - id: LE
+    title: "LE Done already"
+    status: done
+    description:
+      why: "It was missing."
+      what: "It is there."
+""",
+    node_yaml("LN", "LN Beside it"),
+]
+
+
+def c217_queue_last_leaves_queued_members_in_place(page):
+    """C217: Queue last on a milestone adds only its members not done and not queued yet, at the end in plan order,
+    leaving each queued already where it was; with all of them queued it greys out and says so, changing nothing;
+    and Queue first still moves every member not done to the top in plan order, none queued twice."""
+    reef("plan", "new", "lasts")
+    for yaml in LASTS:
+        put("lasts", yaml)
+    full = lambda *ids: [f"check/lasts/{i}" for i in ids]
+    # LB placed early, before LN
+    for node in full("LB", "LN"):
+        reef("queue", "add", node)
+    # the plan's entries in the project's queue, as `reef queue ls --all` lists them
+    listed = lambda: [line.split()[1] for line in reef("queue", "ls", "--all").splitlines()
+                      if line[:1].isdigit() and line.split()[1].startswith("check/lasts/")]
+    page.goto(URL + "/plans/check/lasts")
+    wait_drawn(page)
+    page.wait_for_selector(".reef-app-queue-entry")
+    page.click(PLAN_VIEW + " button[data-act=expand]")
+    page.wait_for_timeout(300)
+    head = page.locator(PLAN_VIEW + " .reef-viewport .reef-group .reef-head", has_text="The last ones").first
+    order_is = lambda nodes: page.wait_for_function(
+        "nodes => JSON.stringify([...document.querySelectorAll('.reef-app-queue-entry')].map(e => e.dataset.node))"
+        " === JSON.stringify(nodes)", arg=nodes, timeout=10000)
+    # what a Queue last button is: whether it is greyed out, and its title
+    button = lambda selector: (page.is_disabled(selector), page.get_attribute(selector, "title"))
+    seen = {}
+    # queued last from its menu: LB stays where it was, and the rest follow LN in plan order, LE left out
+    menu_on(page, head)
+    seen["title before"] = page.get_attribute(".reef-app-menu [data-act=menu-queue-bottom]", "title")
+    page.click(".reef-app-menu [data-act=menu-queue-bottom]")
+    last = full("LB", "LN", "LA", "LC", "LD")
+    order_is(last)
+    menu_gone(page)
+    seen["queued last"] = (panel_order(page), listed())
+    page.screenshot(path=str(SHOTS / "reef-app-queue-last-in-place.png"))
+    # with every member not done queued, its menu greys Queue last out and says why, and a press changes nothing
+    menu_on(page, head)
+    seen["menu all queued"] = button(".reef-app-menu [data-act=menu-queue-bottom]")
+    page.click(".reef-app-menu [data-act=menu-queue-bottom]", force=True)
+    page.wait_for_timeout(500)
+    seen["pressed anyway"] = (panel_order(page), listed())
+    # and so does its sidebar
+    page.click(".reef-app-menu [data-act=menu-tab][data-tab=details]")
+    page.wait_for_selector(".reef-side [data-act=queue-bottom]", timeout=5000)
+    seen["sidebar all queued"] = button(".reef-side [data-act=queue-bottom]")
+    # LA and LC taken off, Queue first from the sidebar moves every member not done to the top in plan order,
+    # LB and LD among them, each once
+    reef("queue", "rm", *full("LA", "LC"))
+    order_is(full("LB", "LN", "LD"))
+    page.click(".reef-side [data-act=queue-top]")
+    first = full("LA", "LB", "LC", "LD", "LN")
+    order_is(first)
+    seen["queued first"] = (panel_order(page), listed())
+    page.click(".reef-side .reef-close")
+    # its entries taken off again, so no later check sees them
+    reef("queue", "rm", *first)
+    all_queued = (True, "Every member not done is queued already")
+    check("C217 Queue last on a milestone leaves its queued members in place and adds the rest at the end, greys out"
+          " once all are queued, and Queue first moves them all to the top",
+          (seen["title before"] or "").startswith("Put each of its members not done and not queued last")
+          and seen["queued last"] == (last, last)
+          and seen["menu all queued"] == all_queued and seen["pressed anyway"] == (last, last)
+          and seen["sidebar all queued"] == all_queued
+          and seen["queued first"] == (first, first),
           seen)
 
 
@@ -10922,6 +11030,7 @@ def main():
                 c108_the_timeline_and_criteria_show_finished_runs,
                 c131_a_group_is_queued_as_its_members,
                 c132_a_nodes_needs_are_queued_with_it,
+                c217_queue_last_leaves_queued_members_in_place,
                 c138_a_queued_nodes_box_shows_its_place,
                 c158_scoped_badges,
                 c144_a_queue_entrys_click_shows_its_node,

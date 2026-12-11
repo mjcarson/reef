@@ -195,8 +195,11 @@ the pages and the JSON API alike.
   backdrop under it closes it on the next press, wheel or right-click. Its queue items call
   `Queue::edit` with the edits `Queue::actions` builds, as the sidebar's buttons do: an `Add`
   for a node, and for a group one `AddAll` of `reef_model::queue::queued_as`, its pieces of
-  work not done in plan order (C131). Each goes through `Queue::queue` first (C132), which
-  reads the queue as last read and asks `queuing_with_needs` whether to send it at once.
+  work not done in plan order (C131). `queuing` builds them from the queue `Queue::actions`
+  follows: at the bottom it drops each member held already, as an entry or through a group
+  queued whole, so Queue last leaves those in place, and a group with none left is
+  `Err(NothingToQueue::AllQueued)`, which greys the button out and titles it (C217). Each
+  goes through `Queue::queue` first (C132), which reads the queue as last read and asks `queuing_with_needs` whether to send it at once.
   `reef_model::queue::needs_to_queue` walks the needs not done of what the node is queued as,
   its groups' included, a group need as its members, and theirs in turn, stopping at one
   queued ahead: at the bottom any entry queued, or in a group queued whole, and at the top

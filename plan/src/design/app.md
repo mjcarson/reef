@@ -351,9 +351,17 @@ selecting it first: queue it, set its status, open its sidebar at a tab, or copy
   each of its pieces of work that isn't done, a group within it as its own, in plan order at
   the end picked, so each is an entry to drag or take off alone. They go in one
   `QueueEdit::AddAll`: the first at the end, each after the one before, under one lock, one
-  history entry and one `queue-changed`, so the panel redraws once. A member queued already
-  moves among them. A group with every member done greys both out, and Off the queue shows for
-  a group only where the group itself was queued.
+  history entry and one `queue-changed`, so the panel redraws once. A group with every member
+  done greys both out, and Off the queue shows for a group only where the group itself was
+  queued.
+- **Queue last leaves a group's queued members in place** ([C217](../milestones/m15.md)). Queue first
+  moves every member not done to the top, each queued already moved up there rather than
+  queued twice. Queue last adds only the members not queued yet, as an entry or through a group
+  queued whole, so work the user placed earlier keeps its place. A group whose members not done
+  are all queued has nothing to add, so Queue last greys out and its title says so. Needs are
+  offered as before, and a member left ahead of a need added after it waits, as any entry
+  queued ahead of its needs does. Queue last on a single node still moves it, since it was
+  named.
 - **Its needs offered with it** ([C132](../milestones/m15.md)). Queue first or last on a node that waits
   on needs not done or queued ahead of it asks whether to queue them too, naming each in plan
   order. The needs are those of what it is queued as, its groups' included, then theirs in

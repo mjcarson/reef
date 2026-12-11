@@ -144,7 +144,7 @@ pub fn NodeMenu(project: String, plan: String) -> Element {
                             button {
                                 class: "reef-app-menu-item",
                                 "data-act": "menu-queue-top",
-                                disabled: actions.first.is_none(),
+                                disabled: actions.first.is_err(),
                                 title: queue_title(&actions.first, "first"),
                                 onclick: move |_| {
                                     top.put(Place::Top);
@@ -155,7 +155,7 @@ pub fn NodeMenu(project: String, plan: String) -> Element {
                             button {
                                 class: "reef-app-menu-item",
                                 "data-act": "menu-queue-bottom",
-                                disabled: actions.last.is_none(),
+                                disabled: actions.last.is_err(),
                                 title: queue_title(&actions.last, "last"),
                                 onclick: move |_| {
                                     bottom.put(Place::Bottom);

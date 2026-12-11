@@ -106,7 +106,10 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   Right-click a box, or a group, for its menu: **Queue first** and **Queue last** put it at
   either end of the plan's queue, or move it there, and **Off the queue** takes a queued node
   off. A group is queued as its members: each that isn't done, a group inside it as its own,
-  in plan order, so you can move or take off each on its own. `reef queue add` of a group
+  in plan order, so you can move or take off each on its own. **Queue first** moves them all
+  to the top, those queued already among them, but **Queue last** adds only those not queued
+  yet and leaves the rest where you put them; once every member is queued it greys out and
+  says so. `reef queue add` of a group
   still queues the group, which stands for its members. If what you queue waits on needs that
   aren't done or queued ahead of it, the app first asks whether to queue them too, naming
   each: **Queue them too** puts them ahead of it in plan order, so next takes them first,
