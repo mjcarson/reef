@@ -2247,6 +2247,7 @@ nodes:
   - id: C199
     kind: issue
     title: The bar overflows at 900 px with a waiting session
+    status: done
     docs:
     - design/app.md#the-shell
     description:
@@ -2266,11 +2267,28 @@ nodes:
 
         [C194](overview.md) (2026-12-04) added **Code** to the panes' switch, which is 261 px now,
         57 more, so C194's full run had the 900 px bar 63 px over, the user's control at 69 px.
+
+        Fixed (2026-12-11), both ways the user picked. Below 1000 px the bar's gaps are 0.4rem,
+        **← Plans** shows its arrow alone (13 px) and the views' switch narrows to 241 px. In a
+        crowded bar, the plan's name and the search shrink first (`flex-shrink: 1000`), then the
+        shown plan's tab drops its branch, which its title still names: `plan_switch::fold` returns
+        `Fold { tabs, bare }`, and the switch asks for its whole shown tab as its `flex-basis` with
+        the tab without its branch as its `min-width`. A shrink factor under 1 (first tried, 0.001)
+        doesn't work: once the only unfrozen item's factors sum below 1, flex hands out only that
+        fraction of the overflow, so the bar scrolled with the switch at its basis. C165's full run
+        (50 plans) has the 900 px bar one row with the branch kept, the search 14 px above its
+        least; a scratch run had it drop at 760 px and the lone plan's at 700. The full run's one
+        failure was C48's old cookie, [C202](overview.md), which passed on its own after.
     acceptance:
     - feature: '`c165_the_bar_stays_one_row_with_many_plans` in central/reef-app/check.py passes in a full run, the bar one row at 900 px with a dozen plans and a session waiting'
+      status: met
+      test: central/reef-app/check.py::c165_the_bar_stays_one_row_with_many_plans
+      evidence:
+      - reef-app-c165-900.png
   - id: C200
     kind: issue
     title: The plan bar overflows at 900 px with a session waiting
+    status: done
     needs:
     - C199
     docs:
@@ -2283,6 +2301,8 @@ nodes:
         (C182's commit) and on C183's, and at 61 px in C183's full run. The figures are C199's.
     acceptance:
     - feature: C199 is done, or this node is removed as its duplicate
+      status: met
+      test: central/reef-app/check.py::c165_the_bar_stays_one_row_with_many_plans
   - id: C202
     kind: issue
     title: An old cookie now and then signs in again just after signing out

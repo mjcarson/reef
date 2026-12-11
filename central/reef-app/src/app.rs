@@ -101,7 +101,9 @@ code { font-size: 0.92em; }
 .reef-app-plan-menu { position: fixed; width: max-content; min-width: 248px; max-width: calc(100vw - 8px); max-height: 60vh; overflow-y: auto; }
 .reef-app-plan-menu .reef-app-menu-item { text-decoration: none; white-space: nowrap; }
 .reef-app-plan-tab.on { border-color: var(--links); }
-.reef-app-plan-tab .reef-app-branch { margin-left: 0.35rem; }
+.reef-app-plan-tab .reef-app-branch { margin-left: 6px; }
+.reef-app-plan-tab.on.bare { position: relative; }
+.reef-app-plan-tab.bare .reef-app-branch { position: absolute; left: 0; top: 0; width: max-content; visibility: hidden; pointer-events: none; }
 .reef-app-muted { color: var(--muted); }
 .reef-app-error { color: #c0392b; }
 .reef-app-plan { display: flex; flex-direction: column; height: 100vh; }
@@ -447,6 +449,11 @@ button.reef-app-run-pick:hover { border-color: var(--links); }
 .reef-app-side-panes { display: inline-flex; margin: 0 0 0.5rem; }
 .reef-app-side-panes .reef-app-mode-pick { font-size: 0.8rem; }
 .reef-app-panes .reef-app-mode-pick[data-held=true] { text-decoration: underline dotted; text-underline-offset: 3px; }
+@media (max-width: 1000px) {
+  .reef-app-bar { gap: 0.4rem; }
+  .reef-app-back-word { display: none; }
+  .reef-app-panes .reef-app-mode-pick { padding: 0.15rem 0.5rem; }
+}
 .reef-app-to-side { position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; padding: 5px 6px; border: 1px solid var(--reef-border); border-radius: 6px; background: color-mix(in srgb, var(--bg) 88%, transparent); color: var(--fg); cursor: pointer; opacity: 0.8; }
 .reef-app-to-side:hover, .reef-app-to-side:focus-visible { opacity: 1; color: var(--links); }
 .reef-has-side .reef-app-to-side { right: calc(var(--reef-side-w) + 8px); }
@@ -786,7 +793,7 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-app-book-next { margin-left: auto; text-align: right; }
 .reef-app-book-arrow { font-size: 2.2em; line-height: 1; }
 .reef-app-book-near { font-size: 0.9rem; overflow-wrap: anywhere; }
-.reef-app-bar > .reef-app-search-box { flex: 0 1 8rem; min-width: 2.5rem; box-sizing: border-box; display: flex; align-items: center; gap: 0.25rem; font-size: 0.85rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.05rem 0.3rem; overflow: hidden; cursor: text; }
+.reef-app-bar > .reef-app-search-box { flex: 0 1000 8rem; min-width: 2.5rem; box-sizing: border-box; display: flex; align-items: center; gap: 0.25rem; font-size: 0.85rem; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.05rem 0.3rem; overflow: hidden; cursor: text; }
 .reef-app-bar > .reef-app-search-box:focus-within, .reef-app-bar > .reef-app-search-box:not([data-tokens="0"]), .reef-app-bar > .reef-app-search-box:has(.reef-app-search-field:not(:placeholder-shown)) { flex-basis: 20rem; min-width: 10rem; }
 .reef-app-search-box:focus-within { border-color: var(--links); }
 .reef-app-search-field { flex: 1 1 4rem; min-width: 2rem; box-sizing: border-box; font: inherit; color: inherit; background: none; border: 0; padding: 0.1rem 0.15rem; outline: none; }
@@ -805,7 +812,7 @@ code.reef-app-code-name { font-family: monospace; }
 .reef-svg.reef-picked:not(.reef-dim) .reef-node:not(.sifted):not(.sel) { opacity: 0.2; }
 .reef-svg.reef-picked:not(.reef-dim) .reef-edge:not(.hl) { opacity: 0.12; }
 .reef-svg.reef-picked:not(.reef-dim) .reef-group:not(.sifted) .reef-frame { opacity: 0.4; }
-.reef-app-bar > .reef-app-plan-name { flex: 0 1 auto; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
+.reef-app-bar > .reef-app-plan-name { flex: 0 1000 auto; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
 .reef-app-search-backdrop { position: absolute; inset: 0; z-index: 24; }
 .reef-app-search-pop { position: absolute; z-index: 25; top: 0.5rem; right: 1rem; width: min(44rem, calc(100% - 2rem)); max-height: calc(100% - 1rem); overflow: auto; box-sizing: border-box; padding: 0.6rem 0.8rem; font-size: 0.9rem; color: var(--fg); background: var(--theme-popup-bg, var(--bg)); border: 1px solid var(--theme-popup-border, var(--line)); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.3); }
 .reef-app-search-head { display: flex; gap: 0.8rem; align-items: center; }
@@ -1038,7 +1045,11 @@ pub fn PlanPage(
                 }
             },
             header { class: "reef-app-bar",
-                Link { to: Route::Explorer {}, "← Plans" }
+                // the way back, its arrow alone in a narrow window (C199)
+                Link { class: "reef-app-back", to: Route::Explorer {}, title: "Plans",
+                    "←"
+                    span { class: "reef-app-back-word", " Plans" }
+                }
                 // the name gives way to the search field in a crowded bar, the switch's tab
                 // naming the plan still (C173)
                 strong { class: "reef-app-plan-name", title: "{project}/{plan}", "{project}/{plan}" }

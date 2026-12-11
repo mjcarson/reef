@@ -15,32 +15,57 @@ const SLACK: f64 = 10.0;
 /// The space between the menu's button and the menu, and between the menu and the window's edge
 const EDGE: f64 = 4.0;
 
+/// The space before a tab's branch, in CSS pixels, as `.reef-app-plan-tab .reef-app-branch`'s
+/// left margin (C199)
+const BRANCH_GAP: f64 = 6.0;
+
+/// How far short of the shown plan's whole tab the row may fall before its branch gives way
+///
+/// The bar's name and search shrink a thousand times as readily as the switch, so they give way
+/// first, but the flex layout still hands the switch a hair of their shrink as they do, which
+/// shouldn't cost the branch (C199).
+const GIVE: f64 = 1.0;
+
+/// What the switcher's row has room for: which tabs fold into its menu, and whether the shown
+/// plan's tab drops its branch (C199)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fold {
+    /// Whether each tab folds into the menu, in the order the tabs are listed
+    pub tabs: Vec<bool>,
+    /// Whether the shown plan's tab drops its branch, which its title still names
+    pub bare: bool,
+}
+
 /// Which of the switcher's tabs fold into its menu, given the room its row has
 ///
 /// Every tab stays in the row when they all fit. Otherwise the shown plan's tab is kept first,
 /// and the others fill what room is left beside the menu's button in their order, the first that
 /// doesn't fit folding with every one after it. The shown plan's tab never folds, even into a
-/// row too narrow for it.
+/// row too narrow for it, but drops its branch when it has no room beside the menu's button.
 ///
 /// # Arguments
 ///
-/// * `widths` - Each tab's width, in the order the tabs are listed
+/// * `widths` - Each tab's width with its branch, in the order the tabs are listed
 /// * `shown` - Which of them is the shown plan's, if one is
 /// * `room` - The width the row has for its tabs
 /// * `gap` - The space between two tabs
-/// * `more` - The width the menu's button takes, with its gap
-pub fn fold(widths: &[f64], shown: Option<usize>, room: f64, gap: f64, more: f64) -> Vec<bool> {
+/// * `more` - The width the menu's button takes, with its gap, or 0 for a lone plan's row
+pub fn fold(widths: &[f64], shown: Option<usize>, room: f64, gap: f64, more: f64) -> Fold {
     // every tab in the row, if they all fit
     let gaps = gap * widths.len().saturating_sub(1) as f64;
     let all: f64 = widths.iter().sum::<f64>() + gaps;
     if all <= room {
-        return vec![false; widths.len()];
+        return Fold {
+            tabs: vec![false; widths.len()],
+            bare: false,
+        };
     }
     // the shown plan's tab first, then the others in order until one doesn't fit
     let budget = room - more;
-    let mut used = shown.and_then(|i| widths.get(i)).copied().unwrap_or(0.0);
+    let mine = shown.and_then(|i| widths.get(i)).copied().unwrap_or(0.0);
+    let mut used = mine;
     let mut full = false;
-    widths
+    let tabs = widths
         .iter()
         .enumerate()
         .map(|(i, width)| {
@@ -57,7 +82,10 @@ pub fn fold(widths: &[f64], shown: Option<usize>, room: f64, gap: f64, more: f64
             used += needs;
             false
         })
-        .collect()
+        .collect();
+    // the shown plan's tab drops its branch if even it has no room beside the menu's button
+    let bare = shown.is_some() && mine > budget + GIVE;
+    Fold { tabs, bare }
 }
 
 /// A plan's tab in the switcher
@@ -110,10 +138,13 @@ pub fn PlanSwitch(listing: ProjectPlans, plan: String) -> Element {
             on: info.name.plan == plan,
         })
         .collect();
-    // the row once mounted, the room it has once measured, which tabs fold, and its least width
+    // the row once mounted, the room it has once measured, which tabs fold, whether the shown
+    // plan's tab drops its branch, and the width the row asks for and its least (C199)
     let mut nav = use_signal(|| None::<El>);
     let mut room = use_signal(|| None::<f64>);
     let mut folded = use_signal(Vec::<bool>::new);
+    let mut bare = use_signal(|| false);
+    let mut basis = use_signal(|| 0.0_f64);
     let mut least = use_signal(|| 0.0_f64);
     // where the menu of folded plans is open, if it is, and its own size, to keep it inside
     let mut menu = use_signal(|| None::<(f64, f64)>);
@@ -128,7 +159,7 @@ pub fn PlanSwitch(listing: ProjectPlans, plan: String) -> Element {
             return;
         };
         // each tab's own width, a folded one's too, and the menu's button's
-        let widths: Vec<f64> = dom::query_all(&el, ".reef-app-plan-tab")
+        let mut widths: Vec<f64> = dom::query_all(&el, ".reef-app-plan-tab")
             .iter()
             .map(|tab| dom::bounds(tab).width)
             .collect();
@@ -140,16 +171,38 @@ pub fn PlanSwitch(listing: ProjectPlans, plan: String) -> Element {
         if widths.len() != listing.plans.len() {
             return;
         }
+        // the shown plan's tab with its branch and without, whether it shows the branch now or
+        // not, since a dropped branch is still laid out where it can be measured (C199)
+        let branch = dom::query(&el, ".reef-app-plan-tab.on .reef-app-branch")
+            .map(|span| dom::bounds(&span).width + BRANCH_GAP)
+            .unwrap_or(0.0);
+        let dropped = dom::query(&el, ".reef-app-plan-tab.on.bare").is_some();
+        let (whole, mine) = match shown.and_then(|i| widths.get(i)).copied() {
+            Some(width) if dropped => (width + branch, width),
+            Some(width) => (width, width - branch),
+            None => (0.0, 0.0),
+        };
+        // fold against the whole tab, so the fold doesn't hang on whether the branch shows
+        if let Some(i) = shown {
+            widths[i] = whole;
+        }
         let next = fold(&widths, shown, room, GAP, more);
-        // the row never narrower than the shown plan's tab and the menu's button
-        let mine = shown.and_then(|i| widths.get(i)).copied().unwrap_or(0.0);
-        let keep = if widths.len() > 1 { mine + more } else { mine };
+        // the row asks for the shown plan's whole tab and the menu's button, giving way down to
+        // its tab without the branch once the bar's name and search have given all they can
+        let beside = if widths.len() > 1 { more } else { 0.0 };
+        let (ask, keep) = (whole + beside, mine + beside);
         // a menu left open with nothing folded any more closes
-        if !next.contains(&true) && menu.peek().is_some() {
+        if !next.tabs.contains(&true) && menu.peek().is_some() {
             menu.set(None);
         }
-        if *folded.peek() != next {
-            folded.set(next);
+        if *folded.peek() != next.tabs {
+            folded.set(next.tabs);
+        }
+        if *bare.peek() != next.bare {
+            bare.set(next.bare);
+        }
+        if (*basis.peek() - ask).abs() > 0.5 {
+            basis.set(ask);
         }
         if (*least.peek() - keep).abs() > 0.5 {
             least.set(keep);
@@ -192,7 +245,9 @@ pub fn PlanSwitch(listing: ProjectPlans, plan: String) -> Element {
             "aria-label": "The plans of {project}",
             // whether its tabs are folded to fit yet, which a check waits on
             "data-measured": "{least() > 0.0}",
-            style: "min-width: {least:.0}px",
+            // the room it asks for, which it gives way from to its least only once the bar's
+            // name and search are at theirs (C199)
+            style: "flex-basis: {basis:.0}px; min-width: {least:.0}px",
             onmounted: move |event| nav.set(dom::mounted(&event.data())),
             onresize: move |event| {
                 if let Ok(s) = event.data().get_content_box_size() {
@@ -201,7 +256,13 @@ pub fn PlanSwitch(listing: ProjectPlans, plan: String) -> Element {
             },
             for (tab, fold) in tabs.into_iter().zip(hidden) {
                 if tab.on {
-                    span { key: "{tab.name}", class: "reef-app-plan-tab on", "aria-current": "page",
+                    // a crowded bar's shown tab drops its branch, which its title still names,
+                    // though it stays laid out to be measured (C199)
+                    span {
+                        key: "{tab.name}",
+                        class: if bare() { "reef-app-plan-tab on bare" } else { "reef-app-plan-tab on" },
+                        title: if bare() { "{tab.name} follows {tab.follows}" },
+                        "aria-current": "page",
                         "{tab.name}"
                         span { class: "reef-app-branch", "{tab.follows}" }
                     }
@@ -299,7 +360,7 @@ mod tests {
     fn none_fold_when_all_fit() {
         // three tabs of 100 with two gaps of 5 fit 310 exactly
         assert_eq!(
-            fold(&[100.0, 100.0, 100.0], Some(0), 310.0, 5.0, 50.0),
+            fold(&[100.0, 100.0, 100.0], Some(0), 310.0, 5.0, 50.0).tabs,
             vec![false, false, false]
         );
     }
@@ -309,7 +370,7 @@ mod tests {
     fn a_prefix_stays_in_the_row() {
         // 300 less the button's 50 holds two tabs and a gap, not three
         assert_eq!(
-            fold(&[100.0, 100.0, 100.0, 100.0], Some(0), 300.0, 5.0, 50.0),
+            fold(&[100.0, 100.0, 100.0, 100.0], Some(0), 300.0, 5.0, 50.0).tabs,
             vec![false, false, true, true]
         );
     }
@@ -319,7 +380,7 @@ mod tests {
     fn a_late_shown_plan_stays_in_the_row() {
         // the fourth is shown: it and the first fit beside the button
         assert_eq!(
-            fold(&[100.0, 100.0, 100.0, 100.0], Some(3), 300.0, 5.0, 50.0),
+            fold(&[100.0, 100.0, 100.0, 100.0], Some(3), 300.0, 5.0, 50.0).tabs,
             vec![false, true, true, false]
         );
     }
@@ -328,7 +389,7 @@ mod tests {
     #[test]
     fn the_shown_plan_never_folds() {
         assert_eq!(
-            fold(&[100.0, 100.0, 100.0], Some(1), 20.0, 5.0, 50.0),
+            fold(&[100.0, 100.0, 100.0], Some(1), 20.0, 5.0, 50.0).tabs,
             vec![true, false, true]
         );
     }
@@ -336,15 +397,61 @@ mod tests {
     /// A lone plan never folds, whatever the room
     #[test]
     fn a_lone_plan_never_folds() {
-        assert_eq!(fold(&[100.0], Some(0), 0.0, 5.0, 0.0), vec![false]);
+        assert_eq!(fold(&[100.0], Some(0), 0.0, 5.0, 0.0).tabs, vec![false]);
     }
 
     /// A row with no plan shown folds what doesn't fit beside the button
     #[test]
     fn no_plan_shown_folds_from_the_end() {
         assert_eq!(
-            fold(&[100.0, 100.0, 100.0], None, 200.0, 5.0, 50.0),
+            fold(&[100.0, 100.0, 100.0], None, 200.0, 5.0, 50.0).tabs,
             vec![false, true, true]
         );
+    }
+
+    /// The shown plan's tab keeps its branch when every tab fits, however wide the menu's button
+    #[test]
+    fn the_shown_tab_keeps_its_branch_when_all_fit() {
+        // two tabs of 100 and a gap fit 205, though the shown one and a button of 120 wouldn't
+        assert!(!fold(&[100.0, 100.0], Some(0), 205.0, 5.0, 120.0).bare);
+    }
+
+    /// The shown plan's tab keeps its branch while it fits beside the menu's button
+    #[test]
+    fn the_shown_tab_keeps_its_branch_beside_the_button() {
+        // 150 less the button's 50 holds the shown tab of 100, and nothing more
+        let fit = fold(&[100.0, 100.0, 100.0], Some(1), 150.0, 5.0, 50.0);
+        assert_eq!(fit.tabs, vec![true, false, true]);
+        assert!(!fit.bare);
+    }
+
+    /// The shown plan's tab drops its branch when it has no room beside the menu's button
+    #[test]
+    fn the_shown_tab_drops_its_branch_when_it_alone_does_not_fit() {
+        // 120 less the button's 50 can't hold the shown tab of 100
+        let fit = fold(&[100.0, 100.0, 100.0], Some(2), 120.0, 5.0, 50.0);
+        assert_eq!(fit.tabs, vec![true, true, false]);
+        assert!(fit.bare);
+    }
+
+    /// A lone plan's tab drops its branch only when the tab alone overflows its row
+    #[test]
+    fn a_lone_plan_drops_its_branch_only_when_it_overflows() {
+        // a lone plan has no button, so its tab of 100 fits 100 and not 90
+        assert!(!fold(&[100.0], Some(0), 100.0, 5.0, 0.0).bare);
+        assert!(fold(&[100.0], Some(0), 90.0, 5.0, 0.0).bare);
+    }
+
+    /// A row a hair short of the shown plan's tab keeps its branch
+    #[test]
+    fn a_hair_short_keeps_the_branch() {
+        // 149.5 less the button's 50 is half a pixel short of the shown tab of 100
+        assert!(!fold(&[100.0, 100.0], Some(0), 149.5, 5.0, 50.0).bare);
+    }
+
+    /// A row with no plan shown has no tab to drop a branch from
+    #[test]
+    fn no_plan_shown_drops_no_branch() {
+        assert!(!fold(&[100.0, 100.0, 100.0], None, 20.0, 5.0, 50.0).bare);
     }
 }

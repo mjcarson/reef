@@ -7227,7 +7227,8 @@ def c182_one_search_field(page):
 
 
 # what the plan page's bar measures: whether its controls sit in one row, its height, its Sessions button's and Sign
-# out's, and whether the button's count and waiting count sit on one line (C165)
+# out's, whether the button's count and waiting count sit on one line (C165), and whether the shown plan's tab dropped
+# its branch (C199)
 BAR_MEASURE = """() => {
     const bar = document.querySelector('.reef-app-bar');
     const box = el => el && el.getBoundingClientRect();
@@ -7250,6 +7251,7 @@ BAR_MEASURE = """() => {
         waiting: toggle.querySelector('.reef-app-waiting')?.textContent ?? null,
         oneLine: waiting !== null && Math.abs(middle(label) - middle(count)) < 4
             && Math.abs(middle(label) - middle(waiting)) < 4,
+        bare: document.querySelector('.reef-app-plan-switch .reef-app-plan-tab.on.bare') !== null,
     };
 }"""
 
@@ -7606,6 +7608,11 @@ def c165_the_bar_stays_one_row_with_many_plans(page):
           "error" not in seen and reachable(1280) and reachable(900), seen)
     check("C165 the Sessions button keeps its label, count and waiting count on one line, at its controls' height",
           "error" not in seen and sessions_fit(1280) and sessions_fit(900), seen)
+    # the shown plan's tab drops its branch only once the bar's name and search have given all they can (C199)
+    check("C199 the shown plan's tab drops its branch only in a crowded bar: the dozen plans' at 1280 px and a lone "
+          "plan's at 900 px keep theirs",
+          "error" not in seen and seen.get(1280, {}).get("many", {}).get("bare") is False
+          and seen.get(900, {}).get("alone", {}).get("bare") is False, seen)
 
 
 def c76_a_nodes_decisions_show_in_its_sidebar(page):

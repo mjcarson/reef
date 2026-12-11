@@ -29,8 +29,10 @@ performance charts, M27's steps' trend, then the plan's timeline.*
   each with the branch it follows, to move between them. A plan is made for one branch, so the
   bar doesn't change it: `reef plan branch` moves a plan, and an open page's bar names its new
   branch as it moves. The bar stays one row however many plans there are: the tabs it has no
-  room for fold into a **+N** menu beside them, the shown plan's always in the row, and a narrow
-  window scrolls the bar sideways rather than wrap it. Your name ends every page's bar: click it
+  room for fold into a **+N** menu beside them, the shown plan's always in the row. A narrow
+  window's bar shows **← Plans** as its arrow alone, and once it is crowded the shown plan's tab
+  drops its branch (hover over the tab to read it); one narrower still scrolls the bar sideways
+  rather than wrap it. Your name ends every page's bar: click it
   for a menu of **Account**, for your password and tokens, **Preferences**, for how reef works
   for you ([Your preferences](preferences.md)), and **Sign out**. Escape or a click outside closes
   it.

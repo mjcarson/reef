@@ -198,7 +198,10 @@ sidebar. [C55](../milestones/m4.md) draws all of it with Dioxus.
   them, in the project's order, and those past it fold into a **+N** menu that lists each with
   the branch it follows; the shown plan's tab never folds, taking the row's last slot if it
   would. The switch measures its tabs as its room changes, so a server render, which can't
-  measure, shows them all. Below 1500 px the bar tightens its gaps; past that it scrolls sideways
+  measure, shows them all. Below 1500 px the bar tightens its gaps, and below 1000 px tightens
+  them again, shows **← Plans** as its arrow alone and narrows the views' switch
+  ([C199](../overview.md)). In a crowded bar the plan's name and the search give way first, then the
+  shown plan's tab drops its branch, which its title still names; past that it scrolls sideways
   rather than wrap.
 - **The bar names a plan's branch, and doesn't change it** ([C180](../overview.md)). A plan is made
   for one branch, so the switch's tabs and its **+N** menu name the branch each plan follows,
