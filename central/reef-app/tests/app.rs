@@ -1820,7 +1820,7 @@ fn the_code_graph_opens_crates_and_modules_in_place() -> anyhow::Result<()> {
         let head = graphed(fx, "graphed-levels").await?;
         let failed = |error: dioxus::prelude::ServerFnError| anyhow::anyhow!("{error}");
         let (project, plan) = (|| "graphed-levels".to_string(), || "central".to_string());
-        let read = |ids: &[&str]| code_graph(project(), plan(), open_query(ids));
+        let read = |ids: &[&str]| code_graph(project(), plan(), open_query(ids), false);
         // every crate closed: the package's lib, and its integration test calling it
         let crates = read(&[])
             .await
@@ -1952,7 +1952,7 @@ fn the_code_graph_opens_crates_and_modules_in_place() -> anyhow::Result<()> {
         assert_eq!(closed.open.modules.len(), 2);
         // and a line naming neither a crate nor a module is refused
         assert!(
-            code_graph(project(), plan(), "crates".into())
+            code_graph(project(), plan(), "crates".into(), false)
                 .await
                 .is_err()
         );
@@ -1995,7 +1995,16 @@ fn code_calls_draw_a_fns_reach_by_crate_and_module() -> anyhow::Result<()> {
         let (project, plan) = (|| "graphed-calls".to_string(), || "central".to_string());
         let from = || "src/lib.rs::S::new".to_string();
         let read = |depth: u32, open: &[&str]| {
-            code_calls(project(), plan(), from(), depth, false, open_query(open))
+            code_calls(
+                project(),
+                plan(),
+                from(),
+                None,
+                depth,
+                false,
+                open_query(open),
+                false,
+            )
         };
         // a call deep: `new` and the `h` it calls, in the lib's crate and root module, `h`
         // counting the two fns it calls past the depth
@@ -2076,9 +2085,11 @@ fn code_calls_draw_a_fns_reach_by_crate_and_module() -> anyhow::Result<()> {
                 project(),
                 plan(),
                 start.to_string(),
+                None,
                 depth,
                 false,
                 String::new(),
+                false,
             )
             .await;
             assert!(refused.is_err(), "{start} at {depth}: {refused:?}");

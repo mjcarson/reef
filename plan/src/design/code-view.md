@@ -45,7 +45,10 @@ their calls' lines.
   [`Index::opened`](code:central/reef-service/src/code_graph.rs::Index::opened) answers every
   crate, each open crate's modules and each open module's items, its types holding their
   members. A module open in a closed crate stays open, shown once its crate opens, and an id the
-  commit lacks is left out, so a reader's set outlives an ingest that drops a module.
+  commit lacks is left out, so a reader's set outlives an ingest that drops a module. The set
+  goes in the call's body since [C211](../overview.md)
+  ([`code_graph`](code:central/reef-app/src/calls.rs::code_graph) is a POST): in a query, a few
+  hundred modules passed the 16 KB of headers hyper's HTTP/2 server takes, and the view got 431.
 - **The nearest shown box holds each end.** Each item is drawn as its own box, its type's for an
   impl the module holds the type of, its module's frame for the module's own item (so a `use`
   draws from the frame), or as its closed module or crate. An arrow stands for every calls,

@@ -47,7 +47,6 @@ import threading
 import tomllib
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -5678,7 +5677,8 @@ def self_ingested(page):
     # every crate open, read as the app reads it, and the three modules with the most items
     largest = page.evaluate("""async () => {
         const read = async (ids) => {
-            const answer = await fetch(`/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}&code=false`);
+            const answer = await fetch('/app/code-graph', {method: 'POST', headers: {'content-type': 'application/json'},
+                body: JSON.stringify({project: 'reefself', plan: 'self', open: ids.join('\\n'), code: false})});
             return answer.json();
         };
         const crates = await read([]);
@@ -5694,7 +5694,8 @@ def self_ingested(page):
     kept = {"open": {"crates": crates, "modules": [m["id"] for m in top]}}
     # the answer laid out, saved for `examples/code_layout.rs` to time natively
     answer = page.evaluate("""async (ids) => {
-        const answer = await fetch(`/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}&code=false`);
+        const answer = await fetch('/app/code-graph', {method: 'POST', headers: {'content-type': 'application/json'},
+            body: JSON.stringify({project: 'reefself', plan: 'self', open: ids.join('\\n'), code: false})});
         return answer.text();
     }""", crates + [m["id"] for m in top])
     (WORK / "c203-open.json").write_text(answer)
@@ -6623,12 +6624,13 @@ def c209_the_largest_module_inlined_lays_out(page):
     # the answer with code, timed as read and saved for `examples/code_layout.rs` to time natively
     ids = [module["crate"], module["id"]]
     answered = page.evaluate("""async (ids) => {
-        const url = `/app/code-graph?project=reefself&plan=self&open=${encodeURIComponent(ids.join('\\n'))}&code=true`;
+        const asked = {method: 'POST', headers: {'content-type': 'application/json'},
+            body: JSON.stringify({project: 'reefself', plan: 'self', open: ids.join('\\n'), code: true})};
         const times = [];
         let text = '';
         for (let round = 0; round < 5; round++) {
             const started = performance.now();
-            text = await (await fetch(url)).text();
+            text = await (await fetch('/app/code-graph', asked)).text();
             times.push(performance.now() - started);
         }
         times.sort((a, b) => a - b);
@@ -6767,11 +6769,19 @@ def c208_calls_from_a_fn_open_in_place(page):
           {"from h": code_nodes(from_h, "fn"), "back": code_nodes(back, "fn"), "whole": code_nodes(whole, "fn")})
 
 
-def app_get(path):
-    """One of the app's own calls read as the check's own user over HTTP/1.1, its answer's text: for a call whose URL
-    outgrows HTTP/2's 16 KB of headers, as the code graph's with every module open does (C208)."""
-    with urllib.request.urlopen(authed(f"{URL}{path}"), timeout=120, context=UNCHECKED) as answer:
+def app_post(path, args):
+    """One of the app's own calls made as the check's own user, its arguments a JSON body as the app's POSTs carry
+    them, its answer's text (C208, C211)."""
+    request = authed(f"{URL}{path}", data=json.dumps(args).encode(), method="POST",
+                     headers={"content-type": "application/json"})
+    with urllib.request.urlopen(request, timeout=120, context=UNCHECKED) as answer:
         return answer.read().decode()
+
+
+def self_graph(ids):
+    """`reefself`'s code graph with the crates and modules given open, read as the app reads it, its code left out."""
+    return json.loads(app_post("/app/code-graph", {"project": "reefself", "plan": "self", "open": "\n".join(ids),
+                                                   "code": False}))
 
 
 def widest_fn():
@@ -6779,12 +6789,9 @@ def widest_fn():
     code graph with every crate and module open as the service walks it: a solid arrow between two fns is a call, and
     a dashed one from a fn to a trait's own fn an impl's, which the trait's fn steps to; with how many it reaches, of
     how many fns (C208)."""
-    def read(ids):
-        query = urllib.parse.urlencode({"project": "reefself", "plan": "self", "open": "\n".join(ids), "code": "false"})
-        return json.loads(app_get("/app/code-graph?" + query))
-    crates = [node["id"] for node in read([])["nodes"]]
-    modules = [node["id"] for node in read(crates)["nodes"] if node["kind"] == "module"]
-    graph = read(crates + modules)
+    crates = [node["id"] for node in self_graph([])["nodes"]]
+    modules = [node["id"] for node in self_graph(crates)["nodes"] if node["kind"] == "module"]
+    graph = self_graph(crates + modules)
     nodes = graph["nodes"]
     is_fn = [node["kind"] == {"item": "fn"} for node in nodes]
     in_trait = [node.get("parent") is not None and nodes[node["parent"]]["kind"] == {"item": "trait"} for node in nodes]
@@ -6848,9 +6855,8 @@ def c208_the_widest_calls_lay_out(page):
     widest = widest_fn()
     asked = {"from": widest["id"], "depth": CALLS_DEPTH_MAX, "maybe": False, "open": []}
     # the answer timed, saved for `examples/code_layout.rs` to time natively
-    query = urllib.parse.urlencode({"project": "reefself", "plan": "self", "from": widest["id"],
-                                    "depth": CALLS_DEPTH_MAX, "maybe": "false", "open": "", "code": "false"})
-    answer = app_get("/app/code-calls?" + query)
+    answer = app_post("/app/code-calls", {"project": "reefself", "plan": "self", "from": widest["id"], "value": None,
+                                          "depth": CALLS_DEPTH_MAX, "maybe": False, "open": "", "code": False})
     (WORK / "c208-widest.json").write_text(answer)
     served = json.loads(answer).get("calls") or {}
     figures, drawn = timed_calls(page, asked, f"C208 {widest['path']}")
@@ -6865,6 +6871,62 @@ def c208_the_widest_calls_lay_out(page):
     check("C208 the calls of this repo's fn reaching the most fns lay out"
           + (" within 100 ms" if RELEASE else " (timed in a release build alone)"),
           in_time and len(figures) == LAYOUT_ROUNDS and (served.get("reached") or 0) > 0, timing)
+
+
+# how many modules C211's kept open set holds: as ids, some 43 KB, far past HTTP/2's 16 KB of headers
+C211_MODULES = 800
+
+
+def c211_a_large_open_set_shows_over_http2(page):
+    """C211: a plan whose kept open set holds 800 modules, more than an HTTP/2 server takes in a query's 16 KB of
+    headers, shows its Code view in a browser over HTTP/2, the code graph read with the set in its POST's body, while
+    a query that long is still refused with 431."""
+    self_ingested(page)
+    # every module of this repo, padded to 800 with ids the commit lacks, which the answer leaves out
+    crates = [node["id"] for node in self_graph([])["nodes"]]
+    modules = [node["id"] for node in self_graph(crates)["nodes"] if node["kind"] == "module"]
+    held = modules[:C211_MODULES] + [f"mod:crates/c211#c211::m{n}" for n in range(C211_MODULES - len(modules))]
+    shown = min(len(modules), C211_MODULES)
+    # the set kept with every crate closed, so the drawing stays small
+    page.goto(URL + SELF)
+    page.evaluate("([key, kept]) => localStorage.setItem(key, JSON.stringify(kept))",
+                  ["reef-app-code:reefself/self", {"open": {"crates": [], "modules": held}}])
+    # the code graph's reads recorded as the page makes them: each one's status and the size of its body
+    reads = []
+
+    def record(response):
+        if response.url.endswith("/app/code-graph"):
+            reads.append({"status": response.status, "body": len(response.request.post_data_buffer or b"")})
+    page.on("response", record)
+    # the page opened afresh on the set, its Code view shown
+    page.goto(URL + SELF)
+    show_code(page)
+    try:
+        page.wait_for_function("(n) => document.querySelector('.reef-app-code')?.dataset.open === n",
+                               arg=str(shown), timeout=60000)
+    except PlaywrightTimeout:
+        pass
+    page.wait_for_timeout(300)
+    page.remove_listener("response", record)
+    page.locator(CODE_MAIN).screenshot(path=str(SHOTS / "reef-app-c211-open-800.png"))
+    # what the view drew, the protocol its reads went over, and a query as long as the set refused, as it still is
+    state = page.evaluate("""async () => {
+        const board = document.querySelector('.reef-app-code');
+        const protocols = performance.getEntriesByType('resource')
+            .filter((entry) => entry.name.endsWith('/app/code-graph')).map((entry) => entry.nextHopProtocol);
+        const long = await fetch(`/app/code-find?project=reefself&plan=self&text=${'x'.repeat(20000)}`);
+        return {open: board?.dataset.open ?? null, boxes: board?.dataset.boxes ?? null,
+                said: board?.querySelector('.reef-app-over')?.textContent ?? null, protocols, query: long.status};
+    }""")
+    largest = max((read["body"] for read in reads), default=0)
+    seen = {"reads": reads, "largest body": largest, "held": len(held), "modules": len(modules), **state}
+    check("C211 a code graph read whose open set is past 16 KB answers in a browser over HTTP/2",
+          largest > 16384 and bool(reads) and all(read["status"] == 200 for read in reads)
+          and bool(state["protocols"]) and all(protocol == "h2" for protocol in state["protocols"])
+          and state["query"] == 431, seen)
+    check("C211 a plan whose kept open set holds 800 modules shows its Code view",
+          len(held) == C211_MODULES and state["open"] == str(shown) and state["said"] is None
+          and int(state["boxes"] or 0) >= len(crates), seen)
 
 
 def c173_a_nodes_sidebar_lists_its_notes(page):
@@ -11073,6 +11135,7 @@ def main():
                 c209_code_inlined_draws_each_call_from_its_line,
                 c209_the_largest_module_inlined_lays_out,
                 c210_a_value_followed_through_its_calls,
+                c211_a_large_open_set_shows_over_http2,
                 c207_embedding_progress_falls_live,
                 c207_charts_hover_hide_and_zoom,
                 c182_one_search_field,

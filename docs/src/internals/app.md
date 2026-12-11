@@ -300,7 +300,9 @@ the pages and the JSON API alike.
   its edges; an edge within one box, or from a group to what it holds, draws none. A module open
   in a closed crate stays in the answer's `open`, shown once its crate opens, and an id the
   commit lacks is left out. The app's call carries the set as a line per id
-  (`CodeOpen::to_query`). The app's `CodeBoxes` implements `Shape` and `Boxes` over it, and
+  (`CodeOpen::to_query`) in a POST's body, as `/app/code-calls` carries `CodeCalls::open`, since
+  hyper's HTTP/2 server refuses a query past 16 KB of headers with 431, which a few hundred
+  modules pass (C211). The app's `CodeBoxes` implements `Shape` and `Boxes` over it, and
   `Scene::of` with no root and no ghosts lays it out with every group open but the types folded
   on the client, so reef-draw, reef-model and reef-layout are unchanged and reef.js with them;
   `CodeBoxes::count_arrows` then sets each drawn arrow's count to the sum of the service's counts

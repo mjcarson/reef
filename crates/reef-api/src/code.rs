@@ -985,7 +985,7 @@ pub struct CodeOpen {
 }
 
 impl CodeOpen {
-    /// The open set as a query carries it: each id on a line of its own, the crates' first
+    /// The open set as the app's call carries it: each id on a line of its own, the crates' first
     pub fn to_query(&self) -> String {
         let ids: Vec<&str> = self
             .crates
@@ -996,12 +996,12 @@ impl CodeOpen {
         ids.join("\n")
     }
 
-    /// The open set a query carries, each line a crate's id or a module's, or `None` where a
+    /// The open set the app's call carries, each line a crate's id or a module's, or `None` where a
     /// line is neither
     ///
     /// # Arguments
     ///
-    /// * `query` - What the query carries
+    /// * `query` - What the call carries
     ///
     /// # Examples
     ///
@@ -1134,17 +1134,17 @@ impl CodeCalls {
         }
     }
 
-    /// What is opened further as a query carries it: each id on a line of its own
+    /// What is opened further as the app's call carries it: each id on a line of its own
     pub fn open_query(&self) -> String {
         let ids: Vec<&str> = self.open.iter().map(String::as_str).collect();
         ids.join("\n")
     }
 
-    /// What is opened further as a query carries it, each line an id, blank ones skipped
+    /// What is opened further as the app's call carries it, each line an id, blank ones skipped
     ///
     /// # Arguments
     ///
-    /// * `query` - What the query carries
+    /// * `query` - What the call carries
     ///
     /// # Examples
     ///

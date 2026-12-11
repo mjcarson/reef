@@ -659,6 +659,9 @@ pub async fn confirm_tie(
 /// crate, each open crate's modules and each open module's items, each box badged by the ties
 /// naming it, or `None` if no commit is ingested on the branch the plan follows (C194, C203)
 ///
+/// Its arguments go in a POST's body, not a query, since an open set of a few hundred modules
+/// passes the 16 KB of headers an HTTP/2 server takes (C211).
+///
 /// # Arguments
 ///
 /// * `project` - The project the plan belongs to
@@ -666,7 +669,7 @@ pub async fn confirm_tie(
 /// * `open` - The crates and modules open, each id on a line of its own
 ///   ([`reef_api::CodeOpen::to_query`])
 /// * `code` - Whether each fn's box carries its source, to draw inlined (C209)
-#[get("/app/code-graph?project&plan&open&code")]
+#[post("/app/code-graph")]
 #[cfg_attr(
     feature = "server",
     tracing::instrument(name = "calls::code_graph", skip_all, err(Debug))
@@ -697,6 +700,8 @@ pub async fn code_graph(
 /// the plan follows (C208)
 ///
 /// With a `value`, one of the fn's params or `let`s followed through its calls instead (C210).
+/// Its arguments go in a POST's body, not a query, as the code graph's do, since what is opened
+/// further only grows (C211).
 ///
 /// # Arguments
 ///
@@ -710,7 +715,7 @@ pub async fn code_graph(
 /// * `open` - The fns, modules and crates opened further, each id on a line of its own
 ///   ([`reef_api::CodeCalls::open_query`])
 /// * `code` - Whether each fn's box carries its source, to draw inlined (C209)
-#[get("/app/code-calls?project&plan&from&value&depth&maybe&open&code")]
+#[post("/app/code-calls")]
 #[cfg_attr(
     feature = "server",
     tracing::instrument(name = "calls::code_calls", skip_all, err(Debug))

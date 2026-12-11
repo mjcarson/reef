@@ -3897,11 +3897,12 @@ nodes:
   - id: C211
     kind: issue
     title: A large open set breaks the Code view over HTTP/2
+    status: done
     docs:
     - design/code-view.md#opened-in-place
     description:
       why: The Code view sends its open set in `/app/code-graph`'s query, and hyper's HTTP/2 server refuses more than 16 KB of headers with 431, so a reader who has opened a few hundred modules gets no graph.
-      what: A reader's open set of any size reads the code graph in a browser over HTTP/2, as it does over HTTP/1.1.
+      what: A reader's open set of any size reads the code graph in a browser over HTTP/2, as it does over HTTP/1.1, the set carried in the call's POST body rather than its query.
       details: |
         Found on [C208](overview.md) (2026-12-06), whose browser check had to read the graph with every
         module open over urllib's HTTP/1.1 for that reason. Against check.py's server (debug build),
@@ -3915,9 +3916,28 @@ nodes:
         other end or a search hit opens its crate and module and closes nothing (`CodeView::goto`),
         and the set is kept per plan in the browser, so a long-used plan's Code view can stop
         loading for good until its kept state is cleared.
+
+        **As built (2026-12-11):** `/app/code-graph` and `/app/code-calls` (whose `CodeCalls::open`
+        grows the same way) are `#[post]` server fns, so Dioxus sends their arguments as a JSON body,
+        which has no 16 KB cap. `/app/search` already reads the same way. Their signatures are
+        unchanged, so the Code view's read and the Rust tests call them as before. check.py's direct
+        reads post the same body (`app_post`, `self_graph`). `c211_a_large_open_set_shows_over_http2`
+        keeps this repo's 754 modules, padded to 800 with ids the commit lacks, open with every crate
+        closed. The page's read carries a 33,792-byte body over `h2` and answers 200, and the view
+        counts all 754 open. A GET with a 20,000-character query still answers 431, so the cap is
+        still there and the body is what passes. Raising hyper's `max_header_list_size` was ruled
+        out, since it is still a cap and `axum::serve` exposes no h2 settings. The work also fixed
+        `reef-app/tests/app.rs`'s calls of `code_graph` and `code_calls`, which had not compiled
+        since C209 added `code` and C210 added `value`.
     acceptance:
     - integration: A code graph read whose open set is past 16 KB answers in a browser over HTTP/2
+      status: met
+      test: central/reef-app/check.py::c211_a_large_open_set_shows_over_http2
     - feature: A plan whose kept open set holds 800 modules shows its Code view
+      status: met
+      test: central/reef-app/check.py::c211_a_large_open_set_shows_over_http2
+      evidence:
+      - reef-app-c211-open-800.png
   - id: C212
     kind: issue
     title: One graph laid out twice routes its arrows differently
