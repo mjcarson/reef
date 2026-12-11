@@ -20,14 +20,15 @@ links:
 - node:C207
 - crates/reef-draw/src/lib.rs
 - crates/reef-draw/Cargo.toml
+- node:C212
 written:
-  commit: 03194cea8f773691332001d5d65617caba8470b7
+  commit: 34dc532e7f117e53a09ed664e566b7616d08cc49
   paths:
     crates/reef-draw/Cargo.toml: bbbf619dde42b71f0eb1d267b4957eb8842becbb
     crates/reef-draw/src/boxes.rs: 7f1c925f30354727dc8487196a3eceb7803d61a6
     crates/reef-draw/src/lib.rs: 85d6a8b80dec26c5844cde299fb7fe2834332c72
     crates/reef-draw/src/view.rs: 297c1559c914fd788f80bf2c898e4cc759184325
-    crates/reef-layout/src/lib.rs: 909135580d06bf22631459ad0c834ac142c53942
+    crates/reef-layout/src/lib.rs: 6c57fca869460bc70821b09a861e60430c6ff838
     xtask/src/main.rs: c013ee379bdf78a486bf273346bc20ac8267dc02
   code:
     code:crates/reef-draw/src/markup.rs::rows_sized:
@@ -68,5 +69,7 @@ Moving reef-view's own code counts too. On C182 (2026-12-03), `search` was made 
 
 **A clean HEAD no longer rebuilds the committed bundle (found C209, 2026-12-06):** `git stash`, then `cargo xtask wasm` with no wasm-opt on PATH, gave a reef.js whose wasm was 10 KiB larger than the committed one (2,270 functions against 2,244), with `RUSTFLAGS` set (`-C target-cpu=native`) or unset alike, so something outside the repo drifted since C193 last built it. So judge a change against HEAD built in the same sitting: build at HEAD (stashed), copy the bundle aside, `git stash pop`, build again, `cmp` the two, then `git checkout -- crates/mdbook-reef/assets/reef.js`. On C209 the two were byte-identical, with two default methods added at the end of the `Boxes` trait (`code`, `call_lines`), which moved `impl Boxes for Graph` about 25 lines, `pub` fns and types after reef-layout's `svg_path` (`layout_ported`, `Port`, `Ports`), and new fns and types before `markup.rs`'s and `view.rs`'s tests (`code_sized`, `code_svg`, `BoxCode`, `Inlined`, `Scene::with_code`).
 
+**[C212](node:C212) rebuilt the committed bundle (2026-12-11):** its change to `layout`'s `spread_ports` (a `BTreeMap` for a `HashMap`) changed reef-view's wasm, so the three copies were rebuilt, carrying C209's drift with it (915,879 to 929,695 bytes, 644 KiB wasm; only the base64 line changed, the glue identical). Two builds in a row gave it byte for byte, so a clean HEAD rebuilds the committed bundle again, until something outside the repo drifts once more. Its example-book pages (`plan.html`, `future-work/scans/whats-left-todo.html`) drew with no page errors and identical markup across two Playwright loads once `data-layout-ms` and the marker's per-mount id (`reef-arrow-<n>-<random>`) were stripped; wait for `.reef-mounted path` with `state="attached"`, since the first match is the arrowhead in `<defs>`, never visible.
+
 **Why:** a reef-app-only helper (C28's `reef_draw::web::docs::forget`) would otherwise drag in a rebuild and three changed 834 KiB bundles.
-**How to apply:** when adding something to reef-draw that reef-view doesn't use, put it at the end of the file, or a module of it behind a feature only reef-app turns on, then run `cargo xtask wasm` and check `git diff --quiet crates/mdbook-reef/assets/reef.js`. If reef-view's behaviour really changes, rebuild and run `mdbook-reef install` on both books. Related: [browser-checks](note:browser-checks).
+**How to apply:** when adding something to reef-draw that reef-view doesn't use, put it at the end of the file, or a module of it behind a feature only reef-app turns on, then run `cargo xtask wasm` and check `git diff --quiet crates/mdbook-reef/assets/reef.js`. If reef-view's behaviour really changes, rebuild and copy it over `example-book/reef.js` and `plan/reef.js` (or run `mdbook-reef install` on both books, `--no-skill` here). Related: [browser-checks](note:browser-checks).

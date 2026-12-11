@@ -255,10 +255,14 @@ pub fn layout(input: &Input) -> Output {
 
 /// Spread the ends of the edges meeting one side of a box along that side, in the order they
 /// arrive, so they do not all meet at its centre.
+///
+/// The sides are spread in box order, since an edge spread at both ends sorts its second by a
+/// point its first may have moved, so one graph always routes the same (C212).
 fn spread_ports(input: &Input, rects: &[Rect], edges: &mut [Vec<Point>], tb: bool) {
-    use std::collections::HashMap;
-    // (node, which end) -> edges ending there, with the cross position of the neighbouring point
-    let mut ends: HashMap<(usize, bool), Vec<(usize, f64)>> = HashMap::new();
+    use std::collections::BTreeMap;
+    // (node, which end) -> edges ending there, with the cross position of the neighbouring point,
+    // kept in key order rather than a hash map's, which differs between calls
+    let mut ends: BTreeMap<(usize, bool), Vec<(usize, f64)>> = BTreeMap::new();
     for (k, (e, pts)) in input.edges.iter().zip(edges.iter()).enumerate() {
         if pts.len() < 2 {
             continue;

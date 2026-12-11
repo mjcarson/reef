@@ -3941,6 +3941,7 @@ nodes:
   - id: C212
     kind: issue
     title: One graph laid out twice routes its arrows differently
+    status: done
     description:
       why: reef-layout spreads the arrows' ends along a box's side in a hash map's order, so laying out one graph twice can place them differently, and a redraw can move them.
       what: Laying out one graph gives the same routes every time, for any graph.
@@ -3959,6 +3960,8 @@ nodes:
         rather than two layouts, for this reason.
     acceptance:
     - unit: Each of `tests.rs`'s random graphs, laid out again and again, gets the same routes every time
+      status: met
+      test: crates/reef-layout/src/tests.rs::one_graph_laid_out_again_routes_the_same
 ---
 # Centralized reef
 

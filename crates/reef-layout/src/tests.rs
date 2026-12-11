@@ -87,13 +87,26 @@ fn random_graphs_lay_out_cleanly() {
     }
 }
 
+/// Each random graph, laid out again and again, gets the same boxes and routes every time, in
+/// either direction (C212)
+///
+/// The ends meeting a box's side were once spread in a hash map's order, which differed between
+/// calls, and moved the arrows of 11 of 40 graphs.
 #[test]
-fn deterministic() {
-    let input = random_input(7, 40, Dir::TB);
-    let a = layout(&input);
-    let b = layout(&input);
-    assert_eq!(a.rects, b.rects);
-    assert_eq!(a.edges, b.edges);
+fn one_graph_laid_out_again_routes_the_same() {
+    for seed in 0..60 {
+        for dir in [Dir::TB, Dir::LR] {
+            // lay each graph out once to compare the others against
+            let input = random_input(seed, 5 + (seed as usize % 40), dir);
+            let first = layout(&input);
+            // then lay it out again a few times, each one as it would be on a redraw
+            for _ in 0..5 {
+                let again = layout(&input);
+                assert_eq!(again.rects, first.rects, "seed {seed}, {dir:?}");
+                assert_eq!(again.edges, first.edges, "seed {seed}, {dir:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -189,9 +202,6 @@ fn separate_chains_sit_side_by_side() {
 
 /// A graph whose edges have no ports, or are past the end of the ports given, keeps the routes
 /// `layout` gave it, in either direction (C209)
-///
-/// It is the ports' pass that is compared, not two layouts, since `layout` spreads the ends on a
-/// side in a hash map's order, which differs between calls.
 #[test]
 fn no_ports_lay_out_as_before() {
     for seed in 0..40 {
@@ -207,8 +217,10 @@ fn no_ports_lay_out_as_before() {
                 assert_eq!(after.edges, before.edges, "seed {seed}, {dir:?}");
                 assert_eq!((after.width, after.height), (before.width, before.height));
             }
-            // and the boxes are where `layout` puts them
-            assert_eq!(layout_ported(&input, &none).rects, before.rects, "seed {seed}, {dir:?}");
+            // and the boxes and routes are where `layout` puts them, since two layouts agree (C212)
+            let ported = layout_ported(&input, &none);
+            assert_eq!(ported.rects, before.rects, "seed {seed}, {dir:?}");
+            assert_eq!(ported.edges, before.edges, "seed {seed}, {dir:?}");
         }
     }
 }
