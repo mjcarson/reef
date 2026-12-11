@@ -47,6 +47,20 @@ fn clone_bare(work: &Path, clone: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Makes an empty clone of a remote's branch as the service makes one, hashing as its remote
+/// does
+///
+/// # Arguments
+///
+/// * `clone` - Where the clone goes, which must not exist yet or be empty
+/// * `url` - The remote's URL
+/// * `branch` - The branch its `HEAD` names, read for the remote's format
+async fn made(clone: &Path, url: &str, branch: &str) -> anyhow::Result<()> {
+    // the remote's format, read as the service reads it, then the clone made with it
+    let format = reef_service::remote::object_format(url, branch, None).await?;
+    reef_service::remote::make(clone, branch, format).await
+}
+
 /// A doc is read as its commit holds it, not as a later commit does
 #[test]
 fn tree_source_reads_a_commits_blobs() -> anyhow::Result<()> {
@@ -259,7 +273,7 @@ async fn several_branches_fetch_into_one_clone() -> anyhow::Result<()> {
         std::fs::remove_dir_all(&clone)?;
     }
     let url = format!("file://{}", work.display());
-    reef_service::remote::make(&clone, &main).await?;
+    made(&clone, &url, &main).await?;
     for branch in [main.as_str(), "b2"] {
         reef_service::remote::fetch(&clone, &url, branch, None).await?;
     }
@@ -304,7 +318,7 @@ async fn a_shallow_clone_is_deepened_by_its_next_fetch() -> anyhow::Result<()> {
     }
     let url = format!("file://{}", work.display());
     let refspec = format!("+refs/heads/{main}:refs/heads/{main}");
-    reef_service::remote::make(&clone, &main).await?;
+    made(&clone, &url, &main).await?;
     git::run(&clone, &["fetch", "-q", "--depth=1", &url, &refspec])?;
     assert!(reef_service::remote::is_shallow(&clone).await?);
     let commits = |dir: &Path| git::run(dir, &["rev-list", "--count", main.as_str()]);
@@ -320,10 +334,89 @@ async fn a_shallow_clone_is_deepened_by_its_next_fetch() -> anyhow::Result<()> {
     assert_eq!(commits(&clone)?, commits(&work)?);
     // a clone made now holds the whole history from its first fetch
     std::fs::remove_dir_all(&clone)?;
-    reef_service::remote::make(&clone, &main).await?;
+    made(&clone, &url, &main).await?;
     reef_service::remote::fetch(&clone, &url, &main, None).await?;
     assert!(!reef_service::remote::is_shallow(&clone).await?);
     assert_eq!(commits(&clone)?, commits(&work)?);
+    Ok(())
+}
+
+/// A remote that hashes with SHA-256 is cloned hashing as it does, and its docs read from the
+/// clone at each commit fetched, as a SHA-1 remote's are (C215)
+#[tokio::test]
+async fn a_sha256_remote_is_cloned_and_its_docs_read() -> anyhow::Result<()> {
+    // a repo that hashes with SHA-256, wiped first, and the path its clone will go to
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("trees")
+        .join("sha256");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work)?;
+    let work = work.canonicalize()?;
+    let clone = dir.canonicalize()?.join("clone.git");
+    git::run(&work, &["init", "-q", "--object-format=sha256"])?;
+    // a doc, and a folder of docs beside it, committed
+    git::write(&work, "docs/design.md", "# Design\n\nThe old words.\n")?;
+    git::write(&work, "docs/guide/setup.md", "# Setup\n")?;
+    git::run(&work, &["add", "."])?;
+    git::run(&work, &["commit", "-q", "-m", "first"])?;
+    // its branch, and its commit named by SHA-256's 64 hex digits
+    let main = git::run(&work, &["branch", "--show-current"])?;
+    let first = git::run(&work, &["rev-parse", "HEAD"])?;
+    assert_eq!(first.len(), 64, "{first}");
+    assert!(first.chars().all(|c| c.is_ascii_hexdigit()), "{first}");
+    // the service reads its format from it, and makes the clone hashing the same
+    let url = format!("file://{}", work.display());
+    let format = reef_service::remote::object_format(&url, &main, None).await?;
+    assert_eq!(format, "sha256");
+    made(&clone, &url, &main).await?;
+    let hashed = git::run(&clone, &["rev-parse", "--show-object-format"])?;
+    assert_eq!(hashed, "sha256");
+    // its branch fetches into the clone, at the work repo's commit
+    reef_service::remote::fetch(&clone, &url, &main, None).await?;
+    assert_eq!(reef_service::remote::tip(&clone, &main).await?, first);
+    // its docs read from the clone at that commit, a doc's words and a folder's entries
+    let at_first = TreeSource::open(&clone, &first)?;
+    assert_eq!(
+        at_first.read("docs/design.md").as_deref(),
+        Some("# Design\n\nThe old words.\n")
+    );
+    let listed: Vec<(String, bool)> = at_first
+        .list("docs")
+        .into_iter()
+        .map(|entry| (entry.name, entry.folder))
+        .collect();
+    let want = vec![
+        ("design.md".to_string(), false),
+        ("guide".to_string(), true),
+    ];
+    assert_eq!(listed, want);
+    // a second commit fetches into the same clone, moving its branch's tip
+    let second = git::commit(
+        &work,
+        "docs/design.md",
+        "# Design\n\nThe new words.\n",
+        "second",
+    )?;
+    reef_service::remote::fetch(&clone, &url, &main, None).await?;
+    assert_eq!(reef_service::remote::tip(&clone, &main).await?, second);
+    // the docs a commit opens as read the new words, and the first commit still the old
+    let docs = Docs::Commit {
+        clone: clone.clone(),
+        commit: second,
+    };
+    let at_second = docs.source()?;
+    assert_eq!(
+        at_second.read("docs/design.md").as_deref(),
+        Some("# Design\n\nThe new words.\n")
+    );
+    let at_first = TreeSource::open(&clone, &first)?;
+    assert_eq!(
+        at_first.read("docs/design.md").as_deref(),
+        Some("# Design\n\nThe old words.\n")
+    );
     Ok(())
 }
 
