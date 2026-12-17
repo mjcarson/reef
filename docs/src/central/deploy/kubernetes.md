@@ -1,8 +1,9 @@
 # On Kubernetes
 
-`deploy/k8s` runs the image [In a container](container.md) builds as one pod, on one volume,
-behind one Service. Its files are numbered in the order they apply, and each value to fill in
-is marked `# FILL IN:`. This page shows each file, and what to put in each of those values.
+`deploy/k8s` runs the image GitHub publishes, `ghcr.io/mjcarson/reef` ([In a
+container](container.md)), as one pod, on one volume, behind one Service. Its files are numbered
+in the order they apply, and each value to fill in is marked `# FILL IN:`. This page shows each
+file, and what to put in each of those values.
 
 | File | What it is |
 |---|---|
@@ -17,7 +18,9 @@ is marked `# FILL IN:`. This page shows each file, and what to put in each of th
 
 ## What the cluster needs
 
-- **x86-64 nodes with AES-NI,** of the CPU class the image was built for (`REEF_CPU`).
+- **x86-64 nodes with AES-NI,** of the CPU class the image was built for: `x86-64-v2` for the
+  published image, else the `REEF_CPU` you built it with.
+- **A way to pull from `ghcr.io`,** or a registry of your own that mirrors the image.
 - **io_uring.** shoal's runtime, glommio, runs on it, and the runtime's default seccomp profile
   may block it, so the pod runs Unconfined. The nodes' `kernel.io_uring_disabled` must be 0;
   some managed node images turn io_uring off. Where it is blocked, the pod's log shows shoal's
@@ -37,14 +40,24 @@ is marked `# FILL IN:`. This page shows each file, and what to put in each of th
   passes TLS through by SNI. reef serves HTTPS itself and reads no `X-Forwarded-*` header
   ([What not to do](dont.md)).
 
-## Push the image
+## The image
 
-Build it as [In a container](container.md#build-the-image) says, then push it where the cluster
-pulls from:
+The Deployment pulls `ghcr.io/mjcarson/reef` by its branch's tag as it stands. Fill in a
+commit's tag instead ([Pull the image](container.md#pull-the-image)), so every restart and every
+node runs the same release:
 
 ```sh
-docker tag reef registry.example.com/reef:$(git rev-parse --short HEAD)
-docker push registry.example.com/reef:$(git rev-parse --short HEAD)
+git rev-parse --short=12 origin/CentralizedPlanner      # the tag of that commit's image
+```
+
+The package's page, <https://github.com/mjcarson/reef/pkgs/container/reef>, lists the commits
+that have one. To run an image you built ([Build it yourself](container.md#build-it-yourself)),
+or a copy in a registry of your own, push it where the cluster pulls from, and name that as the
+Deployment's `image`:
+
+```sh
+docker tag reef registry.example.com/reef:$(git rev-parse --short=12 HEAD)
+docker push registry.example.com/reef:$(git rev-parse --short=12 HEAD)
 ```
 
 ## The storage class
@@ -154,7 +167,7 @@ refuses any other. The rest of the keys are in [Configuring](config.md).
 
 | Field | What to put there |
 |---|---|
-| `image` | Where you pushed the image, by a tag that names its commit rather than `latest`, so a restart never changes the release. |
+| `image` | `ghcr.io/mjcarson/reef` by a commit's tag, in place of `CentralizedPlanner`, so a restart never changes the release ([The image](#the-image)); or where you pushed your own, by its commit's tag. |
 | `resources.requests.memory`, `limits.memory` | At least `cores` × `memory`, plus 30 MiB of locked io buffers for each shard and one more, plus git's clones. 1Gi and 2Gi suit two shards of 256MiB. |
 | `resources.requests.cpu` | A cpu, say. Leave the CPU limit off: a quota throttles the shards' pinned threads. |
 | `volumeMounts` and `volumes` `tls` | Uncomment both for a certificate of your own. |
@@ -239,10 +252,11 @@ reef reads it only as it starts, so restart it after each renewal:
 
 ## Upgrades
 
-Back up first, push the new image, and set it:
+Back up first, then set a newer commit's tag, and the same in `30-deployment.yaml` and the
+recovery pod's `image`:
 
 ```sh
-kubectl -n reef set image deploy/reef reef=registry.example.com/reef:<new tag>
+kubectl -n reef set image deploy/reef reef=ghcr.io/mjcarson/reef:<newer commit>
 kubectl -n reef rollout status deploy/reef
 ```
 

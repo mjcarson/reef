@@ -15,7 +15,7 @@ spec:
   containers:
     - name: reef
       # FILL IN: the same image as 30-deployment.yaml's.
-      image: registry.example.com/reef:latest
+      image: ghcr.io/mjcarson/reef:CentralizedPlanner
       imagePullPolicy: IfNotPresent
       # Holds the volume and does nothing: `kubectl exec` runs the recovery as `reef`.
       args: ["sleep", "infinity"]

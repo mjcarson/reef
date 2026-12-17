@@ -34,8 +34,9 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: reef
-          # FILL IN: where you pushed the image deploy/docker/Dockerfile builds.
-          image: registry.example.com/reef:latest
+          # FILL IN: a commit's tag of the image GitHub publishes, in place of the branch's, so a
+          # restart never changes the release; or where you pushed one you built yourself.
+          image: ghcr.io/mjcarson/reef:CentralizedPlanner
           imagePullPolicy: IfNotPresent
           ports:
             - name: https

@@ -4,8 +4,9 @@
 # app and the JSON API on one port, beside the stamped CLI it hands its users and reef-serve for
 # `reef-serve recover`. It builds what `reefadm deploy` builds (crates/reefadm/src/compile.rs),
 # from the shoal and glommio commits central/sources.toml pins, and lays them out as a reefadm
-# release is laid out. The book's "In a container" page says how to build and run it. From the
-# repo's root:
+# release is laid out. GitHub builds it on each push to main and CentralizedPlanner
+# (.github/workflows/image.yml) and publishes it as ghcr.io/mjcarson/reef. The book's "In a
+# container" page says how to pull or build it and run it. From the repo's root:
 #
 #   docker build -f deploy/docker/Dockerfile -t reef \
 #     --build-arg REEF_COMMIT=$(git rev-parse HEAD) \

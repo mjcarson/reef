@@ -1,0 +1,90 @@
+# Central reef's image: deploy/docker/Dockerfile, built as the book's "In a container" page
+# builds it, and published as ghcr.io/mjcarson/reef. Each image is tagged by its commit's first
+# 12 hex digits, as `reef version` prints its stamp, which never moves; by its branch, which
+# follows the branch's newest; and as `latest` for the default branch's newest.
+name: image
+
+on:
+  push:
+    branches: [main, CentralizedPlanner]
+    # what the image's build context leaves out (.dockerignore) changes nothing in it
+    paths-ignore:
+      - "docs/**"
+      - "plan/**"
+      - "spikes/**"
+      - "example-book/**"
+      - ".claude/**"
+  workflow_dispatch:
+
+# a newer push to the same branch replaces a build still running
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  # the tag `reef version`'s stamp is: a commit's first 12 hex digits
+  DOCKER_METADATA_SHORT_SHA_LENGTH: 12
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    # a cold build compiles dx, shoal and reef's three binaries in release on the runner's cpus
+    timeout-minutes: 150
+    steps:
+      # a cold build's toolchains, BuildKit's caches and the release targets outgrow the
+      # runner's free disk, so drop the toolsets it preinstalls that the build never uses
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+
+      - uses: actions/checkout@v7
+
+      # the CLI the server hands its users is stamped with the commit and its time
+      - name: Stamp
+        id: stamp
+        run: echo "committed=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,prefix=
+            type=ref,event=branch
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=reef
+            org.opencontainers.image.description=Central reef all in one: reef-app's server with shoal's engine, the stamped reef CLI and reef-serve
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # the toolchain and pin layers are kept in GitHub's cache, so a push rebuilds only reef;
+      # cargo's own caches are BuildKit cache mounts, which a fresh runner starts without
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            REEF_COMMIT=${{ github.sha }}
+            REEF_COMMITTED=${{ steps.stamp.outputs.committed }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=reef-image
+          cache-to: type=gha,scope=reef-image,mode=max
+          push: true

@@ -3,10 +3,40 @@
 `deploy/docker/Dockerfile` builds central reef all in one: reef-app's server with shoal in its
 own process, serving the app and the JSON API on one port. It builds what `reefadm deploy`
 builds, from the shoal and glommio commits `central/sources.toml` pins, and lays them out as a
-reefadm release is laid out. To run it on Kubernetes, build it here first, then see [On
+reefadm release is laid out. GitHub builds it on each push to reef's `CentralizedPlanner` and
+`main` branches and publishes it as `ghcr.io/mjcarson/reef`, so pull it, unless you need
+another CPU class or a commit of your own. To run it on Kubernetes, see [On
 Kubernetes](kubernetes.md).
 
-## Build the image
+## Pull the image
+
+```sh
+docker pull ghcr.io/mjcarson/reef:CentralizedPlanner
+```
+
+`.github/workflows/image.yml` builds it as [Build it yourself](#build-it-yourself) does, and
+tags each image it pushes:
+
+| Tag | What it names |
+|---|---|
+| a commit's first 12 hex digits | That commit's image, which never moves. `git rev-parse --short=12 <commit>` prints it, and `reef version` prints it as the stamp of the CLI inside. |
+| `CentralizedPlanner`, `main` | The branch's newest image, which moves with each push. |
+| `latest` | `main`'s newest. |
+
+- **Pin a commit's tag where the release must stay put,** as a Deployment's must. A branch's
+  tag pulls whatever was pushed last.
+- **Not every commit has an image.** A push that changes only the docs, the plan or the spikes,
+  which the image leaves out, builds nothing, and a push that follows another before its build
+  ends replaces that build. The package's page,
+  <https://github.com/mjcarson/reef/pkgs/container/reef>, lists the commits that have one.
+- **It is built for `x86-64-v2`,** for `linux/amd64` alone: it runs on any x86-64 CPU with
+  AES-NI, which shoal's hashing needs. For hosts that all have AVX2, build your own for
+  `x86-64-v3`.
+
+The examples below run `ghcr.io/mjcarson/reef:CentralizedPlanner`: name the tag you pinned
+instead, or `reef` for an image you built.
+
+## Build it yourself
 
 From reef's root:
 
@@ -27,7 +57,8 @@ docker build -f deploy/docker/Dockerfile -t reef \
 - **The first build takes a while,** about as long as a deploy's: two toolchains, dx, and
   release builds of shoal and reef. The toolchains and the pinned checkouts are layers of their
   own, and cargo's registry and target directories are build caches, so a build after a change
-  to reef rebuilds only reef.
+  to reef rebuilds only reef. GitHub's build keeps the layers in its cache, but not cargo's, so
+  each push there builds reef and shoal afresh.
 - **The build fails if dx moves `central/Cargo.lock`,** as reefadm's does. It means the pins in
   `central/sources.toml` are out of step with the lockfile.
 
@@ -51,7 +82,7 @@ docker run -d --name reef \
   --hostname reef.example.com \
   -p 12443:12443 \
   -v reef-data:/var/lib/reef \
-  reef
+  ghcr.io/mjcarson/reef:CentralizedPlanner
 docker logs reef                          # where it listens, and that it has no user yet
 ```
 
@@ -102,7 +133,7 @@ Mount it over the image's. The keys are in [Configuring](config.md). Keep every 
 `/var/lib/reef`, and `[api] address` on loopback:
 
 ```sh
-docker run … -v /srv/reef/config.toml:/etc/reef/config.toml:ro reef
+docker run … -v /srv/reef/config.toml:/etc/reef/config.toml:ro ghcr.io/mjcarson/reef:CentralizedPlanner
 ```
 
 A certificate of your own goes in the same way: mount its chain and key, say at
@@ -111,8 +142,9 @@ so restart the container after a renewal.
 
 ## Upgrades, backups and a lost admin
 
-- **An upgrade is a new image over the same volume:** back up, build it, then `docker rm -f
-  reef` and `docker run` the new one as before ([Upgrades](../admin/upgrades.md)). Shoal can't
+- **An upgrade is a new image over the same volume:** back up, pull it, by a newer commit's
+  tag or by the branch's again, or build it, then `docker rm -f reef` and `docker run` the new
+  one as before ([Upgrades](../admin/upgrades.md)). Shoal can't
   migrate a table yet, so a release whose schema changes a table needs a fresh volume and a
   plan's export and import ([When the store's schema
   changes](../admin/schema-changes.md)).
@@ -121,8 +153,8 @@ so restart the container after a renewal.
 
   ```sh
   docker stop reef
-  docker run --rm -v reef-data:/var/lib/reef -v /srv/backup:/backup --entrypoint tar reef \
-    -C /var/lib/reef -czf /backup/reef-$(date +%F).tar.gz .
+  docker run --rm -v reef-data:/var/lib/reef -v /srv/backup:/backup --entrypoint tar \
+    ghcr.io/mjcarson/reef:CentralizedPlanner -C /var/lib/reef -czf /backup/reef-$(date +%F).tar.gz .
   docker start reef
   ```
 
@@ -135,6 +167,6 @@ so restart the container after a renewal.
   ```sh
   docker stop reef
   docker run --rm -it --ulimit memlock=-1 --security-opt seccomp=unconfined \
-    -v reef-data:/var/lib/reef reef reef-serve recover ada
+    -v reef-data:/var/lib/reef ghcr.io/mjcarson/reef:CentralizedPlanner reef-serve recover ada
   docker start reef
   ```

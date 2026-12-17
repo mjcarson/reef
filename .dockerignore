@@ -1,7 +1,11 @@
 # The image's build context is the repo's root (deploy/docker/Dockerfile). It needs the two
-# workspaces' sources alone: build output, the books, the spikes and git's history stay out.
+# workspaces' sources alone: build output, the books, the spikes, the workflows and git's
+# history stay out. .github/workflows/image.yml's `paths-ignore` names the same but the
+# workflows, so a push that changes only what the image leaves out builds nothing: keep them in
+# step.
 **/target
 .git
+.github
 .claude
 docs
 plan
