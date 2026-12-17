@@ -88,7 +88,9 @@ RUN --mount=type=cache,id=reef-cargo-registry,target=/usr/local/cargo/registry \
             -p reef-service --features embedded --bin reef-serve \
     && install -D -m 0755 target/release/reef-serve /out/bin/reef-serve
 # reef-app's server and its browser client through dx, `--release` before `@server` so both are
-# release builds; dx takes no --locked, so a lockfile it moved fails the build, as in reefadm
+# release builds; dx takes no --locked, so a lockfile it moved fails the build, as in reefadm.
+# The server, then the client, never at once: reef_service's release build alone peaks at
+# 9 GiB, 12 with reef_app's, and a 16 GiB runner building the client beside them stalled
 RUN --mount=type=cache,id=reef-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=reef-central-target,target=/src/reef/central/target \
     cp central/Cargo.lock /tmp/Cargo.lock.committed \
@@ -96,7 +98,7 @@ RUN --mount=type=cache,id=reef-cargo-registry,target=/usr/local/cargo/registry \
     && env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_RUSTFLAGS -u CARGO_TARGET_DIR \
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-cpu=${REEF_CPU} -C target-feature=+aes,+sse2" \
         RUSTUP_TOOLCHAIN="$(cat /src/pins/nightly)" \
-        dx build --release @server --platform server --features embedded \
+        dx build --force-sequential --release @server --platform server --features embedded \
     && if ! cmp -s ../Cargo.lock /tmp/Cargo.lock.committed; then \
         echo "dx changed central/Cargo.lock, so its build isn't the commit's: the pins in" \
             "central/sources.toml are out of step with it" >&2; \
